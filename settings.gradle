@@ -14,3 +14,16 @@ dependencyResolutionManagement {
 }
 rootProject.name = 'ZYMusic'
 include ':app'
+
+gradle.buildFinished { result ->
+    if (result.failure != null) {
+        def msg = result.failure.toString().replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
+        println "::error title=Gradle failure::${msg}"
+        def cause = result.failure.cause
+        while (cause != null) {
+            def cmsg = cause.toString().replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
+            println "::error title=Gradle cause::${cmsg}"
+            cause = cause.cause
+        }
+    }
+}
