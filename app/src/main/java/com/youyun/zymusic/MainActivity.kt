@@ -19,7 +19,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +51,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -124,7 +129,7 @@ class PlayerEngine {
     var currentArtist by mutableStateOf("")
     var positionMs by mutableLongStateOf(0L)
     var durationMs by mutableLongStateOf(0L)
-    var onNeedUrl: (suspend (Long) -> String?)? = null
+    var onNeedUrl: (suspend (Long) -> Pair<String, String>?)? = null
     var onError: ((String) -> Unit)? = null
     private var scope: kotlinx.coroutines.CoroutineScope? = null
 
@@ -162,11 +167,14 @@ class PlayerEngine {
             val source: Any? = when {
                 item.localUri != null -> item.localUri
                 item.neteaseId != null -> {
-                    val url = withContext(Dispatchers.IO) { onNeedUrl?.invoke(item.neteaseId) }
+                    val resolved = withContext(Dispatchers.IO) { onNeedUrl?.invoke(item.neteaseId) }
+                    val url = resolved?.first
                     if (url.isNullOrBlank()) {
                         onError?.invoke("这首歌拿不到播放地址，可能需要 VIP 或版权受限")
                         return@launch
                     }
+                    val label = Netease.qualityLevels.firstOrNull { it.first == resolved.second }?.second
+                    if (label != null) onError?.invoke("正在播放 · $label")
                     url
                 }
                 else -> null
@@ -329,14 +337,15 @@ fun ZYMusicApp() {
 
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
     var cookie by remember { mutableStateOf(prefs.getString("netease_cookie", "") ?: "") }
+    var quality by remember { mutableStateOf(prefs.getString("netease_quality", "lossless") ?: "lossless") }
 
     LaunchedEffect(Unit) {
         engine.attach(scope)
         engine.onError = { toast = it }
-        engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }) }
+        engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
     }
-    LaunchedEffect(cookie) {
-        engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }) }
+    LaunchedEffect(cookie, quality) {
+        engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
     }
     DisposableEffect(Unit) {
         onDispose { engine.release() }
@@ -401,6 +410,11 @@ fun ZYMusicApp() {
                 0 -> LocalMusicTab(engine) { toast = it }
                 else -> NeteaseTab(
                     engine = engine,
+                    quality = quality,
+                    onQualityChange = { newQuality ->
+                        quality = newQuality
+                        prefs.edit().putString("netease_quality", newQuality).apply()
+                    },
                     cookie = cookie,
                     onCookieChange = { newCookie ->
                         cookie = newCookie
@@ -629,6 +643,8 @@ fun SongRow(title: String, subtitle: String, trailing: String, isCurrent: Boolea
 @Composable
 fun NeteaseTab(
     engine: PlayerEngine,
+    quality: String,
+    onQualityChange: (String) -> Unit,
     cookie: String,
     onCookieChange: (String) -> Unit,
     onToast: (String) -> Unit
@@ -752,7 +768,27 @@ fun NeteaseTab(
                         onToast("已退出网易云登录")
                     }) { Text("退出") }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
+                Text("音质（拿不到会自动降档）", color = Muted, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Netease.qualityLevels.forEach { (level, label) ->
+                        FilterChip(
+                            selected = quality == level,
+                            onClick = { onQualityChange(level) },
+                            label = { Text(label, fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = VinylOrange,
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
+                }
                 if (loading) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = VinylOrange)

@@ -34,21 +34,22 @@ object Netease {
         return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
-    private fun eapiParams(path: String, payload: JSONObject, cookie: String?): String {
+    private fun eapiParams(path: String, payload: JSONObject, cookie: String?, androidClient: Boolean = false): String {
         val now = System.currentTimeMillis()
         val session = parseCookie(cookie.orEmpty())
         val header = JSONObject()
-        header.put("osver", "Microsoft-Windows-10-Professional-build-19045-64bit")
+        header.put("osver", if (androidClient) "14" else "Microsoft-Windows-10-Professional-build-19045-64bit")
         header.put("deviceId", deviceId)
-        header.put("os", "pc")
-        header.put("appver", "3.1.17.204416")
-        header.put("versioncode", "140")
+        header.put("os", if (androidClient) "android" else "pc")
+        header.put("appver", if (androidClient) "9.5.70" else "3.1.17.204416")
+        header.put("versioncode", if (androidClient) "9005070" else "140")
         header.put("mobilename", "")
         header.put("buildver", (now / 1000).toString())
         header.put("resolution", "1920x1080")
         header.put("__csrf", session["__csrf"].orEmpty())
         header.put("channel", "netease")
         header.put("requestId", "${now}_${(0..999).random().toString().padStart(4, '0')}")
+        if (androidClient) header.put("sDeviceId", deviceId)
         session["MUSIC_U"]?.let { header.put("MUSIC_U", it) }
         session["MUSIC_A"]?.let { header.put("MUSIC_A", it) }
         val data = JSONObject(payload.toString())
@@ -63,14 +64,14 @@ object Netease {
             .joinToString("") { "%02X".format(it.toInt() and 0xff) }
     }
 
-    private fun eapiCookieHeader(): String {
+    private fun eapiCookieHeader(androidClient: Boolean = false): String {
         val now = System.currentTimeMillis()
         val entries = linkedMapOf(
-            "osver" to "Microsoft-Windows-10-Professional-build-19045-64bit",
+            "osver" to if (androidClient) "14" else "Microsoft-Windows-10-Professional-build-19045-64bit",
             "deviceId" to deviceId,
-            "os" to "pc",
-            "appver" to "3.1.17.204416",
-            "versioncode" to "140",
+            "os" to if (androidClient) "android" else "pc",
+            "appver" to if (androidClient) "9.5.70" else "3.1.17.204416",
+            "versioncode" to if (androidClient) "9005070" else "140",
             "mobilename" to "",
             "buildver" to (now / 1000).toString(),
             "resolution" to "1920x1080",
@@ -78,6 +79,7 @@ object Netease {
             "channel" to "netease",
             "requestId" to "${now}_${(0..999).random().toString().padStart(4, '0')}"
         )
+        if (androidClient) entries["sDeviceId"] = deviceId
         return entries.entries.joinToString("; ") {
             "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}"
         }
@@ -141,14 +143,17 @@ object Netease {
         return JSONObject(text.ifBlank { "{}" })
     }
 
-    private fun eapiPost(path: String, payload: JSONObject, cookie: String? = null): HttpResult {
-        val params = eapiParams(path, payload, cookie)
+    private fun eapiPost(path: String, payload: JSONObject, cookie: String? = null, androidClient: Boolean = false): HttpResult {
+        val params = eapiParams(path, payload, cookie, androidClient)
         return postForm(
             "https://interface.music.163.com/eapi/" + path.removePrefix("/api/"),
             mapOf("params" to params),
             mapOf(
-                "User-Agent" to "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)",
-                "Cookie" to eapiCookieHeader()
+                "User-Agent" to if (androidClient)
+                    "NeteaseMusic/9.5.70.260826211913(9005070);Dalvik/2.1.0 (Linux; U; Android 14)"
+                else
+                    "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)",
+                "Cookie" to eapiCookieHeader(androidClient)
             )
         )
     }
@@ -256,16 +261,43 @@ object Netease {
         return list
     }
 
-    fun fetchSongUrl(songId: Long, cookie: String?): String? {
-        val payload = JSONObject()
-            .put("ids", "[$songId]")
-            .put("level", "exhigh")
-            .put("encodeType", "aac")
-        val result = eapiPost("/api/song/enhance/player/url/v1", payload, cookie)
-        val json = JSONObject(result.body.ifBlank { "{}" })
-        val data = json.optJSONArray("data") ?: return null
-        if (data.length() == 0) return null
-        val url = data.optJSONObject(0)?.optString("url").orEmpty()
-        return url.ifBlank { null }
+    val qualityLevels = listOf(
+        "sky" to "沉浸环绕声",
+        "jymaster" to "超清母带",
+        "jyeffect" to "高清臻音",
+        "hires" to "Hi-Res",
+        "lossless" to "无损 SQ",
+        "exhigh" to "极高 HQ",
+        "standard" to "标准"
+    )
+
+    fun fetchSongUrl(songId: Long, cookie: String?, level: String = "exhigh"): Pair<String, String>? {
+        val start = qualityLevels.indexOfFirst { it.first == level }.takeIf { it >= 0 } ?: 5
+        for ((candidate, _) in qualityLevels.drop(start)) {
+            val payload = JSONObject()
+                .put("ids", "[$songId]")
+                .put("level", candidate)
+                .put("encodeType", if (candidate == "sky") "mp3" else "flac")
+            if (candidate == "sky") payload.put("immerseType", "c51")
+            val result = runCatching {
+                eapiPost("/api/song/enhance/player/url/v1", payload, cookie, androidClient = true)
+            }.getOrNull() ?: continue
+            val json = runCatching { JSONObject(result.body.ifBlank { "{}" }) }.getOrNull() ?: continue
+            val item = json.optJSONArray("data")?.optJSONObject(0) ?: continue
+            val url = item.optString("url")
+            if (url.isNotBlank()) {
+                val actual = item.optString("level").ifBlank { candidate }
+                return url to actual
+            }
+        }
+        val plain = runCatching {
+            getJson(
+                "https://music.163.com/api/song/enhance/player/url?id=$songId&ids=[$songId]&br=320000",
+                cookie
+            )
+        }.getOrNull() ?: return null
+        val item = plain.optJSONArray("data")?.optJSONObject(0) ?: return null
+        val url = item.optString("url")
+        return if (url.isBlank()) null else url to "standard"
     }
 }
