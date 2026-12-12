@@ -14,7 +14,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
 data class NeteaseProfile(val userId: Long, val nickname: String, val avatarUrl: String, val vipType: Int = 0)
-data class NeteasePlaylist(val id: Long, val name: String, val coverUrl: String, val trackCount: Int, val playCount: Long)
+data class NeteasePlaylist(val id: Long, val name: String, val coverUrl: String, val trackCount: Int, val playCount: Long, val subscribed: Boolean = false)
 data class NeteaseTrack(val id: Long, val name: String, val artists: String, val album: String, val coverUrl: String, val durationMs: Long)
 
 sealed class QrState {
@@ -217,7 +217,8 @@ object Netease {
                     name = item.optString("name"),
                     coverUrl = item.optString("coverImgUrl"),
                     trackCount = item.optInt("trackCount"),
-                    playCount = item.optLong("playCount")
+                    playCount = item.optLong("playCount"),
+                    subscribed = item.optBoolean("subscribed")
                 )
             )
         }
@@ -340,12 +341,12 @@ object Netease {
         )
     }
 
-    private fun cloudSearch(keyword: String, type: Int, cookie: String?): JSONObject {
+    private fun cloudSearch(keyword: String, type: Int, cookie: String?, limit: Int = 30): JSONObject {
         val encoded = URLEncoder.encode(keyword, "UTF-8")
         return runCatching {
-            getJson("https://music.163.com/api/cloudsearch/pc?s=$encoded&type=$type&limit=30&offset=0", cookie)
+            getJson("https://music.163.com/api/cloudsearch/pc?s=$encoded&type=$type&limit=$limit&offset=0", cookie)
         }.getOrElse {
-            getJson("https://music.163.com/api/search/get/web?s=$encoded&type=$type&limit=30&offset=0", cookie)
+            getJson("https://music.163.com/api/search/get/web?s=$encoded&type=$type&limit=$limit&offset=0", cookie)
         }
     }
 
@@ -356,7 +357,7 @@ object Netease {
     }
 
     fun searchAlbums(keyword: String, cookie: String?): List<SearchAlbum> {
-        val json = runCatching { cloudSearch(keyword, 10, cookie) }.getOrNull() ?: return emptyList()
+        val json = runCatching { cloudSearch(keyword, 10, cookie, 24) }.getOrNull() ?: return emptyList()
         val arr = json.optJSONObject("result")?.optJSONArray("albums") ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val item = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -370,7 +371,7 @@ object Netease {
     }
 
     fun searchArtists(keyword: String, cookie: String?): List<SearchArtist> {
-        val json = runCatching { cloudSearch(keyword, 100, cookie) }.getOrNull() ?: return emptyList()
+        val json = runCatching { cloudSearch(keyword, 100, cookie, 24) }.getOrNull() ?: return emptyList()
         val arr = json.optJSONObject("result")?.optJSONArray("artists") ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val item = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -388,13 +389,48 @@ object Netease {
         val json = runCatching {
             getJson("https://music.163.com/api/album/$albumId", cookie)
         }.getOrNull() ?: return emptyList()
-        val arr = json.optJSONObject("album")?.optJSONArray("songs") ?: return emptyList()
+        val album = json.optJSONObject("album") ?: return emptyList()
+        val arr = album.optJSONArray("songs") ?: return emptyList()
+        val albumCover = album.optString("picUrl")
+        val albumName = album.optString("name")
+        return (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { item ->
+                val track = parseTrack(item)
+                track.copy(
+                    album = track.album.ifBlank { albumName },
+                    coverUrl = track.coverUrl.ifBlank { albumCover }
+                )
+            }
+        }
+    }
+
+    fun searchPlaylists(keyword: String, cookie: String?): List<NeteasePlaylist> {
+        val json = runCatching { cloudSearch(keyword, 1000, cookie, 24) }.getOrNull() ?: return emptyList()
+        val arr = json.optJSONObject("result")?.optJSONArray("playlists") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val item = arr.optJSONObject(i) ?: return@mapNotNull null
+            NeteasePlaylist(
+                id = item.optLong("id"),
+                name = item.optString("name"),
+                coverUrl = item.optString("coverImgUrl"),
+                trackCount = item.optInt("trackCount"),
+                playCount = item.optLong("playCount"),
+                subscribed = item.optBoolean("subscribed")
+            )
+        }
+    }
+
+    fun fetchArtistTopSongs(artistId: Long, cookie: String?): List<NeteaseTrack> {
+        val json = runCatching {
+            getJson("https://music.163.com/api/artist/top/song?id=$artistId", cookie)
+        }.getOrNull() ?: return emptyList()
+        val arr = json.optJSONArray("songs") ?: return emptyList()
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseTrack) }
     }
 
-    fun fetchRecommendedPlaylists(cookie: String?): List<NeteasePlaylist> {
+    fun fetchRecommendedPlaylists(cookie: String?, limit: Int = 30): List<NeteasePlaylist> {
         val json = runCatching {
-            getJson("https://music.163.com/api/personalized/playlist?limit=9", cookie)
+            getJson("https://music.163.com/api/personalized/playlist?limit=$limit", cookie)
         }.getOrNull() ?: return emptyList()
         val arr = json.optJSONArray("result") ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
@@ -411,7 +447,7 @@ object Netease {
 
     fun fetchHotSearch(cookie: String?): List<String> {
         val json = runCatching {
-            getJson("https://music.163.com/api/search/hot", cookie)
+            getJson("https://music.163.com/api/search/hot?type=1111", cookie)
         }.getOrNull() ?: return emptyList()
         val arr = json.optJSONObject("result")?.optJSONArray("hots") ?: return emptyList()
         return (0 until arr.length()).mapNotNull {
