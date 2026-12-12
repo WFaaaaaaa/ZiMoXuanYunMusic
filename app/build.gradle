@@ -1,6 +1,7 @@
 plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
 }
 
 def keystoreProperties = new Properties()
@@ -11,14 +12,14 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace 'com.youyun.zymusic'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId 'com.youyun.zymusic'
-        minSdk 26
-        targetSdk 34
-        versionCode 9
-        versionName '2.5.0'
+        minSdk 29
+        targetSdk 36
+        versionCode 10
+        versionName '2.6.0'
     }
 
     signingConfigs {
@@ -60,9 +61,6 @@ android {
         compose true
     }
 
-    composeOptions {
-        kotlinCompilerExtensionVersion '1.5.14'
-    }
 
     packaging {
         resources {
@@ -94,12 +92,14 @@ tasks.named('preBuild').configure {
 }
 
 dependencies {
-    implementation 'androidx.core:core-ktx:1.13.1'
-    implementation 'androidx.activity:activity-compose:1.9.2'
-    implementation 'androidx.compose.ui:ui:1.6.8'
-    implementation 'androidx.compose.foundation:foundation:1.6.8'
-    implementation 'androidx.compose.material3:material3:1.2.1'
-    implementation 'androidx.compose.material:material-icons-extended:1.6.8'
+    implementation 'androidx.core:core-ktx:1.16.0'
+    implementation 'androidx.activity:activity-compose:1.11.0'
+    implementation 'androidx.compose.ui:ui:1.9.3'
+    implementation 'androidx.compose.foundation:foundation:1.9.3'
+    implementation 'androidx.compose.material3:material3:1.4.0'
+    implementation 'androidx.compose.material:material-icons-extended:1.7.8'
+    implementation 'com.mocharealm.accompanist:lyrics-ui:1.0.14'
+    implementation 'com.mocharealm.accompanist:lyrics-core:0.4.2'
     implementation 'com.google.zxing:core:3.5.3'
 }
 
