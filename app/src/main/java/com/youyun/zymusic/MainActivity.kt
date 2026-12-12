@@ -170,6 +170,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
@@ -395,7 +396,7 @@ class PlayerEngine {
                         playing = p.isPlaying
                     }
                 }
-                delay(500)
+                delay(50)
             }
         }
     }
@@ -1188,7 +1189,7 @@ fun ZYMusicApp() {
             modifier = Modifier.align(Alignment.BottomCenter)
                 .padding(bottom = if (routeStack.isEmpty() && engine.currentTitle.isNotBlank()) 172.dp else 84.dp)
         ) {
-            Surface(color = Ink, shape = RoundedCornerShape(18.dp), shadowElevation = 8.dp) {
+            Surface(color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(18.dp), shadowElevation = 8.dp) {
                 Text(
                     toast, color = Color.White, fontSize = 13.sp,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
@@ -1273,14 +1274,32 @@ fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
 @Composable
 fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
     if (engine.currentTitle.isBlank()) return
+    Box(
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .zIndex(10f)
+    ) {
+        Box(
+            modifier = Modifier.matchParentSize()
+                .offset(y = 10.dp)
+                .background(Color(0xFF1B2340).copy(alpha = if (IsDarkTheme) 0.55f else 0.20f), RoundedCornerShape(28.dp))
+        )
+        Box(
+            modifier = Modifier.matchParentSize()
+                .offset(y = 5.dp)
+                .background(Color(0xFF5B8DEF).copy(alpha = if (IsDarkTheme) 0.35f else 0.18f), RoundedCornerShape(28.dp))
+        )
     Surface(
-        color = CardBg.copy(alpha = 0.92f),
+        color = CardBg.copy(alpha = 0.96f),
         shape = RoundedCornerShape(28.dp),
         shadowElevation = 24.dp,
         tonalElevation = 2.dp,
-        border = BorderStroke(1.dp, if (IsDarkTheme) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.85f)),
+        border = BorderStroke(1.5.dp, VinylOrange.copy(alpha = if (IsDarkTheme) 0.45f else 0.30f)),
         modifier = Modifier.fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .background(
+                Brush.horizontalGradient(listOf(ChipBg, CardBg, CardBg)),
+                RoundedCornerShape(28.dp)
+            )
             .shadow(
                 elevation = 24.dp,
                 shape = RoundedCornerShape(28.dp),
@@ -1334,6 +1353,7 @@ fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
                 Spacer(Modifier.height(5.dp))
             }
         }
+    }
     }
 }
 
@@ -2355,7 +2375,7 @@ fun MineScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Text("ZYMusic v2.4.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("ZYMusic v2.5.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -2540,7 +2560,7 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(22.dp))
-                Text("ZYMusic v2.4.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                Text("ZYMusic v2.5.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -2895,7 +2915,8 @@ fun NowPlayingScreen(
                     val smallCoverSize = 56.dp
                     val coverSize = largeCoverSize + (smallCoverSize - largeCoverSize) * morph
                     val coverX = 0.dp
-                    val coverY = 16.dp * (1f - morph) + 6.dp * morph
+                    val coverTop = (maxHeight - largeCoverSize - 92.dp).coerceAtLeast(8.dp)
+                    val coverY = coverTop * (1f - morph) + 6.dp * morph
                     val coverRadius = 18.dp + (10.dp - 18.dp) * morph
                     val effectiveScale = 1f - (1f - pauseScale) * (1f - morph)
 
@@ -2946,11 +2967,15 @@ fun NowPlayingScreen(
                                     Text(if (songId == null) "本地歌曲暂无歌词" else "暂无歌词", color = Muted, fontSize = 16.sp)
                                 }
                                 else -> {
-                                    val currentLine = lyrics.indexOfLast { it.timeMs <= engine.positionMs }
+                                    val lyricPosition = engine.positionMs + 80
+                                    val currentLine = lyrics.indexOfLast { it.timeMs <= lyricPosition }
                                     val listState = rememberLazyListState()
                                     LaunchedEffect(currentLine) {
                                         if (currentLine >= 0) {
-                                            listState.animateScrollToItem(maxOf(0, currentLine - 2))
+                                            listState.animateScrollToItem(
+                                                maxOf(0, currentLine - 2),
+                                                scrollOffset = -40
+                                            )
                                         }
                                     }
                                     LazyColumn(
@@ -2970,17 +2995,64 @@ fun NowPlayingScreen(
                                                 animationSpec = tween(320),
                                                 label = "lyric-alpha"
                                             )
-                                            Text(
-                                                line.text,
-                                                color = if (i == currentLine) Ink else Muted,
-                                                fontSize = if (i == currentLine) 30.sp else 26.sp,
-                                                lineHeight = if (i == currentLine) 38.sp else 34.sp,
-                                                fontWeight = FontWeight.Bold,
+                                            val lineScale by animateFloatAsState(
+                                                targetValue = if (i == currentLine) 1f else 0.94f,
+                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 220f),
+                                                label = "lyric-scale"
+                                            )
+                                            Column(
                                                 modifier = Modifier.fillMaxWidth()
                                                     .clickable { engine.seekTo(line.timeMs) }
                                                     .padding(vertical = 13.dp)
                                                     .alpha(lineAlpha)
-                                            )
+                                                    .graphicsLayer(
+                                                        scaleX = lineScale,
+                                                        scaleY = lineScale,
+                                                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                                    )
+                                            ) {
+                                                if (i == currentLine) {
+                                                    val endMs = lyrics.getOrNull(i + 1)?.timeMs ?: (line.timeMs + 4000)
+                                                    val fraction = if (endMs > line.timeMs) {
+                                                        ((lyricPosition - line.timeMs).toFloat() / (endMs - line.timeMs)).coerceIn(0f, 1f)
+                                                    } else 1f
+                                                    val sungCount = (line.text.length * fraction).toInt().coerceIn(0, line.text.length)
+                                                    Text(
+                                                        text = androidx.compose.ui.text.buildAnnotatedString {
+                                                            append(line.text)
+                                                            addStyle(
+                                                                androidx.compose.ui.text.SpanStyle(color = VinylOrange),
+                                                                0, sungCount
+                                                            )
+                                                            addStyle(
+                                                                androidx.compose.ui.text.SpanStyle(color = Ink.copy(alpha = 0.38f)),
+                                                                sungCount, line.text.length
+                                                            )
+                                                        },
+                                                        fontSize = 30.sp,
+                                                        lineHeight = 38.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        line.text,
+                                                        color = Muted,
+                                                        fontSize = 26.sp,
+                                                        lineHeight = 34.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                if (line.translation.isNotBlank()) {
+                                                    Spacer(Modifier.height(4.dp))
+                                                    Text(
+                                                        line.translation,
+                                                        color = if (i == currentLine) VinylOrange.copy(alpha = 0.85f) else Muted,
+                                                        fontSize = if (i == currentLine) 16.sp else 14.sp,
+                                                        lineHeight = 20.sp,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2991,7 +3063,7 @@ fun NowPlayingScreen(
                     if (morph < 0.98f) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
-                                .offset(y = largeCoverSize + 38.dp)
+                                .offset(y = coverTop + largeCoverSize + 22.dp)
                                 .alpha(1f - morph),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

@@ -294,11 +294,11 @@ object Netease {
         return if (url.isBlank()) null else url to "standard"
     }
 
-    data class LyricLine(val timeMs: Long, val text: String)
+    data class LyricLine(val timeMs: Long, val text: String, val translation: String = "")
 
     fun fetchLyrics(songId: Long, cookie: String?): List<LyricLine> {
         val json = runCatching {
-            getJson("https://music.163.com/api/song/lyric?id=$songId&lv=1&kv=1&tv=-1", cookie)
+            getJson("https://music.163.com/api/song/lyric?id=$songId&lv=-1&kv=-1&tv=-1", cookie)
         }.getOrNull() ?: return emptyList()
         val lrc = json.optJSONObject("lrc")?.optString("lyric").orEmpty()
         if (lrc.isBlank()) return emptyList()
@@ -316,7 +316,29 @@ object Netease {
                 lines.add(LyricLine(min * 60000 + sec * 1000 + frac, text))
             }
         }
-        return lines.sortedBy { it.timeMs }
+        val sorted = lines.sortedBy { it.timeMs }
+        val translated = json.optJSONObject("tlyric")?.optString("lyric").orEmpty()
+        if (translated.isBlank()) return sorted
+        val translations = mutableListOf<Pair<Long, String>>()
+        translated.lineSequence().forEach { raw ->
+            val matches = pattern.findAll(raw).toList()
+            if (matches.isEmpty()) return@forEach
+            val text = raw.replace(pattern, "").trim()
+            if (text.isEmpty()) return@forEach
+            matches.forEach { m ->
+                val min = m.groupValues[1].toLongOrNull() ?: 0
+                val sec = m.groupValues[2].toLongOrNull() ?: 0
+                val frac = m.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0
+                translations.add((min * 60000 + sec * 1000 + frac) to text)
+            }
+        }
+        if (translations.isEmpty()) return sorted
+        return sorted.map { line ->
+            val match = translations.minByOrNull { kotlin.math.abs(it.first - line.timeMs) }
+            if (match != null && kotlin.math.abs(match.first - line.timeMs) <= 600 && match.second != line.text) {
+                line.copy(translation = match.second)
+            } else line
+        }
     }
 
     data class SearchAlbum(val id: Long, val name: String, val artist: String, val coverUrl: String)
