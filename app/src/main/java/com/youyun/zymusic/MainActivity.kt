@@ -20,7 +20,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Row
@@ -640,6 +639,7 @@ fun SongRow(title: String, subtitle: String, trailing: String, isCurrent: Boolea
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NeteaseTab(
     engine: PlayerEngine,
