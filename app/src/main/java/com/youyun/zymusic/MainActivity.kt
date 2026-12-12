@@ -37,6 +37,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape as RRS
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
@@ -68,9 +71,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
@@ -136,6 +141,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -152,6 +158,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -183,11 +190,31 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
-private val Paper = Color(0xFFF7F9FF)
+private var Paper by mutableStateOf(Color(0xFFF7F9FF))
 private val VinylOrange = Color(0xFF5B8DEF)
-private val Ink = Color(0xFF1B2340)
-private val Muted = Color(0xFF8A94B8)
-private val CardBg = Color(0xFFFFFFFF)
+private var Ink by mutableStateOf(Color(0xFF1B2340))
+private var Muted by mutableStateOf(Color(0xFF8A94B8))
+private var CardBg by mutableStateOf(Color(0xFFFFFFFF))
+private var IsDarkTheme by mutableStateOf(false)
+
+private fun applyAppTheme(dark: Boolean) {
+    IsDarkTheme = dark
+    if (dark) {
+        Paper = Color(0xFF0E1424)
+        Ink = Color(0xFFF2F5FF)
+        Muted = Color(0xFF9AA7C7)
+        CardBg = Color(0xFF1A2338)
+        ChipBg = Color(0xFF1E2A44)
+        SoftBlue = Color(0xFF2A3D63)
+    } else {
+        Paper = Color(0xFFF7F9FF)
+        Ink = Color(0xFF1B2340)
+        Muted = Color(0xFF8A94B8)
+        CardBg = Color(0xFFFFFFFF)
+        ChipBg = Color(0xFFEAF1FF)
+        SoftBlue = Color(0xFFDCE9FF)
+    }
+}
 
 data class LocalSong(
     val id: Long,
@@ -628,7 +655,13 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             MaterialTheme(
-                colorScheme = lightColorScheme(
+                colorScheme = if (IsDarkTheme) darkColorScheme(
+                    primary = VinylOrange,
+                    background = Paper,
+                    surface = CardBg,
+                    onBackground = Ink,
+                    onSurface = Ink
+                ) else lightColorScheme(
                     primary = VinylOrange,
                     background = Paper,
                     surface = CardBg,
@@ -702,8 +735,8 @@ private fun makeQrBitmap(content: String, size: Int = 720): Bitmap {
     return bitmap
 }
 
-private val ChipBg = Color(0xFFEAF1FF)
-private val SoftBlue = Color(0xFFDCE9FF)
+private var ChipBg by mutableStateOf(Color(0xFFEAF1FF))
+private var SoftBlue by mutableStateOf(Color(0xFFDCE9FF))
 
 @Composable
 fun SectionTitle(title: String, action: String = "", onAction: (() -> Unit)? = null) {
@@ -801,6 +834,21 @@ fun ZYMusicApp() {
 
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
     var cookie by remember { mutableStateOf(prefs.getString("netease_cookie", "") ?: "") }
+    var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = themeMode == "dark" || (themeMode == "system" && systemDark)
+    LaunchedEffect(darkTheme) {
+        applyAppTheme(darkTheme)
+        val activity = context as? android.app.Activity
+        activity?.window?.statusBarColor = if (darkTheme) android.graphics.Color.rgb(14, 20, 36) else android.graphics.Color.rgb(247, 249, 255)
+        activity?.window?.navigationBarColor = if (darkTheme) android.graphics.Color.rgb(26, 35, 56) else android.graphics.Color.WHITE
+        activity?.window?.let { window ->
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
+            }
+        }
+    }
     var quality by remember { mutableStateOf(prefs.getString("netease_quality", "lossless") ?: "lossless") }
     var effect by remember { mutableStateOf(prefs.getString("audio_effect", "original") ?: "original") }
     var profile by remember { mutableStateOf<NeteaseProfile?>(null) }
@@ -1074,6 +1122,11 @@ fun ZYMusicApp() {
                             }
                         )
                         AppRoute.Settings -> SettingsScreen(
+                            themeMode = themeMode,
+                            onThemeModeChange = { mode ->
+                                themeMode = mode
+                                prefs.edit().putString("theme_mode", mode).apply()
+                            },
                             quality = quality,
                             effect = effect,
                             onQualityChange = { q ->
@@ -1161,7 +1214,7 @@ private fun SplashScreen() {
     )
     Box(
         modifier = Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(Color(0xFFEAF1FF), Paper, Color.White))
+            Brush.verticalGradient(listOf(ChipBg, Paper, CardBg))
         ),
         contentAlignment = Alignment.Center
     ) {
@@ -1192,7 +1245,7 @@ private fun SplashScreen() {
 
 @Composable
 fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
-    Surface(color = Color.White, shadowElevation = 8.dp) {
+    Surface(color = CardBg, shadowElevation = 8.dp) {
         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
             val items = listOf(
                 Triple(Icons.Filled.Home, "主页", 0),
@@ -1221,11 +1274,20 @@ fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
 fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
     if (engine.currentTitle.isBlank()) return
     Surface(
-        color = Color.White.copy(alpha = 0.98f),
+        color = CardBg.copy(alpha = 0.92f),
         shape = RoundedCornerShape(28.dp),
-        shadowElevation = 22.dp,
+        shadowElevation = 24.dp,
+        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, if (IsDarkTheme) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.85f)),
         modifier = Modifier.fillMaxWidth()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .shadow(
+                elevation = 24.dp,
+                shape = RoundedCornerShape(28.dp),
+                clip = false,
+                ambientColor = Color(0xFF5B8DEF).copy(alpha = 0.35f),
+                spotColor = Color(0xFF1B2340).copy(alpha = 0.45f)
+            )
             .clickable { onOpen() }
     ) {
         Column {
@@ -1659,7 +1721,6 @@ fun PlaylistDetailScreen(
 ) {
     val tracks = remember { mutableStateListOf<NeteaseTrack>() }
     var loading by remember { mutableStateOf(true) }
-    var trackQuery by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(playlist.id) {
         loading = true
         runCatching {
@@ -1671,7 +1732,7 @@ fun PlaylistDetailScreen(
     }
     Column(
         modifier = Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFFDCE9FF), Paper, Paper)))
+            .background(Brush.verticalGradient(listOf(SoftBlue, Paper, Paper)))
             .padding(horizontal = 18.dp)
     ) {
         Spacer(Modifier.height(10.dp))
@@ -1711,7 +1772,7 @@ fun PlaylistDetailScreen(
                 Text("播放全部", fontWeight = FontWeight.SemiBold)
             }
             Surface(
-                color = Color.White.copy(alpha = 0.92f),
+                color = CardBg.copy(alpha = 0.92f),
                 shape = RoundedCornerShape(24.dp),
                 shadowElevation = 3.dp,
                 modifier = Modifier.weight(1f).height(48.dp).clickable {
@@ -1736,41 +1797,12 @@ fun PlaylistDetailScreen(
                 }
             }
         }
-        Spacer(Modifier.height(14.dp))
-        OutlinedTextField(
-            value = trackQuery,
-            onValueChange = { trackQuery = it },
-            placeholder = { Text("搜索歌单内歌曲", fontSize = 14.sp) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (trackQuery.isNotEmpty()) {
-                    IconButton(onClick = { trackQuery = "" }) {
-                        Icon(Icons.Filled.Close, contentDescription = "清除")
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(24.dp),
-            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
-            modifier = Modifier.fillMaxWidth().height(48.dp)
-        )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = VinylOrange) }
         } else {
-            val visibleTracks = tracks.withIndex().filter { (_, track) ->
-                trackQuery.isBlank() ||
-                    track.name.contains(trackQuery.trim(), ignoreCase = true) ||
-                    track.artists.contains(trackQuery.trim(), ignoreCase = true) ||
-                    track.album.contains(trackQuery.trim(), ignoreCase = true)
-            }
-            if (visibleTracks.isEmpty()) {
-                EmptyText("歌单里没有找到这首歌")
-            }
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                itemsIndexed(visibleTracks, key = { _, item -> item.value.id }) { _, indexedTrack ->
-                    val index = indexedTrack.index
-                    val track = indexedTrack.value
+                itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
                     TrackRow(track, engine.currentTitle == track.name && engine.playing) {
                         engine.playQueue(tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) }, index)
                     }
@@ -2293,7 +2325,7 @@ fun MineScreen(
                     Triple(Icons.Filled.Folder, "本地音乐", onLocal),
                     Triple(Icons.Filled.History, "最近播放", onRecent)
                 ).forEach { (icon, label, action) ->
-                    Surface(color = Color.White, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f).clickable { action() }) {
+                    Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f).clickable { action() }) {
                         Column(modifier = Modifier.padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(icon, contentDescription = label, tint = VinylOrange, modifier = Modifier.size(30.dp))
                             Spacer(Modifier.height(8.dp))
@@ -2323,7 +2355,7 @@ fun MineScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Text("ZYMusic v2.3.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("ZYMusic v2.4.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -2331,6 +2363,8 @@ fun MineScreen(
 
 @Composable
 fun SettingsScreen(
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
     quality: String,
     effect: String,
     onQualityChange: (String) -> Unit,
@@ -2368,6 +2402,49 @@ fun SettingsScreen(
                     IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) { Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp)) }
                     Text("设置", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
                 }
+                SectionTitle("外观")
+                Text("暗色模式会立即应用到整个应用", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listOf(
+                        Triple("system", "跟随系统", "随手机外观自动切换"),
+                        Triple("light", "浅色", "淡蓝白界面"),
+                        Triple("dark", "暗色", "深蓝黑界面")
+                    ).forEach { (value, label, description) ->
+                        val selected = themeMode == value
+                        Surface(
+                            color = if (selected) SoftBlue else CardBg,
+                            shape = RoundedCornerShape(18.dp),
+                            shadowElevation = if (selected) 0.dp else 1.dp,
+                            modifier = Modifier.weight(1f).heightIn(min = 92.dp).clickable { onThemeModeChange(value) }
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        when (value) {
+                                            "dark" -> Icons.Filled.DarkMode
+                                            "light" -> Icons.Filled.LightMode
+                                            else -> Icons.Filled.PhoneAndroid
+                                        },
+                                        contentDescription = null,
+                                        tint = if (selected) VinylOrange else Muted,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Icon(
+                                        if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                        contentDescription = if (selected) "已选择" else null,
+                                        tint = if (selected) VinylOrange else Muted,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Text(label, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(description, color = Muted, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
                 SectionTitle("播放音质")
                 Text("拿不到所选音质时会自动降档，播放页会显示实际音质", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
@@ -2377,7 +2454,7 @@ fun SettingsScreen(
                     row.forEach { (level, label) ->
                         val selected = quality == level
                         Surface(
-                            color = if (selected) SoftBlue else Color.White,
+                            color = if (selected) SoftBlue else CardBg,
                             shape = RoundedCornerShape(18.dp),
                             shadowElevation = if (selected) 0.dp else 1.dp,
                             modifier = Modifier.weight(1f).heightIn(min = 92.dp).clickable { onQualityChange(level) }
@@ -2415,7 +2492,7 @@ fun SettingsScreen(
                     row.forEach { (value, label, description) ->
                         val selected = effect == value
                         Surface(
-                            color = if (selected) SoftBlue else Color.White,
+                            color = if (selected) SoftBlue else CardBg,
                             shape = RoundedCornerShape(18.dp),
                             shadowElevation = if (selected) 0.dp else 1.dp,
                             modifier = Modifier.weight(1f).heightIn(min = 92.dp).clickable { onEffectChange(value) }
@@ -2445,7 +2522,7 @@ fun SettingsScreen(
             }
             item {
                 SectionTitle("数据与缓存")
-                Surface(color = Color.White, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                     Column {
                         SettingsActionRow(
                             title = "清理图片缓存",
@@ -2463,7 +2540,7 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(22.dp))
-                Text("ZYMusic v2.3.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                Text("ZYMusic v2.4.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -2655,7 +2732,7 @@ fun QrLoginDialog(onDismiss: () -> Unit, onSuccess: (String) -> Unit, onToast: (
     }
 
     Dialog(onDismissRequest = onDismiss) {
-        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CardBg)) {
             Column(
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -2806,13 +2883,13 @@ fun NowPlayingScreen(
         label = "cover-pause-scale"
     )
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFF4F7FF)) {
+    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
         Box(
             modifier = Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(Color(0xFFEAF1FF), Color(0xFFF7F9FF), Color(0xFFFFFFFF)))
+                Brush.verticalGradient(listOf(ChipBg, Paper, CardBg))
             )
         ) {
-            Column(modifier = Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = 34.dp, bottom = 14.dp)) {
+            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp)) {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     val largeCoverSize = maxWidth
                     val smallCoverSize = 56.dp
@@ -3161,7 +3238,7 @@ private fun AppleMusicProgress(
             modifier = Modifier.fillMaxWidth()
                 .height(trackHeight.dp)
                 .clip(RoundedCornerShape(4.dp))
-                .background(Color(0xFFD7DEEA))
+                .background(if (IsDarkTheme) Color(0xFF33415E) else Color(0xFFD7DEEA))
         ) {
             Box(
                 modifier = Modifier.fillMaxWidth(progress.coerceIn(0f, 1f))
