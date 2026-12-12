@@ -14,6 +14,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -116,7 +126,9 @@ data class QueueItem(
     val title: String,
     val artist: String,
     val localUri: Uri? = null,
-    val neteaseId: Long? = null
+    val neteaseId: Long? = null,
+    val coverUrl: String = "",
+    val album: String = ""
 )
 
 class PlayerEngine {
@@ -126,6 +138,13 @@ class PlayerEngine {
     var playing by mutableStateOf(false)
     var currentTitle by mutableStateOf("")
     var currentArtist by mutableStateOf("")
+    var currentCover by mutableStateOf("")
+    var currentAlbum by mutableStateOf("")
+    var currentNeteaseId by mutableStateOf<Long?>(null)
+    var qualityLabel by mutableStateOf("")
+    var shuffle by mutableStateOf(false)
+    var repeatOne by mutableStateOf(false)
+    private var started = false
     var positionMs by mutableLongStateOf(0L)
     var durationMs by mutableLongStateOf(0L)
     var onNeedUrl: (suspend (Long) -> Pair<String, String>?)? = null
@@ -160,6 +179,10 @@ class PlayerEngine {
         val item = queue[i]
         currentTitle = item.title
         currentArtist = item.artist
+        currentCover = item.coverUrl
+        currentAlbum = item.album
+        currentNeteaseId = item.neteaseId
+        started = false
         positionMs = 0
         durationMs = 0
         scope?.launch {
@@ -172,8 +195,7 @@ class PlayerEngine {
                         onError?.invoke("这首歌拿不到播放地址，可能需要 VIP 或版权受限")
                         return@launch
                     }
-                    val label = Netease.qualityLevels.firstOrNull { it.first == resolved.second }?.second
-                    if (label != null) onError?.invoke("正在播放 · $label")
+                    qualityLabel = Netease.qualityLevels.firstOrNull { it.first == resolved.second }?.second.orEmpty()
                     url
                 }
                 else -> null
@@ -192,16 +214,29 @@ class PlayerEngine {
                 is Uri -> mp.setDataSource(AppContextHolder.context, source)
                 is String -> mp.setDataSource(source)
             }
+            mp.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
             mp.setOnPreparedListener {
                 durationMs = it.duration.toLong().coerceAtLeast(0)
                 it.start()
+                started = true
                 playing = true
             }
-            mp.setOnCompletionListener { next() }
-            mp.setOnErrorListener { _, _, _ ->
-                playing = false
-                onError?.invoke("播放失败")
-                true
+            mp.setOnCompletionListener {
+                if (repeatOne) playAt(index) else next()
+            }
+            mp.setOnErrorListener { mp2, _, _ ->
+                if (started || runCatching { mp2.isPlaying }.getOrDefault(false)) {
+                    true
+                } else {
+                    playing = false
+                    onError?.invoke("播放失败，请换一首或降低音质试试")
+                    true
+                }
             }
             mp.prepareAsync()
         }.onFailure {
@@ -222,7 +257,13 @@ class PlayerEngine {
 
     fun next() {
         if (queue.isEmpty()) return
-        playAt((index + 1) % queue.size)
+        if (shuffle && queue.size > 1) {
+            var target = index
+            while (target == index) target = queue.indices.random()
+            playAt(target)
+        } else {
+            playAt((index + 1) % queue.size)
+        }
     }
 
     fun previous() {
@@ -332,6 +373,7 @@ fun ZYMusicApp() {
     val scope = rememberCoroutineScope()
     val engine = remember { PlayerEngine() }
     var tab by remember { mutableIntStateOf(0) }
+    var showPlayer by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf("") }
 
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
@@ -396,7 +438,7 @@ fun ZYMusicApp() {
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
-                PlayerBar(engine)
+                PlayerBar(engine) { showPlayer = true }
             }
         }
     ) { padding ->
@@ -424,23 +466,43 @@ fun ZYMusicApp() {
             }
         }
     }
+    if (showPlayer) {
+        NowPlayingScreen(engine, cookie) { showPlayer = false }
+    }
 }
 
 @Composable
-fun PlayerBar(engine: PlayerEngine) {
+fun CoverImage(url: String, modifier: Modifier = Modifier) {
+    var bitmap by remember(url) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(url) {
+        if (url.isNotBlank()) {
+            bitmap = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                    conn.connectTimeout = 10000
+                    conn.readTimeout = 10000
+                    conn.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+                }.getOrNull()
+            }
+        }
+    }
+    val bmp = bitmap
+    if (bmp != null) {
+        Image(bitmap = bmp.asImageBitmap(), contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop)
+    } else {
+        Box(modifier.background(Color(0xFF1E1B18)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(40.dp))
+        }
+    }
+}
+
+@Composable
+fun PlayerBar(engine: PlayerEngine, onOpen: () -> Unit = {}) {
     if (engine.currentTitle.isBlank()) return
     Surface(color = CardBg, shadowElevation = 8.dp) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.clickable { onOpen() }.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF1E1B18)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange)
-                }
+                CoverImage(engine.currentCover, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(engine.currentTitle, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -589,7 +651,7 @@ fun LocalMusicTab(engine: PlayerEngine, onToast: (String) -> Unit) {
                             isCurrent = engine.currentTitle == song.title && engine.playing
                         ) {
                             engine.playQueue(
-                                filtered.map { QueueItem(it.title, it.artist, localUri = it.uri) },
+                                filtered.map { QueueItem(it.title, it.artist, localUri = it.uri, album = it.album) },
                                 index
                             )
                         }
@@ -601,7 +663,7 @@ fun LocalMusicTab(engine: PlayerEngine, onToast: (String) -> Unit) {
 }
 
 @Composable
-fun SongRow(title: String, subtitle: String, trailing: String, isCurrent: Boolean, onClick: () -> Unit) {
+fun SongRow(title: String, subtitle: String, trailing: String, isCurrent: Boolean, coverUrl: String = "", onClick: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -615,19 +677,23 @@ fun SongRow(title: String, subtitle: String, trailing: String, isCurrent: Boolea
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(if (isCurrent) VinylOrange else Color(0xFFF3E4D3)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Filled.MusicNote,
-                    contentDescription = null,
-                    tint = if (isCurrent) Color.White else VinylOrange,
-                    modifier = Modifier.size(20.dp)
-                )
+            if (coverUrl.isNotBlank()) {
+                CoverImage(coverUrl, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isCurrent) VinylOrange else Color(0xFFF3E4D3)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.MusicNote,
+                        contentDescription = null,
+                        tint = if (isCurrent) Color.White else VinylOrange,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -725,8 +791,14 @@ fun NeteaseTab(
                 val playlist = openPlaylist!!
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { openPlaylist = null }) { Text("← 歌单列表") }
-                    Spacer(Modifier.width(4.dp))
-                    Text(playlist.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
+                    CoverImage(playlist.coverUrl, Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)))
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text(playlist.name, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("${playlist.trackCount} 首", color = Muted, fontSize = 12.sp)
+                    }
                 }
                 if (tracksLoading) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -741,10 +813,11 @@ fun NeteaseTab(
                                 title = track.name,
                                 subtitle = "${track.artists} · ${track.album}",
                                 trailing = formatMs(track.durationMs),
-                                isCurrent = engine.currentTitle == track.name && engine.playing
+                                isCurrent = engine.currentTitle == track.name && engine.playing,
+                                coverUrl = track.coverUrl
                             ) {
                                 engine.playQueue(
-                                    tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id) },
+                                    tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) },
                                     index
                                 )
                             }
@@ -756,7 +829,7 @@ fun NeteaseTab(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(profile?.nickname ?: "网易云用户", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text("共 ${playlists.size} 个歌单", color = Muted, fontSize = 12.sp)
+                        Text("共 ${playlists.size} 个歌单" + if ((profile?.vipType ?: 0) > 0) " · VIP" else "", color = Muted, fontSize = 12.sp)
                     }
                     IconButton(onClick = { loadAccount() }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "刷新", tint = VinylOrange)
@@ -823,14 +896,18 @@ fun NeteaseTab(
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(46.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFFF3E4D3)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = VinylOrange)
+                                    if (playlist.coverUrl.isNotBlank()) {
+                                        CoverImage(playlist.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFFF3E4D3)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = VinylOrange)
+                                        }
                                     }
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -916,6 +993,159 @@ fun QrLoginDialog(onDismiss: () -> Unit, onSuccess: (String) -> Unit, onToast: (
                 Row {
                     TextButton(onClick = { round++ }) { Text("刷新二维码") }
                     TextButton(onClick = onDismiss) { Text("取消") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun NowPlayingScreen(engine: PlayerEngine, cookie: String, onClose: () -> Unit) {
+    var showLyrics by remember { mutableStateOf(false) }
+    var showQueue by remember { mutableStateOf(false) }
+    val lyrics = remember { mutableStateListOf<Netease.LyricLine>() }
+    var lyricsLoading by remember { mutableStateOf(false) }
+    val songId = engine.currentNeteaseId
+
+    LaunchedEffect(songId, showLyrics) {
+        if (showLyrics && songId != null) {
+            lyricsLoading = true
+            val list = withContext(Dispatchers.IO) {
+                Netease.fetchLyrics(songId, cookie.ifBlank { null })
+            }
+            lyrics.clear()
+            lyrics.addAll(list)
+            lyricsLoading = false
+        }
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF171310)) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "收起", tint = Color.White)
+                }
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(engine.currentTitle.ifBlank { "未在播放" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOf(engine.currentArtist, engine.currentAlbum).filter { it.isNotBlank() }.joinToString(" · "),
+                        color = Color(0xFFB8A894), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = { showQueue = !showQueue }) {
+                    Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列", tint = Color.White)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                when {
+                    showQueue -> {
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            itemsIndexed(engine.queue) { i, item ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { engine.playAt(i) }.padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CoverImage(item.coverUrl, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(item.title, color = if (i == engine.index) VinylOrange else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(item.artist, color = Color(0xFFB8A894), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (i == engine.index) {
+                                        Icon(if (engine.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = null, tint = VinylOrange)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    showLyrics -> {
+                        if (lyricsLoading) {
+                            CircularProgressIndicator(color = VinylOrange)
+                        } else if (lyrics.isEmpty()) {
+                            Text(if (songId == null) "本地歌曲暂无歌词" else "暂无歌词", color = Color(0xFFB8A894))
+                        } else {
+                            val currentLine = lyrics.indexOfLast { it.timeMs <= engine.positionMs }
+                            val listState = rememberLazyListState()
+                            LaunchedEffect(currentLine) {
+                                if (currentLine >= 0) listState.animateScrollToItem(maxOf(0, currentLine - 3))
+                            }
+                            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                                itemsIndexed(lyrics) { i, line ->
+                                    Text(
+                                        line.text,
+                                        color = if (i == currentLine) VinylOrange else Color(0xFFD8CBB8),
+                                        fontSize = if (i == currentLine) 19.sp else 16.sp,
+                                        fontWeight = if (i == currentLine) FontWeight.Bold else FontWeight.Normal,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        CoverImage(
+                            engine.currentCover,
+                            Modifier.fillMaxWidth(0.86f).aspectRatio(1f).clip(RoundedCornerShape(20.dp))
+                        )
+                    }
+                }
+            }
+            if (engine.qualityLabel.isNotBlank()) {
+                Text("音质 · ${engine.qualityLabel}", color = Color(0xFFB8A894), fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Spacer(Modifier.height(4.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(formatMs(engine.positionMs), color = Color(0xFFB8A894), fontSize = 12.sp)
+                Slider(
+                    value = if (engine.durationMs > 0) engine.positionMs.toFloat() / engine.durationMs else 0f,
+                    onValueChange = { fraction ->
+                        if (engine.durationMs > 0) engine.seekTo((fraction * engine.durationMs).toLong())
+                    },
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange, inactiveTrackColor = Color(0xFF4A3F33))
+                )
+                Text(formatMs(engine.durationMs), color = Color(0xFFB8A894), fontSize = 12.sp)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(onClick = { engine.shuffle = !engine.shuffle }) {
+                    Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = if (engine.shuffle) VinylOrange else Color(0xFFB8A894))
+                }
+                IconButton(onClick = { engine.previous() }) {
+                    Icon(Icons.Filled.SkipPrevious, contentDescription = "上一首", tint = Color.White, modifier = Modifier.size(36.dp))
+                }
+                IconButton(
+                    onClick = { engine.toggle() },
+                    modifier = Modifier.size(68.dp).clip(CircleShape).background(VinylOrange)
+                ) {
+                    Icon(
+                        if (engine.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (engine.playing) "暂停" else "播放",
+                        tint = Color.White, modifier = Modifier.size(36.dp)
+                    )
+                }
+                IconButton(onClick = { engine.next() }) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(36.dp))
+                }
+                IconButton(onClick = { engine.repeatOne = !engine.repeatOne }) {
+                    Icon(
+                        if (engine.repeatOne) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                        contentDescription = "单曲循环",
+                        tint = if (engine.repeatOne) VinylOrange else Color(0xFFB8A894)
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                TextButton(onClick = { showLyrics = !showLyrics; showQueue = false }) {
+                    Icon(Icons.Filled.Lyrics, contentDescription = null, tint = if (showLyrics) VinylOrange else Color(0xFFB8A894))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (showLyrics) "封面" else "歌词", color = if (showLyrics) VinylOrange else Color(0xFFB8A894))
                 }
             }
         }

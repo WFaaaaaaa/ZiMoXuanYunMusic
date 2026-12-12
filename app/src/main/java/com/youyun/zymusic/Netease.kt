@@ -13,7 +13,7 @@ import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
-data class NeteaseProfile(val userId: Long, val nickname: String, val avatarUrl: String)
+data class NeteaseProfile(val userId: Long, val nickname: String, val avatarUrl: String, val vipType: Int = 0)
 data class NeteasePlaylist(val id: Long, val name: String, val coverUrl: String, val trackCount: Int, val playCount: Long)
 data class NeteaseTrack(val id: Long, val name: String, val artists: String, val album: String, val coverUrl: String, val durationMs: Long)
 
@@ -34,40 +34,12 @@ object Netease {
         return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
-    private fun eapiParams(path: String, payload: JSONObject, cookie: String?, androidClient: Boolean = false): String {
+    private fun eapiHeader(cookie: String?, androidClient: Boolean): LinkedHashMap<String, String> {
         val now = System.currentTimeMillis()
         val session = parseCookie(cookie.orEmpty())
-        val header = JSONObject()
-        header.put("osver", if (androidClient) "14" else "Microsoft-Windows-10-Professional-build-19045-64bit")
-        header.put("deviceId", deviceId)
-        header.put("os", if (androidClient) "android" else "pc")
-        header.put("appver", if (androidClient) "9.5.70" else "3.1.17.204416")
-        header.put("versioncode", if (androidClient) "9005070" else "140")
-        header.put("mobilename", "")
-        header.put("buildver", (now / 1000).toString())
-        header.put("resolution", "1920x1080")
-        header.put("__csrf", session["__csrf"].orEmpty())
-        header.put("channel", "netease")
-        header.put("requestId", "${now}_${(0..999).random().toString().padStart(4, '0')}")
-        if (androidClient) header.put("sDeviceId", deviceId)
-        session["MUSIC_U"]?.let { header.put("MUSIC_U", it) }
-        session["MUSIC_A"]?.let { header.put("MUSIC_A", it) }
-        val data = JSONObject(payload.toString())
-        data.put("e_r", false)
-        data.put("header", header)
-        val text = data.toString()
-        val digest = md5Hex("nobody${path}use${text}md5forencrypt")
-        val plain = "$path-36cd479b6b5-$text-36cd479b6b5-$digest"
-        val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(EAPI_KEY.toByteArray(), "AES"))
-        return cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02X".format(it.toInt() and 0xff) }
-    }
-
-    private fun eapiCookieHeader(androidClient: Boolean = false): String {
-        val now = System.currentTimeMillis()
-        val entries = linkedMapOf(
-            "osver" to if (androidClient) "14" else "Microsoft-Windows-10-Professional-build-19045-64bit",
+        val header = linkedMapOf(
+            "osver" to if (androidClient) android.os.Build.VERSION.RELEASE.orEmpty().ifBlank { "14" }
+                else "Microsoft-Windows-10-Professional-build-19045-64bit",
             "deviceId" to deviceId,
             "os" to if (androidClient) "android" else "pc",
             "appver" to if (androidClient) "9.5.70" else "3.1.17.204416",
@@ -75,14 +47,29 @@ object Netease {
             "mobilename" to "",
             "buildver" to (now / 1000).toString(),
             "resolution" to "1920x1080",
-            "__csrf" to "",
+            "__csrf" to session["__csrf"].orEmpty(),
             "channel" to "netease",
             "requestId" to "${now}_${(0..999).random().toString().padStart(4, '0')}"
         )
-        if (androidClient) entries["sDeviceId"] = deviceId
-        return entries.entries.joinToString("; ") {
-            "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}"
-        }
+        if (androidClient) header["sDeviceId"] = deviceId
+        session["MUSIC_U"]?.let { header["MUSIC_U"] = it }
+        session["MUSIC_A"]?.let { header["MUSIC_A"] = it }
+        return header
+    }
+
+    private fun eapiParams(path: String, payload: JSONObject, header: Map<String, String>): String {
+        val headerJson = JSONObject()
+        header.forEach { (k, v) -> headerJson.put(k, v) }
+        val data = JSONObject(payload.toString())
+        data.put("e_r", false)
+        data.put("header", headerJson)
+        val text = data.toString()
+        val digest = md5Hex("nobody${path}use${text}md5forencrypt")
+        val plain = "$path-36cd479b6b5-$text-36cd479b6b5-$digest"
+        val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(EAPI_KEY.toByteArray(), "AES"))
+        return cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02X".format(it.toInt() and 0xff) }
     }
 
     private fun parseCookie(cookie: String): Map<String, String> {
@@ -144,7 +131,11 @@ object Netease {
     }
 
     private fun eapiPost(path: String, payload: JSONObject, cookie: String? = null, androidClient: Boolean = false): HttpResult {
-        val params = eapiParams(path, payload, cookie, androidClient)
+        val header = eapiHeader(cookie, androidClient)
+        val params = eapiParams(path, payload, header)
+        val cookieHeader = header.entries.joinToString("; ") {
+            "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}"
+        }
         return postForm(
             "https://interface.music.163.com/eapi/" + path.removePrefix("/api/"),
             mapOf("params" to params),
@@ -153,7 +144,7 @@ object Netease {
                     "NeteaseMusic/9.5.70.260826211913(9005070);Dalvik/2.1.0 (Linux; U; Android 14)"
                 else
                     "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)",
-                "Cookie" to eapiCookieHeader(androidClient)
+                "Cookie" to cookieHeader
             )
         )
     }
@@ -209,7 +200,8 @@ object Netease {
         return NeteaseProfile(
             userId = userId,
             nickname = profile.optString("nickname").ifBlank { "网易云用户" },
-            avatarUrl = profile.optString("avatarUrl")
+            avatarUrl = profile.optString("avatarUrl"),
+            vipType = profile.optInt("vipType", account?.optInt("vipType", 0) ?: 0)
         )
     }
 
@@ -299,5 +291,30 @@ object Netease {
         val item = plain.optJSONArray("data")?.optJSONObject(0) ?: return null
         val url = item.optString("url")
         return if (url.isBlank()) null else url to "standard"
+    }
+
+    data class LyricLine(val timeMs: Long, val text: String)
+
+    fun fetchLyrics(songId: Long, cookie: String?): List<LyricLine> {
+        val json = runCatching {
+            getJson("https://music.163.com/api/song/lyric?id=$songId&lv=1&kv=1&tv=-1", cookie)
+        }.getOrNull() ?: return emptyList()
+        val lrc = json.optJSONObject("lrc")?.optString("lyric").orEmpty()
+        if (lrc.isBlank()) return emptyList()
+        val pattern = Regex("""\[(\d+):(\d+)(?:\.(\d+))?]""")
+        val lines = mutableListOf<LyricLine>()
+        lrc.lineSequence().forEach { raw ->
+            val matches = pattern.findAll(raw).toList()
+            if (matches.isEmpty()) return@forEach
+            val text = raw.replace(pattern, "").trim()
+            if (text.isEmpty()) return@forEach
+            matches.forEach { m ->
+                val min = m.groupValues[1].toLongOrNull() ?: 0
+                val sec = m.groupValues[2].toLongOrNull() ?: 0
+                val frac = m.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0
+                lines.add(LyricLine(min * 60000 + sec * 1000 + frac, text))
+            }
+        }
+        return lines.sortedBy { it.timeMs }
     }
 }
