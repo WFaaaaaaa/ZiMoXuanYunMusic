@@ -11,8 +11,8 @@ android {
         applicationId 'com.youyun.zymusic'
         minSdk 26
         targetSdk 34
-        versionCode 6
-        versionName '2.2.0'
+        versionCode 7
+        versionName '2.3.0'
     }
 
     buildTypes {
@@ -46,6 +46,28 @@ android {
             excludes += '/META-INF/{AL2.0,LGPL2.1}'
         }
     }
+
+    sourceSets {
+        main {
+            res.srcDirs += layout.buildDirectory.dir('generated/res/appIcon').get().asFile
+        }
+    }
+}
+
+tasks.register('generateAppIcon') {
+    def input = layout.projectDirectory.file('src/main/assets/app_icon.png.b64')
+    def output = layout.buildDirectory.file('generated/res/appIcon/drawable-nodpi/app_icon.png')
+    inputs.file(input)
+    outputs.file(output)
+    doLast {
+        def target = output.get().asFile
+        target.parentFile.mkdirs()
+        target.bytes = java.util.Base64.decoder.decode(input.asFile.text.replaceAll('\\s', ''))
+    }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn('generateAppIcon')
 }
 
 dependencies {

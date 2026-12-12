@@ -46,6 +46,11 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.AnimatedContent
@@ -612,10 +617,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppContextHolder.context = applicationContext
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        window.statusBarColor = android.graphics.Color.rgb(247, 249, 255)
+        window.navigationBarColor = android.graphics.Color.WHITE
         WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.statusBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            show(WindowInsetsCompat.Type.statusBars())
+            show(WindowInsetsCompat.Type.navigationBars())
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
         }
         setContent {
             MaterialTheme(
@@ -933,11 +942,17 @@ fun ZYMusicApp() {
         }
     }
 
+    var showSplash by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        delay(1700)
+        showSplash = false
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         Column(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier.weight(1f)
-                    .padding(bottom = if (engine.currentTitle.isNotBlank() && routeStack.isEmpty()) 62.dp else 0.dp)
+                    .padding(bottom = if (engine.currentTitle.isNotBlank() && routeStack.isEmpty()) 92.dp else 0.dp)
             ) {
                 AnimatedContent(
                     targetState = tab,
@@ -1003,7 +1018,7 @@ fun ZYMusicApp() {
                 visible = engine.currentTitle.isNotBlank(),
                 enter = slideInVertically(tween(320)) { it } + fadeIn(tween(240)),
                 exit = slideOutVertically(tween(240)) { it } + fadeOut(tween(180)),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 74.dp)
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 98.dp)
             ) {
                 CapsulePlayer(engine) { push(AppRoute.Player) }
             }
@@ -1105,11 +1120,20 @@ fun ZYMusicApp() {
         }
 
         AnimatedVisibility(
+            visible = showSplash,
+            enter = fadeIn(tween(300)),
+            exit = fadeOut(tween(520)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            SplashScreen()
+        }
+
+        AnimatedVisibility(
             visible = toast.isNotBlank(),
             enter = slideInVertically(tween(240)) { it } + fadeIn(tween(200)),
             exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = if (routeStack.isEmpty() && engine.currentTitle.isNotBlank()) 140.dp else 84.dp)
+                .padding(bottom = if (routeStack.isEmpty() && engine.currentTitle.isNotBlank()) 172.dp else 84.dp)
         ) {
             Surface(color = Ink, shape = RoundedCornerShape(18.dp), shadowElevation = 8.dp) {
                 Text(
@@ -1118,6 +1142,51 @@ fun ZYMusicApp() {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SplashScreen() {
+    var started by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { started = true }
+    val logoScale by animateFloatAsState(
+        targetValue = if (started) 1f else 0.82f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 180f),
+        label = "splash-logo"
+    )
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (started) 1f else 0f,
+        animationSpec = tween(650),
+        label = "splash-alpha"
+    )
+    Box(
+        modifier = Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(Color(0xFFEAF1FF), Paper, Color.White))
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.alpha(contentAlpha)
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.app_icon),
+                contentDescription = "ZYMusic",
+                modifier = Modifier.size(132.dp)
+                    .graphicsLayer(scaleX = logoScale, scaleY = logoScale)
+                    .clip(RoundedCornerShape(32.dp))
+            )
+            Spacer(Modifier.height(22.dp))
+            Text("ZYMusic", color = Ink, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text("与音乐相伴，遇见更好的自己", color = Muted, fontSize = 14.sp)
+        }
+        Text(
+            "Youyun",
+            color = Muted.copy(alpha = 0.72f),
+            fontSize = 12.sp,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp).alpha(contentAlpha)
+        )
     }
 }
 
@@ -1152,11 +1221,11 @@ fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
 fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
     if (engine.currentTitle.isBlank()) return
     Surface(
-        color = Color.White.copy(alpha = 0.96f),
+        color = Color.White.copy(alpha = 0.98f),
         shape = RoundedCornerShape(28.dp),
-        shadowElevation = 14.dp,
+        shadowElevation = 22.dp,
         modifier = Modifier.fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 20.dp)
             .clickable { onOpen() }
     ) {
         Column {
@@ -1313,16 +1382,75 @@ fun PlaylistsScreen(
     onRefreshRecommended: () -> Unit
 ) {
     var selectedTab by androidx.compose.runtime.remember { mutableIntStateOf(0) }
+    var localQuery by rememberSaveable { mutableStateOf("") }
     val labels = listOf("我的歌单", "推荐歌单", "收藏歌单", "最近播放")
     val myOwn = playlists.filter { !it.subscribed }
     val subscribed = playlists.filter { it.subscribed }
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         Spacer(Modifier.height(14.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("歌单", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
-            IconButton(onClick = onSearch) { Icon(Icons.Filled.Search, contentDescription = "搜索", tint = Ink) }
+        Text("歌单", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = localQuery,
+            onValueChange = { localQuery = it },
+            placeholder = { Text("搜索本页歌单和歌曲", fontSize = 14.sp) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (localQuery.isNotEmpty()) {
+                    IconButton(onClick = { localQuery = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "清除")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(24.dp),
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        )
+        Spacer(Modifier.height(12.dp))
+        if (localQuery.isNotBlank()) {
+            val word = localQuery.trim()
+            val matchedPlaylists = (playlists + recommended)
+                .distinctBy { it.id }
+                .filter { it.name.contains(word, ignoreCase = true) }
+            val matchedTracks = recentTracks.filter {
+                it.title.contains(word, ignoreCase = true) ||
+                    it.artist.contains(word, ignoreCase = true) ||
+                    it.album.contains(word, ignoreCase = true)
+            }
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                if (matchedTracks.isNotEmpty()) {
+                    item { SectionTitle("本页歌曲 (${matchedTracks.size})") }
+                    itemsIndexed(matchedTracks, key = { _, track -> track.key() }) { _, track ->
+                        SavedTrackRow(track, engine.currentTitle == track.title && engine.playing) {
+                            engine.playQueue(matchedTracks.map { it.toQueueItem() }, matchedTracks.indexOf(track))
+                        }
+                    }
+                }
+                if (matchedPlaylists.isNotEmpty()) {
+                    item { SectionTitle("本页歌单 (${matchedPlaylists.size})") }
+                    itemsIndexed(matchedPlaylists, key = { _, playlist -> playlist.id }) { _, playlist ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onPlaylist(playlist) }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CoverImage(playlist.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(playlist.name, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${playlist.trackCount} 首歌曲", color = Muted, fontSize = 12.sp)
+                            }
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
+                        }
+                    }
+                }
+                if (matchedTracks.isEmpty() && matchedPlaylists.isEmpty()) {
+                    item { EmptyText("本页没有找到“$word”") }
+                }
+                item { Spacer(Modifier.height(16.dp)) }
+            }
+            return@Column
         }
-        Spacer(Modifier.height(10.dp))
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -1531,6 +1659,7 @@ fun PlaylistDetailScreen(
 ) {
     val tracks = remember { mutableStateListOf<NeteaseTrack>() }
     var loading by remember { mutableStateOf(true) }
+    var trackQuery by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(playlist.id) {
         loading = true
         runCatching {
@@ -1540,37 +1669,108 @@ fun PlaylistDetailScreen(
         }.onFailure { onToast("获取歌曲失败：${it.message}") }
         loading = false
     }
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+    Column(
+        modifier = Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFFDCE9FF), Paper, Paper)))
+            .padding(horizontal = 18.dp)
+    ) {
         Spacer(Modifier.height(10.dp))
         IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) { Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp)) }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            CoverImage(playlist.coverUrl, Modifier.size(104.dp).clip(RoundedCornerShape(18.dp)))
+            Surface(shape = RoundedCornerShape(20.dp), shadowElevation = 10.dp) {
+                CoverImage(playlist.coverUrl, Modifier.size(122.dp))
+            }
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(playlist.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(6.dp))
-                Text("${tracks.size} 首歌曲", color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        if (tracks.isNotEmpty()) {
-                            engine.playQueue(tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) }, 0)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
-                    shape = RoundedCornerShape(24.dp)
+                Text(playlist.name, fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    listOf(
+                        "${if (tracks.isNotEmpty()) tracks.size else playlist.trackCount} 首歌曲",
+                        if (playlist.playCount > 0) "播放 ${formatCount(playlist.playCount)}" else ""
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
+                    color = Muted, fontSize = 13.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(
+                onClick = {
+                    if (tracks.isNotEmpty()) {
+                        engine.shuffle = false
+                        engine.playQueue(tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) }, 0)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.weight(1f).height(48.dp)
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("播放全部", fontWeight = FontWeight.SemiBold)
+            }
+            Surface(
+                color = Color.White.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(24.dp),
+                shadowElevation = 3.dp,
+                modifier = Modifier.weight(1f).height(48.dp).clickable {
+                    if (tracks.isNotEmpty()) {
+                        engine.shuffle = true
+                        engine.repeatOne = false
+                        engine.playQueue(
+                            tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) },
+                            tracks.indices.random()
+                        )
+                    }
+                }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
                 ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                    Text("播放全部")
+                    Icon(Icons.Filled.Shuffle, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("随机播放", color = Ink, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(
+            value = trackQuery,
+            onValueChange = { trackQuery = it },
+            placeholder = { Text("搜索歌单内歌曲", fontSize = 14.sp) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (trackQuery.isNotEmpty()) {
+                    IconButton(onClick = { trackQuery = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "清除")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(24.dp),
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        )
+        Spacer(Modifier.height(8.dp))
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = VinylOrange) }
         } else {
+            val visibleTracks = tracks.withIndex().filter { (_, track) ->
+                trackQuery.isBlank() ||
+                    track.name.contains(trackQuery.trim(), ignoreCase = true) ||
+                    track.artists.contains(trackQuery.trim(), ignoreCase = true) ||
+                    track.album.contains(trackQuery.trim(), ignoreCase = true)
+            }
+            if (visibleTracks.isEmpty()) {
+                EmptyText("歌单里没有找到这首歌")
+            }
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
+                itemsIndexed(visibleTracks, key = { _, item -> item.value.id }) { _, indexedTrack ->
+                    val index = indexedTrack.index
+                    val track = indexedTrack.value
                     TrackRow(track, engine.currentTitle == track.name && engine.playing) {
                         engine.playQueue(tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) }, index)
                     }
@@ -2123,7 +2323,7 @@ fun MineScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Text("ZYMusic v2.2.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("ZYMusic v2.3.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -2263,7 +2463,7 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(22.dp))
-                Text("ZYMusic v2.2.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                Text("ZYMusic v2.3.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -2612,12 +2812,12 @@ fun NowPlayingScreen(
                 Brush.verticalGradient(listOf(Color(0xFFEAF1FF), Color(0xFFF7F9FF), Color(0xFFFFFFFF)))
             )
         ) {
-            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp)) {
+            Column(modifier = Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = 34.dp, bottom = 14.dp)) {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     val largeCoverSize = maxWidth
                     val smallCoverSize = 56.dp
                     val coverSize = largeCoverSize + (smallCoverSize - largeCoverSize) * morph
-                    val coverX = (maxWidth - smallCoverSize) * morph
+                    val coverX = 0.dp
                     val coverY = 16.dp * (1f - morph) + 6.dp * morph
                     val coverRadius = 18.dp + (10.dp - 18.dp) * morph
                     val effectiveScale = 1f - (1f - pauseScale) * (1f - morph)
@@ -2625,7 +2825,7 @@ fun NowPlayingScreen(
                     if (morph > 0.02f) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
-                                .padding(end = 64.dp)
+                                .padding(start = 68.dp)
                                 .offset(y = 8.dp)
                                 .alpha(morph),
                             verticalAlignment = Alignment.CenterVertically
@@ -2758,26 +2958,27 @@ fun NowPlayingScreen(
                     }
                 }
 
+                AnimatedVisibility(
+                    visible = !showLyrics,
+                    enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 },
+                    exit = fadeOut(tween(260)) + slideOutVertically(tween(300)) { it / 3 }
+                ) {
+                    Column {
                 Spacer(Modifier.height(8.dp))
                 val progress = if (dragging) dragFraction
                     else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
                     else 0f
-                Slider(
-                    value = progress,
-                    onValueChange = {
+                AppleMusicProgress(
+                    progress = progress,
+                    dragging = dragging,
+                    onDrag = {
                         dragging = true
                         dragFraction = it
                     },
-                    onValueChangeFinished = {
+                    onFinished = {
                         if (engine.durationMs > 0) engine.seekTo((dragFraction * engine.durationMs).toLong())
                         dragging = false
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = VinylOrange,
-                        activeTrackColor = VinylOrange,
-                        inactiveTrackColor = Color(0xFFD7E3FA)
-                    )
+                    }
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(formatClock(engine.positionMs), color = Muted, fontSize = 12.sp)
@@ -2864,6 +3065,8 @@ fun NowPlayingScreen(
                 Spacer(Modifier.height(6.dp))
             }
 
+                    }
+                }
             AnimatedVisibility(
                 visible = showQueue,
                 enter = slideInVertically(tween(340)) { it / 3 } + fadeIn(tween(240)),
@@ -2914,6 +3117,58 @@ fun NowPlayingScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AppleMusicProgress(
+    progress: Float,
+    dragging: Boolean,
+    onDrag: (Float) -> Unit,
+    onFinished: () -> Unit
+) {
+    var widthPx by remember { mutableIntStateOf(1) }
+    val trackHeight by animateFloatAsState(
+        targetValue = if (dragging) 7f else 4f,
+        animationSpec = tween(180),
+        label = "apple-progress-height"
+    )
+    Box(
+        modifier = Modifier.fillMaxWidth()
+            .height(28.dp)
+            .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
+            .pointerInput(widthPx) {
+                detectTapGestures { offset ->
+                    onDrag((offset.x / widthPx).coerceIn(0f, 1f))
+                    onFinished()
+                }
+            }
+            .pointerInput(widthPx) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset -> onDrag((offset.x / widthPx).coerceIn(0f, 1f)) },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        onDrag((change.position.x / widthPx).coerceIn(0f, 1f))
+                    },
+                    onDragEnd = { onFinished() },
+                    onDragCancel = { onFinished() }
+                )
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .height(trackHeight.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color(0xFFD7DEEA))
+        ) {
+            Box(
+                modifier = Modifier.fillMaxWidth(progress.coerceIn(0f, 1f))
+                    .height(trackHeight.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0xFF8A94B8))
+            )
         }
     }
 }
