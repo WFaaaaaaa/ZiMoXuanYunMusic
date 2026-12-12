@@ -317,4 +317,105 @@ object Netease {
         }
         return lines.sortedBy { it.timeMs }
     }
+
+    data class SearchAlbum(val id: Long, val name: String, val artist: String, val coverUrl: String)
+    data class SearchArtist(val id: Long, val name: String, val avatarUrl: String, val albumCount: Int, val musicCount: Int)
+
+    private fun parseTrack(item: JSONObject): NeteaseTrack {
+        val artists = item.optJSONArray("ar") ?: item.optJSONArray("artists")
+        val names = mutableListOf<String>()
+        if (artists != null) {
+            for (j in 0 until artists.length()) {
+                artists.optJSONObject(j)?.optString("name")?.takeIf { it.isNotBlank() }?.let { names.add(it) }
+            }
+        }
+        val album = item.optJSONObject("al") ?: item.optJSONObject("album")
+        return NeteaseTrack(
+            id = item.optLong("id"),
+            name = item.optString("name"),
+            artists = names.joinToString(" / ").ifBlank { "未知歌手" },
+            album = album?.optString("name").orEmpty(),
+            coverUrl = album?.optString("picUrl").orEmpty(),
+            durationMs = item.optLong("dt", item.optLong("duration"))
+        )
+    }
+
+    private fun cloudSearch(keyword: String, type: Int, cookie: String?): JSONObject {
+        val encoded = URLEncoder.encode(keyword, "UTF-8")
+        return runCatching {
+            getJson("https://music.163.com/api/cloudsearch/pc?s=$encoded&type=$type&limit=30&offset=0", cookie)
+        }.getOrElse {
+            getJson("https://music.163.com/api/search/get/web?s=$encoded&type=$type&limit=30&offset=0", cookie)
+        }
+    }
+
+    fun searchSongs(keyword: String, cookie: String?): List<NeteaseTrack> {
+        val json = runCatching { cloudSearch(keyword, 1, cookie) }.getOrNull() ?: return emptyList()
+        val arr = json.optJSONObject("result")?.optJSONArray("songs") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseTrack) }
+    }
+
+    fun searchAlbums(keyword: String, cookie: String?): List<SearchAlbum> {
+        val json = runCatching { cloudSearch(keyword, 10, cookie) }.getOrNull() ?: return emptyList()
+        val arr = json.optJSONObject("result")?.optJSONArray("albums") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val item = arr.optJSONObject(i) ?: return@mapNotNull null
+            SearchAlbum(
+                id = item.optLong("id"),
+                name = item.optString("name"),
+                artist = item.optJSONObject("artist")?.optString("name").orEmpty(),
+                coverUrl = item.optString("picUrl")
+            )
+        }
+    }
+
+    fun searchArtists(keyword: String, cookie: String?): List<SearchArtist> {
+        val json = runCatching { cloudSearch(keyword, 100, cookie) }.getOrNull() ?: return emptyList()
+        val arr = json.optJSONObject("result")?.optJSONArray("artists") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val item = arr.optJSONObject(i) ?: return@mapNotNull null
+            SearchArtist(
+                id = item.optLong("id"),
+                name = item.optString("name"),
+                avatarUrl = item.optString("picUrl"),
+                albumCount = item.optInt("albumSize"),
+                musicCount = item.optInt("musicSize")
+            )
+        }
+    }
+
+    fun fetchAlbumTracks(albumId: Long, cookie: String?): List<NeteaseTrack> {
+        val json = runCatching {
+            getJson("https://music.163.com/api/album/$albumId", cookie)
+        }.getOrNull() ?: return emptyList()
+        val arr = json.optJSONObject("album")?.optJSONArray("songs") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseTrack) }
+    }
+
+    fun fetchRecommendedPlaylists(cookie: String?): List<NeteasePlaylist> {
+        val json = runCatching {
+            getJson("https://music.163.com/api/personalized/playlist?limit=9", cookie)
+        }.getOrNull() ?: return emptyList()
+        val arr = json.optJSONArray("result") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val item = arr.optJSONObject(i) ?: return@mapNotNull null
+            NeteasePlaylist(
+                id = item.optLong("id"),
+                name = item.optString("name"),
+                coverUrl = item.optString("picUrl"),
+                trackCount = item.optInt("trackCount"),
+                playCount = item.optLong("playCount")
+            )
+        }
+    }
+
+    fun fetchHotSearch(cookie: String?): List<String> {
+        val json = runCatching {
+            getJson("https://music.163.com/api/search/hot", cookie)
+        }.getOrNull() ?: return emptyList()
+        val arr = json.optJSONObject("result")?.optJSONArray("hots") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull {
+            arr.optJSONObject(it)?.optString("first")?.takeIf { word -> word.isNotBlank() }
+        }
+    }
 }
