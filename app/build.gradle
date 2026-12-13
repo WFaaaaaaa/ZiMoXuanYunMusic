@@ -105,6 +105,7 @@ dependencies {
     implementation 'com.mocharealm.accompanist:lyrics-ui:1.0.14'
     implementation 'com.mocharealm.accompanist:lyrics-core:0.4.2'
     implementation 'com.google.zxing:core:3.5.3'
+    implementation 'androidx.media3:media3-exoplayer:1.7.1'
 }
 
 configurations.all {

@@ -9,7 +9,13 @@ import android.graphics.BitmapFactory
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.util.LruCache
-import android.media.MediaPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -669,7 +675,7 @@ object StatusBarLyricsOverlay {
 }
 
 class PlayerEngine {
-    private var player: MediaPlayer? = null
+    private var player: ExoPlayer? = null
     var queue: List<QueueItem> = emptyList()
     var index: Int = -1
     var queueVersion by mutableIntStateOf(0)
@@ -770,18 +776,18 @@ class PlayerEngine {
                     }
                 } else {
                     ducked = true
-                    runCatching { player?.setVolume(0.2f, 0.2f) }
+                    runCatching { player?.volume = 0.2f }
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 if (ducked) {
                     ducked = false
-                    runCatching { player?.setVolume(1f, 1f) }
+                    runCatching { player?.volume = 1f }
                 }
                 if (pausedByInterrupt && resumeAfterInterrupt) {
                     pausedByInterrupt = false
                     runCatching {
-                        player?.start()
+                        player?.play()
                         playing = true
                         started = true
                     }
@@ -859,8 +865,8 @@ class PlayerEngine {
                 val p = player
                 if (p != null) {
                     runCatching {
-                        positionMs = p.currentPosition.toLong()
-                        durationMs = p.duration.toLong().coerceAtLeast(0)
+                        positionMs = p.currentPosition
+                        durationMs = p.duration.coerceAtLeast(0)
                         playing = p.isPlaying
                     }
                 }
@@ -1061,47 +1067,69 @@ class PlayerEngine {
         if (attempt != attemptId) return
         runCatching {
             player?.release()
-            val mp = MediaPlayer()
+            val ctx = AppContextHolder.context
+            val renderersFactory = DefaultRenderersFactory(ctx)
+                .setMediaCodecSelector(MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
+                    val infos = MediaCodecUtil.getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
+                    infos.sortedBy { info ->
+                        val name = info.name.lowercase()
+                        val software = name.startsWith("omx.google") || name.startsWith("c2.android") ||
+                            name.contains("software") || runCatching {
+                                android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+                                    .codecInfos.firstOrNull { it.name == info.name }?.isSoftwareOnly == true
+                            }.getOrDefault(false)
+                        if (software) 0 else 1
+                    }
+                })
+            val mp = ExoPlayer.Builder(ctx, renderersFactory)
+                .setAudioAttributes(
+                    androidx.media3.common.AudioAttributes.Builder()
+                        .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                        .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .build(),
+                    false
+                )
+                .build()
             player = mp
-            when (source) {
-                is Uri -> mp.setDataSource(AppContextHolder.context, source)
-                is String -> mp.setDataSource(source)
-            }
-            mp.setAudioAttributes(
-                android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            mp.setOnPreparedListener {
-                if (attempt != attemptId) return@setOnPreparedListener
-                durationMs = it.duration.toLong().coerceAtLeast(0)
-                if (resumePositionMs > 0) {
-                    runCatching { it.seekTo(resumePositionMs.coerceAtMost(durationMs).toInt()) }
-                    positionMs = resumePositionMs.coerceAtMost(durationMs)
+            var preparedHandled = false
+            mp.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (attempt != attemptId) return
+                    if (state == Player.STATE_READY && !preparedHandled) {
+                        preparedHandled = true
+                        durationMs = mp.duration.coerceAtLeast(0)
+                        if (resumePositionMs > 0) {
+                            runCatching { mp.seekTo(resumePositionMs.coerceAtMost(durationMs)) }
+                            positionMs = resumePositionMs.coerceAtMost(durationMs)
+                        }
+                        applyEffect()
+                        requestFocus()
+                        started = true
+                        pendingError = null
+                        playing = true
+                        updateMediaService()
+                    } else if (state == Player.STATE_ENDED) {
+                        if (repeatOne) playAt(index) else next()
+                    }
                 }
-                applyEffect()
-                requestFocus()
-                it.start()
-                started = true
-                pendingError = null
-                playing = true
-                updateMediaService()
-            }
-            mp.setOnCompletionListener {
-                if (attempt != attemptId) return@setOnCompletionListener
-                if (repeatOne) playAt(index) else next()
-            }
-            mp.setOnErrorListener { mp2, _, _ ->
-                if (started || runCatching { mp2.isPlaying }.getOrDefault(false)) {
-                    started = true
-                    pendingError = null
-                } else {
-                    recordPendingError(attempt, "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
+                override fun onPlayerError(error: PlaybackException) {
+                    if (attempt != attemptId) return
+                    if (started || mp.isPlaying) {
+                        started = true
+                        pendingError = null
+                    } else {
+                        recordPendingError(attempt, "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
+                    }
                 }
-                true
+            })
+            val uri = when (source) {
+                is Uri -> source
+                is String -> Uri.parse(source)
+                else -> Uri.parse(source.toString())
             }
-            mp.prepareAsync()
+            mp.setMediaItem(MediaItem.fromUri(uri))
+            mp.prepare()
+            mp.playWhenReady = true
         }.onFailure {
             recordPendingError(attempt, "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
         }
@@ -1170,7 +1198,7 @@ class PlayerEngine {
         } else {
             runCatching {
                 requestFocus()
-                p.start()
+                p.play()
                 started = true
                 pendingError = null
                 playing = true
@@ -1199,7 +1227,7 @@ class PlayerEngine {
 
     fun seekTo(ms: Long) {
         val target = ms.coerceAtLeast(0)
-        runCatching { player?.seekTo(target.toInt()) }
+        runCatching { player?.seekTo(target) }
         positionMs = target
     }
 
