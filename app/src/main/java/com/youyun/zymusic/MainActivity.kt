@@ -339,7 +339,9 @@ data class QueueItem(
     val coverUrl: String = "",
     val album: String = "",
     val qqMid: String = "",
-    val qqMediaMid: String = ""
+    val qqMediaMid: String = "",
+    val source: String = "netease",
+    val extraId: String = ""
 )
 
 data class SavedTrack(
@@ -350,9 +352,12 @@ data class SavedTrack(
     val coverUrl: String = "",
     val album: String = "",
     val qqMid: String = "",
-    val qqMediaMid: String = ""
+    val qqMediaMid: String = "",
+    val source: String = "netease",
+    val extraId: String = ""
 ) {
     fun key(): String = when {
+        extraId.isNotBlank() -> "$source:$extraId"
         qqMid.isNotBlank() -> "q:$qqMid"
         neteaseId != null -> "n:$neteaseId"
         else -> "l:$localUri:$title"
@@ -365,15 +370,18 @@ data class SavedTrack(
         coverUrl = coverUrl,
         album = album,
         qqMid = qqMid,
-        qqMediaMid = qqMediaMid
+        qqMediaMid = qqMediaMid,
+        source = source,
+        extraId = extraId
     )
 }
 
 private fun NeteaseTrack.toQueueItem(): QueueItem = QueueItem(
     title = name, artist = artists,
-    neteaseId = if (source == "qq") null else id,
+    neteaseId = if (source == "netease") id else null,
     coverUrl = coverUrl, album = album,
-    qqMid = qqMid, qqMediaMid = qqMediaMid
+    qqMid = qqMid, qqMediaMid = qqMediaMid,
+    source = source, extraId = extraId
 )
 
 private fun QueueItem.toSavedTrack(): SavedTrack = SavedTrack(
@@ -402,7 +410,9 @@ private fun loadSavedTracks(prefs: android.content.SharedPreferences, key: Strin
                 coverUrl = item.optString("coverUrl"),
                 album = item.optString("album"),
                 qqMid = item.optString("qqMid"),
-                qqMediaMid = item.optString("qqMediaMid")
+                qqMediaMid = item.optString("qqMediaMid"),
+                source = item.optString("source").ifBlank { "netease" },
+                extraId = item.optString("extraId")
             )
         }.filter { it.title.isNotBlank() }.toMutableList()
     }.getOrDefault(mutableListOf())
@@ -421,6 +431,8 @@ private fun saveSavedTracks(prefs: android.content.SharedPreferences, key: Strin
                 .put("album", track.album)
                 .put("qqMid", track.qqMid)
                 .put("qqMediaMid", track.qqMediaMid)
+                .put("source", track.source)
+                .put("extraId", track.extraId)
         )
     }
     prefs.edit().putString(key, arr.toString()).apply()
@@ -440,7 +452,8 @@ private fun loadCollectedPlaylists(prefs: android.content.SharedPreferences): Mu
                 trackCount = item.optInt("trackCount"),
                 playCount = item.optLong("playCount"),
                 source = item.optString("source").ifBlank { "netease" },
-                liked = item.optBoolean("liked")
+                liked = item.optBoolean("liked"),
+                extraId = item.optString("extraId")
             )
         }.filter { it.id > 0 && it.name.isNotBlank() }.toMutableList()
     }.getOrDefault(mutableListOf())
@@ -458,6 +471,7 @@ private fun saveCollectedPlaylists(prefs: android.content.SharedPreferences, pla
                 .put("playCount", playlist.playCount)
                 .put("source", playlist.source)
                 .put("liked", playlist.liked)
+                .put("extraId", playlist.extraId)
         )
     }
     prefs.edit().putString("collected_playlists", arr.toString()).apply()
@@ -928,7 +942,7 @@ class PlayerEngine {
             var failureMessage: String? = null
             val source: Any? = when {
                 item.localUri != null -> item.localUri
-                item.qqMid.isNotBlank() || item.neteaseId != null ->
+                item.qqMid.isNotBlank() || item.neteaseId != null || item.extraId.isNotBlank() ->
                     resolvePlayUrl(item, attempt) { failureMessage = it }
                 else -> {
                     failureMessage = "播放失败，这首歌没有可用的播放来源"
@@ -962,12 +976,28 @@ class PlayerEngine {
 
 
     private suspend fun resolvePlayUrl(item: QueueItem, attempt: Int, onFailure: (String) -> Unit): String? {
-        val platform = if (item.qqMid.isNotBlank()) "qq" else "netease"
+        val platform = when {
+            item.qqMid.isNotBlank() -> "qq"
+            item.source in listOf("kugou", "soda", "spotify") -> item.source
+            else -> "netease"
+        }
         val songId = if (platform == "qq") item.qqMid else item.neteaseId.toString()
         var officialError = ""
         var builtinError = ""
         var pluginError = ""
         suspend fun official(): String? {
+            if (platform in listOf("kugou", "soda", "spotify")) {
+                val result = withContext(Dispatchers.IO) {
+                    when (platform) {
+                        "kugou" -> Platforms.kugouPlayUrl(item.extraId)
+                        "spotify" -> Platforms.spotifyPlayUrl(item.extraId)
+                        else -> null to "汽水音乐加密流解密未接通，暂不能播放"
+                    }
+                }
+                if (result.first.isNullOrBlank()) { officialError = result.second; return null }
+                if (attempt == attemptId) qualityLabel = result.second
+                return result.first
+            }
             if (platform == "qq") {
                 val result = withContext(Dispatchers.IO) { onNeedQqUrl?.invoke(item.qqMid, item.qqMediaMid) }
                 val url = result?.url
@@ -991,6 +1021,7 @@ class PlayerEngine {
             return url
         }
         suspend fun builtin(): String? {
+            if (platform !in listOf("netease", "qq")) { builtinError = "内置音源不支持该平台"; return null }
             val result = withContext(Dispatchers.IO) { BuiltinSource.fetchSongUrl(platform, songId) }
             val url = result.url
             if (url.isNullOrBlank()) {
@@ -1767,6 +1798,8 @@ fun ZYMusicApp() {
             val list = withContext(Dispatchers.IO) {
                 when (musicSource) {
                     "qq" -> QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 30)
+                    "kugou" -> Platforms.kugouRecommended()
+                    "soda", "spotify" -> Platforms.spotifySearchPlaylists("热门")
                     "both" -> {
                         val netease = Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 18)
                         val qq = QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 18)
@@ -1910,8 +1943,12 @@ fun ZYMusicApp() {
         StatusLyricsStore.key = key
         StatusLyricsStore.lines = emptyList()
         val list = withContext(Dispatchers.IO) {
-            if (engine.currentQqMid.isNotBlank()) QqMusic.fetchLyrics(engine.currentQqMid, qqCookie.ifBlank { null })
-            else engine.currentNeteaseId?.let { Netease.fetchLyrics(it, cookie.ifBlank { null }) } ?: emptyList()
+            val curItem = engine.queue.getOrNull(engine.index)
+            when {
+                curItem?.source == "kugou" -> Platforms.kugouLyrics(engine.currentTitle, engine.currentArtist, curItem.extraId, engine.durationMs)
+                engine.currentQqMid.isNotBlank() -> QqMusic.fetchLyrics(engine.currentQqMid, qqCookie.ifBlank { null })
+                else -> engine.currentNeteaseId?.let { Netease.fetchLyrics(it, cookie.ifBlank { null }) } ?: emptyList()
+            }
         }
         if (StatusLyricsStore.key == key) StatusLyricsStore.lines = list
     }
@@ -3398,8 +3435,12 @@ fun PlaylistDetailScreen(
         runCatching {
             val list = if (tracksLoader != null) tracksLoader()
             else withContext(Dispatchers.IO) {
-                if (playlist.source == "qq") QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
-                else Netease.fetchPlaylistTracks(playlist.id, cookie)
+                when (playlist.source) {
+                    "qq" -> QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
+                    "kugou" -> withContext(Dispatchers.IO) { Platforms.kugouPlaylistTracks(playlist.id) }
+                    "spotify" -> withContext(Dispatchers.IO) { Platforms.spotifyPlaylistTracks(playlist.extraId) }
+                    else -> Netease.fetchPlaylistTracks(playlist.id, cookie)
+                }
             }
             tracks.clear()
             tracks.addAll(list)
@@ -3417,7 +3458,7 @@ fun PlaylistDetailScreen(
     val accentText = if (accent.luminance() > 0.52f) Ink else Color.White
     val accentSoft = lerp(palette.orb0, Color.White, 0.82f)
     val accentIcon = lerp(palette.orb0, Color.Black, 0.18f)
-    val headerHeight = 452.dp
+    val headerHeight = 380.dp
     val listState = rememberLazyListState()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val collapseFraction by remember {
@@ -3709,11 +3750,15 @@ fun SearchScreen(
                     val songsDeferred = async(Dispatchers.IO) {
                         when (musicSource) {
                             "qq" -> QqMusic.searchSongs(word, qqCookie.ifBlank { null })
+                            "kugou" -> Platforms.kugouSearch(word)
+                            "soda" -> Platforms.sodaSearch(word)
+                            "spotify" -> Platforms.spotifySearch(word)
                             "both", "builtin" -> {
                                 val neteaseSongs = Netease.searchSongs(word, cookie.ifBlank { null })
                                 val qqSongs = QqMusic.searchSongs(word, qqCookie.ifBlank { null })
+                                val kugouSongs = Platforms.kugouSearch(word)
                                 val seen = mutableSetOf<String>()
-                                (neteaseSongs + qqSongs).filter { track ->
+                                (neteaseSongs + qqSongs + kugouSongs).filter { track ->
                                     seen.add(track.name.trim().lowercase() + "|" + track.artists.trim().lowercase())
                                 }
                             }
@@ -3721,16 +3766,20 @@ fun SearchScreen(
                         }
                     }
                     val albumsDeferred = async(Dispatchers.IO) {
-                        if (musicSource == "qq") emptyList() else Netease.searchAlbums(word, cookie.ifBlank { null })
+                        if (musicSource != "netease" && musicSource != "both") emptyList() else Netease.searchAlbums(word, cookie.ifBlank { null })
                     }
                     val artistsDeferred = async(Dispatchers.IO) {
-                        if (musicSource == "qq") emptyList() else Netease.searchArtists(word, cookie.ifBlank { null })
+                        if (musicSource != "netease" && musicSource != "both") emptyList() else Netease.searchArtists(word, cookie.ifBlank { null })
                     }
                     val playlistsDeferred = async(Dispatchers.IO) {
                         when (musicSource) {
                             "qq" -> QqMusic.searchPlaylists(word, qqCookie.ifBlank { null })
+                            "kugou" -> Platforms.kugouSearchPlaylists(word)
+                            "spotify" -> Platforms.spotifySearchPlaylists(word)
+                            "soda" -> emptyList()
                             "both", "builtin" -> Netease.searchPlaylists(word, cookie.ifBlank { null }) +
-                                QqMusic.searchPlaylists(word, qqCookie.ifBlank { null })
+                                QqMusic.searchPlaylists(word, qqCookie.ifBlank { null }) +
+                                Platforms.kugouSearchPlaylists(word)
                             else -> Netease.searchPlaylists(word, cookie.ifBlank { null })
                         }
                     }
@@ -3739,7 +3788,7 @@ fun SearchScreen(
                     val artistList = artistsDeferred.await()
                     val playlistList = playlistsDeferred.await()
                     if (musicSource != "netease" && songList.isEmpty()) {
-                        onToast("QQ 音乐搜索没有返回结果，可能需要登录 QQ 音乐或接口受限")
+                        onToast("该平台搜索没有返回结果，可能需要登录或接口受限")
                     }
                     songs.clear(); songs.addAll(songList)
                     albums.clear(); albums.addAll(albumList)
@@ -4231,6 +4280,10 @@ object PlayStats {
             val root = load(prefs)
             val day = dayObj(root, today())
             day.put("sec", day.optLong("sec") + seconds)
+            val daySongs = day.optJSONObject("songs") ?: JSONObject().also { day.put("songs", it) }
+            val daySong = daySongs.optJSONObject(track.key()) ?: JSONObject().also { daySongs.put(track.key(), it) }
+            if (track.coverUrl.isNotBlank()) daySong.put("cover", track.coverUrl)
+            daySong.put("sec", daySong.optLong("sec") + seconds)
             val songs = root.optJSONObject("songs") ?: JSONObject().also { root.put("songs", it) }
             val song = songs.optJSONObject(track.key()) ?: JSONObject().also { songs.put(track.key(), it) }
             song.put("title", track.title)
@@ -4246,7 +4299,7 @@ object PlayStats {
         }
     }
 
-    data class DayStat(val date: java.time.LocalDate, val seconds: Long, val plays: Int, val covers: List<String>)
+    data class DayStat(val date: java.time.LocalDate, val seconds: Long, val plays: Int, val covers: List<String>, val topCover: String = "")
     data class SongStat(val title: String, val artist: String, val cover: String, val plays: Int, val seconds: Long)
     data class ArtistStat(val name: String, val plays: Int, val seconds: Long)
     data class Summary(
@@ -4268,12 +4321,27 @@ object PlayStats {
             val coversArr = obj.optJSONArray("covers")
             val covers = if (coversArr == null) emptyList()
             else (0 until coversArr.length()).map { coversArr.optString(it) }.filter { it.isNotBlank() }
-            allDays.add(DayStat(date, obj.optLong("sec"), obj.optInt("plays"), covers))
+            var topCover = covers.lastOrNull().orEmpty()
+            var topSec = -1L
+            val daySongs = obj.optJSONObject("songs")
+            if (daySongs != null) {
+                val sk = daySongs.keys()
+                while (sk.hasNext()) {
+                    val so = daySongs.optJSONObject(sk.next()) ?: continue
+                    if (so.optLong("sec") > topSec && so.optString("cover").isNotBlank()) {
+                        topSec = so.optLong("sec"); topCover = so.optString("cover")
+                    }
+                }
+            }
+            allDays.add(DayStat(date, obj.optLong("sec"), obj.optInt("plays"), covers, topCover))
         }
         allDays.sortBy { it.date }
         val today = java.time.LocalDate.now()
-        val last70 = (69 downTo 0).map { offset ->
-            val date = today.minusDays(offset.toLong())
+        val firstDataDate = allDays.firstOrNull { it.plays > 0 || it.seconds > 0 }?.date
+        val startDate = if (firstDataDate != null && firstDataDate.isAfter(today.minusDays(69))) firstDataDate else today.minusDays(69)
+        val dayCount = (java.time.temporal.ChronoUnit.DAYS.between(startDate, today) + 1).toInt().coerceIn(1, 70)
+        val last70 = (0 until dayCount).map { offset ->
+            val date = startDate.plusDays(offset.toLong())
             allDays.firstOrNull { it.date == date } ?: DayStat(date, 0, 0, emptyList())
         }
         val songsObj = root.optJSONObject("songs") ?: JSONObject()
@@ -4350,14 +4418,19 @@ fun PlayStatsScreen(onBack: () -> Unit) {
                         Triple(formatListenDuration(summary.todaySeconds), "今日", "${summary.todayPlays} 次播放"),
                         Triple(formatListenDuration(summary.weekSeconds), "近7天", "${summary.weekPlays} 次播放")
                     ).forEach { (value, label, sub) ->
-                        Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
-                            Column(modifier = Modifier.padding(vertical = 16.dp, horizontal = 12.dp)) {
-                                Text(value, fontWeight = FontWeight.Bold, color = Ink, fontSize = 17.sp, maxLines = 1)
-                                Spacer(Modifier.height(4.dp))
-                                Text(label, color = Muted, fontSize = 12.sp)
-                                Text(sub, color = Muted, fontSize = 11.sp)
+                        Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(label, color = Muted, fontSize = 13.sp)
+                                    Text(sub, color = Muted, fontSize = 12.sp)
+                                }
+                                Text(value, fontWeight = FontWeight.Bold, color = Ink, fontSize = 24.sp, maxLines = 1)
                             }
                         }
+                        Spacer(Modifier.height(10.dp))
                     }
                 }
                 SectionTitle("时光藏馆")
@@ -4365,14 +4438,14 @@ fun PlayStatsScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp)) {
-                        val weeks = summary.days.chunked(7)
+                        val weeks = summary.days.chunked(10)
                         weeks.forEach { week ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 week.forEach { day ->
-                                    val cover = day.covers.lastOrNull()
+                                    val cover = day.topCover.ifBlank { day.covers.lastOrNull().orEmpty() }.ifBlank { null }
                                     Box(
                                         modifier = Modifier.weight(1f).aspectRatio(1f)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(6.dp))
                                             .background(
                                                 if (day.seconds > 0 || day.plays > 0) ChipBg
                                                 else Muted.copy(alpha = 0.12f)
@@ -6224,6 +6297,15 @@ private fun SourceSettingsContent(
             if (qqLoggedIn) {
                 SettingsEntryRow(Icons.Outlined.Close, "退出 QQ 音乐登录", "") { onQqLogout() }
             }
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "酷狗音乐", "免登录搜索/播放，扫码登录未接通") {
+                onToast("酷狗扫码登录未接通，当前免登录搜索与免费歌曲播放")
+            }
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "汽水音乐", "搜索尝试，加密流未接通") {
+                onToast("汽水音乐加密流解密未接通，暂不能播放")
+            }
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "Spotify", "匿名搜索，完整播放受 Premium/DRM 限制") {
+                onToast("Spotify 登录需开发者 Client ID，完整播放受 Premium/DRM 限制，仅预览")
+            }
         }
     }
     SectionTitle("结果返回")
@@ -6234,7 +6316,10 @@ private fun SourceSettingsContent(
             listOf(
                 Triple("netease", "网易云", "搜索与推荐只返回网易云的结果"),
                 Triple("qq", "QQ音乐", "搜索与推荐只返回 QQ 音乐的结果"),
-                Triple("both", "综合", "两边合并返回，重复歌曲合并为一条")
+                Triple("kugou", "酷狗", "搜索与推荐只返回酷狗的结果"),
+                Triple("soda", "汽水音乐", "搜索返回汽水音乐的结果（播放加密流未接通）"),
+                Triple("spotify", "Spotify", "搜索与歌单返回 Spotify 的结果（完整播放受 Premium/DRM 限制）"),
+                Triple("both", "综合", "多平台合并返回，重复歌曲合并为一条")
             ).forEach { (value, label, description) ->
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable { onMusicSourceChange(value) }
@@ -6915,8 +7000,8 @@ fun NowPlayingScreen(
                             modifier = Modifier.size(26.dp)
                         )
                     }
-                    IconButton(onClick = { showLyrics = false; showQueue = true }) {
-                        Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列", tint = playerIconDimColor, modifier = Modifier.size(26.dp))
+                    IconButton(onClick = { showQueue = !showQueue }) {
+                        Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列", tint = if (showQueue) playerIconColor else playerIconDimColor, modifier = Modifier.size(26.dp))
                     }
                 }
             }
@@ -6924,6 +7009,7 @@ fun NowPlayingScreen(
                 modifier = Modifier.offset(x = geom.rightPaneX, y = geom.usableTop)
                     .size(geom.rightPaneWidth, geom.usableHeight)
                     .padding(horizontal = 10.dp)
+                    .alpha(if (showQueue) 0f else 1f)
             ) {
                 when {
                     lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -6944,7 +7030,7 @@ fun NowPlayingScreen(
                         }
                         val lyricsDensity = androidx.compose.ui.platform.LocalDensity.current
                         val centerOffsetPx = with(lyricsDensity) {
-                            -((geom.usableHeight / 2 - 22.dp).toPx().toInt())
+                            -((geom.usableHeight / 2 - 44.dp).toPx().toInt())
                         }
                         LaunchedEffect(focusedLyricIndex, lyrics, centerOffsetPx) {
                             if (focusedLyricIndex >= 1) {
@@ -7205,7 +7291,7 @@ fun NowPlayingScreen(
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val isLandscape = maxWidth > maxHeight
-                    if (isLandscape && showLyrics && !showQueue) {
+                    if (isLandscape && showLyrics) {
                         LandscapeLyricsLayout()
                     } else if (isLandscape) {
                         LandscapePlayerLayout()
