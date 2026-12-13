@@ -39,7 +39,8 @@ data class LxPluginInfo(
     val author: String,
     val description: String,
     val enabled: Boolean,
-    val sourcesLabel: String = ""
+    val sourcesLabel: String = "",
+    val sourcesJson: String = ""
 )
 
 data class LxPlayResult(val url: String?, val error: String = "", val qualityLabel: String = "")
@@ -63,7 +64,8 @@ object LxPluginStore {
                     author = o.optString("author"),
                     description = o.optString("description"),
                     enabled = o.optBoolean("enabled", true),
-                    sourcesLabel = o.optString("sourcesLabel")
+                    sourcesLabel = o.optString("sourcesLabel"),
+                    sourcesJson = o.optString("sourcesJson")
                 )
             }.filter { it.id.isNotBlank() && scriptFile(context, it.id).exists() }
         }.getOrDefault(emptyList())
@@ -76,7 +78,7 @@ object LxPluginStore {
                 JSONObject()
                     .put("id", p.id).put("name", p.name).put("version", p.version)
                     .put("author", p.author).put("description", p.description)
-                    .put("enabled", p.enabled).put("sourcesLabel", p.sourcesLabel)
+                    .put("enabled", p.enabled).put("sourcesLabel", p.sourcesLabel).put("sourcesJson", p.sourcesJson)
             )
         }
         metaFile(context).writeText(arr.toString())
@@ -123,8 +125,16 @@ object LxPluginStore {
         save(context, list(context).map { if (it.id == id) it.copy(enabled = enabled) else it })
     }
 
-    fun setSourcesLabel(context: Context, id: String, label: String) {
-        save(context, list(context).map { if (it.id == id) it.copy(sourcesLabel = label) else it })
+    fun setSourcesLabel(context: Context, id: String, label: String, sourcesJson: String = "") {
+        save(
+            context,
+            list(context).map {
+                if (it.id == id) it.copy(
+                    sourcesLabel = label,
+                    sourcesJson = sourcesJson.ifBlank { it.sourcesJson }
+                ) else it
+            }
+        )
     }
 
     fun delete(context: Context, id: String) {
@@ -164,12 +174,36 @@ object LxPluginEngine {
             val sources = withTimeoutOrNull(12000) { session.start() }
                 ?: return "初始化超时"
             val label = sourcesLabel(sources)
-            withContext(Dispatchers.IO) { LxPluginStore.setSourcesLabel(context, plugin.id, label) }
+            withContext(Dispatchers.IO) { LxPluginStore.setSourcesLabel(context, plugin.id, label, sources?.toString().orEmpty()) }
             if (label.isBlank()) "已初始化，但未声明音源" else "已初始化，支持 $label"
         } catch (e: Exception) {
             "初始化失败：${e.message ?: "脚本错误"}"
         } finally {
             session.destroy()
+        }
+    }
+
+    suspend fun testPlugin(context: Context, plugin: LxPluginInfo): String {
+        val script = withContext(Dispatchers.IO) { LxPluginStore.script(context, plugin.id) }
+        if (script.isBlank()) return "测速失败：脚本为空"
+        val declared = runCatching { JSONObject(plugin.sourcesJson) }.getOrNull()
+        val useQq = declared != null && declared.length() > 0 && !declared.has("wy") && declared.has("tx")
+        val info = if (useQq) {
+            JSONObject().put("name", "晴天").put("singer", "周杰伦").put("source", "tx")
+                .put("songmid", "0039MnYb0qxYhV").put("id", "0039MnYb0qxYhV")
+                .put("albumName", "叶惠美").put("album", "叶惠美").put("hash", "").put("interval", 0)
+        } else {
+            JSONObject().put("name", "晴天").put("singer", "周杰伦").put("source", "wy")
+                .put("songmid", "186016").put("id", "186016")
+                .put("albumName", "叶惠美").put("album", "叶惠美").put("hash", "").put("interval", 0)
+        }
+        val startedAt = System.currentTimeMillis()
+        val result = runPlugin(context, plugin, script, if (useQq) "tx" else "wy", info, "320k")
+        val elapsed = System.currentTimeMillis() - startedAt
+        return if (!result.url.isNullOrBlank()) {
+            "可用 · ${elapsed}ms"
+        } else {
+            "不可用 · ${elapsed}ms" + if (result.error.isNotBlank()) "（${result.error}）" else ""
         }
     }
 

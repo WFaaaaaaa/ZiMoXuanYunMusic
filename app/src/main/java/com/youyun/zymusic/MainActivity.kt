@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Extension
@@ -114,6 +115,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Row
@@ -199,6 +201,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -3532,6 +3535,13 @@ private fun PluginsSettingsContent(onToast: (String) -> Unit) {
     var plugins by remember { mutableStateOf(LxPluginStore.list(context)) }
     var link by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var showAddSheet by remember { mutableStateOf(false) }
+    var showRepoList by remember { mutableStateOf(false) }
+    var repoNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var repoLoading by remember { mutableStateOf(false) }
+    var repoError by remember { mutableStateOf("") }
+    val testResults = remember { mutableStateMapOf<String, String>() }
+    val testingIds = remember { mutableStateMapOf<String, Boolean>() }
 
     fun refresh() {
         plugins = LxPluginStore.list(context)
@@ -3556,6 +3566,70 @@ private fun PluginsSettingsContent(onToast: (String) -> Unit) {
         }
     }
 
+    fun downloadAndImport(url: String) {
+        scope.launch {
+            busy = true
+            val script = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 20000
+                    conn.instanceFollowRedirects = true
+                    conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+                    val code = conn.responseCode
+                    val text = if (code in 200..299) {
+                        conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                    } else ""
+                    conn.disconnect()
+                    text
+                }.getOrDefault("")
+            }
+            busy = false
+            if (script.isBlank()) onToast("下载插件失败，请检查网络或链接") else importScript(script)
+        }
+    }
+
+    fun loadRepoList() {
+        scope.launch {
+            repoLoading = true
+            repoError = ""
+            val names = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = java.net.URL("https://api.github.com/repos/pdone/lx-music-source/contents/")
+                        .openConnection() as java.net.HttpURLConnection
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 20000
+                    conn.setRequestProperty("User-Agent", "ZYMusic/1.0.0")
+                    conn.setRequestProperty("Accept", "application/vnd.github+json")
+                    val code = conn.responseCode
+                    val text = if (code in 200..299) {
+                        conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                    } else ""
+                    conn.disconnect()
+                    if (text.isBlank()) return@runCatching emptyList<String>()
+                    val arr = org.json.JSONArray(text)
+                    val result = mutableListOf<String>()
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val name = item.optString("name")
+                        if (item.optString("type") == "dir" && name.isNotBlank() &&
+                            name != "archive" && name != "tests" && !name.startsWith(".")
+                        ) {
+                            result.add(name)
+                        }
+                    }
+                    result.sorted()
+                }.getOrDefault(emptyList())
+            }
+            repoLoading = false
+            if (names.isEmpty()) {
+                repoError = "读取仓库音源列表失败，请检查网络后重试"
+            } else {
+                repoNames = names
+            }
+        }
+    }
+
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -3569,74 +3643,30 @@ private fun PluginsSettingsContent(onToast: (String) -> Unit) {
         }
     }
 
-    SectionTitle("洛雪音源插件")
-    Text(
-        "导入洛雪（LX）音源插件后，官方和内置音源都拿不到播放地址时会自动用插件获取。插件脚本可以联网请求，请只导入你信任来源的脚本。",
-        color = Muted, fontSize = 12.sp
-    )
-    Spacer(Modifier.height(12.dp))
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Button(
-                onClick = { filePicker.launch("*/*") },
-                enabled = !busy,
-                colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(if (busy) "处理中…" else "从文件导入插件")
-            }
-            Spacer(Modifier.height(14.dp))
-            OutlinedTextField(
-                value = link,
-                onValueChange = { link = it },
-                label = { Text("插件链接") },
-                placeholder = { Text("https://…/latest.js") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = {
-                    val url = link.trim()
-                    if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                        onToast("请输入 http 或 https 开头的插件链接")
-                    } else {
-                        scope.launch {
-                            busy = true
-                            val script = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                                    conn.connectTimeout = 15000
-                                    conn.readTimeout = 20000
-                                    conn.instanceFollowRedirects = true
-                                    conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
-                                    val code = conn.responseCode
-                                    val text = if (code in 200..299) {
-                                        conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
-                                    } else ""
-                                    conn.disconnect()
-                                    text
-                                }.getOrDefault("")
-                            }
-                            busy = false
-                            if (script.isBlank()) onToast("下载插件失败，请检查链接") else importScript(script)
-                        }
-                    }
-                },
-                enabled = !busy,
-                colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("从链接导入")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            color = VinylOrange, shape = CircleShape,
+            modifier = Modifier.size(40.dp).clickable(enabled = !busy) { showAddSheet = true }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Add, contentDescription = "添加插件", tint = Color.White, modifier = Modifier.size(24.dp))
             }
         }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text("洛雪音源插件", color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text("点左上角 + 添加音源", color = Muted, fontSize = 12.sp)
+        }
     }
+    Spacer(Modifier.height(12.dp))
+    Text(
+        "官方和内置音源都拿不到播放地址时，会自动用已启用的插件获取。插件脚本可以联网请求，请只导入你信任来源的脚本。",
+        color = Muted, fontSize = 12.sp
+    )
     Spacer(Modifier.height(20.dp))
-    SectionTitle("已导入插件")
+    SectionTitle("已导入音源")
     if (plugins.isEmpty()) {
-        Text("还没有插件。可以从洛雪音源仓库复制脚本链接导入。", color = Muted, fontSize = 12.sp)
+        Text("还没有插件。点左上角 +，从文件导入或从仓库获取。", color = Muted, fontSize = 12.sp)
     } else {
         plugins.forEach { plugin ->
             Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
@@ -3644,7 +3674,7 @@ private fun PluginsSettingsContent(onToast: (String) -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(plugin.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            val meta = listOf(plugin.version, plugin.author, plugin.sourcesLabel)
+                            val meta = listOf(plugin.version, plugin.author)
                                 .filter { it.isNotBlank() }.joinToString(" · ")
                             if (meta.isNotBlank()) {
                                 Text(meta, color = Muted, fontSize = 12.sp)
@@ -3658,18 +3688,53 @@ private fun PluginsSettingsContent(onToast: (String) -> Unit) {
                             refresh()
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Row {
-                        TextButton(onClick = {
-                            scope.launch {
-                                busy = true
-                                val status = LxPluginEngine.checkPlugin(context, plugin)
-                                refresh()
-                                onToast("${plugin.name} $status")
-                                busy = false
+                    val platformLines = remember(plugin.sourcesJson) {
+                        val names = mapOf(
+                            "wy" to "网易云", "tx" to "QQ音乐", "kw" to "酷我", "kg" to "酷狗",
+                            "mg" to "咪咕", "local" to "本地"
+                        )
+                        val lines = mutableListOf<String>()
+                        runCatching {
+                            val sources = org.json.JSONObject(plugin.sourcesJson)
+                            val keys = sources.keys()
+                            while (keys.hasNext()) {
+                                val key = keys.next()
+                                val qualitys = sources.optJSONObject(key)?.optJSONArray("qualitys")
+                                val qualityText = if (qualitys != null && qualitys.length() > 0) {
+                                    (0 until qualitys.length()).joinToString("/") { qualitys.optString(it) }
+                                } else ""
+                                lines.add((names[key] ?: key) + if (qualityText.isBlank()) "" else "（$qualityText）")
                             }
-                        }) {
-                            Text("测试初始化", color = VinylOrange)
+                        }
+                        lines
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (platformLines.isEmpty()) "支持平台：未获取，点测速或重新导入后显示"
+                        else "支持平台：" + platformLines.joinToString("、"),
+                        color = Muted, fontSize = 12.sp
+                    )
+                    val testResult = testResults[plugin.id].orEmpty()
+                    if (testResult.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("测速：$testResult", color = Muted, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row {
+                        TextButton(
+                            enabled = testingIds[plugin.id] != true,
+                            onClick = {
+                                scope.launch {
+                                    testingIds[plugin.id] = true
+                                    testResults[plugin.id] = "测速中…"
+                                    val result = LxPluginEngine.testPlugin(context, plugin)
+                                    testResults[plugin.id] = result
+                                    testingIds[plugin.id] = false
+                                    refresh()
+                                }
+                            }
+                        ) {
+                            Text(if (testingIds[plugin.id] == true) "测速中…" else "测速", color = VinylOrange)
                         }
                         TextButton(onClick = {
                             LxPluginStore.delete(context, plugin.id)
@@ -3682,6 +3747,81 @@ private fun PluginsSettingsContent(onToast: (String) -> Unit) {
                 }
             }
         }
+    }
+
+    if (showAddSheet) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showAddSheet = false },
+            title = { Text("添加音源") },
+            text = {
+                Column {
+                    SettingsActionRow("选择文件", "从本地文件导入洛雪插件脚本") {
+                        showAddSheet = false
+                        filePicker.launch("*/*")
+                    }
+                    SettingsActionRow("仓库获取", "从 lx-music-source 仓库选择音源下载") {
+                        showAddSheet = false
+                        showRepoList = true
+                        if (repoNames.isEmpty()) loadRepoList()
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = link,
+                        onValueChange = { link = it },
+                        label = { Text("或粘贴插件链接") },
+                        placeholder = { Text("https://…/latest.js") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val url = link.trim()
+                    if (url.startsWith("http://") || url.startsWith("https://")) {
+                        showAddSheet = false
+                        downloadAndImport(url)
+                    } else {
+                        onToast("请输入 http 或 https 开头的插件链接")
+                    }
+                }) { Text("链接导入", color = VinylOrange) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddSheet = false }) { Text("取消", color = Muted) }
+            }
+        )
+    }
+
+    if (showRepoList) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showRepoList = false },
+            title = { Text("仓库音源") },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    when {
+                        repoLoading -> Text("正在读取仓库音源列表…", color = Muted, fontSize = 13.sp)
+                        repoError.isNotBlank() -> {
+                            Text(repoError, color = Muted, fontSize = 13.sp)
+                            TextButton(onClick = { loadRepoList() }) {
+                                Text("重试", color = VinylOrange)
+                            }
+                        }
+                        else -> repoNames.forEach { name ->
+                            SettingsActionRow(name, "pdone/lx-music-source/$name") {
+                                showRepoList = false
+                                downloadAndImport(
+                                    "https://raw.githubusercontent.com/pdone/lx-music-source/main/$name/latest.js"
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showRepoList = false }) { Text("关闭", color = Muted) }
+            }
+        )
     }
 }
 
