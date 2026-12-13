@@ -3807,7 +3807,7 @@ fun PlaylistsScreen(
         }
                 item {
                     Surface(
-                        color = CardBg, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        color = CardBg, shape = RoundedCornerShape(28.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
@@ -3867,14 +3867,12 @@ fun PlaylistsScreen(
                                         backCover,
                                         Modifier.size(94.dp).offset(x = 13.dp, y = 0.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .border(2.dp, CardBg, RoundedCornerShape(10.dp))
                                     )
                                     CoverImage(
                                         randomPlaylist?.coverUrl.orEmpty(),
                                         Modifier.size(98.dp).offset(x = 0.dp, y = 13.dp)
                                             .shadow(8.dp, RoundedCornerShape(10.dp))
                                             .clip(RoundedCornerShape(10.dp))
-                                            .border(2.dp, CardBg, RoundedCornerShape(10.dp))
                                     )
                                 }
                             }
@@ -3903,8 +3901,12 @@ fun PlaylistsScreen(
                             }
                         }
                     }
-                    HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f), modifier = Modifier.padding(horizontal = 20.dp))
-                    Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(14.dp))
+                    Surface(
+                        color = CardBg,
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("全部歌单", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
