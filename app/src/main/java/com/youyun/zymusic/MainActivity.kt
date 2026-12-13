@@ -55,6 +55,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape as RRS
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
@@ -1799,7 +1800,11 @@ fun ZYMusicApp() {
                             onLocal = { push(AppRoute.Local) },
                             onFavorites = { push(AppRoute.Saved("我喜欢")) },
                             onPlaylist = { push(AppRoute.Playlist(it)) },
-                            onMorePlaylists = { push(AppRoute.MorePlaylists) }
+                            onMorePlaylists = { push(AppRoute.MorePlaylists) },
+                            onRadar = {
+                                if (cookie.isBlank()) toast = "请先登录网易云"
+                                else push(AppRoute.Playlist(NeteasePlaylist(3136952023L, "私人雷达", "https://p1.music.126.net/J5Gf2W1XSuwOS0gegA9ryA==/109951168645398914.jpg", 35, 0L)))
+                            }
                         )
                         1 -> PlaylistsScreen(
                             playlists = myPlaylists + qqPlaylists,
@@ -2569,7 +2574,8 @@ fun HomeScreen(
     onLocal: () -> Unit,
     onFavorites: () -> Unit,
     onPlaylist: (NeteasePlaylist) -> Unit,
-    onMorePlaylists: () -> Unit
+    onMorePlaylists: () -> Unit,
+    onRadar: () -> Unit = {}
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
@@ -2589,26 +2595,49 @@ fun HomeScreen(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            Box(
-                modifier = Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(20.dp))
-                    .background(Brush.horizontalGradient(listOf(Color(0xFF7FB2FF), Color(0xFFB9D6FF))))
-                    .clickable { onMorePlaylists() }
-                    .padding(20.dp)
-            ) {
-                Column(modifier = Modifier.align(Alignment.CenterStart)) {
-                    Text("与音乐相伴", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text("在旋律中，遇见更好的自己", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
-                    Spacer(Modifier.height(10.dp))
-                    Surface(color = Color.White.copy(alpha = 0.28f), shape = RoundedCornerShape(16.dp)) {
-                        Text("看看推荐歌单", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    modifier = Modifier.weight(1f).height(150.dp).clip(RoundedCornerShape(20.dp))
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF7FB2FF), Color(0xFFB9D6FF))))
+                        .clickable { onMorePlaylists() }
+                        .padding(16.dp)
+                ) {
+                    Column(modifier = Modifier.align(Alignment.CenterStart)) {
+                        Text("与音乐相伴", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text("在旋律中，遇见更好的自己", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Surface(color = Color.White.copy(alpha = 0.28f), shape = RoundedCornerShape(16.dp)) {
+                            Text("看看推荐歌单", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        }
                     }
+                    Icon(
+                        Icons.Filled.Album, contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.45f),
+                        modifier = Modifier.size(72.dp).align(Alignment.BottomEnd)
+                    )
                 }
-                Icon(
-                    Icons.Filled.Album, contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.55f),
-                    modifier = Modifier.size(110.dp).align(Alignment.CenterEnd)
-                )
+                Box(
+                    modifier = Modifier.weight(1f).height(150.dp).clip(RoundedCornerShape(20.dp))
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF8E7BFF), Color(0xFFFF8FA3))))
+                        .clickable { onRadar() }
+                        .padding(16.dp)
+                ) {
+                    Column(modifier = Modifier.align(Alignment.CenterStart)) {
+                        Text("私人雷达", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text("每日更新 · 35 首", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Surface(color = Color.White.copy(alpha = 0.28f), shape = RoundedCornerShape(16.dp)) {
+                            Text("开始播放", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        }
+                    }
+                    Icon(
+                        Icons.Filled.Radar, contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.45f),
+                        modifier = Modifier.size(72.dp).align(Alignment.BottomEnd)
+                    )
+                }
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
