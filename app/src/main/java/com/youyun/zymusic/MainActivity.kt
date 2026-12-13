@@ -1701,7 +1701,18 @@ fun ZYMusicApp() {
     var statusLyricsSize by remember { mutableFloatStateOf(prefs.getFloat("status_lyrics_size", 13f)) }
     var statusLyricsPreview by remember { mutableStateOf(false) }
     var themeColorName by remember { mutableStateOf(prefs.getString("theme_color", "blue") ?: "blue") }
-    LaunchedEffect(themeColorName) { VinylOrange = themeColorValue(themeColorName) }
+    LaunchedEffect(themeColorName, darkTheme) {
+        if (themeColorName == "monet" && android.os.Build.VERSION.SDK_INT >= 31) {
+            val scheme = if (darkTheme) androidx.compose.material3.dynamicDarkColorScheme(context)
+                else androidx.compose.material3.dynamicLightColorScheme(context)
+            VinylOrange = scheme.primary
+            ChipBg = scheme.primaryContainer
+            SoftBlue = scheme.secondaryContainer
+        } else {
+            applyAppTheme(darkTheme)
+            VinylOrange = themeColorValue(themeColorName)
+        }
+    }
     LaunchedEffect(resumeAfterInterrupt, keepAlive, simultaneousPlay, pauseOnHeadsetDisconnect) {
         engine.resumeAfterInterrupt = resumeAfterInterrupt
         engine.keepAlive = keepAlive
@@ -5962,13 +5973,18 @@ private fun BeautySettingsContent(
         ) {
             listOf(
                 "blue" to "淡蓝", "mint" to "薄荷", "peach" to "蜜桃",
-                "lavender" to "薰衣草", "rose" to "玫瑰", "sky" to "天青"
+                "lavender" to "薰衣草", "rose" to "玫瑰", "sky" to "天青", "monet" to "莫奈"
             ).forEach { (name, label) ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Surface(
                         color = themeColorValue(name),
                         shape = CircleShape,
-                        modifier = Modifier.size(42.dp).clickable { onThemeColorChange(name) }
+                        modifier = Modifier.size(38.dp).clickable {
+                            onThemeColorChange(name)
+                            if (name == "monet" && android.os.Build.VERSION.SDK_INT < 31) {
+                                onToast("莫奈取色需安卓 12 以上，当前系统回退默认淡蓝")
+                            }
+                        }
                     ) {
                         if (themeColorName == name) {
                             Box(contentAlignment = Alignment.Center) {
@@ -5982,6 +5998,8 @@ private fun BeautySettingsContent(
             }
         }
     }
+    Spacer(Modifier.height(8.dp))
+    Text("莫奈取色跟随系统壁纸动态色，需安卓 12 以上；安卓 10/11 回退默认淡蓝。", color = Muted, fontSize = 12.sp)
 }
 
 
