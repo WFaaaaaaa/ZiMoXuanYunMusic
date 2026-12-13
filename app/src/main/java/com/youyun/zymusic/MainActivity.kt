@@ -87,6 +87,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -139,6 +140,10 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.layout.heightIn
@@ -1504,6 +1509,26 @@ fun ZYMusicApp() {
     var playerClosing by remember { mutableStateOf(false) }
     var playerCapsuleBottom by remember { mutableStateOf(62.dp) }
     var suppressCapsuleEnter by remember { mutableStateOf(false) }
+    val playerExpansion = remember { Animatable(0f) }
+    var playerGestureActive by remember { mutableStateOf(false) }
+    val playerSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 300f, visibilityThreshold = 0.0005f)
+    fun closePlayerAnimated() {
+        if (routeStack.lastOrNull() is AppRoute.Player && !playerClosing) playerClosing = true
+    }
+    fun releasePlayerExpansion(velocityY: Float, opening: Boolean) {
+        playerGestureActive = false
+        val e = playerExpansion.value
+        val shouldOpen = if (opening) {
+            velocityY < -800f || (velocityY <= 800f && e > 0.30f)
+        } else {
+            velocityY < -800f || (velocityY <= 800f && e > 0.65f)
+        }
+        if (shouldOpen) {
+            scope.launch { playerExpansion.animateTo(1f, playerSpring) }
+        } else {
+            closePlayerAnimated()
+        }
+    }
     fun popRoute() {
         if (routeStack.lastOrNull() is AppRoute.Player && !playerClosing) {
             playerClosing = true
@@ -1823,20 +1848,19 @@ fun ZYMusicApp() {
 
         routeStack.forEachIndexed { routeIndex, route ->
             val isTop = routeIndex == routeStack.lastIndex
-            val playerExpansion = remember(route.key) { Animatable(if (route is AppRoute.Player) 0f else 1f) }
             if (route is AppRoute.Player) {
                 LaunchedEffect(playerClosing) {
                     if (playerClosing) {
-                        playerExpansion.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 300f, visibilityThreshold = 0.0005f))
+                        playerExpansion.animateTo(0f, playerSpring)
                         suppressCapsuleEnter = true
                         routeStack.remove(route)
                         playerClosing = false
-                    } else {
-                        playerExpansion.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 300f, visibilityThreshold = 0.0005f))
+                    } else if (!playerGestureActive) {
+                        playerExpansion.animateTo(1f, playerSpring)
                     }
                 }
             }
-            val expansion = playerExpansion.value
+            val expansion = if (route is AppRoute.Player) playerExpansion.value else 1f
             BoxWithConstraints(
                 modifier = Modifier.fillMaxSize()
                     .alpha(if (isTop) 1f else 0f)
@@ -1844,7 +1868,7 @@ fun ZYMusicApp() {
             ) {
               if (route is AppRoute.Player) {
                 val e = expansion.coerceIn(0f, 1f)
-                val miniHeight = if (engine.durationMs > 0) 44.dp else 40.dp
+                val miniHeight = 40.dp
                 val miniWidth = maxWidth - 16.dp
                 val miniY = maxHeight - navBarPadding - playerCapsuleBottom - miniHeight
                 val settledFullScreen = e >= 0.999f && !playerClosing
@@ -1904,7 +1928,12 @@ fun ZYMusicApp() {
                             prefs.edit().putString("plugin_quality", q).apply()
                         },
                         onToast = { toast = it },
-                        onClose = { popRoute() }
+                        onClose = { popRoute() },
+                        onHandleDrag = { fraction ->
+                            playerGestureActive = true
+                            scope.launch { playerExpansion.snapTo(fraction.coerceIn(0f, 1f)) }
+                        },
+                        onHandleRelease = { velocityY -> releasePlayerExpansion(velocityY, opening = false) }
                     )
                     }
                     val miniAlpha = (1f - e / 0.34f).coerceIn(0f, 1f)
@@ -1940,17 +1969,6 @@ fun ZYMusicApp() {
                                 }
                                 Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
                                     Icon(painterResource(R.drawable.ic_player_next), contentDescription = null, tint = Ink, modifier = Modifier.size(22.dp))
-                                }
-                            }
-                            if (engine.durationMs > 0) {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)
-                                        .height(2.dp).clip(RoundedCornerShape(1.dp)).background(SoftBlue)
-                                ) {
-                                    Box(
-                                        Modifier.fillMaxWidth((engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f))
-                                            .height(2.dp).background(VinylOrange)
-                                    )
                                 }
                             }
                         }
@@ -2181,11 +2199,24 @@ fun ZYMusicApp() {
                     .padding(bottom = capsuleBottom)
                     .zIndex(20f)
             ) {
-                CapsulePlayer(engine) {
-                    playerCapsuleBottom = if (routeStack.isEmpty()) 62.dp else 16.dp
-                    suppressCapsuleEnter = false
-                    push(AppRoute.Player)
-                }
+                CapsulePlayer(
+                    engine = engine,
+                    onOpen = {
+                        playerCapsuleBottom = if (routeStack.isEmpty()) 62.dp else 16.dp
+                        suppressCapsuleEnter = false
+                        push(AppRoute.Player)
+                    },
+                    onExpandDrag = { fraction ->
+                        if (routeStack.none { it is AppRoute.Player }) {
+                            playerCapsuleBottom = if (routeStack.isEmpty()) 62.dp else 16.dp
+                            suppressCapsuleEnter = false
+                            playerGestureActive = true
+                            push(AppRoute.Player)
+                        }
+                        scope.launch { playerExpansion.snapTo(fraction.coerceIn(0f, 1f)) }
+                    },
+                    onExpandRelease = { velocityY -> releasePlayerExpansion(velocityY, opening = true) }
+                )
             }
         }
 
@@ -2402,35 +2433,79 @@ fun GlowLyricsView(lyrics: List<Netease.LyricLine>, positionMs: Long, onSeek: (L
 }
 
 @Composable
-fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
+fun CapsulePlayer(
+    engine: PlayerEngine,
+    onOpen: () -> Unit,
+    onExpandDrag: (Float) -> Unit = {},
+    onExpandRelease: (Float) -> Unit = {}
+) {
     if (engine.currentTitle.isBlank()) return
     val scope = rememberCoroutineScope()
     val dragOffset = remember { Animatable(0f) }
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val screenHeightPx = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() }
     Box(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).zIndex(10f)
             .graphicsLayer(translationX = dragOffset.value)
             .pointerInput(engine.currentTitle) {
                 val threshold = with(density) { 72.dp.toPx() }
                 val maxDrag = with(density) { 110.dp.toPx() }
-                detectHorizontalDragGestures(
+                var totalX = 0f
+                var totalY = 0f
+                var axis = 0
+                var lastTime = 0L
+                var velocityY = 0f
+                detectDragGestures(
+                    onDragStart = {
+                        totalX = 0f
+                        totalY = 0f
+                        axis = 0
+                        velocityY = 0f
+                        lastTime = System.nanoTime()
+                    },
                     onDragEnd = {
-                        val offset = dragOffset.value
-                        scope.launch {
-                            when {
-                                offset <= -threshold -> engine.next()
-                                offset >= threshold -> engine.previous()
+                        if (axis == 2) {
+                            onExpandRelease(velocityY)
+                        } else if (axis == 1) {
+                            val offset = dragOffset.value
+                            scope.launch {
+                                when {
+                                    offset <= -threshold -> engine.next()
+                                    offset >= threshold -> engine.previous()
+                                }
+                                dragOffset.animateTo(0f, tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                             }
-                            dragOffset.animateTo(0f, tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                         }
+                        axis = 0
                     },
                     onDragCancel = {
+                        if (axis == 2) onExpandRelease(0f)
                         scope.launch { dragOffset.animateTo(0f, tween(220)) }
+                        axis = 0
                     },
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
-                        scope.launch {
-                            dragOffset.snapTo((dragOffset.value + dragAmount).coerceIn(-maxDrag, maxDrag))
+                    onDrag = { change, dragAmount ->
+                        totalX += dragAmount.x
+                        totalY += dragAmount.y
+                        if (axis == 0 && (kotlin.math.abs(totalX) > 12f || kotlin.math.abs(totalY) > 12f)) {
+                            axis = if (kotlin.math.abs(totalX) >= kotlin.math.abs(totalY)) 1 else 2
+                        }
+                        if (axis != 0) {
+                            change.consume()
+                            val now = System.nanoTime()
+                            val dt = (now - lastTime) / 1e9f
+                            if (dt > 0.001f) {
+                                velocityY = velocityY * 0.6f + (dragAmount.y / dt) * 0.4f
+                            }
+                            lastTime = now
+                            if (axis == 1) {
+                                scope.launch {
+                                    dragOffset.snapTo(totalX.coerceIn(-maxDrag, maxDrag))
+                                }
+                            } else if (totalY < 0f) {
+                                onExpandDrag((-totalY / (screenHeightPx * 0.72f)).coerceIn(0f, 1f))
+                            } else {
+                                onExpandDrag(0f)
+                            }
                         }
                     }
                 )
@@ -2478,18 +2553,6 @@ fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
                 IconButton(onClick = { engine.next() }, modifier = Modifier.size(36.dp)) {
                     Icon(painterResource(R.drawable.ic_player_next), contentDescription = "下一首", tint = Ink, modifier = Modifier.size(22.dp))
                 }
-            }
-            if (engine.durationMs > 0) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)
-                        .height(2.dp).clip(RoundedCornerShape(1.dp)).background(SoftBlue)
-                ) {
-                    Box(
-                        Modifier.fillMaxWidth((engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f))
-                            .height(2.dp).background(VinylOrange)
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
             }
         }
     }
@@ -2884,6 +2947,7 @@ fun SavedTracksScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PlaylistDetailScreen(
     playlist: NeteasePlaylist,
@@ -2922,8 +2986,31 @@ fun PlaylistDetailScreen(
         tracks.firstOrNull()?.coverUrl?.takeIf { it.isNotBlank() } ?: playlist.coverUrl
     } else playlist.coverUrl
     val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val palette = rememberCoverPalette(headerCover)
+    val accent = lerp(palette.orb0, Color.White, 0.16f)
+    val accentText = if (accent.luminance() > 0.52f) Ink else Color.White
+    val accentSoft = lerp(palette.orb0, Color.White, 0.82f)
+    val accentIcon = lerp(palette.orb0, Color.Black, 0.18f)
+    val headerHeight = 452.dp
+    val listState = rememberLazyListState()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val collapseFraction by remember {
+        derivedStateOf {
+            val headerPx = with(density) { headerHeight.toPx() }
+            val offset = if (listState.firstVisibleItemIndex == 0) {
+                listState.firstVisibleItemScrollOffset.toFloat()
+            } else headerPx
+            (offset / (headerPx * 0.72f)).coerceIn(0f, 1f)
+        }
+    }
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
-        Box(modifier = Modifier.fillMaxWidth().height(460.dp)) {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(headerHeight + 40.dp)
+                .graphicsLayer {
+                    translationY = -collapseFraction * with(density) { 120.dp.toPx() }
+                    alpha = 1f - collapseFraction * 0.55f
+                }
+        ) {
             CoverImage(
                 headerCover,
                 Modifier.fillMaxSize()
@@ -2945,92 +3032,86 @@ fun PlaylistDetailScreen(
                 )
             )
         }
-        Column(modifier = Modifier.fillMaxSize()) {
-            Spacer(Modifier.height(statusBarPadding + 8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
-                    Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(26.dp))
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { onToast("该功能正在开发中") }, modifier = Modifier.size(42.dp)) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Color.White, modifier = Modifier.size(26.dp))
-                }
-            }
-            Spacer(Modifier.height(150.dp))
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Text(
-                    playlist.name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(VinylOrange))
-                    Spacer(Modifier.width(8.dp))
-                    Text((subtitlePrefix ?: sourceLabel) + "  $count 首 · SELECTED SONGS", color = Muted, fontSize = 13.sp)
-                }
-                Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        color = CardBg, shape = RoundedCornerShape(23.dp), shadowElevation = 3.dp,
-                        modifier = Modifier.weight(1f).height(46.dp).clickable {
-                            if (tracks.isNotEmpty()) {
-                                engine.shuffle = false
-                                engine.playQueue(tracks.map { it.toQueueItem() }, 0)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 84.dp)
+        ) {
+            item(key = "header") {
+                Column(modifier = Modifier.fillMaxWidth().height(headerHeight)) {
+                    Spacer(Modifier.weight(1f))
+                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                        Text(
+                            playlist.name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
+                            Spacer(Modifier.width(8.dp))
+                            Text((subtitlePrefix ?: sourceLabel) + "  $count 首 · SELECTED SONGS", color = Muted, fontSize = 13.sp)
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                color = accent, shape = RoundedCornerShape(23.dp), shadowElevation = 3.dp,
+                                modifier = Modifier.weight(1f).height(46.dp).clickable {
+                                    if (tracks.isNotEmpty()) {
+                                        engine.shuffle = false
+                                        engine.playQueue(tracks.map { it.toQueueItem() }, 0)
+                                    }
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = accentText, modifier = Modifier.size(21.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(playLabel, color = accentText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                }
+                            }
+                            Surface(
+                                color = accentSoft, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp,
+                                modifier = Modifier.size(46.dp).clickable {
+                                    if (tracks.isNotEmpty()) {
+                                        engine.shuffle = true
+                                        engine.repeatOne = false
+                                        engine.playQueue(tracks.map { it.toQueueItem() }, tracks.indices.random())
+                                    }
+                                }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = accentIcon, modifier = Modifier.size(21.dp))
+                                }
+                            }
+                            Surface(
+                                color = accentSoft, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp,
+                                modifier = Modifier.size(46.dp).clickable {
+                                    if (collectable) onToggleCollect() else onToast("该功能正在开发中")
+                                }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        if (isCollected) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                        contentDescription = if (isCollected) "取消收藏歌单" else "收藏歌单",
+                                        tint = if (isCollected) Color(0xFFE5484D) else accentIcon,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
                             }
                         }
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Ink, modifier = Modifier.size(21.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(playLabel, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        }
                     }
-                    Surface(
-                        color = CardBg, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp,
-                        modifier = Modifier.size(46.dp).clickable {
-                            if (tracks.isNotEmpty()) {
-                                engine.shuffle = true
-                                engine.repeatOne = false
-                                engine.playQueue(tracks.map { it.toQueueItem() }, tracks.indices.random())
-                            }
-                        }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = Ink, modifier = Modifier.size(21.dp))
-                        }
-                    }
-                    Surface(
-                        color = CardBg, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp,
-                        modifier = Modifier.size(46.dp).clickable {
-                            if (collectable) onToggleCollect() else onToast("该功能正在开发中")
-                        }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                if (isCollected) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                contentDescription = if (isCollected) "取消收藏歌单" else "收藏歌单",
-                                tint = if (isCollected) Color(0xFFE5484D) else Ink,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                    }
+                    Spacer(Modifier.height(18.dp))
                 }
             }
-            Spacer(Modifier.height(18.dp))
-            Surface(
-                color = CardBg,
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                shadowElevation = 4.dp,
-                modifier = Modifier.fillMaxWidth().weight(1f)
-            ) {
-                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+            stickyHeader(key = "sheet-toolbar") {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(CardBg, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .padding(horizontal = 18.dp)
+                ) {
                     Spacer(Modifier.height(16.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("歌曲", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
@@ -3048,59 +3129,95 @@ fun PlaylistDetailScreen(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    if (loading) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = VinylOrange)
-                        }
-                    } else if (tracks.isEmpty()) {
+                }
+            }
+            if (loading) {
+                item(key = "loading") {
+                    Box(
+                        Modifier.fillMaxWidth().height(240.dp).background(CardBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = accent)
+                    }
+                }
+            } else if (tracks.isEmpty()) {
+                item(key = "empty") {
+                    Box(Modifier.fillMaxWidth().background(CardBg)) {
                         EmptyText("这个歌单暂时没有拿到歌曲")
-                    } else {
-                        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 84.dp)) {
-                            itemsIndexed(tracks, key = { _, t -> t.source + t.id + t.qqMid }) { index, track ->
-                                val savedKey = track.toQueueItem().toSavedTrack().key()
-                                val isFav = favoriteTracks.any { it.key() == savedKey }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clickable {
-                                        engine.playQueue(tracks.map { it.toQueueItem() }, index)
-                                    }.padding(vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    CoverImage(track.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
-                                    Spacer(Modifier.width(14.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            track.name,
-                                            color = if (engine.currentTitle == track.name && engine.playing) VinylOrange else Ink,
-                                            fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(Modifier.height(4.dp))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(Modifier.size(5.dp).clip(CircleShape).background(VinylOrange))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                "$sourceLabel  " + listOf(track.artists, track.album)
-                                                    .filter { it.isNotBlank() }.joinToString(" / "),
-                                                color = Muted, fontSize = 12.sp,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    IconButton(onClick = { onToggleFavoriteTrack(track) }) {
-                                        Icon(
-                                            if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                            contentDescription = if (isFav) "取消收藏" else "收藏",
-                                            tint = if (isFav) Color(0xFFE5484D) else Muted,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                    IconButton(onClick = { onToast("该功能正在开发中") }) {
-                                        Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted, modifier = Modifier.size(22.dp))
-                                    }
-                                }
+                    }
+                }
+            } else {
+                itemsIndexed(tracks, key = { _, t -> t.source + t.id + t.qqMid }) { index, track ->
+                    val savedKey = track.toQueueItem().toSavedTrack().key()
+                    val isFav = favoriteTracks.any { it.key() == savedKey }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().background(CardBg).clickable {
+                            engine.playQueue(tracks.map { it.toQueueItem() }, index)
+                        }.padding(horizontal = 18.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverImage(track.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                track.name,
+                                color = if (engine.currentTitle == track.name && engine.playing) accentIcon else Ink,
+                                fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(5.dp).clip(CircleShape).background(accent))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "$sourceLabel  " + listOf(track.artists, track.album)
+                                        .filter { it.isNotBlank() }.joinToString(" / "),
+                                    color = Muted, fontSize = 12.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
+                        IconButton(onClick = { onToggleFavoriteTrack(track) }) {
+                            Icon(
+                                if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = if (isFav) "取消收藏" else "收藏",
+                                tint = if (isFav) Color(0xFFE5484D) else Muted,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        IconButton(onClick = { onToast("该功能正在开发中") }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted, modifier = Modifier.size(22.dp))
+                        }
                     }
+                }
+            }
+        }
+        val topBarFraction = ((collapseFraction - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .background(Paper.copy(alpha = topBarFraction))
+                .padding(top = statusBarPadding)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        Icons.Filled.ArrowBack, contentDescription = "返回",
+                        tint = lerp(Color.White, Ink, topBarFraction), modifier = Modifier.size(26.dp)
+                    )
+                }
+                Text(
+                    playlist.name, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).alpha(topBarFraction)
+                )
+                IconButton(onClick = { onToast("该功能正在开发中") }, modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        Icons.Filled.MoreVert, contentDescription = "更多",
+                        tint = lerp(Color.White, Ink, topBarFraction), modifier = Modifier.size(26.dp)
+                    )
                 }
             }
         }
@@ -5384,9 +5501,13 @@ fun NowPlayingScreen(
     onQqQualityChange: (String) -> Unit = {},
     onPluginQualityChange: (String) -> Unit = {},
     onToast: (String) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onHandleDrag: (Float) -> Unit = {},
+    onHandleRelease: (Float) -> Unit = {}
 ) {
     var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var lyricsControlsVisible by rememberSaveable { mutableStateOf(false) }
+    var lyricsControlsTick by remember { mutableIntStateOf(0) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showQualitySheet by rememberSaveable { mutableStateOf(false) }
     val lyrics = remember { mutableStateListOf<Netease.LyricLine>() }
@@ -5397,10 +5518,12 @@ fun NowPlayingScreen(
     val qqMid = engine.currentQqMid
     val clipboard = LocalClipboardManager.current
     val flow = flowBackground
+    val coverPalette = rememberCoverPalette(engine.currentCover)
     val playerTitleColor = if (flow) Color.White else Ink
     val playerSubColor = if (flow) Color.White.copy(alpha = 0.65f) else Muted
-    val playerIconColor = if (flow) Color.White else Ink
-    val playerCircleBg = if (flow) Color.Black.copy(alpha = 0.35f) else ChipBg
+    val playerIconColor = if (flow) lerp(Color.White, coverPalette.orb0, 0.20f) else Ink
+    val playerIconDimColor = if (flow) lerp(Color.White, coverPalette.orb0, 0.20f).copy(alpha = 0.55f) else Muted
+    val playerCircleBg = if (flow) Color.White.copy(alpha = 0.12f) else ChipBg
     val context = LocalContext.current
     DisposableEffect(flow, active) {
         val activity = context as? android.app.Activity
@@ -5423,6 +5546,19 @@ fun NowPlayingScreen(
             showQualitySheet -> showQualitySheet = false
             showQueue -> showQueue = false
             else -> showLyrics = false
+        }
+    }
+
+    LaunchedEffect(showLyrics, lyricsControlsVisible, lyricsControlsTick) {
+        if (showLyrics && lyricsControlsVisible) {
+            delay(3000)
+            lyricsControlsVisible = false
+        }
+    }
+    LaunchedEffect(showLyrics) {
+        if (showLyrics) {
+            lyricsControlsVisible = true
+            lyricsControlsTick++
         }
     }
 
@@ -5518,6 +5654,52 @@ fun NowPlayingScreen(
             }
             val playerStatusPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val playerNavPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val handleDensity = androidx.compose.ui.platform.LocalDensity.current
+            val handleScreenHeightPx = with(handleDensity) {
+                androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx()
+            }
+            Box(
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(top = playerStatusPadding + 6.dp)
+                    .size(width = 180.dp, height = 36.dp)
+                    .alpha(expansion)
+                    .zIndex(5f)
+                    .pointerInput(Unit) {
+                        var totalY = 0f
+                        var lastTime = 0L
+                        var velocityY = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                totalY = 0f
+                                velocityY = 0f
+                                lastTime = System.nanoTime()
+                            },
+                            onDragEnd = { onHandleRelease(velocityY) },
+                            onDragCancel = { onHandleRelease(0f) },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                totalY += dragAmount
+                                val now = System.nanoTime()
+                                val dt = (now - lastTime) / 1e9f
+                                if (dt > 0.001f) {
+                                    velocityY = velocityY * 0.6f + (dragAmount / dt) * 0.4f
+                                }
+                                lastTime = now
+                                onHandleDrag(
+                                    (1f - totalY.coerceAtLeast(0f) / (handleScreenHeightPx * 0.72f))
+                                        .coerceIn(0f, 1f)
+                                )
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Box(
+                    modifier = Modifier.size(width = 46.dp, height = 5.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (flow) Color.White.copy(alpha = 0.85f) else Muted.copy(alpha = 0.45f))
+                )
+            }
             Column(
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer { alpha = chromeAlpha }
@@ -5580,7 +5762,32 @@ fun NowPlayingScreen(
                             modifier = Modifier.fillMaxSize()
                                 .padding(top = 82.dp, bottom = 8.dp)
                                 .offset(y = (26 * (1f - morph)).dp)
-                                .alpha(morph * (1f - queueBlend))
+                                .alpha(if (showQueue) 0f else morph * (1f - queueBlend))
+                                .pointerInput(showLyrics, showQueue) {
+                                    if (!showLyrics || showQueue) return@pointerInput
+                                    awaitPointerEventScope {
+                                        var downTime = 0L
+                                        var downPos = Offset.Zero
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            val change = event.changes.firstOrNull() ?: continue
+                                            when (event.type) {
+                                                PointerEventType.Press -> {
+                                                    downTime = change.uptimeMillis
+                                                    downPos = change.position
+                                                }
+                                                PointerEventType.Release -> {
+                                                    val dt = change.uptimeMillis - downTime
+                                                    val dist = (change.position - downPos).getDistance()
+                                                    if (dt in 1..350 && dist < 24f) {
+                                                        lyricsControlsVisible = !lyricsControlsVisible
+                                                        lyricsControlsTick++
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                         ) {
                             when {
                                 lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -5712,7 +5919,7 @@ fun NowPlayingScreen(
 
                 Column(modifier = Modifier.fillMaxWidth().height(236.dp).align(Alignment.BottomCenter)) {
                 AnimatedVisibility(
-                    visible = !showLyrics,
+                    visible = !showLyrics || lyricsControlsVisible,
                     enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 },
                     exit = fadeOut(tween(260)) + slideOutVertically(tween(300)) { it / 3 }
                 ) {
@@ -5756,12 +5963,12 @@ fun NowPlayingScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    IconButton(onClick = { engine.previous() }, modifier = Modifier.size(64.dp)) {
+                    IconButton(onClick = { lyricsControlsTick++; engine.previous() }, modifier = Modifier.size(64.dp)) {
                         Icon(painterResource(R.drawable.ic_player_previous), contentDescription = "上一首", tint = playerIconColor, modifier = Modifier.size(44.dp))
                     }
                     val playScale by animateFloatAsState(if (engine.playing) 1f else 0.94f, spring(), label = "play-scale")
                     IconButton(
-                        onClick = { engine.toggle() },
+                        onClick = { lyricsControlsTick++; engine.toggle() },
                         modifier = Modifier.size(76.dp).graphicsLayer(scaleX = playScale, scaleY = playScale)
                     ) {
                         AnimatedContent(
@@ -5779,7 +5986,7 @@ fun NowPlayingScreen(
                             )
                         }
                     }
-                    IconButton(onClick = { engine.next() }, modifier = Modifier.size(64.dp)) {
+                    IconButton(onClick = { lyricsControlsTick++; engine.next() }, modifier = Modifier.size(64.dp)) {
                         Icon(painterResource(R.drawable.ic_player_next), contentDescription = "下一首", tint = playerIconColor, modifier = Modifier.size(44.dp))
                     }
                 }
@@ -5793,7 +6000,7 @@ fun NowPlayingScreen(
                         Icon(
                             if (showLyrics) Icons.Filled.Album else Icons.Filled.FormatQuote,
                             contentDescription = if (showLyrics) "查看封面" else "查看歌词",
-                            tint = playerIconColor, modifier = Modifier.size(30.dp)
+                            tint = if (showLyrics) playerIconColor else playerIconDimColor, modifier = Modifier.size(30.dp)
                         )
                     }
                     IconButton(onClick = { cyclePlayMode() }) {
@@ -5808,14 +6015,14 @@ fun NowPlayingScreen(
                                 engine.shuffle -> "随机播放"
                                 else -> "顺序播放"
                             },
-                            tint = if (engine.shuffle || engine.repeatOne) VinylOrange else playerIconColor,
+                            tint = if (engine.shuffle || engine.repeatOne) playerIconColor else playerIconDimColor,
                             modifier = Modifier.size(30.dp)
                         )
                     }
                     IconButton(onClick = { showLyrics = false; showQueue = !showQueue }) {
                         Icon(
                             Icons.Filled.QueueMusic, contentDescription = "播放队列",
-                            tint = if (showQueue) VinylOrange else playerIconColor,
+                            tint = if (showQueue) playerIconColor else playerIconDimColor,
                             modifier = Modifier.size(30.dp)
                         )
                     }
@@ -5890,7 +6097,7 @@ fun NowPlayingScreen(
                             .padding(horizontal = 24.dp)
                             .padding(bottom = playerNavPadding + 20.dp)
                     ) {
-                        Text(sheetTitle, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                        Text(sheetTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(6.dp))
                         Text(
                             when {
@@ -5920,32 +6127,32 @@ fun NowPlayingScreen(
                                             onToast("已切换到${option.label}")
                                         }
                                     }
-                                    .padding(vertical = 12.dp, horizontal = 4.dp),
+                                    .padding(vertical = 9.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
-                                    modifier = Modifier.size(56.dp).clip(CircleShape)
+                                    modifier = Modifier.size(40.dp).clip(CircleShape)
                                         .background(if (option.selected) Color(0xFF5A1F1F) else Color(0xFF3A4548)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         option.badge,
                                         color = if (option.selected) Color(0xFFE5484D) else Color(0xFF9FB3B8),
-                                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold
+                                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                                Spacer(Modifier.width(20.dp))
+                                Spacer(Modifier.width(14.dp))
                                 Text(
                                     option.label,
                                     color = if (option.selected) Color.White else Color.White.copy(alpha = 0.88f),
-                                    fontSize = 17.sp,
+                                    fontSize = 15.sp,
                                     fontWeight = if (option.selected) FontWeight.Bold else FontWeight.Normal,
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (option.selected) {
                                     Icon(
                                         Icons.Filled.CheckCircle, contentDescription = "当前音质",
-                                        tint = Color(0xFFE5484D), modifier = Modifier.size(22.dp)
+                                        tint = Color(0xFFE5484D), modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -5954,6 +6161,10 @@ fun NowPlayingScreen(
                 }
             }
             if (queueBlend > 0.001f) {
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                        .background((if (flow) Color.Black else Paper).copy(alpha = 0.45f * queueBlend))
+                )
                 Box(
                     modifier = Modifier.fillMaxSize()
                         .padding(
@@ -6143,7 +6354,7 @@ private fun AppleMusicProgress(
 ) {
     var widthPx by remember { mutableIntStateOf(1) }
     val trackHeight by animateFloatAsState(
-        targetValue = if (dragging) 7f else 4f,
+        targetValue = if (dragging) 9f else 6f,
         animationSpec = tween(180),
         label = "apple-progress-height"
     )

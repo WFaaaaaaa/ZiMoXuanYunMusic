@@ -26,7 +26,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 
-private data class FlowPalette(
+internal data class FlowPalette(
     val base: Color,
     val orb0: Color,
     val orb1: Color,
@@ -41,12 +41,7 @@ private val DefaultPalette = FlowPalette(
 )
 
 @Composable
-fun FlowCoverBackground(
-    coverUrl: String,
-    playing: Boolean,
-    active: Boolean,
-    modifier: Modifier = Modifier
-) {
+internal fun rememberCoverPalette(coverUrl: String): FlowPalette {
     val context = LocalContext.current
     var palette by remember { mutableStateOf(DefaultPalette) }
     LaunchedEffect(coverUrl) {
@@ -58,6 +53,17 @@ fun FlowCoverBackground(
             if (extracted != null) palette = extracted
         }
     }
+    return palette
+}
+
+@Composable
+fun FlowCoverBackground(
+    coverUrl: String,
+    playing: Boolean,
+    active: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val palette = rememberCoverPalette(coverUrl)
     val spec = tween<Color>(1000)
     val base by animateColorAsState(palette.base, spec, label = "flow-base")
     val orb0 by animateColorAsState(palette.orb0, spec, label = "flow-orb0")
