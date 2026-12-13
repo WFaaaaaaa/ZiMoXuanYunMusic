@@ -2189,7 +2189,7 @@ fun ZYMusicApp() {
             animationSpec = tween(360),
             label = "capsule-bottom"
         )
-        if (!showSplash && topRoute !is AppRoute.Settings && topRoute !is AppRoute.Player) {
+        if (!showSplash && topRoute !is AppRoute.Settings && (topRoute !is AppRoute.Player || playerGestureActive)) {
             AnimatedVisibility(
                 visible = engine.currentTitle.isNotBlank(),
                 enter = if (suppressCapsuleEnter) androidx.compose.animation.EnterTransition.None
@@ -2198,6 +2198,7 @@ fun ZYMusicApp() {
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(bottom = capsuleBottom)
                     .zIndex(20f)
+                    .graphicsLayer { alpha = if (routeStack.any { it is AppRoute.Player }) 0f else 1f }
             ) {
                 CapsulePlayer(
                     engine = engine,
@@ -2487,7 +2488,7 @@ fun CapsulePlayer(
                         totalX += dragAmount.x
                         totalY += dragAmount.y
                         if (axis == 0 && (kotlin.math.abs(totalX) > 12f || kotlin.math.abs(totalY) > 12f)) {
-                            axis = if (kotlin.math.abs(totalX) >= kotlin.math.abs(totalY)) 1 else 2
+                            axis = if (kotlin.math.abs(totalY) >= kotlin.math.abs(totalX) * 0.6f) 2 else 1
                         }
                         if (axis != 0) {
                             change.consume()
@@ -5627,6 +5628,11 @@ fun NowPlayingScreen(
         label = "queue-blend"
     )
     val chromeAlpha = ((expansion - 0.12f) / 0.88f).coerceIn(0f, 1f)
+    val lyricsBottomPadding by animateDpAsState(
+        targetValue = if (showLyrics && !lyricsControlsVisible && !showQueue) 8.dp else 244.dp,
+        animationSpec = tween(360, easing = FastOutSlowInEasing),
+        label = "lyrics-bottom-padding"
+    )
     val pauseScale by animateFloatAsState(
         targetValue = if (engine.playing) 1f else 0.86f,
         animationSpec = tween(durationMillis = 320, easing = androidx.compose.animation.core.FastOutSlowInEasing),
@@ -5760,9 +5766,9 @@ fun NowPlayingScreen(
 
                         Box(
                             modifier = Modifier.fillMaxSize()
-                                .padding(top = 82.dp, bottom = 8.dp)
+                                .padding(top = 82.dp, bottom = lyricsBottomPadding)
                                 .offset(y = (26 * (1f - morph)).dp)
-                                .alpha(if (showQueue) 0f else morph * (1f - queueBlend))
+                                .alpha(if (showQueue || queueBlend > 0.001f) 0f else morph)
                                 .pointerInput(showLyrics, showQueue) {
                                     if (!showLyrics || showQueue) return@pointerInput
                                     awaitPointerEventScope {
@@ -6161,10 +6167,6 @@ fun NowPlayingScreen(
                 }
             }
             if (queueBlend > 0.001f) {
-                Box(
-                    modifier = Modifier.fillMaxSize()
-                        .background((if (flow) Color.Black else Paper).copy(alpha = 0.45f * queueBlend))
-                )
                 Box(
                     modifier = Modifier.fillMaxSize()
                         .padding(
