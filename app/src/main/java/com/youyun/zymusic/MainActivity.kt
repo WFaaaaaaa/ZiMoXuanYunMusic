@@ -504,6 +504,7 @@ private fun saveCollectedPlaylists(prefs: android.content.SharedPreferences, pla
         )
     }
     prefs.edit().putString("collected_playlists", arr.toString()).apply()
+    UiState.playlistVersion++
 }
 
 private fun loadCustomPlaylistNames(prefs: android.content.SharedPreferences): MutableList<String> {
@@ -519,6 +520,7 @@ private fun saveCustomPlaylistNames(prefs: android.content.SharedPreferences, na
     val arr = JSONArray()
     names.forEach { arr.put(it) }
     prefs.edit().putString("custom_playlist_names", arr.toString()).apply()
+    UiState.playlistVersion++
 }
 
 private fun customPlaylistKey(name: String): String = "custom_playlist_tracks_" + name.hashCode().toString()
@@ -546,6 +548,7 @@ private fun addTracksToCustomPlaylist(
         }
     }
     saveSavedTracks(prefs, customPlaylistKey(name), existing)
+    UiState.playlistVersion++
     return added
 }
 
@@ -572,6 +575,7 @@ private fun platformLabel(source: String): String = when (source) {
 
 object UiState {
     var multiSelectActive by mutableStateOf(false)
+    var playlistVersion by mutableIntStateOf(0)
 }
 
 object DownloadManager {
@@ -2405,7 +2409,7 @@ fun ZYMusicApp() {
     }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(5000)
+            delay(1000)
             if (engine.playing && engine.currentTitle.isNotBlank()) {
                 PlayStats.recordSeconds(
                     prefs,
@@ -2417,15 +2421,25 @@ fun ZYMusicApp() {
                         album = engine.currentAlbum,
                         qqMid = engine.currentQqMid
                     ),
-                    5
+                    1
                 )
             }
         }
     }
-    LaunchedEffect(engine.currentNeteaseId, engine.currentQqMid, statusLyricsEnabled) {
+    LaunchedEffect(engine.currentTitle, engine.currentArtist, engine.currentNeteaseId, engine.currentQqMid, statusLyricsEnabled) {
+        val curItem0 = engine.queue.getOrNull(engine.index)
+        val key = listOf(
+            curItem0?.source.orEmpty(), curItem0?.extraId.orEmpty(),
+            engine.currentNeteaseId?.toString().orEmpty(), engine.currentQqMid,
+            engine.currentTitle, engine.currentArtist
+        ).joinToString("|")
+        if (engine.currentTitle.isBlank()) {
+            StatusLyricsStore.key = ""
+            StatusLyricsStore.lines = emptyList()
+            return@LaunchedEffect
+        }
         if (!statusLyricsEnabled) return@LaunchedEffect
-        val key = (engine.currentNeteaseId?.toString() ?: "") + "|" + engine.currentQqMid
-        if (key == "|" || StatusLyricsStore.key == key) return@LaunchedEffect
+        if (StatusLyricsStore.key == key) return@LaunchedEffect
         StatusLyricsStore.key = key
         StatusLyricsStore.lines = emptyList()
         val list = withContext(Dispatchers.IO) {
@@ -2446,7 +2460,13 @@ fun ZYMusicApp() {
             return@LaunchedEffect
         }
         while (true) {
-            val line = if (engine.playing) {
+            val curItem1 = engine.queue.getOrNull(engine.index)
+            val curKey = listOf(
+                curItem1?.source.orEmpty(), curItem1?.extraId.orEmpty(),
+                engine.currentNeteaseId?.toString().orEmpty(), engine.currentQqMid,
+                engine.currentTitle, engine.currentArtist
+            ).joinToString("|")
+            val line = if (engine.playing && StatusLyricsStore.key == curKey) {
                 StatusLyricsStore.lines.lastOrNull { it.timeMs <= engine.positionMs + 80 }?.text.orEmpty()
             } else ""
             when {
@@ -3737,6 +3757,8 @@ fun PlaylistsScreen(
     var showNewDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var customNames by remember { mutableStateOf(loadCustomPlaylistNames(prefs)) }
+    val playlistVersion = UiState.playlistVersion
+    LaunchedEffect(playlistVersion) { customNames = loadCustomPlaylistNames(prefs) }
     val allPlaylists = (playlists + collectedPlaylists)
         .distinctBy { it.source + ":" + it.id }
     val filteredOwn = allPlaylists.filter { platformFilter == "all" || it.source == platformFilter }
@@ -4096,7 +4118,7 @@ fun PlaylistsScreen(
                 val visibleOwn = sortedOwn.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
                 val visibleCustom = customVisible.filter { query.isBlank() || it.contains(query, ignoreCase = true) }
                 itemsIndexed(visibleCustom, key = { _, name -> "custom|$name" }) { _, name ->
-                    val tracks = remember(name, customNames) { loadCustomPlaylistTracks(prefs, name) }
+                    val tracks = remember(name, customNames, playlistVersion) { loadCustomPlaylistTracks(prefs, name) }
                     var menuOpen by remember { mutableStateOf(false) }
                     Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -5468,7 +5490,8 @@ fun MineScreen(
         )
     }
     val mineContext = LocalContext.current
-    val totalListenSeconds = remember { PlayStats.summary(mineContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE)).totalSeconds }
+    val statsVersion = PlayStats.version
+    val totalListenSeconds = remember(statsVersion) { PlayStats.summary(mineContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE)).totalSeconds }
     LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Spacer(Modifier.height(14.dp))
@@ -5619,6 +5642,7 @@ fun MineScreen(
 
 object PlayStats {
     private const val KEY = "play_stats_v1"
+    var version by mutableIntStateOf(0)
 
     private fun load(prefs: android.content.SharedPreferences): JSONObject {
         val raw = prefs.getString(KEY, "") ?: ""
@@ -5628,6 +5652,7 @@ object PlayStats {
 
     private fun save(prefs: android.content.SharedPreferences, root: JSONObject) {
         prefs.edit().putString(KEY, root.toString()).apply()
+        version++
     }
 
     private fun today(): String = java.time.LocalDate.now().toString()
@@ -5949,14 +5974,19 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
 fun PlayStatsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-    val summary = remember { runCatching { PlayStats.summary(prefs) }.getOrElse { PlayStats.Summary(0, 0, 0, 0, 0, 0, emptyList(), emptyList(), emptyList()) } }
+    val statsVersion = PlayStats.version
+    val summary = remember(statsVersion) { runCatching { PlayStats.summary(prefs) }.getOrElse { PlayStats.Summary(0, 0, 0, 0, 0, 0, emptyList(), emptyList(), emptyList()) } }
     var selectedDay by remember { mutableStateOf<PlayStats.DayStat?>(null) }
     var curveByPlays by remember { mutableStateOf(false) }
     var artistAvatars by remember {
         mutableStateOf(summary.artists.filter { it.avatar.isNotBlank() }.associate { it.name to it.avatar })
     }
-    LaunchedEffect(summary.artists) {
-        val missing = summary.artists.filter { it.avatar.isBlank() }
+    val avatarAttempted = remember { mutableSetOf<String>() }
+    LaunchedEffect(summary.artists.map { it.name }) {
+        val missing = summary.artists.filter { it.avatar.isBlank() && it.name !in avatarAttempted }
+        avatarAttempted.addAll(missing.map { it.name })
+        val known0 = summary.artists.filter { it.avatar.isNotBlank() }.associate { it.name to it.avatar }
+        if (known0.isNotEmpty()) artistAvatars = artistAvatars + known0
         if (missing.isEmpty()) return@LaunchedEffect
         val found = runCatching {
             withContext(Dispatchers.IO) {
@@ -5970,6 +6000,8 @@ fun PlayStatsScreen(onBack: () -> Unit) {
             }.toMap()
             }
         }.getOrDefault(emptyMap())
+        val known = summary.artists.filter { it.avatar.isNotBlank() }.associate { it.name to it.avatar }
+        if (known.isNotEmpty()) artistAvatars = artistAvatars + known
         if (found.isNotEmpty()) {
             found.forEach { (name, avatar) -> PlayStats.cacheArtistAvatar(prefs, name, avatar) }
             artistAvatars = artistAvatars + found

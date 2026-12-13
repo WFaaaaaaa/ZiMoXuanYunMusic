@@ -58,9 +58,12 @@ object Bilibili {
     fun extractBvid(text: String): String? =
         Regex("""BV[0-9A-Za-z]{10}""").find(text)?.value
 
+    private val shortLinkHosts = listOf("b23.tv", "bili2233.cn", "acg.tv")
+
     fun isBiliLink(text: String): Boolean {
         val t = text.lowercase()
-        return extractBvid(text) != null || t.contains("bilibili.com") || t.contains("b23.tv")
+        return extractBvid(text) != null || t.contains("bilibili.com") ||
+            shortLinkHosts.any { t.contains(it) }
     }
 
     private fun resolveLink(text: String): Pair<String, Int>? {
@@ -76,7 +79,7 @@ object Bilibili {
             val location = conn.getHeaderField("Location").orEmpty()
             runCatching { conn.disconnect() }
             if (location.isBlank()) return null
-            current = if (location.startsWith("http")) location else "https://www.bilibili.com$location"
+            current = if (location.startsWith("http")) location else URL(URL(current), location).toString()
         }
         return extractBvid(current)?.let { it to 0 }
     }
