@@ -4088,6 +4088,7 @@ fun SettingsScreen(
                             "playback" -> "播放设置"
                             "beauty" -> "美观"
                             "statuslyrics" -> "状态栏歌词"
+                            "about" -> "关于"
                             "source" -> "音源"
                             else -> "设置"
                         },
@@ -4128,8 +4129,11 @@ fun SettingsScreen(
                     Text("关于", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
                     Spacer(Modifier.height(10.dp))
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                        SettingsEntryRow(Icons.Outlined.Info, "版本", "1.0.0") { }
+                        SettingsEntryRow(Icons.Outlined.Info, "关于 ZYMusic", "1.0.0") { settingsPage = "about" }
                     }
+                }
+                if (page == "about") {
+                    AboutSettingsContent()
                 }
                 if (page == "appearance") {
                 SectionTitle("外观")
@@ -5361,6 +5365,96 @@ private fun BeautySettingsContent(
     }
 }
 
+
+
+@Composable
+private fun AboutSettingsContent() {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.app_icon),
+            contentDescription = "ZYMusic 图标",
+            modifier = Modifier.size(92.dp).clip(RoundedCornerShape(24.dp))
+        )
+        Spacer(Modifier.height(16.dp))
+        Text("ZYMusic", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp)) {
+            Text(
+                "版本 1.0.0", color = Muted, fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+            )
+        }
+        Spacer(Modifier.height(18.dp))
+        Text(
+            "一款简洁好看的音乐播放器，支持网易云与 QQ 音乐账号、本地音乐、逐字歌词和流光播放界面。",
+            color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
+    }
+    SectionTitle("功能亮点")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+            listOf(
+                "网易云 / QQ 音乐扫码登录，歌单与收藏同步",
+                "官方、插件、内置三种播放音源自由切换",
+                "逐字歌词、翻译歌词与状态栏歌词",
+                "封面取色流光背景与横屏歌词界面",
+                "私人雷达、每日推荐与综合搜索",
+                "均衡器、音效预设与多种音质选择",
+                "悬浮音乐胶囊、媒体通知与锁屏控制"
+            ).forEach { feature ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier.size(7.dp).clip(CircleShape).background(VinylOrange)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(feature, color = Ink, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+    SectionTitle("致谢")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                "感谢以下开源组件与项目提供的能力：",
+                color = Muted, fontSize = 13.sp
+            )
+            Spacer(Modifier.height(12.dp))
+            listOf(
+                "Accompanist Lyrics UI" to "逐字歌词渲染",
+                "Jetpack Compose" to "界面框架",
+                "Material Design 3" to "设计组件与图标",
+                "ZXing" to "二维码生成"
+            ).forEach { (name, description) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(description, color = Muted, fontSize = 12.sp)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "音乐内容与账号权益归各音乐平台所有，请遵守各平台服务条款。",
+                color = Muted, fontSize = 12.sp
+            )
+        }
+    }
+    Spacer(Modifier.height(24.dp))
+    Text(
+        "ZYMusic · 用心听歌",
+        color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth()
+    )
+}
 
 @Composable
 private fun StatusLyricsSettingsContent(
