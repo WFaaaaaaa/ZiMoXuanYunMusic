@@ -271,6 +271,27 @@ object Netease {
         return list
     }
 
+    fun fetchSongDetail(songId: Long, cookie: String?): NeteaseTrack? = runCatching {
+        val json = getJson("https://music.163.com/api/song/detail/?id=$songId&ids=[$songId]", cookie)
+        val item = json.optJSONArray("songs")?.optJSONObject(0) ?: return null
+        val artists = item.optJSONArray("artists")
+        val names = mutableListOf<String>()
+        if (artists != null) {
+            for (j in 0 until artists.length()) {
+                artists.optJSONObject(j)?.optString("name")?.takeIf { it.isNotBlank() }?.let { names.add(it) }
+            }
+        }
+        val album = item.optJSONObject("album")
+        NeteaseTrack(
+            id = item.optLong("id", songId),
+            name = item.optString("name"),
+            artists = names.joinToString(" / "),
+            album = album?.optString("name").orEmpty(),
+            coverUrl = album?.optString("picUrl").orEmpty(),
+            durationMs = item.optLong("duration")
+        )
+    }.getOrNull()
+
     val qualityLevels = listOf(
         "sky" to "沉浸环绕声",
         "jymaster" to "超清母带",

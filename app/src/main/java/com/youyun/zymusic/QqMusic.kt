@@ -489,6 +489,17 @@ object QqMusic {
         )
     }
 
+    fun fetchSongDetail(songMid: String): NeteaseTrack? {
+        if (songMid.isBlank()) return null
+        val url = "https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg?songmid=$songMid" +
+            "&tpl=yqq_song_detail&format=json&g_tk=5381&platform=yqq.json&needNewCode=0"
+        val resp = runCatching { request(url, headers = mapOf("Referer" to "https://y.qq.com/")) }.getOrNull()
+            ?: return null
+        val item = runCatching { JSONObject(resp.body) }.getOrNull()
+            ?.optJSONArray("data")?.optJSONObject(0) ?: return null
+        return parseQqTrack(item).takeIf { it.qqMid.isNotBlank() && it.name.isNotBlank() }
+    }
+
     fun searchSongs(keyword: String, cookie: String?): List<NeteaseTrack> {
         val root = runCatching {
             musicu(

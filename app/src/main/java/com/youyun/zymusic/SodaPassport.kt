@@ -1,0 +1,538 @@
+package com.youyun.zymusic
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+object SodaPassport {
+    private const val API_BASE = "https://api.qishui.com"
+    private const val AUTH_PATH = "/.__zymusic_qishui_auth__/"
+    private const val SEED_URL = API_BASE + AUTH_PATH + "seed.html"
+    private const val HOST_URL = API_BASE + AUTH_PATH + "host.html"
+    private const val GLUE_PATH = API_BASE + AUTH_PATH + "sdk-glue.js"
+    private const val GLUE_URL =
+        "https://lf-headquarters-speed.yhgfb-cn-static.com/obj/rc-client-security/web/glue/1.0.0.36/sdk-glue.js"
+    private const val BDMS_URL =
+        "https://lf-headquarters-speed.yhgfb-cn-static.com/obj/rc-client-security/web/stable/1.0.0.41/bdms.js"
+    private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) SodaMusic/3.2.1 Chrome/136.0.7103.59 " +
+        "Electron/36.4.0-rs.22.release.main.1 TTElectron/36.4.0-rs.22.release.main.1 Safari/537.36"
+    private val cookieOrigins = listOf(API_BASE, "https://qishui.com", "https://www.qishui.com")
+    private val sessionNames = listOf(
+        "sessionid", "sessionid_ss", "sid_guard", "sid_tt", "uid_tt", "uid_tt_ss"
+    )
+
+    private val initMutex = Mutex()
+    private val requestMutex = Mutex()
+    private val callbacks = ConcurrentHashMap<String, CompletableDeferred<String>>()
+    private val secureRandom = SecureRandom()
+
+    @Volatile private var webView: WebView? = null
+    @Volatile private var scripts: Map<String, ByteArray> = emptyMap()
+    @Volatile private var ready = false
+    @Volatile private var browserInfo = ""
+    @Volatile private var pageWaiter: Pair<String, CompletableDeferred<Unit>>? = null
+
+    private data class Identity(
+        val deviceId: String, val installId: String,
+        val portrait: String, val msToken: String
+    )
+
+    private lateinit var identity: Identity
+
+    private val bridge = object {
+        @JavascriptInterface
+        fun onResult(requestId: String, payload: String) {
+            callbacks.remove(requestId)?.complete(payload)
+        }
+
+        @JavascriptInterface
+        fun onError(requestId: String, message: String) {
+            callbacks.remove(requestId)?.completeExceptionally(
+                IllegalStateException(message.ifBlank { "汽水登录安全请求失败" })
+            )
+        }
+    }
+
+    data class QrTicket(val token: String, val scanUrl: String, val frontier: Boolean, val trace: String)
+
+    sealed class QrState {
+        object Waiting : QrState()
+        object Scanned : QrState()
+        object Expired : QrState()
+        data class Success(val cookie: String) : QrState()
+        data class Failed(val message: String) : QrState()
+    }
+
+    private fun loadIdentity(context: Context): Identity {
+        val prefs = context.getSharedPreferences("qishui_passport", Context.MODE_PRIVATE)
+        fun value(key: String, create: () -> String): String =
+            prefs.getString(key, null)?.takeIf { it.isNotBlank() }
+                ?: create().also { prefs.edit().putString(key, it).apply() }
+        fun digits(length: Int): String = buildString {
+            append(secureRandom.nextInt(8) + 1)
+            repeat(length - 1) { append(secureRandom.nextInt(10)) }
+        }
+        val storedToken = prefs.getString("ms_token", null).orEmpty()
+        val msToken = storedToken.takeIf { it.matches(Regex("^[A-Za-z0-9_-]{118}==$")) }
+            ?: (Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(ByteArray(88).also(secureRandom::nextBytes)) + "==")
+                .also { prefs.edit().putString("ms_token", it).apply() }
+        return Identity(
+            deviceId = value("device_id") { digits(16) },
+            installId = value("install_id") { digits(15) },
+            portrait = value("portrait") { "${UUID.randomUUID()}.login" },
+            msToken = msToken
+        )
+    }
+
+    private fun fetchScript(url: String): ByteArray {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15000
+        conn.readTimeout = 15000
+        conn.instanceFollowRedirects = false
+        check(conn.responseCode == 200) { "汽水登录组件暂时不可用，请稍后重试" }
+        return conn.inputStream.use { it.readBytes() }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    private suspend fun ensureReady(context: Context) = initMutex.withLock {
+        if (ready && browserInfo.isNotBlank() && webView != null) return@withLock
+        if (!::identity.isInitialized) identity = loadIdentity(context.applicationContext)
+        if (scripts.isEmpty()) {
+            scripts = withContext(Dispatchers.IO) {
+                mapOf(GLUE_PATH to fetchScript(GLUE_URL), BDMS_URL to fetchScript(BDMS_URL))
+            }
+        }
+        withContext(Dispatchers.Main.immediate) {
+            if (webView == null) {
+                val cookies = CookieManager.getInstance().apply { setAcceptCookie(true) }
+                webView = WebView(context.applicationContext).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.databaseEnabled = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    settings.userAgentString = UA
+                    cookies.setAcceptThirdPartyCookies(this, true)
+                    addJavascriptInterface(bridge, "ZyQishuiBridge")
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?, request: WebResourceRequest?
+                        ): Boolean {
+                            val target = request?.url?.toString().orEmpty()
+                            return target != SEED_URL && target != HOST_URL
+                        }
+
+                        override fun shouldInterceptRequest(
+                            view: WebView?, request: WebResourceRequest?
+                        ): WebResourceResponse? {
+                            val url = request?.url?.toString().orEmpty()
+                            val path = url.substringBefore('?')
+                            scripts[path]?.let {
+                                return WebResourceResponse("application/javascript", "UTF-8", it.inputStream())
+                            }
+                            val html = when (url) {
+                                SEED_URL -> "<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>"
+                                HOST_URL -> hostHtml()
+                                else -> return super.shouldInterceptRequest(view, request)
+                            }
+                            return WebResourceResponse("text/html", "UTF-8", html.byteInputStream())
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            val waiter = pageWaiter
+                            if (waiter != null && url == waiter.first) {
+                                pageWaiter = null
+                                waiter.second.complete(Unit)
+                            }
+                        }
+                    }
+                    val w = View.MeasureSpec.makeMeasureSpec(980, View.MeasureSpec.EXACTLY)
+                    val h = View.MeasureSpec.makeMeasureSpec(760, View.MeasureSpec.EXACTLY)
+                    measure(w, h)
+                    layout(0, 0, 980, 760)
+                }
+            }
+        }
+        loadPage(SEED_URL)
+        evaluate(
+            "localStorage.setItem('xmst', ${JSONObject.quote(identity.msToken)});" +
+                "localStorage.setItem('xmsty', ${JSONObject.quote(identity.msToken)});true;"
+        )
+        loadPage(HOST_URL)
+        withTimeout(20000) {
+            while (evaluate("Boolean(window.__zySecurityReady && window.__zySecurityReady())") != "true") {
+                delay(100)
+            }
+        }
+        val info = JSONObject(invokeBridge("__zyGetBrowserInfo"))
+        browserInfo = info.optString("encrypted")
+        check(browserInfo.isNotBlank()) { "汽水登录浏览器安全信息生成失败" }
+        ready = true
+    }
+
+    private fun hostHtml(): String = """
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="$AUTH_PATH/sdk-glue.js"></script>
+<script>
+window._SdkGlueInit({ self: { aid: 386088, pageId: 24554 }, bdms: { aid: 386088, paths: ['/passport'] } });
+function xor5Hex(value) {
+  const bytes = new TextEncoder().encode(String(value));
+  let result = '';
+  for (const byte of bytes) result += (byte ^ 5).toString(16);
+  return result;
+}
+async function storageStatus() {
+  let usage, quota;
+  try { const e = await navigator.storage.estimate(); usage = e.usage; quota = e.quota; } catch (_) {}
+  let size = 0;
+  try { for (const k in localStorage) { if (Object.prototype.hasOwnProperty.call(localStorage, k)) size += localStorage[k].length; } } catch (_) { size = -1; }
+  return {
+    indexedDB: { idb: typeof indexedDB, open: indexedDB && typeof indexedDB.open, indexedDB: typeof indexedDB, IDBKeyRange: typeof IDBKeyRange, openDatabase: typeof window.openDatabase, isSafari: false, hasFetch: typeof fetch === 'function' && fetch.toString().includes('[native code') },
+    localStorage: { isSupportLStorage: true, size, write: true },
+    storageQuotaStatus: { usage, quota, isPrivate: Boolean(quota && quota < 120000000) }
+  };
+}
+function webglInfo() {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+    const debug = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    return { vendor: gl && gl.getParameter(debug && debug.UNMASKED_VENDOR_WEBGL), renderer: gl && gl.getParameter(debug && debug.UNMASKED_RENDERER_WEBGL) };
+  } catch (_) { return {}; }
+}
+window.__zyBrowserInfo = async function () {
+  let permissions = [];
+  try { const p = await navigator.permissions.query({ name: 'notifications' }); permissions = [{ name: 'notifications', state: p.state }]; } catch (_) {}
+  const navigation = performance.getEntries()[0] || {};
+  const info = {
+    hardwareConcurrency: navigator.hardwareConcurrency,
+    webdriver: Boolean(navigator.webdriver || /headless/i.test(navigator.userAgent)),
+    chromedriver: false, shelldriver: false,
+    plugins: navigator.plugins ? navigator.plugins.length : 0,
+    permissions,
+    innerHeight: window.innerHeight, innerWidth: window.innerWidth,
+    outerHeight: window.outerHeight, outerWidth: window.outerWidth,
+    stoargeStatus: await storageStatus(),
+    webgl: webglInfo(),
+    notificationPermission: window.Notification ? Notification.permission : 'denied',
+    userAgent: navigator.userAgent,
+    platform: navigator.platform,
+    language: navigator.language,
+    request_host: 'resources',
+    request_pathname: '/main.asar/main.html',
+    guleStart: navigation.startTime || 0,
+    guleDuration: navigation.duration || 0,
+    bit_protocol: 'false', bit_helper: false
+  };
+  return { encrypted: xor5Hex(JSON.stringify(info)) };
+};
+window.__zyGetBrowserInfo = async function (requestId) {
+  try {
+    const result = await window.__zyBrowserInfo();
+    window.ZyQishuiBridge.onResult(requestId, JSON.stringify(result));
+  } catch (error) {
+    window.ZyQishuiBridge.onError(requestId, String(error && error.message || error));
+  }
+};
+window.__zyPassportRequest = function (requestId, request) {
+  try {
+    const xhr = new XMLHttpRequest();
+    xhr.open(request.method || 'GET', request.url, true);
+    for (const [name, value] of Object.entries(request.headers || {})) {
+      if (/^(user-agent|referer|origin)$/i.test(name)) continue;
+      try { xhr.setRequestHeader(name, String(value)); } catch (_) {}
+    }
+    xhr.timeout = request.timeout || 30000;
+    xhr.onload = () => window.ZyQishuiBridge.onResult(requestId, JSON.stringify({
+      status: xhr.status, body: xhr.responseText, responseURL: xhr.responseURL
+    }));
+    xhr.onerror = () => window.ZyQishuiBridge.onError(requestId, '汽水登录网络请求失败');
+    xhr.ontimeout = () => window.ZyQishuiBridge.onError(requestId, '汽水登录网络请求超时');
+    xhr.send(request.body == null ? null : request.body);
+  } catch (error) {
+    window.ZyQishuiBridge.onError(requestId, String(error && error.message || error));
+  }
+};
+window.__zySecurityReady = function () {
+  return Boolean(window.bdms && window._sdkGlueVersionMap && window._sdkGlueVersionMap.bdmsVersion);
+};
+</script></head><body></body></html>
+""".trimIndent()
+
+    private suspend fun loadPage(url: String) {
+        val waiter = CompletableDeferred<Unit>()
+        withContext(Dispatchers.Main.immediate) {
+            pageWaiter?.second?.cancel()
+            pageWaiter = url to waiter
+            webView?.loadUrl(url) ?: error("汽水登录安全页面未初始化")
+        }
+        withTimeout(20000) { waiter.await() }
+    }
+
+    private suspend fun evaluate(script: String): String = withContext(Dispatchers.Main.immediate) {
+        val result = CompletableDeferred<String>()
+        webView?.evaluateJavascript(script) { value -> result.complete(value ?: "null") }
+            ?: error("汽水登录安全页面未初始化")
+        result.await()
+    }
+
+    private suspend fun invokeBridge(functionName: String, payload: JSONObject? = null): String {
+        val requestId = UUID.randomUUID().toString()
+        val result = CompletableDeferred<String>()
+        callbacks[requestId] = result
+        val args = buildString {
+            append(JSONObject.quote(requestId))
+            if (payload != null) append(',').append(payload.toString())
+        }
+        withContext(Dispatchers.Main.immediate) {
+            webView?.evaluateJavascript("window.$functionName && window.$functionName($args);", null)
+                ?: error("汽水登录安全页面未初始化")
+        }
+        return try {
+            withTimeout(35000) { result.await() }
+        } finally {
+            callbacks.remove(requestId)
+        }
+    }
+
+    private suspend fun collectCookies(): String = withContext(Dispatchers.Main.immediate) {
+        val manager = CookieManager.getInstance()
+        val merged = linkedMapOf<String, String>()
+        cookieOrigins.forEach { origin ->
+            manager.getCookie(origin).orEmpty().split(';').forEach { part ->
+                val i = part.indexOf('=')
+                if (i > 0) {
+                    val name = part.substring(0, i).trim()
+                    val value = part.substring(i + 1).trim()
+                    if (name.isNotBlank() && value.isNotBlank()) merged[name] = value
+                }
+            }
+        }
+        manager.flush()
+        merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+    private fun md5Hex(value: String): String =
+        MessageDigest.getInstance("MD5").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    private data class Response(val status: Int, val body: String, val cookie: String)
+
+    private suspend fun request(
+        context: Context,
+        method: String,
+        pathname: String,
+        trace: String,
+        params: Map<String, String> = emptyMap(),
+        form: Map<String, String>? = null
+    ): Response = requestMutex.withLock {
+        ensureReady(context)
+        val query = linkedMapOf(
+            "passport_jssdk_version" to "2.4.13",
+            "passport_jssdk_type" to "normal",
+            "is_from_ttaccountsdk" to "1",
+            "aid" to "386088",
+            "language" to "zh",
+            "account_sdk_source" to "web",
+            "p_js_v" to "2.4.13",
+            "p_js_t" to "pro",
+            "p_zt" to "3.3.5",
+            "p_ver" to "1.0.29",
+            "request_host" to "app%3A%2F%2Fresources",
+            "p_bd" to "1.0.0.41",
+            "biz_trace_id" to trace,
+            "is_new_login" to "1",
+            "is_from_iesaccountsaas" to "1",
+            "device_id" to identity.deviceId,
+            "install_id" to identity.installId,
+            "did" to identity.deviceId,
+            "iid" to identity.installId,
+            "device_platform" to "PC",
+            "version_code" to "3.5.2",
+            "account_sdk_source_info" to browserInfo,
+            "msToken" to identity.msToken
+        ).apply { putAll(params) }
+        val target = API_BASE + pathname + "?" +
+            query.entries.joinToString("&") { "${it.key}=${enc(it.value)}" }
+        val traceId = ByteArray(16).also(secureRandom::nextBytes)
+            .joinToString("") { "%02x".format(it) }
+        val headers = linkedMapOf(
+            "Accept" to "application/json, text/javascript",
+            "x-tt-passport-verify-portrait" to identity.portrait,
+            "x-tt-passport-trace-id" to trace,
+            "x-tt-trace-id" to "00-$traceId-${traceId.take(16)}-01"
+        )
+        val body = form?.entries?.joinToString("&") { "${enc(it.key)}=${enc(it.value)}" }
+        if (body != null) {
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            headers["x-ss-stub"] = md5Hex(body).uppercase()
+        }
+        val payload = JSONObject().apply {
+            put("method", method.uppercase())
+            put("url", target)
+            put("headers", JSONObject(headers as Map<*, *>))
+            put("body", body ?: JSONObject.NULL)
+            put("timeout", 30000)
+        }
+        val result = JSONObject(invokeBridge("__zyPassportRequest", payload))
+        val status = result.optInt("status", 0)
+        val responseUrl = result.optString("responseURL")
+        check(responseUrl.contains("a_bogus=") && responseUrl.contains("msToken=")) {
+            "汽水登录安全参数注入失败，请更新 Android System WebView 后重试"
+        }
+        check(status in 200..399) { "汽水登录服务 HTTP $status" }
+        Response(status, result.optString("body"), collectCookies())
+    }
+
+    private suspend fun clearSessionCookies() = withContext(Dispatchers.Main.immediate) {
+        val manager = CookieManager.getInstance()
+        cookieOrigins.forEach { origin ->
+            sessionNames.forEach { name ->
+                manager.setCookie(origin, "$name=; Max-Age=0; Path=/; Secure")
+                manager.setCookie(origin, "$name=; Max-Age=0; Path=/; Domain=.qishui.com; Secure")
+            }
+        }
+        manager.flush()
+    }
+
+    suspend fun createQr(context: Context): QrTicket {
+        ensureReady(context)
+        val trace = UUID.randomUUID().toString().take(8)
+        clearSessionCookies()
+        withContext(Dispatchers.Main.immediate) {
+            CookieManager.getInstance().setCookie(
+                API_BASE, "biz_trace_id=$trace; Path=/; Domain=qishui.com; Secure; SameSite=Lax"
+            )
+            CookieManager.getInstance().flush()
+        }
+        val response = request(
+            context, "GET", "/passport/web/get_qrcode/", trace,
+            params = linkedMapOf(
+                "next" to API_BASE, "need_logo" to "false", "need_short_url" to "false"
+            )
+        )
+        val root = JSONObject(response.body)
+        val data = root.optJSONObject("data") ?: root
+        val errorCode = data.optInt("error_code", root.optInt("error_code", 0))
+        if (errorCode == 2046) throw IllegalStateException("汽水登录触发安全验证，请稍后重试")
+        check(errorCode == 0) { "汽水二维码创建失败（$errorCode）" }
+        val token = data.optString("token")
+        check(token.isNotBlank()) { "汽水二维码缺少确认凭据" }
+        val indexUrl = data.optString("qrcode_index_url")
+        val scanToken = Regex("""[?&]token=([^&]+)""").find(indexUrl)?.groupValues?.get(1)
+            ?.let { java.net.URLDecoder.decode(it, "UTF-8") }?.takeIf { it.isNotBlank() } ?: token
+        val scanUrl = if (indexUrl.startsWith("https://bff-pc.qishui.com/light/invoke/scan_login")) {
+            indexUrl
+        } else {
+            "https://bff-pc.qishui.com/light/invoke/scan_login?token=${enc(scanToken)}" +
+                "&os=Windows&computer_name=ZYMusic"
+        }
+        val frontier = data.optString("is_frontier").lowercase() in listOf("true", "1")
+        return QrTicket(token, scanUrl, frontier, trace)
+    }
+
+    suspend fun checkQr(context: Context, ticket: QrTicket): QrState = runCatching {
+        val response = request(
+            context, "POST", "/passport/web/check_qrconnect/", ticket.trace,
+            form = linkedMapOf(
+                "need_logo" to "false",
+                "need_short_url" to "false",
+                "is_frontier" to ticket.frontier.toString(),
+                "token" to ticket.token,
+                "is_new_login" to "1",
+                "next" to API_BASE
+            )
+        )
+        val root = JSONObject(response.body)
+        val data = root.optJSONObject("data") ?: root
+        val cookies = linkedMapOf<String, String>()
+        fun merge(header: String) {
+            header.split(';').forEach { part ->
+                val i = part.indexOf('=')
+                if (i > 0) cookies[part.substring(0, i).trim()] = part.substring(i + 1).trim()
+            }
+        }
+        merge(response.cookie)
+        merge(data.optString("session_cookie"))
+        val errorCode = data.optInt("error_code", root.optInt("error_code", 0))
+        val status = data.optString("status").lowercase()
+        val confirmed = data.optString("logged_in").lowercase() in listOf("true", "1") ||
+            status in listOf("3", "confirmed", "success")
+        val hasSession = listOf("sessionid", "sessionid_ss", "sid_guard", "sid_tt")
+            .any { !cookies[it].isNullOrBlank() }
+        when {
+            errorCode == 2046 -> QrState.Failed("汽水登录触发安全验证，请刷新二维码重试")
+            errorCode == 2 || status in listOf("expired", "timeout", "5") -> QrState.Expired
+            errorCode == 7 && !confirmed -> QrState.Waiting
+            errorCode != 0 && !(errorCode == 7 && confirmed && hasSession) ->
+                QrState.Failed("汽水扫码确认失败（$errorCode），请刷新二维码")
+            confirmed -> {
+                if (!hasSession) {
+                    QrState.Failed("汽水授权完成，但未返回账号会话，请刷新二维码重试")
+                } else {
+                    val cookie = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+                    if (verifyCookie(cookie)) QrState.Success(cookie)
+                    else QrState.Failed("汽水登录会话验证失败，请刷新二维码重试")
+                }
+            }
+            status in listOf("2", "scanned") -> QrState.Scanned
+            else -> QrState.Waiting
+        }
+    }.getOrElse { QrState.Failed(it.message ?: "汽水登录请求失败") }
+
+    private fun verifyCookie(cookie: String): Boolean = runCatching {
+        val conn = URL("$API_BASE/luna/pc/me?aid=386088").openConnection() as HttpURLConnection
+        conn.connectTimeout = 12000
+        conn.readTimeout = 12000
+        conn.instanceFollowRedirects = false
+        conn.setRequestProperty("User-Agent", UA)
+        conn.setRequestProperty("Accept", "application/json")
+        conn.setRequestProperty("Cookie", cookie)
+        if (conn.responseCode !in 200..299) return false
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val root = JSONObject(body)
+        fun findId(obj: JSONObject?): String {
+            if (obj == null) return ""
+            for (key in listOf("user_id", "userId", "uid", "id")) {
+                val v = obj.optString(key)
+                if (v.isNotBlank() && v != "0") return v
+            }
+            for (key in listOf("my_info", "user", "user_info", "data")) {
+                val found = findId(obj.optJSONObject(key))
+                if (found.isNotBlank()) return found
+            }
+            return ""
+        }
+        findId(root).isNotBlank()
+    }.getOrDefault(false)
+}

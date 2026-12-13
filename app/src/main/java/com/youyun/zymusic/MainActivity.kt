@@ -16,6 +16,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -141,6 +143,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -546,10 +549,22 @@ private fun addTracksToCustomPlaylist(
     return added
 }
 
+fun searchFieldTextStyle(size: androidx.compose.ui.unit.TextUnit): androidx.compose.ui.text.TextStyle =
+    androidx.compose.ui.text.TextStyle(
+        fontSize = size,
+        lineHeight = size * 1.45f,
+        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.None
+        )
+    )
+
 private fun platformLabel(source: String): String = when (source) {
     "qq" -> "QQ音乐"
     "kugou" -> "酷狗"
     "soda" -> "汽水音乐"
+    "bilibili" -> "哔哩哔哩"
     "local" -> "本地"
     else -> "网易云"
 }
@@ -660,6 +675,8 @@ object DownloadManager {
         val url = when {
             track.source == "qq" || track.qqMid.isNotBlank() ->
                 runCatching { QqMusic.fetchSongUrl(track.qqMid, track.qqMediaMid, qqCookie.ifBlank { null }, "320k").url }.getOrNull()
+            track.source == "bilibili" ->
+                runCatching { Bilibili.playUrl(track.extraId).first }.getOrNull()
             track.source == "netease" && track.id > 0 ->
                 runCatching { Netease.fetchSongUrl(track.id, neteaseCookie.ifBlank { null }, "exhigh")?.first }.getOrNull()
             else -> null
@@ -669,6 +686,7 @@ object DownloadManager {
             return
         }
         val ext = when {
+            track.source == "bilibili" -> "m4a"
             url.contains(".flac", ignoreCase = true) -> "flac"
             url.contains(".m4a", ignoreCase = true) -> "m4a"
             else -> "mp3"
@@ -678,13 +696,14 @@ object DownloadManager {
             val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
             conn.connectTimeout = 15000
             conn.readTimeout = 60000
-            conn.setRequestProperty("Referer", "https://music.163.com/")
+            conn.setRequestProperty("Referer", if (track.source == "bilibili") Bilibili.REFERER else "https://music.163.com/")
+            if (track.source == "bilibili") conn.setRequestProperty("User-Agent", Bilibili.UA)
             val total = conn.contentLengthLong
             task.totalBytes = if (total > 0) total else 0L
             val resolver = context.contentResolver
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "${task.fileName}.$ext")
-                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, if (ext == "flac") "audio/flac" else "audio/mpeg")
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, when (ext) { "flac" -> "audio/flac"; "m4a" -> "audio/mp4"; else -> "audio/mpeg" })
                 if (Build.VERSION.SDK_INT >= 29) {
                     put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Music/ZYMusic")
                     put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
@@ -1012,6 +1031,7 @@ class PlayerEngine {
     var repeatOne by mutableStateOf(false)
     private var started = false
     private var pendingSoda: SodaStream? = null
+    private var pendingBiliUrl: String? = null
     private var attemptId = 0
     private var attemptStartedAt = 0L
     private var pendingError: String? = null
@@ -1295,9 +1315,10 @@ class PlayerEngine {
 
     private suspend fun resolvePlayUrl(item: QueueItem, attempt: Int, onFailure: (String) -> Unit): String? {
         pendingSoda = null
+        pendingBiliUrl = null
         val platform = when {
             item.qqMid.isNotBlank() -> "qq"
-            item.source in listOf("kugou", "soda") -> item.source
+            item.source in listOf("kugou", "soda", "bilibili") -> item.source
             else -> "netease"
         }
         val songId = if (platform == "qq") item.qqMid else item.neteaseId.toString()
@@ -1305,6 +1326,15 @@ class PlayerEngine {
         var builtinError = ""
         var pluginError = ""
         suspend fun official(): String? {
+            if (platform == "bilibili") {
+                val result = withContext(Dispatchers.IO) { Bilibili.playUrl(item.extraId) }
+                if (result.first.isNullOrBlank()) { officialError = result.second; return null }
+                if (attempt == attemptId) {
+                    qualityLabel = result.second
+                    pendingBiliUrl = result.first
+                }
+                return result.first
+            }
             if (platform in listOf("kugou", "soda")) {
                 if (platform == "soda") {
                     val result = withContext(Dispatchers.IO) { Platforms.sodaResolve(item.extraId) }
@@ -1449,6 +1479,14 @@ class PlayerEngine {
             }
             if (sodaStream != null) {
                 mp.setMediaSource(SodaPlayer.mediaSource(ctx, sodaStream))
+            } else if (pendingBiliUrl != null && pendingBiliUrl == source.toString()) {
+                val httpFactory = DefaultHttpDataSource.Factory()
+                    .setUserAgent(Bilibili.UA)
+                    .setDefaultRequestProperties(mapOf("Referer" to Bilibili.REFERER))
+                mp.setMediaSource(
+                    ProgressiveMediaSource.Factory(httpFactory)
+                        .createMediaSource(MediaItem.fromUri(uri))
+                )
             } else {
                 mp.setMediaItem(MediaItem.fromUri(uri))
             }
@@ -2393,6 +2431,7 @@ fun ZYMusicApp() {
         val list = withContext(Dispatchers.IO) {
             val curItem = engine.queue.getOrNull(engine.index)
             when {
+                curItem?.source == "bilibili" -> Bilibili.lyrics(curItem.extraId)
                 curItem?.source == "kugou" -> Platforms.kugouLyrics(engine.currentTitle, engine.currentArtist, curItem.extraId, engine.durationMs)
                 engine.currentQqMid.isNotBlank() -> QqMusic.fetchLyrics(engine.currentQqMid, qqCookie.ifBlank { null })
                 else -> engine.currentNeteaseId?.let { Netease.fetchLyrics(it, cookie.ifBlank { null }) } ?: emptyList()
@@ -2757,6 +2796,7 @@ fun ZYMusicApp() {
                                 onToggleCollect = { toggleCollectPlaylist(route.playlist) },
                                 favoriteTracks = favoriteTracks,
                                 onToggleFavoriteTrack = { track -> toggleFavoriteTrack(track) },
+                                customName = route.customName,
                                 onBack = { popRoute() }, onToast = { toast = it }
                             )
                         }
@@ -3496,7 +3536,7 @@ fun HomeScreen(
                     Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Search, contentDescription = null, tint = Muted)
                         Spacer(Modifier.width(8.dp))
-                        Text("搜索歌曲、歌手、专辑...", color = Muted, fontSize = 14.sp)
+                        Text("搜索歌曲、歌手、专辑...", color = Muted, style = searchFieldTextStyle(14.sp))
                     }
                 }
             }
@@ -3736,7 +3776,7 @@ fun PlaylistsScreen(
             text = {
                 OutlinedTextField(
                     value = name, onValueChange = { name = it },
-                    placeholder = { Text("歌单名称") }, singleLine = true,
+                    placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
                     shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -3768,11 +3808,11 @@ fun PlaylistsScreen(
             title = { Text("导入歌单", color = Ink) },
             text = {
                 Column {
-                    Text("粘贴网易云或 QQ 音乐歌单链接，也可以直接填歌单 ID", color = Muted, fontSize = 13.sp)
+                    Text("粘贴网易云 / QQ 音乐歌单链接、单曲链接，或哔哩哔哩分享链接", color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = link, onValueChange = { link = it },
-                        placeholder = { Text("歌单链接或 ID") }, singleLine = false,
+                        placeholder = { Text("歌单链接或 ID", style = searchFieldTextStyle(16.sp)) }, singleLine = false,
                         shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -3780,14 +3820,50 @@ fun PlaylistsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     val text = link.trim()
-                    val id = Regex("""(?:id=|playlist/|disstid=)(\d+)""").find(text)?.groupValues?.get(1)?.toLongOrNull()
-                        ?: text.toLongOrNull()
-                    if (id == null || id <= 0) {
-                        onToast("没认出歌单 ID，换个链接试试")
-                    } else {
-                        val source = if (text.contains("qq.com") || text.contains("disstid")) "qq" else "netease"
-                        showImportDialog = false
-                        onPlaylist(NeteasePlaylist(id, "导入歌单", "", 0, 0L, source = source))
+                    val qqSongMid = Regex("""(?:songDetail/|songmid=)([A-Za-z0-9]{10,})""").find(text)
+                        ?.groupValues?.get(1)
+                    val neteaseSongId = Regex("""(?:song\?id=|song/)(\d+)""").find(text)
+                        ?.groupValues?.get(1)?.toLongOrNull()
+                    when {
+                        Bilibili.isBiliLink(text) || qqSongMid != null || neteaseSongId != null -> {
+                            scope.launch {
+                                val imported = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        when {
+                                            Bilibili.isBiliLink(text) -> Bilibili.fetchTracks(text)
+                                            qqSongMid != null -> listOfNotNull(QqMusic.fetchSongDetail(qqSongMid))
+                                            else -> listOfNotNull(
+                                                Netease.fetchSongDetail(neteaseSongId!!, cookie.ifBlank { null })
+                                            )
+                                        }
+                                    }.getOrDefault(emptyList())
+                                }
+                                if (imported.isEmpty()) {
+                                    onToast("没认出这个链接，或拿不到歌曲，换个分享链接试试")
+                                } else {
+                                    val targetName = if (Bilibili.isBiliLink(text)) "哔哩哔哩导入" else "链接导入"
+                                    val added = addTracksToCustomPlaylist(
+                                        prefs, targetName,
+                                        imported.map { it.toQueueItem().toSavedTrack() }
+                                    )
+                                    customNames = loadCustomPlaylistNames(prefs)
+                                    showImportDialog = false
+                                    onToast(if (added > 0) "已导入 $added 首到「$targetName」" else "这些歌已经在「$targetName」里了")
+                                    onOpenCustom(targetName)
+                                }
+                            }
+                        }
+                        else -> {
+                            val id = Regex("""(?:id=|playlist/|disstid=)(\d+)""").find(text)?.groupValues?.get(1)?.toLongOrNull()
+                                ?: text.toLongOrNull()
+                            if (id == null || id <= 0) {
+                                onToast("没认出歌单 ID，换个链接试试")
+                            } else {
+                                val source = if (text.contains("qq.com") || text.contains("disstid")) "qq" else "netease"
+                                showImportDialog = false
+                                onPlaylist(NeteasePlaylist(id, "导入歌单", "", 0, 0L, source = source))
+                            }
+                        }
                     }
                 }) { Text("导入", color = VinylOrange) }
             },
@@ -3978,11 +4054,11 @@ fun PlaylistsScreen(
                                         value = localQuery,
                                         onValueChange = { localQuery = it },
                                         singleLine = true,
-                                        textStyle = androidx.compose.ui.text.TextStyle(color = Ink, fontSize = 15.sp),
+                                        textStyle = searchFieldTextStyle(15.sp).copy(color = Ink),
                                         modifier = Modifier.weight(1f).padding(vertical = 10.dp),
                                         decorationBox = { inner ->
                                             if (localQuery.isEmpty()) {
-                                                Text("搜索歌单", color = Muted, fontSize = 15.sp)
+                                                Text("搜索歌单", color = Muted, style = searchFieldTextStyle(15.sp))
                                             }
                                             inner()
                                         }
@@ -4270,6 +4346,7 @@ fun PlaylistDetailScreen(
     onToggleCollect: () -> Unit = {},
     favoriteTracks: List<SavedTrack> = emptyList(),
     onToggleFavoriteTrack: (NeteaseTrack) -> Unit = {},
+    customName: String? = null,
     cookie: String,
     onBack: () -> Unit,
     onToast: (String) -> Unit
@@ -4351,6 +4428,9 @@ fun PlaylistDetailScreen(
     var showOpsSheet by remember { mutableStateOf(false) }
     var addToTracks by remember { mutableStateOf<List<NeteaseTrack>>(emptyList()) }
     var showAddToSheet by remember { mutableStateOf(false) }
+    var showDetailMenu by remember { mutableStateOf(false) }
+    var showImportMusic by remember { mutableStateOf(false) }
+    var importingMusic by remember { mutableStateOf(false) }
     val displayTracks = remember(tracks.toList(), sortMode, searchQuery) {
         val indexed = tracks.mapIndexed { index, track -> index to track }
         val filtered = if (searchQuery.isBlank()) indexed else indexed.filter { (_, track) ->
@@ -4377,6 +4457,69 @@ fun PlaylistDetailScreen(
     fun doDownload(list: List<NeteaseTrack>) {
         DownloadManager.enqueue(detailContext.applicationContext, list, cookie, qqCookie)
         onToast("已加入下载 ${list.size} 首，可在「我的 - 下载管理」查看进度")
+    }
+    fun doImportMusic(rawText: String) {
+        val text = rawText.trim()
+        if (text.isBlank() || importingMusic) return
+        importingMusic = true
+        detailScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                runCatching {
+                    when {
+                        Bilibili.isBiliLink(text) -> Bilibili.fetchTracks(text)
+                        text.contains("qq.com") -> {
+                            val dissId = Regex("""(?:disstid=|dissid=|playlist/)(\d+)""").find(text)
+                                ?.groupValues?.get(1)?.toLongOrNull()
+                            val songMid = Regex("""(?:songDetail/|songmid=|mid=)([A-Za-z0-9]{10,})""").find(text)
+                                ?.groupValues?.get(1)
+                            when {
+                                dissId != null && dissId > 0 ->
+                                    QqMusic.fetchPlaylistTracks(dissId, qqCookie.ifBlank { null })
+                                !songMid.isNullOrBlank() ->
+                                    listOfNotNull(QqMusic.fetchSongDetail(songMid))
+                                else -> emptyList()
+                            }
+                        }
+                        else -> {
+                            val playlistId = Regex("""(?:playlist\?id=|playlist/)(\d+)""").find(text)
+                                ?.groupValues?.get(1)?.toLongOrNull()
+                            val songId = Regex("""(?:song\?id=|song/)(\d+)""").find(text)
+                                ?.groupValues?.get(1)?.toLongOrNull()
+                                ?: Regex("""id=(\d+)""").find(text)?.groupValues?.get(1)?.toLongOrNull()
+                            when {
+                                playlistId != null && playlistId > 0 ->
+                                    Netease.fetchPlaylistTracks(playlistId, cookie)
+                                songId != null && songId > 0 ->
+                                    listOfNotNull(Netease.fetchSongDetail(songId, cookie.ifBlank { null }))
+                                else -> emptyList()
+                            }
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }
+            importingMusic = false
+            if (imported.isEmpty()) {
+                onToast("没认出这个链接，或拿不到歌曲，换个分享链接试试")
+                return@launch
+            }
+            showImportMusic = false
+            if (customName != null) {
+                val added = addTracksToCustomPlaylist(
+                    detailPrefs, customName,
+                    imported.map { it.toQueueItem().toSavedTrack() }
+                )
+                refreshSeed++
+                onToast(if (added > 0) "已导入 $added 首到当前歌单" else "这些歌已经在当前歌单里了")
+            } else {
+                val existingKeys = tracks.map { it.toQueueItem().toSavedTrack().key() }.toSet()
+                val fresh = imported.filter { it.toQueueItem().toSavedTrack().key() !in existingKeys }
+                tracks.addAll(fresh)
+                onToast(
+                    if (fresh.isNotEmpty()) "已导入 ${fresh.size} 首到当前列表（平台歌单不能写回，本地歌单可保存）"
+                    else "这些歌已经在当前歌单里了"
+                )
+            }
+        }
     }
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         Box(
@@ -4406,6 +4549,11 @@ fun PlaylistDetailScreen(
                 )
             )
         }
+        Box(
+            modifier = Modifier.fillMaxSize()
+                .padding(top = headerHeight + 62.dp)
+                .background(CardBg)
+        )
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -4495,11 +4643,11 @@ fun PlaylistDetailScreen(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
                                 singleLine = true,
-                                textStyle = androidx.compose.ui.text.TextStyle(color = Ink, fontSize = 15.sp),
+                                textStyle = searchFieldTextStyle(15.sp).copy(color = Ink),
                                 modifier = Modifier.weight(1f).padding(vertical = 10.dp),
                                 decorationBox = { inner ->
                                     if (searchQuery.isEmpty()) {
-                                        Text("搜索歌曲、歌手或专辑", color = Muted, fontSize = 15.sp)
+                                        Text("搜索歌曲、歌手或专辑", color = Muted, style = searchFieldTextStyle(15.sp))
                                     }
                                     inner()
                                 }
@@ -4643,11 +4791,31 @@ fun PlaylistDetailScreen(
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).alpha(topBarFraction)
                 )
-                IconButton(onClick = { refreshSeed++ }, modifier = Modifier.size(42.dp)) {
-                    Icon(
-                        Icons.Filled.Refresh, contentDescription = "刷新歌单",
-                        tint = lerp(Color.White, Ink, topBarFraction), modifier = Modifier.size(26.dp)
-                    )
+                Box {
+                    IconButton(onClick = { showDetailMenu = true }, modifier = Modifier.size(42.dp)) {
+                        Icon(
+                            Icons.Filled.MoreVert, contentDescription = "更多",
+                            tint = lerp(Color.White, Ink, topBarFraction), modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    DropdownMenu(expanded = showDetailMenu, onDismissRequest = { showDetailMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("刷新歌单", color = Ink) },
+                            leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Ink) },
+                            onClick = {
+                                showDetailMenu = false
+                                refreshSeed++
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("导入音乐", color = Ink) },
+                            leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Ink) },
+                            onClick = {
+                                showDetailMenu = false
+                                showImportMusic = true
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -4722,6 +4890,44 @@ fun PlaylistDetailScreen(
                     }
                 }
             }
+        }
+        if (showImportMusic) {
+            var importLink by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { if (!importingMusic) showImportMusic = false },
+                title = { Text("导入音乐", color = Ink) },
+                text = {
+                    Column {
+                        Text(
+                            "粘贴网易云 / QQ 音乐 / 哔哩哔哩分享链接，单曲、歌单、B站视频都可以",
+                            color = Muted, fontSize = 13.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = importLink, onValueChange = { importLink = it },
+                            placeholder = { Text("分享链接", color = Muted, style = searchFieldTextStyle(16.sp)) },
+                            textStyle = searchFieldTextStyle(16.sp).copy(color = Ink),
+                            singleLine = false,
+                            shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                        )
+                        if (importingMusic) {
+                            Spacer(Modifier.height(10.dp))
+                            Text("正在解析链接…", color = Muted, fontSize = 13.sp)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { doImportMusic(importLink) }, enabled = !importingMusic) {
+                        Text("导入", color = VinylOrange)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showImportMusic = false }, enabled = !importingMusic) {
+                        Text("取消", color = Muted)
+                    }
+                },
+                containerColor = CardBg
+            )
         }
         if (showSortSheet) {
             ModalBottomSheet(
@@ -4883,7 +5089,7 @@ fun PlaylistDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = newName, onValueChange = { newName = it },
-                            placeholder = { Text("新建歌单名称") }, singleLine = true,
+                            placeholder = { Text("新建歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
                             shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(10.dp))
@@ -5058,8 +5264,8 @@ fun SearchScreen(
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = { Text("搜索歌曲、歌手、专辑...", fontSize = 14.sp) },
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+                        placeholder = { Text("搜索歌曲、歌手、专辑...", color = Muted, style = searchFieldTextStyle(14.sp)) },
+                        textStyle = searchFieldTextStyle(14.sp).copy(color = Ink),
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         trailingIcon = {
                             if (query.isNotEmpty()) {
@@ -5075,7 +5281,7 @@ fun SearchScreen(
                             onSearch = { doSearch(query) },
                             onDone = { doSearch(query) }
                         ),
-                        modifier = Modifier.weight(1f).height(48.dp)
+                        modifier = Modifier.weight(1f).heightIn(min = 52.dp)
                     )
                 }
                 if (!searched) {
@@ -6975,7 +7181,7 @@ private fun PluginsSettingsContent(
                         value = link,
                         onValueChange = { link = it },
                         label = { Text("或粘贴插件链接") },
-                        placeholder = { Text("https://…/latest.js") },
+                        placeholder = { Text("https://…/latest.js", style = searchFieldTextStyle(16.sp)) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -8144,32 +8350,45 @@ private fun SodaWebLoginDialog(
     onSuccess: (String) -> Unit,
     onToast: (String) -> Unit
 ) {
-    var status by remember { mutableStateOf("在网页里登录汽水音乐，登录成功后自动返回") }
-    fun collectCookie(): String {
-        val manager = android.webkit.CookieManager.getInstance()
-        val fields = linkedMapOf<String, String>()
-        listOf(
-            "https://www.qishui.com", "https://qishui.com", "https://api.qishui.com",
-            "https://www.douyin.com", "https://douyin.com"
-        ).forEach { origin ->
-            manager.getCookie(origin)?.split(';')?.forEach { part ->
-                val i = part.indexOf('=')
-                if (i > 0) fields[part.substring(0, i).trim()] = part.substring(i + 1).trim()
+    val context = LocalContext.current
+    var status by remember { mutableStateOf("正在生成汽水音乐登录二维码…") }
+    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var round by remember { mutableIntStateOf(0) }
+    LaunchedEffect(round) {
+        qrBitmap = null
+        status = "正在生成汽水音乐登录二维码…"
+        val ticket = runCatching {
+            withContext(Dispatchers.IO) { SodaPassport.createQr(context.applicationContext) }
+        }.getOrElse {
+            status = it.message ?: "汽水二维码生成失败，请重试"
+            null
+        } ?: return@LaunchedEffect
+        qrBitmap = runCatching { makeQrBitmap(ticket.scanUrl) }.getOrNull()
+        status = "请用汽水音乐 App 扫码登录"
+        val deadline = System.currentTimeMillis() + 4 * 60_000L
+        while (System.currentTimeMillis() < deadline) {
+            delay(2600)
+            val state = withContext(Dispatchers.IO) {
+                SodaPassport.checkQr(context.applicationContext, ticket)
+            }
+            when (state) {
+                is SodaPassport.QrState.Success -> {
+                    onSuccess(state.cookie)
+                    return@LaunchedEffect
+                }
+                SodaPassport.QrState.Scanned -> status = "已扫码，请在汽水音乐 App 里确认登录"
+                SodaPassport.QrState.Waiting -> Unit
+                SodaPassport.QrState.Expired -> {
+                    status = "二维码已过期，请刷新"
+                    return@LaunchedEffect
+                }
+                is SodaPassport.QrState.Failed -> {
+                    status = state.message
+                    return@LaunchedEffect
+                }
             }
         }
-        val hasSession = listOf("sessionid", "sessionid_ss", "sid_tt", "sid_guard")
-            .any { !fields[it].isNullOrBlank() }
-        return if (hasSession) fields.entries.joinToString("; ") { "${it.key}=${it.value}" } else ""
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(2000)
-            val cookie = collectCookie()
-            if (cookie.isNotBlank()) {
-                onSuccess(cookie)
-                return@LaunchedEffect
-            }
-        }
+        status = "二维码已过期，请刷新"
     }
     Dialog(
         onDismissRequest = onDismiss,
@@ -8180,39 +8399,27 @@ private fun SodaWebLoginDialog(
             colors = CardDefaults.cardColors(containerColor = CardBg),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("汽水音乐登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink, modifier = Modifier.weight(1f))
                     TextButton(onClick = onDismiss) { Text("取消") }
                 }
-                Text(status, color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
-                AndroidView(
-                    factory = { context ->
-                        android.webkit.WebView(context).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.userAgentString =
-                                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-                            android.webkit.CookieManager.getInstance().setAcceptCookie(true)
-                            android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            webViewClient = android.webkit.WebViewClient()
-                            loadUrl("https://www.qishui.com/")
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(520.dp).clip(RoundedCornerShape(16.dp))
-                )
-                Spacer(Modifier.height(10.dp))
-                Row {
-                    TextButton(onClick = {
-                        val cookie = collectCookie()
-                        if (cookie.isNotBlank()) onSuccess(cookie)
-                        else {
-                            status = "还没检测到登录状态，请先在网页里完成登录"
-                            onToast("还没检测到登录状态，请先在网页里完成登录")
-                        }
-                    }) { Text("已完成登录") }
+                Spacer(Modifier.height(16.dp))
+                Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+                    val image = qrBitmap
+                    if (image != null) {
+                        Image(bitmap = image.asImageBitmap(), contentDescription = "汽水登录二维码", modifier = Modifier.fillMaxSize())
+                    } else {
+                        CircularProgressIndicator(color = VinylOrange)
+                    }
                 }
+                Spacer(Modifier.height(16.dp))
+                Text(status, color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                TextButton(onClick = { round++ }) { Text("刷新二维码") }
             }
         }
     }
@@ -8301,7 +8508,7 @@ fun LocalMusicScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String)
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("搜索本地音乐...") },
+            placeholder = { Text("搜索本地音乐...", color = Muted, style = searchFieldTextStyle(16.sp)) },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             singleLine = true,
             shape = RoundedCornerShape(24.dp),
@@ -8592,13 +8799,19 @@ fun NowPlayingScreen(
         }
     }
 
-    LaunchedEffect(songId, qqMid) {
+    val currentQueueItem = engine.queue.getOrNull(engine.index)
+    LaunchedEffect(songId, qqMid, currentQueueItem?.source, currentQueueItem?.extraId, engine.currentTitle) {
         lyrics.clear()
-        if (songId != null || qqMid.isNotBlank()) {
+        val item = engine.queue.getOrNull(engine.index)
+        if (songId != null || qqMid.isNotBlank() || item?.source in listOf("bilibili", "kugou")) {
             lyricsLoading = true
             val list = withContext(Dispatchers.IO) {
-                if (qqMid.isNotBlank()) QqMusic.fetchLyrics(qqMid, qqCookie.ifBlank { null })
-                else Netease.fetchLyrics(songId!!, cookie.ifBlank { null })
+                when {
+                    item?.source == "bilibili" -> Bilibili.lyrics(item.extraId)
+                    item?.source == "kugou" -> Platforms.kugouLyrics(engine.currentTitle, engine.currentArtist, item.extraId, engine.durationMs)
+                    qqMid.isNotBlank() -> QqMusic.fetchLyrics(qqMid, qqCookie.ifBlank { null })
+                    else -> Netease.fetchLyrics(songId!!, cookie.ifBlank { null })
+                }
             }
             lyrics.clear()
             lyrics.addAll(list)
@@ -8795,7 +9008,7 @@ fun NowPlayingScreen(
                         CircularProgressIndicator(color = if (flow) Color.White else VinylOrange)
                     }
                     lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(if (songId == null && qqMid.isBlank()) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
+                        Text(if (songId == null && qqMid.isBlank() && currentQueueItem?.source !in listOf("bilibili", "kugou")) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
                     }
                     else -> {
                         val syncedLyrics = remember(lyrics.size, songId, qqMid) { buildSyncedLyrics(lyrics) }
@@ -9158,7 +9371,7 @@ fun NowPlayingScreen(
                                     CircularProgressIndicator(color = if (flow) Color.White else VinylOrange)
                                 }
                                 lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(if (songId == null && qqMid.isBlank()) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
+                                    Text(if (songId == null && qqMid.isBlank() && currentQueueItem?.source !in listOf("bilibili", "kugou")) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
                                 }
                                 else -> {
                                     val syncedLyrics = remember(lyrics.size, songId, qqMid) { buildSyncedLyrics(lyrics) }
