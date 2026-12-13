@@ -264,43 +264,159 @@ object Platforms {
         parseLrc(lrc)
     }.getOrDefault(emptyList())
 
-    // ---------- 汽水音乐（网页登录 Cookie 搜索，加密流未接通） ----------
-    fun sodaSearch(keyword: String): List<NeteaseTrack> = runCatching {
-        val body = get(
-            "https://api.qishui.com/luna/pc/search/track?q=${enc(keyword)}&aid=386088&device_platform=web",
-            mapOf("Referer" to "https://www.qishui.com/", "Cookie" to sodaCookie)
-        )
-        val root = JSONObject(body)
-        val list = root.optJSONObject("data")?.optJSONArray("tracks")
-            ?: root.optJSONArray("tracks") ?: return emptyList()
-        (0 until list.length()).mapNotNull { i ->
-            val o = list.optJSONObject(i) ?: return@mapNotNull null
-            val track = o.optJSONObject("track") ?: o
-            NeteaseTrack(
-                id = 0, name = track.optString("name"),
-                artists = track.optJSONArray("artists")?.optJSONObject(0)?.optString("name").orEmpty(),
-                album = track.optJSONObject("album")?.optString("name").orEmpty(),
-                coverUrl = track.optJSONObject("album")?.optJSONObject("cover")?.optString("url").orEmpty(),
-                durationMs = track.optLong("duration"), source = "soda",
-                extraId = track.optString("id")
+    // ---------- 汽水音乐（搜索 + 加密流播放） ----------
+    fun sodaSearch(keyword: String): List<NeteaseTrack> {
+        val viaVolc = runCatching {
+            val body = get(
+                "https://api-vehicle.volcengine.com/v2/search/type?keyword=${enc(keyword)}" +
+                    "&search_type=music&limit=30&real_offset=0&search_source=qishui",
+                mapOf("User-Agent" to "SongguoMusic")
             )
-        }.filter { it.name.isNotBlank() }
-    }.getOrDefault(emptyList())
-
-    fun sodaPlayUrl(extraId: String): Pair<String?, String> {
-        if (sodaCookie.isBlank()) return null to "汽水音乐未登录，请在设置-音源登录汽水音乐"
+            val list = JSONObject(body).optJSONObject("data")?.optJSONArray("list")
+                ?: return@runCatching emptyList()
+            (0 until list.length()).mapNotNull { i ->
+                val o = list.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("item_id"); if (id.isBlank()) return@mapNotNull null
+                NeteaseTrack(
+                    id = 0, name = o.optString("title"),
+                    artists = o.optJSONObject("author_info")?.optString("name").orEmpty(),
+                    album = "", coverUrl = o.optString("cover_url"),
+                    durationMs = o.optLong("duration") * 1000, source = "soda",
+                    extraId = id
+                )
+            }.filter { it.name.isNotBlank() }
+        }.getOrDefault(emptyList())
+        if (viaVolc.isNotEmpty()) return viaVolc
         return runCatching {
             val body = get(
-                "https://api.qishui.com/luna/pc/track/play?track_id=${enc(extraId)}&aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/pc/search/track?q=${enc(keyword)}&aid=386088&device_platform=web",
                 mapOf("Referer" to "https://www.qishui.com/", "Cookie" to sodaCookie)
             )
             val root = JSONObject(body)
-            val data = root.optJSONObject("data") ?: root
-            val url = data.optString("play_url").ifBlank { data.optString("url") }
-                .ifBlank { data.optJSONObject("play_info")?.optString("url").orEmpty() }
-            if (url.isNotBlank() && url.startsWith("http")) url to "汽水音乐"
-            else null to "汽水音乐加密流解密未接通，暂不能播放"
-        }.getOrElse { null to "汽水音乐加密流解密未接通，暂不能播放" }
+            val list = root.optJSONObject("data")?.optJSONArray("tracks")
+                ?: root.optJSONArray("tracks") ?: return emptyList()
+            (0 until list.length()).mapNotNull { i ->
+                val o = list.optJSONObject(i) ?: return@mapNotNull null
+                val track = o.optJSONObject("track") ?: o
+                NeteaseTrack(
+                    id = 0, name = track.optString("name"),
+                    artists = track.optJSONArray("artists")?.optJSONObject(0)?.optString("name").orEmpty(),
+                    album = track.optJSONObject("album")?.optString("name").orEmpty(),
+                    coverUrl = track.optJSONObject("album")?.optJSONObject("cover")?.optString("url").orEmpty(),
+                    durationMs = track.optLong("duration"), source = "soda",
+                    extraId = track.optString("id")
+                )
+            }.filter { it.name.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    private data class SodaCandidate(
+        val stream: SodaStream, val bitrate: Long, val durationMs: Long
+    )
+
+    private fun sodaCandidates(url: String, withCookie: Boolean): Pair<List<SodaCandidate>, Long> {
+        val headers = mutableMapOf(
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+            "Referer" to "https://www.qishui.com/"
+        )
+        if (withCookie && sodaCookie.isNotBlank()) headers["Cookie"] = sodaCookie
+        val root = JSONObject(get(url, headers))
+        val tp = root.optJSONObject("track_player")
+            ?: root.optJSONObject("seo_track")?.optJSONObject("track_player")
+            ?: return emptyList<SodaCandidate>() to 0L
+        val track = root.optJSONObject("track")
+            ?: root.optJSONObject("seo_track")?.optJSONObject("track")
+        val trackDurationMs = track?.optLong("duration") ?: 0L
+        val rawModel = tp.opt("video_model")
+        val model = when (rawModel) {
+            is JSONObject -> rawModel
+            is String -> runCatching { JSONObject(rawModel) }.getOrNull()
+            else -> null
+        } ?: return emptyList<SodaCandidate>() to trackDurationMs
+        val videoDurationMs = (model.optDouble("video_duration", 0.0) * 1000).toLong()
+        val preview = tp.optLong("video_model_type") == 2L ||
+            (trackDurationMs > 0 && videoDurationMs > 0 && videoDurationMs < trackDurationMs - 10_000)
+        val rows = mutableListOf<JSONObject>()
+        when (val list = model.opt("video_list")) {
+            is org.json.JSONArray -> for (i in 0 until list.length()) {
+                list.optJSONObject(i)?.let { rows.add(it) }
+            }
+            is JSONObject -> {
+                val keys = list.keys()
+                while (keys.hasNext()) list.optJSONObject(keys.next())?.let { rows.add(it) }
+            }
+        }
+        val out = rows.mapNotNull { row ->
+            val meta = row.optJSONObject("video_meta") ?: return@mapNotNull null
+            val codec = meta.optString("codec_type").lowercase()
+            if (codec !in listOf("aac", "mp3", "flac")) return@mapNotNull null
+            val streamUrl = row.optString("main_url").ifBlank { row.optString("backup_url") }
+            if (!streamUrl.startsWith("https://")) return@mapNotNull null
+            val encInfo = row.optJSONObject("encrypt_info")
+            val kid = encInfo?.optString("kid").orEmpty()
+            val spade = encInfo?.optString("spade_a").orEmpty()
+            val method = encInfo?.optString("encryption_method").orEmpty()
+            val encrypted = encInfo?.optBoolean("encrypt") == true &&
+                method.equals("cenc-aes-ctr", ignoreCase = true) &&
+                kid.isNotBlank() && spade.isNotBlank()
+            if (encInfo != null && encInfo.optBoolean("encrypt") && !encrypted) return@mapNotNull null
+            SodaCandidate(
+                stream = SodaStream(
+                    url = streamUrl,
+                    kidHex = if (encrypted) kid else "",
+                    spadeA = if (encrypted) spade else "",
+                    label = if (preview) "汽水音乐 · 试听" else "汽水音乐",
+                    preview = preview
+                ),
+                bitrate = meta.optLong("bitrate"),
+                durationMs = videoDurationMs
+            )
+        }
+        return out to trackDurationMs
+    }
+
+    fun sodaResolve(extraId: String): Pair<SodaStream?, String> {
+        if (extraId.isBlank()) return null to "汽水音乐缺少曲目标识"
+        val id = enc(extraId)
+        val attempts = listOf(
+            "https://api.qishui.com/luna/track?device_platform=web&track_id=$id&aid=386088&media_type=track" to true,
+            "https://api.qishui.com/luna/h5/track_v2?device_platform=web&track_id=$id&id=$id" to true,
+            "https://api.qishui.com/luna/h5/seo_track?device_platform=web&track_id=$id&id=$id" to true
+        )
+        var previewBest: SodaCandidate? = null
+        var lastError = ""
+        for ((url, withCookie) in attempts) {
+            val (candidates, _) = runCatching { sodaCandidates(url, withCookie) }
+                .getOrElse { lastError = it.message.orEmpty(); emptyList<SodaCandidate>() to 0L }
+            if (candidates.isEmpty()) continue
+            val full = candidates.filter { !it.stream.preview }
+            if (full.isNotEmpty()) {
+                val best = full.maxWithOrNull(
+                    compareBy<SodaCandidate> { it.bitrate }.thenBy { it.stream.encrypted }
+                )!!
+                return best.stream to best.stream.label
+            }
+            val bestPreview = candidates.maxWithOrNull(
+                compareBy<SodaCandidate> { !it.stream.encrypted }.thenBy { it.bitrate }
+            )!!
+            if (previewBest == null || bestPreview.bitrate > previewBest!!.bitrate) {
+                previewBest = bestPreview
+            }
+            if (sodaCookie.isNotBlank()) continue else break
+        }
+        previewBest?.let { return it.stream to it.stream.label }
+        return null to if (sodaCookie.isBlank()) {
+            "汽水音乐拿不到播放地址，请在设置-音源登录汽水音乐后重试"
+        } else {
+            "汽水音乐拿不到播放地址（可能需会员或版权受限）" +
+                if (lastError.isNotBlank()) "：$lastError" else ""
+        }
+    }
+
+    fun sodaPlayUrl(extraId: String): Pair<String?, String> {
+        val (stream, label) = sodaResolve(extraId)
+        return stream?.url to label
     }
 
     fun parseLrc(lrc: String): List<Netease.LyricLine> {

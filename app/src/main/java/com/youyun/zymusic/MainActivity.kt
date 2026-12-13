@@ -726,6 +726,7 @@ class PlayerEngine {
     var shuffle by mutableStateOf(false)
     var repeatOne by mutableStateOf(false)
     private var started = false
+    private var pendingSoda: SodaStream? = null
     private var attemptId = 0
     private var attemptStartedAt = 0L
     private var pendingError: String? = null
@@ -983,6 +984,7 @@ class PlayerEngine {
 
 
     private suspend fun resolvePlayUrl(item: QueueItem, attempt: Int, onFailure: (String) -> Unit): String? {
+        pendingSoda = null
         val platform = when {
             item.qqMid.isNotBlank() -> "qq"
             item.source in listOf("kugou", "soda") -> item.source
@@ -994,12 +996,17 @@ class PlayerEngine {
         var pluginError = ""
         suspend fun official(): String? {
             if (platform in listOf("kugou", "soda")) {
-                val result = withContext(Dispatchers.IO) {
-                    when (platform) {
-                        "kugou" -> Platforms.kugouPlayUrl(item.extraId)
-                        else -> Platforms.sodaPlayUrl(item.extraId)
+                if (platform == "soda") {
+                    val result = withContext(Dispatchers.IO) { Platforms.sodaResolve(item.extraId) }
+                    val stream = result.first
+                    if (stream == null) { officialError = result.second; return null }
+                    if (attempt == attemptId) {
+                        qualityLabel = result.second
+                        pendingSoda = stream
                     }
+                    return stream.url
                 }
+                val result = withContext(Dispatchers.IO) { Platforms.kugouPlayUrl(item.extraId) }
                 if (result.first.isNullOrBlank()) { officialError = result.second; return null }
                 if (attempt == attemptId) qualityLabel = result.second
                 return result.first
@@ -1063,12 +1070,15 @@ class PlayerEngine {
         return url
     }
 
+    @androidx.media3.common.util.UnstableApi
     private fun startPlayer(source: Any, attempt: Int, resumePositionMs: Long = 0L) {
         if (attempt != attemptId) return
         runCatching {
             player?.release()
             val ctx = AppContextHolder.context
+            val sodaStream = pendingSoda?.takeIf { it.encrypted && it.url == source.toString() }
             val renderersFactory = DefaultRenderersFactory(ctx)
+            if (sodaStream == null) renderersFactory
                 .setMediaCodecSelector(MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
                     val infos = MediaCodecUtil.getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
                     infos.sortedBy { info ->
@@ -1127,7 +1137,11 @@ class PlayerEngine {
                 is String -> Uri.parse(source)
                 else -> Uri.parse(source.toString())
             }
-            mp.setMediaItem(MediaItem.fromUri(uri))
+            if (sodaStream != null) {
+                mp.setMediaSource(SodaPlayer.mediaSource(ctx, sodaStream))
+            } else {
+                mp.setMediaItem(MediaItem.fromUri(uri))
+            }
             mp.prepare()
             mp.playWhenReady = true
         }.onFailure {
@@ -6483,7 +6497,7 @@ private fun SourceSettingsContent(
                 Triple("netease", "网易云", "搜索与推荐只返回网易云的结果"),
                 Triple("qq", "QQ音乐", "搜索与推荐只返回 QQ 音乐的结果"),
                 Triple("kugou", "酷狗", "搜索与推荐只返回酷狗的结果"),
-                Triple("soda", "汽水音乐", "搜索返回汽水音乐的结果（播放加密流未接通）"),
+                Triple("soda", "汽水音乐", "搜索返回汽水音乐的结果（加密流播放已接）"),
                 Triple("both", "综合", "多平台合并返回，重复歌曲合并为一条")
             ).forEach { (value, label, description) ->
                 Row(
