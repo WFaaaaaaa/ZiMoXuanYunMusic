@@ -498,7 +498,7 @@ object ImageCache {
             return base + if (base.contains("?")) "&param=$size" else "?param=$size"
         }
         if (large && url.contains("y.gtimg.cn")) {
-            return url.replace(Regex("R\d+x\d+"), "R800x800")
+            return url.replace(Regex("R[0-9]+x[0-9]+"), "R800x800")
         }
         return url
     }
@@ -583,7 +583,7 @@ class PlayerEngine {
     var durationMs by mutableLongStateOf(0L)
     var onNeedUrl: (suspend (Long) -> Pair<String, String>?)? = null
     var onNeedQqUrl: (suspend (String, String) -> QqPlayResult?)? = null
-    var preferBuiltin: Boolean = false
+    var playSource: String = "official"
     var onNeedPluginUrl: (suspend (QueueItem) -> LxPlayResult?)? = null
     var resumeAfterInterrupt: Boolean = true
     var simultaneousPlay: Boolean = false
@@ -879,13 +879,17 @@ class PlayerEngine {
             if (attempt == attemptId) qualityLabel = result.qualityLabel.ifBlank { "插件" }
             return pluginUrl
         }
-        val url = if (preferBuiltin) {
-            builtin() ?: official() ?: plugin()
-        } else {
-            official() ?: builtin() ?: plugin()
+        val url = when (playSource) {
+            "plugin" -> plugin() ?: official() ?: builtin()
+            "builtin" -> builtin() ?: official() ?: plugin()
+            else -> official() ?: builtin() ?: plugin()
         }
         if (url == null) {
-            val parts = if (preferBuiltin) listOf(builtinError, officialError, pluginError) else listOf(officialError, builtinError, pluginError)
+            val parts = when (playSource) {
+                "plugin" -> listOf(pluginError, officialError, builtinError)
+                "builtin" -> listOf(builtinError, officialError, pluginError)
+                else -> listOf(officialError, builtinError, pluginError)
+            }
             onFailure("播放失败：" + parts.filter { it.isNotBlank() }.joinToString("；"))
         }
         return url
@@ -1478,7 +1482,19 @@ fun ZYMusicApp() {
     }
     var qqCookie by remember { mutableStateOf(prefs.getString("qq_cookie", "") ?: "") }
     var qqNickname by remember { mutableStateOf(prefs.getString("qq_nickname", "") ?: "") }
-    var musicSource by remember { mutableStateOf(prefs.getString("music_source", "netease") ?: "netease") }
+    var musicSource by remember {
+        mutableStateOf(
+            prefs.getString("result_source", null) ?: run {
+                val old = prefs.getString("music_source", "netease") ?: "netease"
+                val migratedResult = if (old == "builtin") "both" else old
+                val migratedPlay = if (old == "builtin") "builtin" else "official"
+                prefs.edit().putString("result_source", migratedResult)
+                    .putString("play_source", migratedPlay).apply()
+                migratedResult
+            }
+        )
+    }
+    var playSource by remember { mutableStateOf(prefs.getString("play_source", "official") ?: "official") }
     var resumeAfterInterrupt by remember { mutableStateOf(prefs.getBoolean("resume_after_interrupt", true)) }
     var keepAlive by remember { mutableStateOf(prefs.getBoolean("keep_alive", false)) }
     var simultaneousPlay by remember { mutableStateOf(prefs.getBoolean("simultaneous_play", false)) }
@@ -1612,7 +1628,7 @@ fun ZYMusicApp() {
             val list = withContext(Dispatchers.IO) {
                 when (musicSource) {
                     "qq" -> QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 30)
-                    "both", "builtin" -> {
+                    "both" -> {
                         val netease = Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 18)
                         val qq = QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 18)
                         val merged = mutableListOf<NeteasePlaylist>()
@@ -1682,7 +1698,7 @@ fun ZYMusicApp() {
         engine.customEqGains = eqGains
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
         engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, qqQuality) }
-        engine.preferBuiltin = musicSource == "builtin"
+        engine.playSource = playSource
         engine.onNeedPluginUrl = { item ->
             val platform = if (item.qqMid.isNotBlank()) "qq" else "netease"
             val info = org.json.JSONObject()
@@ -1734,8 +1750,8 @@ fun ZYMusicApp() {
     LaunchedEffect(qqCookie, qqQuality) {
         engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, qqQuality) }
     }
-    LaunchedEffect(musicSource) {
-        engine.preferBuiltin = musicSource == "builtin"
+    LaunchedEffect(playSource) {
+        engine.playSource = playSource
         engine.onNeedPluginUrl = { item ->
             val platform = if (item.qqMid.isNotBlank()) "qq" else "netease"
             val info = org.json.JSONObject()
@@ -2123,7 +2139,13 @@ fun ZYMusicApp() {
                             musicSource = musicSource,
                             onMusicSourceChange = { source ->
                                 musicSource = source
-                                prefs.edit().putString("music_source", source).apply()
+                                prefs.edit().putString("result_source", source).apply()
+                            },
+                            playSource = playSource,
+                            onPlaySourceChange = { source ->
+                                playSource = source
+                                engine.playSource = source
+                                prefs.edit().putString("play_source", source).apply()
                             },
                             neteaseLoggedIn = cookie.isNotBlank(),
                             qqLoggedIn = qqCookie.isNotBlank(),
@@ -3399,7 +3421,7 @@ fun SearchScreen(
                     val albumList = albumsDeferred.await()
                     val artistList = artistsDeferred.await()
                     val playlistList = playlistsDeferred.await()
-                    if (musicSource != "netease" && musicSource != "builtin" && songList.isEmpty()) {
+                    if (musicSource != "netease" && songList.isEmpty()) {
                         onToast("QQ 音乐搜索没有返回结果，可能需要登录 QQ 音乐或接口受限")
                     }
                     songs.clear(); songs.addAll(songList)
@@ -3878,6 +3900,8 @@ fun SettingsScreen(
     onThemeColorChange: (String) -> Unit = {},
     musicSource: String = "netease",
     onMusicSourceChange: (String) -> Unit = {},
+    playSource: String = "official",
+    onPlaySourceChange: (String) -> Unit = {},
     neteaseLoggedIn: Boolean = false,
     qqLoggedIn: Boolean = false,
     qqNickname: String = "",
@@ -3972,7 +3996,7 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "均衡器", effects.firstOrNull { it.first == effect }?.second ?: effect) { settingsPage = "equalizer" }
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
-                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", when (musicSource) { "qq" -> "QQ音乐"; "both" -> "综合"; "builtin" -> "内置音源"; else -> "网易云" }) { settingsPage = "source" }
+                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + when (musicSource) { "qq" -> "QQ音乐"; "both" -> "综合"; else -> "网易云" } + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
                             SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { pluginRepoOpen = false; settingsPage = "plugins" }
                         }
                     }
@@ -4173,6 +4197,8 @@ fun SettingsScreen(
                     SourceSettingsContent(
                         musicSource = musicSource,
                         onMusicSourceChange = onMusicSourceChange,
+                        playSource = playSource,
+                        onPlaySourceChange = onPlaySourceChange,
                         neteaseLoggedIn = neteaseLoggedIn,
                         qqLoggedIn = qqLoggedIn,
                         qqNickname = qqNickname,
@@ -5209,6 +5235,8 @@ private fun BeautySettingsContent(
 private fun SourceSettingsContent(
     musicSource: String,
     onMusicSourceChange: (String) -> Unit,
+    playSource: String = "official",
+    onPlaySourceChange: (String) -> Unit = {},
     neteaseLoggedIn: Boolean,
     qqLoggedIn: Boolean,
     qqNickname: String,
@@ -5240,14 +5268,15 @@ private fun SourceSettingsContent(
             onToast = onToast
         )
     }
-    SectionTitle("当前音源")
+    SectionTitle("结果返回")
+    Text("决定搜索、推荐歌单等结果从哪个平台返回，不影响播放地址从哪里获取。", color = Muted, fontSize = 12.sp)
+    Spacer(Modifier.height(8.dp))
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column {
             listOf(
-                Triple("netease", "网易云", "推荐歌单与搜索使用网易云"),
-                Triple("qq", "QQ音乐", "推荐歌单与搜索使用 QQ 音乐"),
-                Triple("both", "综合", "两边合并显示，重复歌曲合并为一条"),
-                Triple("builtin", "内置音源", "播放直接走内置音源，推荐与搜索按综合显示")
+                Triple("netease", "网易云", "搜索与推荐只返回网易云的结果"),
+                Triple("qq", "QQ音乐", "搜索与推荐只返回 QQ 音乐的结果"),
+                Triple("both", "综合", "两边合并返回，重复歌曲合并为一条")
             ).forEach { (value, label, description) ->
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable { onMusicSourceChange(value) }
@@ -5262,6 +5291,34 @@ private fun SourceSettingsContent(
                         if (musicSource == value) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
                         contentDescription = if (musicSource == value) "已选择" else null,
                         tint = if (musicSource == value) VinylOrange else Muted
+                    )
+                }
+            }
+        }
+    }
+    SectionTitle("当前音源")
+    Text("决定播放地址从哪里获取，和上面的结果返回互不影响。", color = Muted, fontSize = 12.sp)
+    Spacer(Modifier.height(8.dp))
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            listOf(
+                Triple("official", "官方", "用你登录的网易云 / QQ 账号获取播放地址，拿不到时依次用内置、插件兜底"),
+                Triple("plugin", "插件", "优先用你安装的洛雪插件获取播放地址，拿不到时依次用官方、内置兜底"),
+                Triple("builtin", "内置", "优先用内置音源获取播放地址，拿不到时依次用官方、插件兜底")
+            ).forEach { (value, label, description) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onPlaySourceChange(value) }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(label, color = Ink, fontSize = 16.sp)
+                        Text(description, color = Muted, fontSize = 12.sp)
+                    }
+                    Icon(
+                        if (playSource == value) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                        contentDescription = if (playSource == value) "已选择" else null,
+                        tint = if (playSource == value) VinylOrange else Muted
                     )
                 }
             }
@@ -5282,7 +5339,7 @@ private fun SourceSettingsContent(
         }
     }
     Spacer(Modifier.height(8.dp))
-    Text("未登录或官方拿不到播放地址时，会自动走内置音源兜底；内置音源音质上限网易云 320kbps、QQ 128kbps。", color = Muted, fontSize = 12.sp)
+    Text("实际播放来源会在播放页音质处如实标注；内置音源音质上限网易云 320kbps、QQ 128kbps。", color = Muted, fontSize = 12.sp)
 }
 
 @Composable
