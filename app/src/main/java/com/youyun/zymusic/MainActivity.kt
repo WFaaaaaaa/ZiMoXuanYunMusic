@@ -672,49 +672,68 @@ class PlayerEngine {
 
     fun playAt(i: Int, resumePositionMs: Long = 0L) {
         if (i !in queue.indices) return
-        index = i
         val item = queue[i]
-        currentTitle = item.title
-        currentArtist = item.artist
-        currentCover = item.coverUrl
-        currentAlbum = item.album
-        currentNeteaseId = item.neteaseId
-        currentQqMid = item.qqMid
         val attempt = beginAttempt()
-        onTrackStarted?.invoke(item)
-        positionMs = resumePositionMs.coerceAtLeast(0)
-        if (resumePositionMs <= 0) durationMs = 0
         scope?.launch {
+            var failureMessage: String? = null
             val source: Any? = when {
                 item.localUri != null -> item.localUri
                 item.qqMid.isNotBlank() -> {
                     val result = withContext(Dispatchers.IO) { onNeedQqUrl?.invoke(item.qqMid, item.qqMediaMid) }
                     val url = result?.url
                     if (url.isNullOrBlank()) {
-                        recordPendingError(attempt, result?.error?.ifBlank { null } ?: "QQ 音乐拿不到播放地址，请在设置-音源登录 QQ 音乐后重试")
-                        return@launch
+                        failureMessage = result?.error?.ifBlank { null } ?: "QQ 音乐拿不到播放地址，请在设置-音源登录 QQ 音乐后重试"
+                        null
+                    } else {
+                        if (attempt == attemptId) qualityLabel = result.qualityLabel
+                        url
                     }
-                    qualityLabel = result.qualityLabel
-                    url
                 }
                 item.neteaseId != null -> {
                     val resolved = withContext(Dispatchers.IO) { onNeedUrl?.invoke(item.neteaseId) }
                     val url = resolved?.first
                     if (url.isNullOrBlank()) {
-                        recordPendingError(attempt, "播放失败，这首歌拿不到播放地址，可能需要 VIP 或版权受限")
-                        return@launch
+                        failureMessage = "播放失败，这首歌拿不到播放地址，可能需要 VIP 或版权受限"
+                        null
+                    } else {
+                        if (attempt == attemptId) {
+                            qualityLabel = Netease.qualityLevels.firstOrNull { it.first == resolved.second }?.second.orEmpty()
+                        }
+                        url
                     }
-                    qualityLabel = Netease.qualityLevels.firstOrNull { it.first == resolved.second }?.second.orEmpty()
-                    url
                 }
-                else -> null
+                else -> {
+                    failureMessage = "播放失败，这首歌没有可用的播放来源"
+                    null
+                }
             }
-            if (source == null) return@launch
-            withContext(Dispatchers.Main) { startPlayer(source, attempt, resumePositionMs) }
+            if (attempt != attemptId) return@launch
+            if (source == null) {
+                failureReported = true
+                started = runCatching { player?.isPlaying == true }.getOrDefault(false)
+                playing = started
+                onError?.invoke(failureMessage ?: "播放失败，拿不到播放地址")
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                if (attempt != attemptId) return@withContext
+                index = i
+                currentTitle = item.title
+                currentArtist = item.artist
+                currentCover = item.coverUrl
+                currentAlbum = item.album
+                currentNeteaseId = item.neteaseId
+                currentQqMid = item.qqMid
+                onTrackStarted?.invoke(item)
+                positionMs = resumePositionMs.coerceAtLeast(0)
+                if (resumePositionMs <= 0) durationMs = 0
+                startPlayer(source, attempt, resumePositionMs)
+            }
         }
     }
 
     private fun startPlayer(source: Any, attempt: Int, resumePositionMs: Long = 0L) {
+        if (attempt != attemptId) return
         runCatching {
             player?.release()
             val mp = MediaPlayer()
@@ -745,6 +764,7 @@ class PlayerEngine {
                 updateKeepAliveService()
             }
             mp.setOnCompletionListener {
+                if (attempt != attemptId) return@setOnCompletionListener
                 if (repeatOne) playAt(index) else next()
             }
             mp.setOnErrorListener { mp2, _, _ ->
