@@ -3604,9 +3604,7 @@ fun PlaylistDetailScreen(
         ) {
             CoverImage(
                 headerCover,
-                Modifier.fillMaxSize()
-                    .graphicsLayer(scaleX = 1.25f, scaleY = 1.25f)
-                    .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(18.dp) else Modifier),
+                Modifier.fillMaxSize(),
                 large = true
             )
             Box(
