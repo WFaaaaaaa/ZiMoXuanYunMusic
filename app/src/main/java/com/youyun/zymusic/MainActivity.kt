@@ -63,6 +63,7 @@ import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -1396,7 +1397,6 @@ fun ZYMusicApp() {
                 .put("album", item.album)
                 .put("img", item.coverUrl)
                 .put("pic", item.coverUrl)
-                .put("hash", "")
                 .put("interval", 0)
             LxPluginEngine.fetchMusicUrl(context, platform, info)
         }
@@ -1450,7 +1450,6 @@ fun ZYMusicApp() {
                 .put("album", item.album)
                 .put("img", item.coverUrl)
                 .put("pic", item.coverUrl)
-                .put("hash", "")
                 .put("interval", 0)
             LxPluginEngine.fetchMusicUrl(context, platform, info)
         }
@@ -3678,8 +3677,10 @@ private fun PluginsSettingsContent(
     var repoNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var repoLoading by remember { mutableStateOf(false) }
     var repoError by remember { mutableStateOf("") }
-    val testResults = remember { mutableStateMapOf<String, String>() }
-    val testingIds = remember { mutableStateMapOf<String, Boolean>() }
+    var platformPlugin by remember { mutableStateOf<LxPluginInfo?>(null) }
+    var speedPlugin by remember { mutableStateOf<LxPluginInfo?>(null) }
+    val speedLines = remember { mutableStateListOf<String>() }
+    var speedRunning by remember { mutableStateOf(false) }
 
     fun refresh() {
         plugins = LxPluginStore.list(context)
@@ -3764,10 +3765,7 @@ private fun PluginsSettingsContent(
     ) { repo ->
         if (repo) {
             Column {
-                Text("lx-music-source 仓库音源", color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 Spacer(Modifier.height(4.dp))
-                Text("选择一个音源下载导入，导入后会自动初始化并显示支持平台。", color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(16.dp))
                 when {
                     repoLoading -> Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
@@ -3811,15 +3809,7 @@ private fun PluginsSettingsContent(
             }
         } else {
             Column {
-                Text("洛雪音源插件", color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 Spacer(Modifier.height(4.dp))
-                Text("点右上角 + 添加音源", color = Muted, fontSize = 12.sp)
-    Spacer(Modifier.height(12.dp))
-    Text(
-        "官方和内置音源都拿不到播放地址时，会自动用已启用的插件获取。插件脚本可以联网请求，请只导入你信任来源的脚本。",
-        color = Muted, fontSize = 12.sp
-    )
-    Spacer(Modifier.height(20.dp))
     SectionTitle("已导入音源")
     if (plugins.isEmpty()) {
         Text("还没有插件。点右上角 +，从文件导入或从仓库获取。", color = Muted, fontSize = 12.sp)
@@ -3844,60 +3834,45 @@ private fun PluginsSettingsContent(
                             refresh()
                         }
                     }
-                    val platformLines = remember(plugin.sourcesJson) {
-                        val names = mapOf(
-                            "wy" to "网易云", "tx" to "QQ音乐", "kw" to "酷我", "kg" to "酷狗",
-                            "mg" to "咪咕", "local" to "本地"
-                        )
-                        val lines = mutableListOf<String>()
-                        runCatching {
-                            val sources = org.json.JSONObject(plugin.sourcesJson)
-                            val keys = sources.keys()
-                            while (keys.hasNext()) {
-                                val key = keys.next()
-                                val qualitys = sources.optJSONObject(key)?.optJSONArray("qualitys")
-                                val qualityText = if (qualitys != null && qualitys.length() > 0) {
-                                    (0 until qualitys.length()).joinToString("/") { qualitys.optString(it) }
-                                } else ""
-                                lines.add((names[key] ?: key) + if (qualityText.isBlank()) "" else "（$qualityText）")
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { platformPlugin = plugin }) {
+                            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Info, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("查看平台", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
-                        lines
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        if (platformLines.isEmpty()) "支持平台：未获取，点测速或重新导入后显示"
-                        else "支持平台：" + platformLines.joinToString("、"),
-                        color = Muted, fontSize = 12.sp
-                    )
-                    val testResult = testResults[plugin.id].orEmpty()
-                    if (testResult.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text("测速：$testResult", color = Muted, fontSize = 12.sp)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Row {
-                        TextButton(
-                            enabled = testingIds[plugin.id] != true,
-                            onClick = {
-                                scope.launch {
-                                    testingIds[plugin.id] = true
-                                    testResults[plugin.id] = "测速中…"
-                                    val result = LxPluginEngine.testPlugin(context, plugin)
-                                    testResults[plugin.id] = result
-                                    testingIds[plugin.id] = false
-                                    refresh()
+                        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable {
+                            speedPlugin = plugin
+                            speedLines.clear()
+                            speedRunning = true
+                            scope.launch {
+                                LxPluginEngine.testPluginDetailed(context, plugin) { line ->
+                                    val prefix = line.substringBefore("：")
+                                    val idx = speedLines.indexOfFirst { it.startsWith("$prefix：") }
+                                    if (idx >= 0) speedLines[idx] = line else speedLines.add(line)
                                 }
+                                speedRunning = false
+                                refresh()
                             }
-                        ) {
-                            Text(if (testingIds[plugin.id] == true) "测速中…" else "测速", color = VinylOrange)
+                        }) {
+                            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Speed, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("测速", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
-                        TextButton(onClick = {
+                        Surface(color = Color(0xFFFDECEC), shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable {
                             LxPluginStore.delete(context, plugin.id)
                             refresh()
                             onToast("已删除插件：${plugin.name}")
                         }) {
-                            Text("删除", color = Color(0xFFE5484D))
+                            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("删除", color = Color(0xFFE5484D), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
@@ -3905,6 +3880,90 @@ private fun PluginsSettingsContent(
         }
     }
 
+            }
+        }
+    }
+
+
+    platformPlugin?.let { plugin ->
+        Dialog(onDismissRequest = { platformPlugin = null }) {
+            Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("支持平台", color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                        Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(32.dp).clickable { platformPlugin = null }) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Ink, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(plugin.name, color = Muted, fontSize = 12.sp)
+                    Spacer(Modifier.height(14.dp))
+                    val names = mapOf("wy" to "网易云", "tx" to "QQ音乐", "kw" to "酷我", "kg" to "酷狗", "mg" to "咪咕", "local" to "本地")
+                    val lines = mutableListOf<String>()
+                    runCatching {
+                        val sources = org.json.JSONObject(plugin.sourcesJson)
+                        val keys = sources.keys()
+                        while (keys.hasNext()) {
+                            val key = keys.next()
+                            val qualitys = sources.optJSONObject(key)?.optJSONArray("qualitys")
+                            val qualityText = if (qualitys != null && qualitys.length() > 0) {
+                                (0 until qualitys.length()).joinToString(" / ") { qualitys.optString(it) }
+                            } else ""
+                            lines.add((names[key] ?: key) + if (qualityText.isBlank()) "" else "（$qualityText）")
+                        }
+                    }
+                    if (lines.isEmpty()) {
+                        Text("未获取到支持平台，重新导入或测速后查看。", color = Muted, fontSize = 13.sp)
+                    } else {
+                        lines.forEach { line ->
+                            Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                                Text(line, color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    speedPlugin?.let { plugin ->
+        Dialog(onDismissRequest = { speedPlugin = null }) {
+            Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("测速", color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                        Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(32.dp).clickable { speedPlugin = null }) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Ink, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(plugin.name, color = Muted, fontSize = 12.sp)
+                    Spacer(Modifier.height(14.dp))
+                    if (speedLines.isEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text("正在测速…", color = Muted, fontSize = 13.sp)
+                        }
+                    } else {
+                        speedLines.forEach { line ->
+                            Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                                Text(line, color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                            }
+                        }
+                        if (speedRunning) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("继续测速中…", color = Muted, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

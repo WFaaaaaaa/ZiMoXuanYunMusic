@@ -91,9 +91,11 @@ object LxPluginStore {
         val clean = script.trim()
         require(clean.isNotBlank()) { "插件脚本为空" }
         require(clean.length <= 2 * 1024 * 1024) { "插件脚本过大（上限 2MB）" }
-        require(clean.contains("lx") && (clean.contains("EVENT_NAMES") || clean.contains("inited"))) {
-            "这不是洛雪音源插件脚本（缺少 lx 接口）"
-        }
+        require(!clean.trimStart().startsWith("<")) { "导入内容是网页不是脚本，请确认链接直达 .js 文件" }
+        require(
+            clean.contains("@name") || clean.contains("EVENT_NAMES") || clean.contains("inited") ||
+                clean.contains("globalThis") || clean.contains("lx")
+        ) { "这不是洛雪音源插件脚本（缺少 lx 接口）" }
         fun header(tag: String): String {
             val regex = Regex("""@""" + tag + """\s+([^\r\n*]+)""")
             return regex.find(clean.take(4000))?.groupValues?.getOrNull(1)?.trim().orEmpty()
@@ -191,11 +193,11 @@ object LxPluginEngine {
         val info = if (useQq) {
             JSONObject().put("name", "晴天").put("singer", "周杰伦").put("source", "tx")
                 .put("songmid", "0039MnYb0qxYhV").put("id", "0039MnYb0qxYhV")
-                .put("albumName", "叶惠美").put("album", "叶惠美").put("hash", "").put("interval", 0)
+                .put("albumName", "叶惠美").put("album", "叶惠美").put("interval", 0)
         } else {
             JSONObject().put("name", "晴天").put("singer", "周杰伦").put("source", "wy")
                 .put("songmid", "186016").put("id", "186016")
-                .put("albumName", "叶惠美").put("album", "叶惠美").put("hash", "").put("interval", 0)
+                .put("albumName", "叶惠美").put("album", "叶惠美").put("interval", 0)
         }
         val startedAt = System.currentTimeMillis()
         val result = runPlugin(context, plugin, script, if (useQq) "tx" else "wy", info, "320k")
@@ -205,6 +207,60 @@ object LxPluginEngine {
         } else {
             "不可用 · ${elapsed}ms" + if (result.error.isNotBlank()) "（${result.error}）" else ""
         }
+    }
+
+
+    suspend fun testPluginDetailed(
+        context: Context,
+        plugin: LxPluginInfo,
+        onLine: (String) -> Unit
+    ) {
+        val script = withContext(Dispatchers.IO) { LxPluginStore.script(context, plugin.id) }
+        if (script.isBlank()) { onLine("脚本为空"); return }
+        var declared = runCatching { JSONObject(plugin.sourcesJson) }.getOrNull()
+        if (declared == null || declared.length() == 0) {
+            onLine("正在初始化获取支持平台…")
+            checkPlugin(context, plugin)
+            val refreshed = withContext(Dispatchers.IO) {
+                LxPluginStore.list(context).firstOrNull { it.id == plugin.id }
+            }
+            declared = runCatching { JSONObject(refreshed?.sourcesJson.orEmpty()) }.getOrNull()
+        }
+        if (declared == null || declared.length() == 0) { onLine("未获取到支持平台，无法测速"); return }
+        val names = mapOf("wy" to "网易云", "tx" to "QQ音乐", "kw" to "酷我", "kg" to "酷狗", "mg" to "咪咕", "local" to "本地")
+        val keys = mutableListOf<String>()
+        val iter = declared.keys()
+        while (iter.hasNext()) keys.add(iter.next())
+        for (key in keys) {
+            if (key == "local") { onLine("本地：跳过"); continue }
+            val qualitys = declared.optJSONObject(key)?.optJSONArray("qualitys")
+            val qualityList = if (qualitys != null && qualitys.length() > 0) {
+                (0 until qualitys.length()).map { qualitys.optString(it) }.filter { it.isNotBlank() }
+            } else listOf("320k")
+            for (quality in qualityList) {
+                val label = "${names[key] ?: key} $quality"
+                onLine("$label：测速中…")
+                val info = testMusicInfo(key)
+                val startedAt = System.currentTimeMillis()
+                val result = runPlugin(context, plugin, script, key, info, quality)
+                val elapsed = System.currentTimeMillis() - startedAt
+                onLine(
+                    if (!result.url.isNullOrBlank()) "$label：可用 · ${elapsed}ms"
+                    else "$label：不可用 · ${elapsed}ms" + if (result.error.isNotBlank()) "（${result.error}）" else ""
+                )
+            }
+        }
+    }
+
+    private fun testMusicInfo(source: String): JSONObject {
+        val base = JSONObject().put("name", "晴天").put("singer", "周杰伦").put("source", source)
+            .put("albumName", "叶惠美").put("album", "叶惠美").put("interval", 0)
+        when (source) {
+            "tx" -> base.put("songmid", "0039MnYb0qxYhV").put("id", "0039MnYb0qxYhV").put("strMediaMid", "0039MnYb0qxYhV")
+            "kg" -> base.put("songmid", "186016").put("id", "186016")
+            else -> base.put("songmid", "186016").put("id", "186016")
+        }
+        return base
     }
 
     private fun sourcesLabel(sources: JSONObject?): String {
@@ -246,7 +302,9 @@ object LxPluginEngine {
                 declared.isNotEmpty() -> declared.first()
                 else -> preferQuality
             }
-            val url = withTimeoutOrNull(25000) { session.musicUrl(lxSource, musicInfo, quality) }
+            val cleanInfo = JSONObject(musicInfo.toString())
+            if (cleanInfo.optString("hash").isBlank()) cleanInfo.remove("hash")
+            val url = withTimeoutOrNull(25000) { session.musicUrl(lxSource, cleanInfo, quality) }
                 ?: return LxPlayResult(null, "获取播放地址超时")
             if (url.isBlank() || !(url.startsWith("http://") || url.startsWith("https://"))) {
                 LxPlayResult(null, "插件返回的不是有效播放地址")
