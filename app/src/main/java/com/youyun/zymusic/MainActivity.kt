@@ -85,6 +85,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.draw.alpha
@@ -264,6 +265,7 @@ import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeAlignment
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeSyllable
 import com.mocharealm.accompanist.lyrics.core.model.synced.SyncedLine
+import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeBreathingDotsDefaults
 import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeLyricsView
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -793,6 +795,7 @@ class PlayerEngine {
 
     fun updateMediaService() {
         val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return
+        MusicWidget.update(ctx, currentTitle, currentArtist, currentCover, playing)
         if (currentTitle.isBlank()) return
         runCatching {
             val intent = Intent(ctx, PlaybackService::class.java)
@@ -1538,6 +1541,7 @@ private sealed class AppRoute(val key: String) {
     data class Settings(val page: String = "main") : AppRoute("settings-$page-${System.nanoTime()}")
     data class Search(val initialTab: Int) : AppRoute("search-$initialTab-${System.nanoTime()}")
     object Player : AppRoute("player")
+    object Stats : AppRoute("stats")
 }
 
 @Composable
@@ -1855,6 +1859,7 @@ fun ZYMusicApp() {
         engine.simultaneousPlay = simultaneousPlay
         engine.onTrackStarted = { item ->
             val saved = item.toSavedTrack()
+            PlayStats.recordPlay(prefs, saved)
             recentTracks.removeAll { it.key() == saved.key() }
             recentTracks.add(0, saved)
             while (recentTracks.size > 50) recentTracks.removeAt(recentTracks.lastIndex)
@@ -1878,6 +1883,25 @@ fun ZYMusicApp() {
         loadRecommended()
         if (cookie.isNotBlank()) loadAccount()
         if (qqCookie.isNotBlank()) loadQqAccount()
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(5000)
+            if (engine.playing && engine.currentTitle.isNotBlank()) {
+                PlayStats.recordSeconds(
+                    prefs,
+                    SavedTrack(
+                        title = engine.currentTitle,
+                        artist = engine.currentArtist,
+                        neteaseId = engine.currentNeteaseId,
+                        coverUrl = engine.currentCover,
+                        album = engine.currentAlbum,
+                        qqMid = engine.currentQqMid
+                    ),
+                    5
+                )
+            }
+        }
     }
     LaunchedEffect(engine.currentNeteaseId, engine.currentQqMid, statusLyricsEnabled) {
         if (!statusLyricsEnabled) return@LaunchedEffect
@@ -2050,6 +2074,7 @@ fun ZYMusicApp() {
                             onFavorites = { push(AppRoute.Saved("我喜欢")) },
                             onSettings = { push(AppRoute.Settings()) },
                             onPlaylists = { tab = 1 },
+                            onStats = { push(AppRoute.Stats) },
                             onToast = { toast = it }
                         )
                     }
@@ -2251,6 +2276,7 @@ fun ZYMusicApp() {
                                 }
                             }
                         )
+                        AppRoute.Stats -> PlayStatsScreen(onBack = { popRoute() })
                         is AppRoute.Settings -> SettingsScreen(
                             active = isTop,
                             initialPage = route.page,
@@ -2591,6 +2617,47 @@ fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
             }
         }
     }
+}
+
+fun buildSyncedLyrics(lyrics: List<Netease.LyricLine>): SyncedLyrics {
+    return SyncedLyrics(
+        lines = lyrics.mapIndexed { index, line ->
+            val startMs = line.timeMs.toInt()
+            val nextStartMs = lyrics.getOrNull(index + 1)?.timeMs?.toInt()
+            val endMs = if (line.syllables.size >= 2) {
+                val lastEnd = line.syllables.maxOf { it.endMs }.toInt()
+                lastEnd.coerceAtLeast(startMs + 300)
+            } else {
+                val chars = line.text.count { !it.isWhitespace() }.coerceAtLeast(1)
+                val estimated = startMs + (chars * 260).coerceIn(1500, 4500)
+                val capped = if (nextStartMs != null) minOf(estimated, nextStartMs) else estimated
+                capped.coerceAtLeast(startMs + 300)
+            }
+            if (line.syllables.size >= 2) {
+                KaraokeLine(
+                    syllables = line.syllables.map { syllable ->
+                        KaraokeSyllable(
+                            content = syllable.text,
+                            start = syllable.startMs.toInt(),
+                            end = syllable.endMs.toInt().coerceAtLeast(syllable.startMs.toInt() + 1)
+                        )
+                    },
+                    translation = line.translation.ifBlank { null },
+                    isAccompaniment = false,
+                    alignment = KaraokeAlignment.Unspecified,
+                    start = startMs,
+                    end = endMs
+                )
+            } else {
+                SyncedLine(
+                    content = line.text,
+                    translation = line.translation.ifBlank { null },
+                    start = startMs,
+                    end = endMs
+                )
+            }
+        }
+    )
 }
 
 @Composable
@@ -3374,13 +3441,13 @@ fun PlaylistDetailScreen(
                 headerCover,
                 Modifier.fillMaxSize()
                     .graphicsLayer(scaleX = 1.25f, scaleY = 1.25f)
-                    .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(28.dp) else Modifier),
+                    .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(18.dp) else Modifier),
                 large = true
             )
             Box(
-                modifier = Modifier.fillMaxSize().background(
+                modifier = Modifier.fillMaxWidth().height(210.dp).align(Alignment.BottomCenter).background(
                     Brush.verticalGradient(
-                        listOf(SoftBlue.copy(alpha = 0.25f), Paper.copy(alpha = 0.55f), Paper)
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f), Color.Black.copy(alpha = 0.52f))
                     )
                 )
             )
@@ -3402,14 +3469,14 @@ fun PlaylistDetailScreen(
                     Spacer(Modifier.weight(1f))
                     Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                         Text(
-                            playlist.name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink,
+                            playlist.name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White,
                             maxLines = 2, overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
                             Spacer(Modifier.width(8.dp))
-                            Text((subtitlePrefix ?: sourceLabel) + "  $count 首 · SELECTED SONGS", color = Muted, fontSize = 13.sp)
+                            Text((subtitlePrefix ?: sourceLabel) + "  $count 首 · SELECTED SONGS", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
                         }
                         Spacer(Modifier.height(18.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -3969,6 +4036,7 @@ fun MineScreen(
     onFavorites: () -> Unit,
     onSettings: () -> Unit,
     onPlaylists: () -> Unit,
+    onStats: () -> Unit = {},
     onToast: (String) -> Unit
 ) {
     var showQr by remember { mutableStateOf(false) }
@@ -4079,6 +4147,30 @@ fun MineScreen(
                     Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                 }
             }
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                color = CardBg, shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth().clickable { onStats() }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(48.dp).clip(CircleShape).background(ChipBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.BarChart, contentDescription = "播放统计", tint = VinylOrange, modifier = Modifier.size(26.dp))
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("播放统计", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Spacer(Modifier.height(3.dp))
+                        Text("聆听时长、时光藏馆与常听排行", color = Muted, fontSize = 13.sp)
+                    }
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
+                }
+            }
             SectionTitle("音乐库管理")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 listOf(
@@ -4118,6 +4210,326 @@ fun MineScreen(
             Spacer(Modifier.height(24.dp))
             Text("ZYMusic v1.0.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+object PlayStats {
+    private const val KEY = "play_stats_v1"
+
+    private fun load(prefs: android.content.SharedPreferences): JSONObject {
+        val raw = prefs.getString(KEY, "") ?: ""
+        if (raw.isBlank()) return JSONObject()
+        return runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
+    }
+
+    private fun save(prefs: android.content.SharedPreferences, root: JSONObject) {
+        prefs.edit().putString(KEY, root.toString()).apply()
+    }
+
+    private fun today(): String = java.time.LocalDate.now().toString()
+
+    private fun dayObj(root: JSONObject, date: String): JSONObject {
+        val days = root.optJSONObject("days") ?: JSONObject().also { root.put("days", it) }
+        return days.optJSONObject(date) ?: JSONObject().also { days.put(date, it) }
+    }
+
+    fun recordPlay(prefs: android.content.SharedPreferences, track: SavedTrack) {
+        runCatching {
+            val root = load(prefs)
+            val day = dayObj(root, today())
+            day.put("plays", day.optInt("plays") + 1)
+            if (track.coverUrl.isNotBlank()) {
+                val covers = day.optJSONArray("covers") ?: JSONArray().also { day.put("covers", it) }
+                val existing = (0 until covers.length()).map { covers.optString(it) }
+                if (track.coverUrl !in existing) {
+                    covers.put(track.coverUrl)
+                    while (covers.length() > 12) covers.remove(0)
+                }
+            }
+            val songs = root.optJSONObject("songs") ?: JSONObject().also { root.put("songs", it) }
+            val song = songs.optJSONObject(track.key()) ?: JSONObject().also { songs.put(track.key(), it) }
+            song.put("title", track.title)
+            song.put("artist", track.artist)
+            song.put("cover", track.coverUrl)
+            song.put("plays", song.optInt("plays") + 1)
+            if (track.artist.isNotBlank()) {
+                val artists = root.optJSONObject("artists") ?: JSONObject().also { root.put("artists", it) }
+                val artist = artists.optJSONObject(track.artist) ?: JSONObject().also { artists.put(track.artist, it) }
+                artist.put("plays", artist.optInt("plays") + 1)
+            }
+            save(prefs, root)
+        }
+    }
+
+    fun recordSeconds(prefs: android.content.SharedPreferences, track: SavedTrack, seconds: Int) {
+        if (seconds <= 0) return
+        runCatching {
+            val root = load(prefs)
+            val day = dayObj(root, today())
+            day.put("sec", day.optLong("sec") + seconds)
+            val songs = root.optJSONObject("songs") ?: JSONObject().also { root.put("songs", it) }
+            val song = songs.optJSONObject(track.key()) ?: JSONObject().also { songs.put(track.key(), it) }
+            song.put("title", track.title)
+            song.put("artist", track.artist)
+            if (track.coverUrl.isNotBlank()) song.put("cover", track.coverUrl)
+            song.put("sec", song.optLong("sec") + seconds)
+            if (track.artist.isNotBlank()) {
+                val artists = root.optJSONObject("artists") ?: JSONObject().also { root.put("artists", it) }
+                val artist = artists.optJSONObject(track.artist) ?: JSONObject().also { artists.put(track.artist, it) }
+                artist.put("sec", artist.optLong("sec") + seconds)
+            }
+            save(prefs, root)
+        }
+    }
+
+    data class DayStat(val date: java.time.LocalDate, val seconds: Long, val plays: Int, val covers: List<String>)
+    data class SongStat(val title: String, val artist: String, val cover: String, val plays: Int, val seconds: Long)
+    data class ArtistStat(val name: String, val plays: Int, val seconds: Long)
+    data class Summary(
+        val totalSeconds: Long, val totalPlays: Int,
+        val todaySeconds: Long, val todayPlays: Int,
+        val weekSeconds: Long, val weekPlays: Int,
+        val days: List<DayStat>, val songs: List<SongStat>, val artists: List<ArtistStat>
+    )
+
+    fun summary(prefs: android.content.SharedPreferences): Summary {
+        val root = load(prefs)
+        val daysObj = root.optJSONObject("days") ?: JSONObject()
+        val allDays = mutableListOf<DayStat>()
+        val keys = daysObj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val date = runCatching { java.time.LocalDate.parse(key) }.getOrNull() ?: continue
+            val obj = daysObj.optJSONObject(key) ?: continue
+            val coversArr = obj.optJSONArray("covers")
+            val covers = if (coversArr == null) emptyList()
+            else (0 until coversArr.length()).map { coversArr.optString(it) }.filter { it.isNotBlank() }
+            allDays.add(DayStat(date, obj.optLong("sec"), obj.optInt("plays"), covers))
+        }
+        allDays.sortBy { it.date }
+        val today = java.time.LocalDate.now()
+        val last70 = (69 downTo 0).map { offset ->
+            val date = today.minusDays(offset.toLong())
+            allDays.firstOrNull { it.date == date } ?: DayStat(date, 0, 0, emptyList())
+        }
+        val songsObj = root.optJSONObject("songs") ?: JSONObject()
+        val songs = mutableListOf<SongStat>()
+        val songKeys = songsObj.keys()
+        while (songKeys.hasNext()) {
+            val obj = songsObj.optJSONObject(songKeys.next()) ?: continue
+            songs.add(
+                SongStat(
+                    obj.optString("title"), obj.optString("artist"), obj.optString("cover"),
+                    obj.optInt("plays"), obj.optLong("sec")
+                )
+            )
+        }
+        val artistsObj = root.optJSONObject("artists") ?: JSONObject()
+        val artists = mutableListOf<ArtistStat>()
+        val artistKeys = artistsObj.keys()
+        while (artistKeys.hasNext()) {
+            val name = artistKeys.next()
+            val obj = artistsObj.optJSONObject(name) ?: continue
+            artists.add(ArtistStat(name, obj.optInt("plays"), obj.optLong("sec")))
+        }
+        return Summary(
+            totalSeconds = allDays.sumOf { it.seconds },
+            totalPlays = allDays.sumOf { it.plays },
+            todaySeconds = allDays.firstOrNull { it.date == today }?.seconds ?: 0,
+            todayPlays = allDays.firstOrNull { it.date == today }?.plays ?: 0,
+            weekSeconds = allDays.filter { !it.date.isBefore(today.minusDays(6)) }.sumOf { it.seconds },
+            weekPlays = allDays.filter { !it.date.isBefore(today.minusDays(6)) }.sumOf { it.plays },
+            days = last70,
+            songs = songs.sortedWith(compareByDescending<SongStat> { it.plays }.thenByDescending { it.seconds }).take(10),
+            artists = artists.sortedWith(compareByDescending<ArtistStat> { it.plays }.thenByDescending { it.seconds }).take(10)
+        )
+    }
+}
+
+private fun formatListenDuration(seconds: Long): String {
+    if (seconds < 60) return "${seconds}秒"
+    val minutes = seconds / 60
+    if (minutes < 60) return "${minutes}分钟"
+    val hours = minutes / 60
+    val rest = minutes % 60
+    return if (rest == 0L) "${hours}小时" else "${hours}小时${rest}分钟"
+}
+
+@Composable
+fun PlayStatsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    val summary = remember { PlayStats.summary(prefs) }
+    var selectedDay by remember { mutableStateOf<PlayStats.DayStat?>(null) }
+    var curveByPlays by remember { mutableStateOf(false) }
+    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+            contentPadding = PaddingValues(bottom = 96.dp)
+        ) {
+            item {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) {
+                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
+                    }
+                    Text("播放统计", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)
+                }
+                Spacer(Modifier.height(12.dp))
+                if (summary.totalPlays == 0 && summary.totalSeconds == 0L) {
+                    EmptyText("还没有播放记录，听几首歌再来看看")
+                    Spacer(Modifier.height(20.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listOf(
+                        Triple(formatListenDuration(summary.totalSeconds), "总聆听", "${summary.totalPlays} 次播放"),
+                        Triple(formatListenDuration(summary.todaySeconds), "今日", "${summary.todayPlays} 次播放"),
+                        Triple(formatListenDuration(summary.weekSeconds), "近7天", "${summary.weekPlays} 次播放")
+                    ).forEach { (value, label, sub) ->
+                        Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.padding(vertical = 16.dp, horizontal = 12.dp)) {
+                                Text(value, fontWeight = FontWeight.Bold, color = Ink, fontSize = 17.sp, maxLines = 1)
+                                Spacer(Modifier.height(4.dp))
+                                Text(label, color = Muted, fontSize = 12.sp)
+                                Text(sub, color = Muted, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+                SectionTitle("时光藏馆")
+                Text("近10周封面墙，点方格看当天记录", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(10.dp))
+                Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        val weeks = summary.days.chunked(7)
+                        weeks.forEach { week ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                week.forEach { day ->
+                                    val cover = day.covers.lastOrNull()
+                                    Box(
+                                        modifier = Modifier.weight(1f).aspectRatio(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                if (day.seconds > 0 || day.plays > 0) ChipBg
+                                                else Muted.copy(alpha = 0.12f)
+                                            )
+                                            .clickable { selectedDay = day },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (cover != null) {
+                                            CoverImage(cover, Modifier.fillMaxSize())
+                                        } else if (day.plays > 0) {
+                                            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        val sel = selectedDay
+                        Text(
+                            if (sel == null) "点一个方格查看当天"
+                            else "${sel.date.monthValue}月${sel.date.dayOfMonth}日 · 聆听 ${formatListenDuration(sel.seconds)} · ${sel.plays} 次播放",
+                            color = Muted, fontSize = 12.sp
+                        )
+                    }
+                }
+                SectionTitle("聆听曲线")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(false to "分钟", true to "首数").forEach { (byPlays, label) ->
+                        Surface(
+                            color = if (curveByPlays == byPlays) VinylOrange else ChipBg,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.clickable { curveByPlays = byPlays }
+                        ) {
+                            Text(
+                                label,
+                                color = if (curveByPlays == byPlays) Color.White else Ink,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                    val last14 = summary.days.takeLast(14)
+                    val values = last14.map { if (curveByPlays) it.plays.toFloat() else it.seconds / 60f }
+                    val maxValue = (values.maxOrNull() ?: 0f).coerceAtLeast(1f)
+                    val lineColor = VinylOrange
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxWidth().height(110.dp)) {
+                            val stepX = if (values.size > 1) size.width / (values.size - 1) else size.width
+                            val points = values.mapIndexed { i, v ->
+                                androidx.compose.ui.geometry.Offset(
+                                    i * stepX,
+                                    size.height - (v / maxValue) * (size.height - 16f) - 8f
+                                )
+                            }
+                            for (i in 0 until points.size - 1) {
+                                drawLine(lineColor, points[i], points[i + 1], strokeWidth = 5f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            }
+                            points.forEach { drawCircle(lineColor, radius = 6f, center = it) }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row {
+                            Text(
+                                "${last14.firstOrNull()?.date?.monthValue ?: 0}/${last14.firstOrNull()?.date?.dayOfMonth ?: 0}",
+                                color = Muted, fontSize = 11.sp
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text("近14天 · 最高 ${if (curveByPlays) "${maxValue.toInt()} 首" else "${maxValue.toInt()} 分钟"}", color = Muted, fontSize = 11.sp)
+                            Spacer(Modifier.weight(1f))
+                            Text("今天", color = Muted, fontSize = 11.sp)
+                        }
+                    }
+                }
+                SectionTitle("常听歌曲")
+            }
+            if (summary.songs.isEmpty()) {
+                item { EmptyText("暂无数据") }
+            } else {
+                itemsIndexed(summary.songs, key = { _, s -> s.title + s.artist }) { index, song ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("${index + 1}", color = Muted, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.width(28.dp))
+                        CoverImage(song.cover, Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)))
+                        Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text(song.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(song.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("${song.plays} 次 · ${formatListenDuration(song.seconds)}", color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+            item { SectionTitle("常听歌手") }
+            if (summary.artists.isEmpty()) {
+                item { EmptyText("暂无数据") }
+            } else {
+                itemsIndexed(summary.artists, key = { _, a -> a.name }) { index, artist ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("${index + 1}", color = Muted, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.width(28.dp))
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).background(ChipBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(artist.name.take(1), color = VinylOrange, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        }
+                        Text(
+                            artist.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
+                        )
+                        Text("${artist.plays} 次 · ${formatListenDuration(artist.seconds)}", color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
         }
     }
 }
@@ -6496,17 +6908,6 @@ fun NowPlayingScreen(
                 ) {
                     Text(formatClock(engine.positionMs), color = playerSubColor, fontSize = 11.sp)
                     Spacer(Modifier.weight(1f))
-                    Surface(
-                        color = if (flow) Color.White.copy(alpha = 0.18f) else ChipBg, shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.clickable { showQualitySheet = true }
-                    ) {
-                        Text(
-                            engine.qualityLabel.ifBlank { "音质" },
-                            color = if (flow) Color.White.copy(alpha = 0.85f) else Muted, fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
                     Text(formatClock(engine.durationMs), color = playerSubColor, fontSize = 11.sp)
                 }
                 Spacer(Modifier.weight(1f))
@@ -6569,38 +6970,8 @@ fun NowPlayingScreen(
                         Text(if (songId == null && qqMid.isBlank()) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
                     }
                     else -> {
-                        val syncedLyrics = remember(lyrics.size, songId, qqMid) {
-                            SyncedLyrics(
-                                lines = lyrics.mapIndexed { index, line ->
-                                    val startMs = line.timeMs.toInt()
-                                    val endMs = (lyrics.getOrNull(index + 1)?.timeMs?.toInt()
-                                        ?: (startMs + 4000)).coerceAtLeast(startMs + 300)
-                                    if (line.syllables.size >= 2) {
-                                        KaraokeLine(
-                                            syllables = line.syllables.map { syllable ->
-                                                KaraokeSyllable(
-                                                    content = syllable.text,
-                                                    start = syllable.startMs.toInt(),
-                                                    end = syllable.endMs.toInt().coerceAtLeast(syllable.startMs.toInt() + 1)
-                                                )
-                                            },
-                                            translation = line.translation.ifBlank { null },
-                                            isAccompaniment = false,
-                                            alignment = KaraokeAlignment.Unspecified,
-                                            start = startMs,
-                                            end = endMs
-                                        )
-                                    } else {
-                                        SyncedLine(
-                                            content = line.text,
-                                            translation = line.translation.ifBlank { null },
-                                            start = startMs,
-                                            end = endMs
-                                        )
-                                    }
-                                }
-                            )
-                        }
+                        val syncedLyrics = remember(lyrics.size, songId, qqMid) { buildSyncedLyrics(lyrics) }
+
                         val lyricsListState = rememberLazyListState()
                         val focusedLyricIndex by remember(lyrics) {
                             derivedStateOf {
@@ -6634,7 +7005,8 @@ fun NowPlayingScreen(
                             ),
                             textColor = playerTitleColor,
                             blendMode = androidx.compose.ui.graphics.BlendMode.SrcOver,
-                            useBlurEffect = false
+                            useBlurEffect = false,
+                            breathingDotsDefaults = KaraokeBreathingDotsDefaults(breathingDotsColor = playerTitleColor)
                         )
                     }
                 }
@@ -6667,8 +7039,8 @@ fun NowPlayingScreen(
             ) {
                 CoverImage(engine.currentCover, Modifier.fillMaxSize())
             }
-            Row(
-                modifier = Modifier.offset(x = geom.rightPaneX, y = geom.controlStackTop)
+            if (!showQueue) Row(
+                modifier = Modifier.offset(x = geom.rightPaneX, y = geom.controlStackTop + 12.dp)
                     .size(geom.rightPaneWidth, 48.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -6693,9 +7065,9 @@ fun NowPlayingScreen(
                 Spacer(Modifier.width(8.dp))
                 MoreMenu()
             }
-            Column(
+            if (!showQueue) Column(
                 modifier = Modifier
-                    .offset(x = geom.rightPaneX, y = geom.controlStackTop + 56.dp)
+                    .offset(x = geom.rightPaneX, y = geom.controlStackTop + 68.dp)
                     .size(geom.rightPaneWidth, (geom.controlStackHeight - 56.dp).coerceAtLeast(110.dp))
             ) {
                 AppleMusicProgress(
@@ -6961,38 +7333,8 @@ fun NowPlayingScreen(
                                     Text(if (songId == null && qqMid.isBlank()) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
                                 }
                                 else -> {
-                                    val syncedLyrics = remember(lyrics.size, songId, qqMid) {
-                                        SyncedLyrics(
-                                            lines = lyrics.mapIndexed { index, line ->
-                                                val startMs = line.timeMs.toInt()
-                                                val endMs = (lyrics.getOrNull(index + 1)?.timeMs?.toInt()
-                                                    ?: (startMs + 4000)).coerceAtLeast(startMs + 300)
-                                                if (line.syllables.size >= 2) {
-                                                    KaraokeLine(
-                                                        syllables = line.syllables.map { syllable ->
-                                                            KaraokeSyllable(
-                                                                content = syllable.text,
-                                                                start = syllable.startMs.toInt(),
-                                                                end = syllable.endMs.toInt().coerceAtLeast(syllable.startMs.toInt() + 1)
-                                                            )
-                                                        },
-                                                        translation = line.translation.ifBlank { null },
-                                                        isAccompaniment = false,
-                                                        alignment = KaraokeAlignment.Unspecified,
-                                                        start = startMs,
-                                                        end = endMs
-                                                    )
-                                                } else {
-                                                    SyncedLine(
-                                                        content = line.text,
-                                                        translation = line.translation.ifBlank { null },
-                                                        start = startMs,
-                                                        end = endMs
-                                                    )
-                                                }
-                                            }
-                                        )
-                                    }
+                                    val syncedLyrics = remember(lyrics.size, songId, qqMid) { buildSyncedLyrics(lyrics) }
+
                                     val lyricsListState = rememberLazyListState()
                                     val focusedLyricIndex by remember(lyrics) {
                                         derivedStateOf {
@@ -7023,7 +7365,8 @@ fun NowPlayingScreen(
                                         ),
                                         textColor = playerTitleColor,
                                         blendMode = androidx.compose.ui.graphics.BlendMode.SrcOver,
-                                        useBlurEffect = false
+                                        useBlurEffect = false,
+                                        breathingDotsDefaults = KaraokeBreathingDotsDefaults(breathingDotsColor = playerTitleColor)
                                     )
                                 }
                             }
@@ -7327,11 +7670,12 @@ fun NowPlayingScreen(
             if (queueBlend > 0.001f) {
                 val queueLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
                     android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier.fillMaxSize()
                         .padding(
-                            start = if (queueLandscape) 380.dp else 16.dp, end = 16.dp,
-                            top = playerStatusPadding + if (queueLandscape) 64.dp else 96.dp,
+                            start = if (queueLandscape) maxWidth * 0.46f else 16.dp, end = 16.dp,
+                            top = playerStatusPadding + if (queueLandscape) 16.dp else 96.dp,
                             bottom = playerNavPadding + if (queueLandscape) 16.dp else 252.dp
                         )
                         .graphicsLayer {
@@ -7500,6 +7844,7 @@ fun NowPlayingScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
