@@ -1700,9 +1700,17 @@ fun ZYMusicApp() {
     var statusLyricsWidth by remember { mutableFloatStateOf(prefs.getFloat("status_lyrics_width", 220f)) }
     var statusLyricsSize by remember { mutableFloatStateOf(prefs.getFloat("status_lyrics_size", 13f)) }
     var statusLyricsPreview by remember { mutableStateOf(false) }
-    var themeColorName by remember { mutableStateOf(prefs.getString("theme_color", "blue") ?: "blue") }
-    LaunchedEffect(themeColorName, darkTheme) {
-        if (themeColorName == "monet" && android.os.Build.VERSION.SDK_INT >= 31) {
+    var themeColorName by remember {
+        mutableStateOf((prefs.getString("theme_color", "blue") ?: "blue").let { if (it == "monet") "blue" else it })
+    }
+    var monetEnabled by remember {
+        mutableStateOf(
+            if (prefs.contains("monet_enabled")) prefs.getBoolean("monet_enabled", false)
+            else (prefs.getString("theme_color", "blue") == "monet")
+        )
+    }
+    LaunchedEffect(monetEnabled, themeColorName, darkTheme) {
+        if (monetEnabled && android.os.Build.VERSION.SDK_INT >= 31) {
             val scheme = if (darkTheme) androidx.compose.material3.dynamicDarkColorScheme(context)
                 else androidx.compose.material3.dynamicLightColorScheme(context)
             VinylOrange = scheme.primary
@@ -2435,6 +2443,11 @@ fun ZYMusicApp() {
                                 }
                             },
                             themeColorName = themeColorName,
+                            monetEnabled = monetEnabled,
+                            onMonetChange = { enabled ->
+                                monetEnabled = enabled
+                                prefs.edit().putBoolean("monet_enabled", enabled).apply()
+                            },
                             onThemeColorChange = { name ->
                                 themeColorName = name
                                 prefs.edit().putString("theme_color", name).apply()
@@ -4378,8 +4391,7 @@ object PlayStats {
         val today = java.time.LocalDate.now()
         val firstDataDate = allDays.firstOrNull { it.plays > 0 || it.seconds > 0 }?.date
         val startDate = if (firstDataDate != null && firstDataDate.isAfter(today.minusDays(69))) firstDataDate else today.minusDays(69)
-        val dayCount = (java.time.temporal.ChronoUnit.DAYS.between(startDate, today) + 1).toInt().coerceIn(1, 70)
-        val last70 = (0 until dayCount).map { offset ->
+        val last70 = (0 until 70).map { offset ->
             val date = startDate.plusDays(offset.toLong())
             allDays.firstOrNull { it.date == date } ?: DayStat(date, 0, 0, emptyList())
         }
@@ -4529,7 +4541,7 @@ fun PlayStatsScreen(onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(10.dp))
                 Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                    val last14 = summary.days.takeLast(14)
+                    val last14 = summary.days.filter { !it.date.isAfter(java.time.LocalDate.now()) }.takeLast(14)
                     val values = last14.map { if (curveByPlays) it.plays.toFloat() else it.seconds / 60f }
                     val maxValue = (values.maxOrNull() ?: 0f).coerceAtLeast(1f)
                     val lineColor = VinylOrange
@@ -4642,6 +4654,8 @@ fun SettingsScreen(
     onStatusLyricsPreview: (Boolean) -> Unit = {},
     onPlaybackSettingChange: (String, Boolean) -> Unit = { _, _ -> },
     themeColorName: String = "blue",
+    monetEnabled: Boolean = false,
+    onMonetChange: (Boolean) -> Unit = {},
     onThemeColorChange: (String) -> Unit = {},
     musicSource: String = "netease",
     onMusicSourceChange: (String) -> Unit = {},
@@ -4928,6 +4942,8 @@ fun SettingsScreen(
                 if (page == "beauty") {
                     BeautySettingsContent(
                         themeColorName = themeColorName,
+                        monetEnabled = monetEnabled,
+                        onMonetChange = onMonetChange,
                         onThemeColorChange = onThemeColorChange,
                         flowBackground = flowBackground,
                         onFlowBackgroundChange = onFlowBackgroundChange,
@@ -5892,6 +5908,8 @@ private fun ImageAdjustDialog(
 @Composable
 private fun BeautySettingsContent(
     themeColorName: String,
+    monetEnabled: Boolean = false,
+    onMonetChange: (Boolean) -> Unit = {},
     onThemeColorChange: (String) -> Unit,
     flowBackground: Boolean = true,
     onFlowBackgroundChange: (Boolean) -> Unit = {},
@@ -5943,6 +5961,12 @@ private fun BeautySettingsContent(
         Column {
             SettingsSwitchLine("播放界面背景流光", flowBackground) { onFlowBackgroundChange(it) }
             SettingsSwitchLine("音乐胶囊背景取色", capsuleTint) { onCapsuleTintChange(it) }
+            SettingsSwitchLine("莫奈取色", monetEnabled) { enabled ->
+                onMonetChange(enabled)
+                if (enabled && android.os.Build.VERSION.SDK_INT < 31) {
+                    onToast("莫奈取色需安卓 12 以上，当前系统回退所选主题色")
+                }
+            }
         }
     }
     Spacer(Modifier.height(8.dp))
@@ -5973,7 +5997,7 @@ private fun BeautySettingsContent(
         ) {
             listOf(
                 "blue" to "淡蓝", "mint" to "薄荷", "peach" to "蜜桃",
-                "lavender" to "薰衣草", "rose" to "玫瑰", "sky" to "天青", "monet" to "莫奈"
+                "lavender" to "薰衣草", "rose" to "玫瑰", "sky" to "天青"
             ).forEach { (name, label) ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Surface(
@@ -5981,9 +6005,6 @@ private fun BeautySettingsContent(
                         shape = CircleShape,
                         modifier = Modifier.size(38.dp).clickable {
                             onThemeColorChange(name)
-                            if (name == "monet" && android.os.Build.VERSION.SDK_INT < 31) {
-                                onToast("莫奈取色需安卓 12 以上，当前系统回退默认淡蓝")
-                            }
                         }
                     ) {
                         if (themeColorName == name) {
@@ -5999,7 +6020,7 @@ private fun BeautySettingsContent(
         }
     }
     Spacer(Modifier.height(8.dp))
-    Text("莫奈取色跟随系统壁纸动态色，需安卓 12 以上；安卓 10/11 回退默认淡蓝。", color = Muted, fontSize = 12.sp)
+    Text("开启莫奈取色后主题色跟随系统壁纸动态色（需安卓 12 以上），不开启则使用上方所选主题色。", color = Muted, fontSize = 12.sp)
 }
 
 
@@ -6343,13 +6364,13 @@ private fun SourceSettingsContent(
             if (qqLoggedIn) {
                 SettingsEntryRow(Icons.Outlined.Close, "退出 QQ 音乐登录", "") { onQqLogout() }
             }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "酷狗音乐", "免登录搜索/播放，扫码登录未接通") {
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "酷狗音乐", "未登录") {
                 onToast("酷狗扫码登录未接通，当前免登录搜索与免费歌曲播放")
             }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "汽水音乐", "搜索尝试，加密流未接通") {
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "汽水音乐", "未登录") {
                 onToast("汽水音乐加密流解密未接通，暂不能播放")
             }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "Spotify", "匿名搜索，完整播放受 Premium/DRM 限制") {
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "Spotify", "未登录") {
                 onToast("Spotify 登录需开发者 Client ID，完整播放受 Premium/DRM 限制，仅预览")
             }
         }
