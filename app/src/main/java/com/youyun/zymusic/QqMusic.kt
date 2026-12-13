@@ -59,10 +59,15 @@ object QqMusic {
         val stream = if (code in 200..399) runCatching { conn.inputStream }.getOrNull() else conn.errorStream
         val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
         val cookies = mutableListOf<String>()
+        conn.headerFields.forEach { (key, values) ->
+            if (key != null && key.equals("Set-Cookie", ignoreCase = true)) cookies.addAll(values)
+        }
         var i = 1
         while (true) {
             val key = conn.getHeaderFieldKey(i) ?: break
-            if (key.equals("Set-Cookie", ignoreCase = true)) conn.getHeaderField(i)?.let { cookies.add(it) }
+            if (key.equals("Set-Cookie", ignoreCase = true)) conn.getHeaderField(i)?.let {
+                if (it !in cookies) cookies.add(it)
+            }
             i++
         }
         val location = conn.getHeaderField("Location").orEmpty()
@@ -73,27 +78,23 @@ object QqMusic {
     private val cookieAttrs = setOf("path", "domain", "expires", "max-age", "secure", "httponly", "samesite")
 
     private fun mergeCookies(target: MutableMap<String, String>, setCookies: List<String>) {
+        fun keep(name: String, value: String) {
+            if (name.isBlank() || name.lowercase() in cookieAttrs) return
+            if (value.isNotBlank() || target[name].isNullOrBlank()) target[name] = value
+        }
+        val rawCookie = Regex("(?:^|,\\s*)([!#$%&'*+.^_`|~0-9A-Za-z-]+)=([^;,\\r\\n]*)")
         setCookies.forEach { raw ->
-            // QQ sometimes packs several cookies into one header separated by ", name="
-            val parts = raw.split(Regex("(?<=; )|(?=, [A-Za-z0-9_]+=)"))
-            parts.forEach { part ->
-                val first = part.substringBefore(';').trim().trimStart(',')
-                val name = first.substringBefore('=', "").trim()
-                if (name.isNotBlank() && '=' in first && name.lowercase() !in cookieAttrs) {
-                    target[name] = first.substringAfter('=').trim()
-                }
+            rawCookie.findAll(raw).forEach { match ->
+                keep(match.groupValues[1], match.groupValues[2].trim().removeSurrounding("\""))
             }
-            // also plain first-pair fallback
             val first = raw.substringBefore(';')
-            val name = first.substringBefore('=', "").trim()
-            if (name.isNotBlank() && '=' in first && name.lowercase() !in cookieAttrs) {
-                if (!target.containsKey(name)) target[name] = first.substringAfter('=').trim()
-            }
+            if ('=' in first) keep(first.substringBefore('=').trim(), first.substringAfter('=').trim())
         }
     }
 
     private fun cookieHeader(cookies: Map<String, String>): String =
-        cookies.entries.filter { it.value.isNotBlank() }.joinToString("; ") { "${it.key}=${it.value}" }
+        cookies.entries.filter { it.value.isNotBlank() }.sortedBy { it.key }
+            .joinToString("; ") { "${it.key}=${it.value}" }
 
     fun parseCookie(cookie: String): Map<String, String> {
         val map = mutableMapOf<String, String>()
@@ -173,22 +174,42 @@ object QqMusic {
         return ""
     }
 
-    private fun completeLogin(callbackUrl: String, cookies: MutableMap<String, String>): QqSession {
+    private fun completeLogin(rawCallbackUrl: String, cookies: MutableMap<String, String>): QqSession {
+        val callbackUrl = rawCallbackUrl.replace("&amp;", "&").trim()
         val uin = queryParam(callbackUrl, "uin")
         val ptsigx = queryParam(callbackUrl, "ptsigx")
         if (uin.isBlank() || ptsigx.isBlank()) throw IllegalStateException("QQ 授权完成，但回调缺少 uin/ptsigx，请刷新二维码重试")
         if (!callbackUrl.startsWith("https://ssl.ptlogin2.graph.qq.com/check_sig")) {
             throw IllegalStateException("QQ 授权回调地址无效，请刷新二维码重试")
         }
-        val checkResp = request(
-            callbackUrl,
-            headers = mapOf("Referer" to "https://xui.ptlogin2.qq.com/", "Cookie" to cookieHeader(cookies)),
-            followRedirects = false
-        )
-        mergeCookies(cookies, checkResp.setCookies)
-        if (checkResp.code !in 200..399) throw IllegalStateException("QQ check_sig 失败（HTTP ${checkResp.code}）")
+        var checkUrl = callbackUrl
+        var checkCode = 0
+        var hops = 0
+        val seenCookieNames = sortedSetOf<String>()
+        while (hops < 6) {
+            val checkResp = request(
+                checkUrl,
+                headers = mapOf("Referer" to "https://xui.ptlogin2.qq.com/", "Cookie" to cookieHeader(cookies)),
+                followRedirects = false
+            )
+            checkCode = checkResp.code
+            val before = cookies.keys.toSet()
+            mergeCookies(cookies, checkResp.setCookies)
+            seenCookieNames.addAll(cookies.keys - before)
+            if (cookies["p_skey"]?.isNotBlank() == true) break
+            val location = checkResp.location
+            if (checkResp.code !in 300..399 || location.isBlank()) break
+            val next = runCatching { URL(URL(checkUrl), location).toString() }.getOrNull() ?: break
+            if (!next.startsWith("https://") || !next.contains(".qq.com")) break
+            checkUrl = next
+            hops++
+        }
+        if (checkCode !in 200..399) throw IllegalStateException("QQ check_sig 失败（HTTP $checkCode）")
         val pSkey = cookies["p_skey"]?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("QQ 授权完成，但未返回 p_skey，请刷新二维码重试")
+            ?: throw IllegalStateException(
+                "QQ 授权完成，但未返回 p_skey（check_sig HTTP $checkCode，跟随 $hops 跳，收到 cookie: " +
+                    (seenCookieNames.joinToString(",").ifBlank { "无" }) + "），请刷新二维码重试"
+            )
         val gTk = gtk(pSkey)
         val form = linkedMapOf(
             "response_type" to "code",
