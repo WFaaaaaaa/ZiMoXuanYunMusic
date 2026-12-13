@@ -102,6 +102,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -177,6 +178,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -197,6 +200,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntOffset
@@ -704,8 +710,16 @@ class PlayerEngine {
         }
     }
 
+    var customEqGains: List<Int> = listOf(0, 0, 0, 0, 0)
+
     fun updateEffectPreset(preset: String) {
         effectPreset = preset
+        applyEffect()
+    }
+
+    fun updateCustomEq(gains: List<Int>) {
+        customEqGains = gains
+        effectPreset = "custom"
         applyEffect()
     }
 
@@ -718,6 +732,7 @@ class PlayerEngine {
             bassBoost = null
             if (effectPreset == "original") return
             val gains = when (effectPreset) {
+                "custom" -> customEqGains.ifEmpty { listOf(0, 0, 0, 0, 0) }
                 "pop" -> listOf(2, 4, 6, 4, 2)
                 "rock" -> listOf(6, 3, -1, 3, 6)
                 "classical" -> listOf(4, 3, 1, 3, 5)
@@ -872,8 +887,10 @@ class MainActivity : ComponentActivity() {
                     onSurface = Ink
                 )
             ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
-                    ZYMusicApp()
+                CompositionLocalProvider(LocalIndication provides null) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
+                        ZYMusicApp()
+                    }
                 }
             }
         }
@@ -1054,6 +1071,13 @@ fun ZYMusicApp() {
     }
     var quality by remember { mutableStateOf(prefs.getString("netease_quality", "lossless") ?: "lossless") }
     var effect by remember { mutableStateOf(prefs.getString("audio_effect", "original") ?: "original") }
+    var eqGains by remember {
+        mutableStateOf(
+            (prefs.getString("eq_custom_gains", "0,0,0,0,0") ?: "0,0,0,0,0")
+                .split(",").mapNotNull { it.trim().toIntOrNull() }
+                .let { if (it.size == 5) it else listOf(0, 0, 0, 0, 0) }
+        )
+    }
     var qqCookie by remember { mutableStateOf(prefs.getString("qq_cookie", "") ?: "") }
     var qqNickname by remember { mutableStateOf(prefs.getString("qq_nickname", "") ?: "") }
     var musicSource by remember { mutableStateOf(prefs.getString("music_source", "netease") ?: "netease") }
@@ -1181,6 +1205,7 @@ fun ZYMusicApp() {
         engine.attach(scope)
         engine.onError = { toast = it }
         engine.effectPreset = effect
+        engine.customEqGains = eqGains
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
         engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }) }
         engine.resumeAfterInterrupt = resumeAfterInterrupt
@@ -1368,6 +1393,7 @@ fun ZYMusicApp() {
                             }
                         )
                         is AppRoute.Settings -> SettingsScreen(
+                            active = isTop,
                             initialPage = route.page,
                             themeMode = themeMode,
                             onThemeModeChange = { mode ->
@@ -1384,6 +1410,14 @@ fun ZYMusicApp() {
                                 effect = value
                                 prefs.edit().putString("audio_effect", value).apply()
                                 engine.updateEffectPreset(value)
+                            },
+                            eqGains = eqGains,
+                            onEqChange = { gains ->
+                                eqGains = gains
+                                effect = "custom"
+                                prefs.edit().putString("eq_custom_gains", gains.joinToString(","))
+                                    .putString("audio_effect", "custom").apply()
+                                engine.updateCustomEq(gains)
                             },
                             onClearHistory = {
                                 prefs.edit().remove("search_history").apply()
@@ -1443,6 +1477,7 @@ fun ZYMusicApp() {
                             onBack = { popRoute() }
                         )
                         is AppRoute.Search -> SearchScreen(
+                            active = isTop,
                             engine = engine,
                             qqCookie = qqCookie,
                             musicSource = musicSource,
@@ -1453,6 +1488,7 @@ fun ZYMusicApp() {
                             onToast = { toast = it }
                         )
                         AppRoute.Player -> NowPlayingScreen(
+                            active = isTop,
                             engine = engine,
                             cookie = cookie,
                             isFavorite = currentSavedTrack()?.let { track -> favoriteTracks.any { it.key() == track.key() } } == true,
@@ -2152,6 +2188,9 @@ fun SavedTracksScreen(
 fun PlaylistDetailScreen(
     playlist: NeteasePlaylist,
     engine: PlayerEngine,
+    tracksLoader: (suspend () -> List<NeteaseTrack>)? = null,
+    subtitlePrefix: String? = null,
+    playLabel: String = "播放全部",
     qqCookie: String = "",
     favoriteTracks: List<SavedTrack> = emptyList(),
     onToggleFavoriteTrack: (NeteaseTrack) -> Unit = {},
@@ -2164,7 +2203,8 @@ fun PlaylistDetailScreen(
     LaunchedEffect(playlist.source, playlist.id) {
         loading = true
         runCatching {
-            val list = withContext(Dispatchers.IO) {
+            val list = if (tracksLoader != null) tracksLoader()
+            else withContext(Dispatchers.IO) {
                 if (playlist.source == "qq") QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
                 else Netease.fetchPlaylistTracks(playlist.id, cookie)
             }
@@ -2197,24 +2237,12 @@ fun PlaylistDetailScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    color = CardBg.copy(alpha = 0.92f), shape = RoundedCornerShape(14.dp),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.size(46.dp).clickable { onBack() }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink, modifier = Modifier.size(24.dp))
-                    }
+                IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
+                    Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink, modifier = Modifier.size(26.dp))
                 }
                 Spacer(Modifier.weight(1f))
-                Surface(
-                    color = CardBg.copy(alpha = 0.92f), shape = RoundedCornerShape(14.dp),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.size(46.dp).clickable { onToast("该功能正在开发中") }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Ink, modifier = Modifier.size(24.dp))
-                    }
+                IconButton(onClick = { onToast("该功能正在开发中") }, modifier = Modifier.size(42.dp)) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Ink, modifier = Modifier.size(26.dp))
                 }
             }
             Spacer(Modifier.height(150.dp))
@@ -2227,13 +2255,13 @@ fun PlaylistDetailScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(6.dp).clip(CircleShape).background(VinylOrange))
                     Spacer(Modifier.width(8.dp))
-                    Text("$sourceLabel  $count 首 · SELECTED SONGS", color = Muted, fontSize = 13.sp)
+                    Text((subtitlePrefix ?: sourceLabel) + "  $count 首 · SELECTED SONGS", color = Muted, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(18.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(
-                        color = CardBg, shape = RoundedCornerShape(28.dp), shadowElevation = 3.dp,
-                        modifier = Modifier.weight(1f).height(56.dp).clickable {
+                        color = CardBg, shape = RoundedCornerShape(23.dp), shadowElevation = 3.dp,
+                        modifier = Modifier.weight(1f).height(46.dp).clickable {
                             if (tracks.isNotEmpty()) {
                                 engine.shuffle = false
                                 engine.playQueue(tracks.map { it.toQueueItem() }, 0)
@@ -2245,14 +2273,14 @@ fun PlaylistDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("播放全部", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Ink, modifier = Modifier.size(21.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(playLabel, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                         }
                     }
                     Surface(
                         color = CardBg, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp,
-                        modifier = Modifier.size(56.dp).clickable {
+                        modifier = Modifier.size(46.dp).clickable {
                             if (tracks.isNotEmpty()) {
                                 engine.shuffle = true
                                 engine.repeatOne = false
@@ -2261,15 +2289,15 @@ fun PlaylistDetailScreen(
                         }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = Ink, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = Ink, modifier = Modifier.size(21.dp))
                         }
                     }
                     Surface(
                         color = CardBg, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp,
-                        modifier = Modifier.size(56.dp).clickable { onToast("该功能正在开发中") }
+                        modifier = Modifier.size(46.dp).clickable { onToast("该功能正在开发中") }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.FavoriteBorder, contentDescription = "收藏歌单", tint = Ink, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Filled.FavoriteBorder, contentDescription = "收藏歌单", tint = Ink, modifier = Modifier.size(21.dp))
                         }
                     }
                 }
@@ -2361,6 +2389,7 @@ fun PlaylistDetailScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
+    active: Boolean = true,
     engine: PlayerEngine,
     qqCookie: String = "",
     musicSource: String = "netease",
@@ -2465,7 +2494,7 @@ fun SearchScreen(
         hot.addAll(list)
     }
 
-    BackHandler(enabled = openAlbum != null || openArtist != null || searched) {
+    BackHandler(enabled = active && (openAlbum != null || openArtist != null || searched)) {
         when {
             openAlbum != null -> openAlbum = null
             openArtist != null -> openArtist = null
@@ -2693,57 +2722,15 @@ fun AlbumDetailScreen(
     onBack: () -> Unit,
     onToast: (String) -> Unit
 ) {
-    val tracks = remember { mutableStateListOf<NeteaseTrack>() }
-    var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(album.id) {
-        loading = true
-        runCatching {
-            val list = withContext(Dispatchers.IO) { Netease.fetchAlbumTracks(album.id, cookie.ifBlank { null }) }
-            tracks.clear()
-            tracks.addAll(list)
-        }.onFailure { onToast("获取专辑歌曲失败：${it.message}") }
-        loading = false
-    }
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Spacer(Modifier.height(10.dp))
-        IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) { Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp)) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            CoverImage(album.coverUrl, Modifier.size(104.dp).clip(RoundedCornerShape(18.dp)))
-            Spacer(Modifier.width(16.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(album.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(6.dp))
-                Text("${album.artist} · ${tracks.size} 首", color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        if (tracks.isNotEmpty()) {
-                            engine.playQueue(tracks.map { it.toQueueItem() }, 0)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
-                    shape = RoundedCornerShape(24.dp)
-                ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                    Text("播放全部")
-                }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        if (loading) {
-            LoadingBox()
-        } else if (tracks.isEmpty()) {
-            EmptyText("这张专辑暂时没有可播放的歌曲")
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
-                itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
-                    TrackRow(track, engine.currentNeteaseId == track.id && engine.playing) {
-                        engine.playQueue(tracks.map { it.toQueueItem() }, index)
-                    }
-                }
-            }
-        }
-    }
+    PlaylistDetailScreen(
+        playlist = NeteasePlaylist(album.id, album.name, album.coverUrl, 0, 0),
+        engine = engine,
+        tracksLoader = { withContext(Dispatchers.IO) { Netease.fetchAlbumTracks(album.id, cookie.ifBlank { null }) } },
+        subtitlePrefix = "网易云 · 专辑 · " + album.artist,
+        cookie = cookie,
+        onBack = onBack,
+        onToast = onToast
+    )
 }
 
 @Composable
@@ -2754,57 +2741,16 @@ fun ArtistDetailScreen(
     onBack: () -> Unit,
     onToast: (String) -> Unit
 ) {
-    val tracks = remember { mutableStateListOf<NeteaseTrack>() }
-    var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(artist.id) {
-        loading = true
-        runCatching {
-            val list = withContext(Dispatchers.IO) { Netease.fetchArtistTopSongs(artist.id, cookie.ifBlank { null }) }
-            tracks.clear()
-            tracks.addAll(list)
-        }.onFailure { onToast("获取歌手歌曲失败：${it.message}") }
-        loading = false
-    }
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Spacer(Modifier.height(10.dp))
-        IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) { Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp)) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            CoverImage(artist.avatarUrl, Modifier.size(104.dp).clip(CircleShape))
-            Spacer(Modifier.width(16.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(artist.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(6.dp))
-                Text("${artist.albumCount} 张专辑 · ${artist.musicCount} 首歌曲", color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        if (tracks.isNotEmpty()) {
-                            engine.playQueue(tracks.map { it.toQueueItem() }, 0)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
-                    shape = RoundedCornerShape(24.dp)
-                ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                    Text("播放热门")
-                }
-            }
-        }
-        SectionTitle("热门歌曲")
-        if (loading) {
-            LoadingBox()
-        } else if (tracks.isEmpty()) {
-            EmptyText("暂时没有拿到这位歌手的热门歌曲")
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
-                itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
-                    TrackRow(track, engine.currentNeteaseId == track.id && engine.playing) {
-                        engine.playQueue(tracks.map { it.toQueueItem() }, index)
-                    }
-                }
-            }
-        }
-    }
+    PlaylistDetailScreen(
+        playlist = NeteasePlaylist(artist.id, artist.name, artist.avatarUrl, artist.musicCount, 0),
+        engine = engine,
+        tracksLoader = { withContext(Dispatchers.IO) { Netease.fetchArtistTopSongs(artist.id, cookie.ifBlank { null }) } },
+        subtitlePrefix = "网易云 · 歌手 · " + artist.albumCount + " 张专辑",
+        playLabel = "播放热门",
+        cookie = cookie,
+        onBack = onBack,
+        onToast = onToast
+    )
 }
 
 @Composable
@@ -2938,6 +2884,7 @@ fun MineScreen(
 
 @Composable
 fun SettingsScreen(
+    active: Boolean = true,
     initialPage: String = "main",
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
@@ -2945,6 +2892,8 @@ fun SettingsScreen(
     effect: String,
     onQualityChange: (String) -> Unit,
     onEffectChange: (String) -> Unit,
+    eqGains: List<Int> = listOf(0, 0, 0, 0, 0),
+    onEqChange: (List<Int>) -> Unit = {},
     onClearHistory: () -> Unit,
     onClearRecent: () -> Unit,
     resumeAfterInterrupt: Boolean = true,
@@ -2969,7 +2918,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     var cacheBytes by remember { mutableLongStateOf(ImageCache.cacheSizeBytes(context)) }
     var settingsPage by rememberSaveable { mutableStateOf(initialPage) }
-    BackHandler(enabled = settingsPage != "main") { settingsPage = "main" }
+    BackHandler(enabled = active && settingsPage != "main") { settingsPage = "main" }
     val qualityDescriptions = mapOf(
         "sky" to "空间感更强，适合耳机",
         "jymaster" to "母带级细节，文件最大",
@@ -2985,7 +2934,8 @@ fun SettingsScreen(
         Triple("rock", "摇滚", "低频和高频更有冲击力"),
         Triple("classical", "古典", "层次细腻，空间感更宽"),
         Triple("vocal", "人声", "突出演唱与歌词清晰度"),
-        Triple("bass", "重低音", "加强低频与鼓点")
+        Triple("bass", "重低音", "加强低频与鼓点"),
+        Triple("custom", "自定义", "在均衡器里手动调节")
     )
     Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
         LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
@@ -3002,6 +2952,7 @@ fun SettingsScreen(
                             "appearance" -> "外观"
                             "quality" -> "音质"
                             "effect" -> "音效"
+                            "equalizer" -> "均衡器"
                             "data" -> "数据与缓存"
                             "playback" -> "播放设置"
                             "beauty" -> "美观"
@@ -3021,6 +2972,7 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.LightMode, "外观", when (themeMode) { "dark" -> "暗色"; "light" -> "浅色"; else -> "跟随系统" }) { settingsPage = "appearance" }
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "音质", Netease.qualityLevels.firstOrNull { it.first == quality }?.second ?: quality) { settingsPage = "quality" }
                             SettingsEntryRow(Icons.Outlined.MusicNote, "音效", effects.firstOrNull { it.first == effect }?.second ?: effect) { settingsPage = "effect" }
+                            SettingsEntryRow(Icons.Outlined.GraphicEq, "均衡器", if (effect == "custom") "自定义" else "") { settingsPage = "equalizer" }
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
                             SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", when (musicSource) { "qq" -> "QQ音乐"; "both" -> "综合"; else -> "网易云" }) { settingsPage = "source" }
@@ -3186,6 +3138,9 @@ fun SettingsScreen(
                     }
                 }
                 }
+                if (settingsPage == "equalizer") {
+                    EqualizerSettingsContent(eqGains = eqGains, onEqChange = onEqChange)
+                }
                 if (settingsPage == "playback") {
                     PlaybackSettingsContent(
                         resumeAfterInterrupt = resumeAfterInterrupt,
@@ -3223,6 +3178,46 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun EqualizerSettingsContent(eqGains: List<Int>, onEqChange: (List<Int>) -> Unit) {
+    val frequencies = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
+    SectionTitle("均衡器")
+    Text("拖动滑杆实时调音，手动调节后音效自动切到自定义。", color = Muted, fontSize = 12.sp)
+    Spacer(Modifier.height(12.dp))
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+            frequencies.forEachIndexed { index, label ->
+                val value = eqGains.getOrElse(index) { 0 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, color = Ink, fontSize = 13.sp, modifier = Modifier.width(52.dp))
+                    Slider(
+                        value = value.toFloat(),
+                        onValueChange = { v ->
+                            val next = eqGains.toMutableList()
+                            while (next.size < 5) next.add(0)
+                            next[index] = v.toInt().coerceIn(-15, 15)
+                            onEqChange(next)
+                        },
+                        valueRange = -15f..15f,
+                        steps = 29,
+                        colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        (if (value > 0) "+" else "") + value + "dB",
+                        color = Muted, fontSize = 12.sp, modifier = Modifier.width(44.dp),
+                        textAlign = TextAlign.End
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            TextButton(onClick = { onEqChange(listOf(0, 0, 0, 0, 0)) }) {
+                Text("重置为平直", color = VinylOrange)
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
@@ -3236,7 +3231,14 @@ private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean,
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = VinylOrange)
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = VinylOrange,
+                checkedThumbColor = Color.White,
+                checkedBorderColor = Color.Transparent,
+                uncheckedTrackColor = Muted.copy(alpha = 0.35f),
+                uncheckedThumbColor = Color.White,
+                uncheckedBorderColor = Color.Transparent
+            )
         )
     }
 }
@@ -3254,6 +3256,27 @@ private fun PlaybackSettingsContent(
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
+    var batteryWhitelisted by remember {
+        mutableStateOf(
+            runCatching {
+                (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                    .isIgnoringBatteryOptimizations(context.packageName)
+            }.getOrDefault(false)
+        )
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                batteryWhitelisted = runCatching {
+                    (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                        .isIgnoringBatteryOptimizations(context.packageName)
+                }.getOrDefault(false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     SectionTitle("播放设置")
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column {
@@ -3274,13 +3297,17 @@ private fun PlaybackSettingsContent(
             Text("电池优化白名单", color = Ink, fontSize = 16.sp)
             Spacer(Modifier.height(4.dp))
             Text("把 ZYMusic 加入白名单并在系统设置里完全允许后台行为，后台播放更稳定。", color = Muted, fontSize = 12.sp)
+            if (batteryWhitelisted) {
+                Spacer(Modifier.height(8.dp))
+                Text("已加入白名单", color = VinylOrange, fontSize = 13.sp)
+            } else {
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = {
                     runCatching {
                         val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
                         if (powerManager.isIgnoringBatteryOptimizations(context.packageName)) {
-                            onToast("已经在电池优化白名单里了")
+                            batteryWhitelisted = true
                         } else {
                             context.startActivity(
                                 Intent(
@@ -3298,6 +3325,7 @@ private fun PlaybackSettingsContent(
                 colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
                 shape = RoundedCornerShape(24.dp)
             ) { Text("申请加入白名单") }
+            }
         }
     }
 }
@@ -3825,6 +3853,7 @@ fun QrLoginDialog(onDismiss: () -> Unit, onSuccess: (String) -> Unit, onToast: (
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingScreen(
+    active: Boolean = true,
     engine: PlayerEngine,
     cookie: String,
     isFavorite: Boolean,
@@ -3842,7 +3871,7 @@ fun NowPlayingScreen(
     val songId = engine.currentNeteaseId
     val clipboard = LocalClipboardManager.current
 
-    BackHandler(enabled = showQueue || showLyrics) {
+    BackHandler(enabled = active && (showQueue || showLyrics)) {
         if (showQueue) showQueue = false else showLyrics = false
     }
 
@@ -4006,7 +4035,7 @@ fun NowPlayingScreen(
                                     }
                                     LaunchedEffect(focusedLyricIndex) {
                                         if (!lyricsListState.isScrollInProgress) {
-                                            lyricsListState.animateScrollToItem((focusedLyricIndex - 2).coerceAtLeast(0))
+                                            lyricsListState.animateScrollToItem((focusedLyricIndex - 1).coerceAtLeast(0))
                                         }
                                     }
                                     KaraokeLyricsView(
