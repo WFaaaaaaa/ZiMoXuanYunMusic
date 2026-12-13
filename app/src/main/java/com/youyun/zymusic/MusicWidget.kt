@@ -82,6 +82,26 @@ object MusicWidget {
         cover: Bitmap?
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_music)
+        val prefs = context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+        val monet = prefs.getBoolean("monet_enabled", false) && Build.VERSION.SDK_INT >= 31
+        if (monet) {
+            runCatching {
+                val ink = context.getColor(android.R.color.system_neutral1_900)
+                val muted = context.getColor(android.R.color.system_neutral2_600)
+                val accent = context.getColor(android.R.color.system_accent1_600)
+                val bg = context.getColor(android.R.color.system_accent1_50)
+                val btnBg = context.getColor(android.R.color.system_accent1_100)
+                views.setTextColor(R.id.widget_title, ink)
+                views.setTextColor(R.id.widget_artist, muted)
+                views.setInt(R.id.widget_root, "setBackgroundColor", bg)
+                listOf(R.id.widget_prev, R.id.widget_toggle, R.id.widget_next).forEach { id ->
+                    views.setInt(id, "setBackgroundColor", btnBg)
+                }
+                views.setInt(R.id.widget_prev, "setColorFilter", ink)
+                views.setInt(R.id.widget_toggle, "setColorFilter", accent)
+                views.setInt(R.id.widget_next, "setColorFilter", ink)
+            }
+        }
         views.setTextViewText(R.id.widget_title, title.ifBlank { "ZYMusic" })
         views.setTextViewText(R.id.widget_artist, artist.ifBlank { "点开开始听歌" })
         views.setImageViewResource(
