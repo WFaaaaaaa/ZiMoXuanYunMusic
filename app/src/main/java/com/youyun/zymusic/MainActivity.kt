@@ -1933,7 +1933,14 @@ fun TrackRow(track: NeteaseTrack, isCurrent: Boolean, onClick: () -> Unit) {
 }
 
 private sealed class AppRoute(val key: String) {
-    data class Playlist(val playlist: NeteasePlaylist) : AppRoute("playlist-${playlist.id}")
+    data class Playlist(
+        val playlist: NeteasePlaylist,
+        val kind: String = "playlist",
+        val subtitle: String? = null,
+        val playLabel: String = "播放全部",
+        val collectable: Boolean = true,
+        val customName: String? = null
+    ) : AppRoute("playlist-$kind-${playlist.source}-${playlist.id}-${customName ?: ""}")
     object Local : AppRoute("local")
     object MorePlaylists : AppRoute("more-playlists")
     data class Saved(val title: String) : AppRoute("saved-$title")
@@ -2527,6 +2534,21 @@ fun ZYMusicApp() {
                             loggedIn = cookie.isNotBlank() || qqCookie.isNotBlank(), loading = accountLoading,
                             onSearch = { push(AppRoute.Search(0)) },
                             onPlaylist = { push(AppRoute.Playlist(it)) },
+                            onOpenCustom = { name ->
+                                val customTracks = loadCustomPlaylistTracks(prefs, name)
+                                push(
+                                    AppRoute.Playlist(
+                                        playlist = NeteasePlaylist(
+                                            id = name.hashCode().toLong(), name = name,
+                                            coverUrl = customTracks.firstOrNull()?.coverUrl.orEmpty(),
+                                            trackCount = customTracks.size, playCount = 0L, source = "local"
+                                        ),
+                                        subtitle = "本地歌单",
+                                        collectable = false,
+                                        customName = name
+                                    )
+                                )
+                            },
                             onLogin = { tab = 2 },
                             onRefreshRecommended = { loadRecommended() },
                             onToast = { toast = it }
@@ -2706,6 +2728,31 @@ fun ZYMusicApp() {
                         is AppRoute.Playlist -> Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
                             PlaylistDetailScreen(
                                 playlist = route.playlist, engine = engine, cookie = cookie, qqCookie = qqCookie,
+                                tracksLoader = when {
+                                    route.customName != null -> {
+                                        {
+                                            loadCustomPlaylistTracks(prefs, route.customName).map {
+                                                NeteaseTrack(
+                                                    id = it.neteaseId ?: 0L, name = it.title, artists = it.artist,
+                                                    album = it.album, coverUrl = it.coverUrl, durationMs = 0L,
+                                                    source = it.source, qqMid = it.qqMid, qqMediaMid = it.qqMediaMid,
+                                                    extraId = it.extraId
+                                                )
+                                            }
+                                        }
+                                    }
+                                    route.kind == "album" -> {
+                                        { withContext(Dispatchers.IO) { Netease.fetchAlbumTracks(route.playlist.id, cookie.ifBlank { null }) } }
+                                    }
+                                    route.kind == "artist" -> {
+                                        { withContext(Dispatchers.IO) { Netease.fetchArtistTopSongs(route.playlist.id, cookie.ifBlank { null }) } }
+                                    }
+                                    else -> null
+                                },
+                                coverKind = route.kind,
+                                subtitlePrefix = route.subtitle,
+                                playLabel = route.playLabel,
+                                collectable = route.collectable,
                                 isCollected = collectedPlaylists.any { it.source == route.playlist.source && it.id == route.playlist.id },
                                 onToggleCollect = { toggleCollectPlaylist(route.playlist) },
                                 favoriteTracks = favoriteTracks,
@@ -2931,6 +2978,27 @@ fun ZYMusicApp() {
                             initialTab = route.initialTab,
                             onClose = { popRoute() },
                             onPlaylist = { push(AppRoute.Playlist(it)) },
+                            onAlbum = { album ->
+                                push(
+                                    AppRoute.Playlist(
+                                        playlist = NeteasePlaylist(album.id, album.name, album.coverUrl, 0, 0),
+                                        kind = "album",
+                                        subtitle = "网易云 · 专辑 · " + album.artist,
+                                        collectable = false
+                                    )
+                                )
+                            },
+                            onArtist = { artist ->
+                                push(
+                                    AppRoute.Playlist(
+                                        playlist = NeteasePlaylist(artist.id, artist.name, artist.avatarUrl, artist.musicCount, 0),
+                                        kind = "artist",
+                                        subtitle = "网易云 · 歌手 · " + artist.albumCount + " 张专辑",
+                                        playLabel = "播放热门",
+                                        collectable = false
+                                    )
+                                )
+                            },
                             onToast = { toast = it }
                         )
                         AppRoute.Player -> NowPlayingScreen(
@@ -3611,6 +3679,7 @@ fun PlaylistsScreen(
     onToggleFavoriteTrack: (NeteaseTrack) -> Unit = {},
     onSearch: () -> Unit,
     onPlaylist: (NeteasePlaylist) -> Unit,
+    onOpenCustom: (String) -> Unit = {},
     onLogin: () -> Unit,
     onRefreshRecommended: () -> Unit,
     onToast: (String) -> Unit = {}
@@ -3628,7 +3697,6 @@ fun PlaylistsScreen(
     var showNewDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var customNames by remember { mutableStateOf(loadCustomPlaylistNames(prefs)) }
-    var openCustom by remember { mutableStateOf<String?>(null) }
     val allPlaylists = (playlists + collectedPlaylists)
         .distinctBy { it.source + ":" + it.id }
     val filteredOwn = allPlaylists.filter { platformFilter == "all" || it.source == platformFilter }
@@ -3658,38 +3726,6 @@ fun PlaylistsScreen(
             if (list.isEmpty()) onToast("这个歌单暂时没有拿到歌曲")
             else engine.playQueue(list.map { it.toQueueItem() }, 0)
         }
-    }
-
-    val customOpenName = openCustom
-    if (customOpenName != null) {
-        val customTracks = remember(customOpenName) { loadCustomPlaylistTracks(prefs, customOpenName) }
-        PlaylistDetailScreen(
-            playlist = NeteasePlaylist(
-                id = customOpenName.hashCode().toLong(), name = customOpenName,
-                coverUrl = customTracks.firstOrNull()?.coverUrl.orEmpty(),
-                trackCount = customTracks.size, playCount = 0L, source = "local"
-            ),
-            engine = engine,
-            tracksLoader = {
-                customTracks.map {
-                    NeteaseTrack(
-                        id = it.neteaseId ?: 0L, name = it.title, artists = it.artist,
-                        album = it.album, coverUrl = it.coverUrl, durationMs = 0L,
-                        source = it.source, qqMid = it.qqMid, qqMediaMid = it.qqMediaMid,
-                        extraId = it.extraId
-                    )
-                }
-            },
-            subtitlePrefix = "本地歌单",
-            qqCookie = qqCookie,
-            collectable = false,
-            favoriteTracks = favoriteTracks,
-            onToggleFavoriteTrack = onToggleFavoriteTrack,
-            cookie = cookie,
-            onBack = { openCustom = null },
-            onToast = onToast
-        )
-        return
     }
 
     if (showNewDialog) {
@@ -3988,7 +4024,7 @@ fun PlaylistsScreen(
                     var menuOpen by remember { mutableStateOf(false) }
                     Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().clickable { openCustom = name }
+                            modifier = Modifier.fillMaxWidth().clickable { onOpenCustom(name) }
                                 .padding(horizontal = 18.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -4014,7 +4050,7 @@ fun PlaylistsScreen(
                                     Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
                                 }
                                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                    DropdownMenuItem(text = { Text("打开歌单", color = Ink) }, onClick = { menuOpen = false; openCustom = name })
+                                    DropdownMenuItem(text = { Text("打开歌单", color = Ink) }, onClick = { menuOpen = false; onOpenCustom(name) })
                                     DropdownMenuItem(text = { Text("删除歌单", color = Color(0xFFD64545)) }, onClick = {
                                         menuOpen = false
                                         val names = loadCustomPlaylistNames(prefs)
@@ -4240,7 +4276,8 @@ fun PlaylistDetailScreen(
 ) {
     val tracks = remember { mutableStateListOf<NeteaseTrack>() }
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(playlist.source, playlist.id) {
+    var refreshSeed by remember { mutableIntStateOf(0) }
+    LaunchedEffect(playlist.source, playlist.id, refreshSeed) {
         loading = true
         runCatching {
             val list = if (tracksLoader != null) tracksLoader()
@@ -4259,7 +4296,7 @@ fun PlaylistDetailScreen(
     val sourceLabel = platformLabel(playlist.source)
     val count = if (tracks.isNotEmpty()) tracks.size else playlist.trackCount
     var fetchedCover by remember(playlist.source, playlist.id, coverKind) { mutableStateOf("") }
-    LaunchedEffect(playlist.source, playlist.id, coverKind) {
+    LaunchedEffect(playlist.source, playlist.id, coverKind, refreshSeed) {
         if (playlist.source == "local" || playlist.id <= 0) return@LaunchedEffect
         val cover = withContext(Dispatchers.IO) {
             runCatching {
@@ -4310,7 +4347,6 @@ fun PlaylistDetailScreen(
     DisposableEffect(Unit) { onDispose { UiState.multiSelectActive = false } }
     val selectedIndices = remember { mutableStateListOf<Int>() }
     var showSortSheet by remember { mutableStateOf(false) }
-    var showPlaylistMenu by remember { mutableStateOf(false) }
     var opsTracks by remember { mutableStateOf<List<NeteaseTrack>>(emptyList()) }
     var showOpsSheet by remember { mutableStateOf(false) }
     var addToTracks by remember { mutableStateOf<List<NeteaseTrack>>(emptyList()) }
@@ -4607,9 +4643,9 @@ fun PlaylistDetailScreen(
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).alpha(topBarFraction)
                 )
-                IconButton(onClick = { showPlaylistMenu = true }, modifier = Modifier.size(42.dp)) {
+                IconButton(onClick = { refreshSeed++ }, modifier = Modifier.size(42.dp)) {
                     Icon(
-                        Icons.Filled.MoreVert, contentDescription = "更多",
+                        Icons.Filled.Refresh, contentDescription = "刷新歌单",
                         tint = lerp(Color.White, Ink, topBarFraction), modifier = Modifier.size(26.dp)
                     )
                 }
@@ -4719,64 +4755,6 @@ fun PlaylistDetailScreen(
                             if (sortMode == value) {
                                 Icon(Icons.Filled.Check, contentDescription = "当前排序", tint = Color(0xFFE5484D), modifier = Modifier.size(24.dp))
                             }
-                        }
-                    }
-                    Spacer(Modifier.height(18.dp))
-                }
-            }
-        }
-        if (showPlaylistMenu) {
-            ModalBottomSheet(
-                onDismissRequest = { showPlaylistMenu = false },
-                containerColor = CardBg
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CoverImage(headerCover, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(playlist.name, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("$sourceLabel · $count 首", color = Muted, fontSize = 13.sp)
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
-                    listOf(
-                        Triple(
-                            if (isCollected) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            if (isCollected) "取消收藏歌单" else "收藏歌单"
-                        ) {
-                            showPlaylistMenu = false
-                            if (collectable) onToggleCollect() else onToast("本地歌单不用收藏")
-                        },
-                        Triple(Icons.Filled.Shuffle, "随机播放") {
-                            showPlaylistMenu = false
-                            if (tracks.isNotEmpty()) {
-                                engine.shuffle = true
-                                engine.repeatOne = false
-                                engine.playQueue(tracks.map { it.toQueueItem() }, tracks.indices.random())
-                            }
-                        },
-                        Triple(Icons.Outlined.SwapVert, "排序方式") {
-                            showPlaylistMenu = false
-                            showSortSheet = true
-                        },
-                        Triple(Icons.Outlined.Sort, "多选歌曲") {
-                            showPlaylistMenu = false
-                            multiSelect = true
-                        },
-                        Triple(Icons.Outlined.Search, "搜索歌曲") {
-                            showPlaylistMenu = false
-                            searchOpen = true
-                        }
-                    ).forEach { (icon, label, action) ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { action() }.padding(vertical = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
-                            Spacer(Modifier.width(18.dp))
-                            Text(label, color = Ink, fontSize = 16.sp)
                         }
                     }
                     Spacer(Modifier.height(18.dp))
@@ -4950,6 +4928,8 @@ fun SearchScreen(
     initialTab: Int = 0,
     onClose: () -> Unit,
     onPlaylist: (NeteasePlaylist) -> Unit,
+    onAlbum: (Netease.SearchAlbum) -> Unit = {},
+    onArtist: (Netease.SearchArtist) -> Unit = {},
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -4961,8 +4941,6 @@ fun SearchScreen(
     var searched by rememberSaveable { mutableStateOf(false) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var hotOffset by remember { mutableIntStateOf(0) }
-    var openAlbum by remember { mutableStateOf<Netease.SearchAlbum?>(null) }
-    var openArtist by remember { mutableStateOf<Netease.SearchArtist?>(null) }
     val songs = remember { mutableStateListOf<NeteaseTrack>() }
     val albums = remember { mutableStateListOf<Netease.SearchAlbum>() }
     val artists = remember { mutableStateListOf<Netease.SearchArtist>() }
@@ -4984,8 +4962,6 @@ fun SearchScreen(
         query = word
         loading = true
         searched = true
-        openAlbum = null
-        openArtist = null
         history.remove(word)
         history.add(0, word)
         while (history.size > 10) history.removeAt(history.lastIndex)
@@ -5053,34 +5029,14 @@ fun SearchScreen(
         hot.addAll(list)
     }
 
-    BackHandler(enabled = active && (openAlbum != null || openArtist != null || searched)) {
-        when {
-            openAlbum != null -> openAlbum = null
-            openArtist != null -> openArtist = null
-            searched -> {
-                searched = false
-                query = ""
-            }
-        }
+    BackHandler(enabled = active && searched) {
+        searched = false
+        query = ""
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
-        when {
-            openAlbum != null -> AlbumDetailScreen(
-                album = openAlbum!!,
-                engine = engine,
-                cookie = cookie,
-                onBack = { openAlbum = null },
-                onToast = onToast
-            )
-            openArtist != null -> ArtistDetailScreen(
-                artist = openArtist!!,
-                engine = engine,
-                cookie = cookie,
-                onBack = { openArtist = null },
-                onToast = onToast
-            )
-            else -> Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        run {
+            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
@@ -5216,7 +5172,7 @@ fun SearchScreen(
                                 itemsIndexed(albumRows) { _, row ->
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 14.dp)) {
                                         row.forEach { album ->
-                                            Column(modifier = Modifier.weight(1f).clickable { openAlbum = album }) {
+                                            Column(modifier = Modifier.weight(1f).clickable { onAlbum(album) }) {
                                                 CoverImage(album.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
                                                 Spacer(Modifier.height(6.dp))
                                                 Text(album.name, fontSize = 13.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -5234,7 +5190,7 @@ fun SearchScreen(
                                 }
                                 itemsIndexed(if (tab == 0) artists.take(5) else artists, key = { _, a -> a.id }) { _, artist ->
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().clickable { openArtist = artist }.padding(vertical = 8.dp),
+                                        modifier = Modifier.fillMaxWidth().clickable { onArtist(artist) }.padding(vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         CoverImage(artist.avatarUrl, Modifier.size(52.dp).clip(CircleShape))
@@ -5271,49 +5227,6 @@ fun SearchScreen(
             }
         }
     }
-}
-
-@Composable
-fun AlbumDetailScreen(
-    album: Netease.SearchAlbum,
-    engine: PlayerEngine,
-    cookie: String,
-    onBack: () -> Unit,
-    onToast: (String) -> Unit
-) {
-    PlaylistDetailScreen(
-        playlist = NeteasePlaylist(album.id, album.name, album.coverUrl, 0, 0),
-        engine = engine,
-        tracksLoader = { withContext(Dispatchers.IO) { Netease.fetchAlbumTracks(album.id, cookie.ifBlank { null }) } },
-        coverKind = "album",
-        collectable = false,
-        subtitlePrefix = "网易云 · 专辑 · " + album.artist,
-        cookie = cookie,
-        onBack = onBack,
-        onToast = onToast
-    )
-}
-
-@Composable
-fun ArtistDetailScreen(
-    artist: Netease.SearchArtist,
-    engine: PlayerEngine,
-    cookie: String,
-    onBack: () -> Unit,
-    onToast: (String) -> Unit
-) {
-    PlaylistDetailScreen(
-        playlist = NeteasePlaylist(artist.id, artist.name, artist.avatarUrl, artist.musicCount, 0),
-        engine = engine,
-        tracksLoader = { withContext(Dispatchers.IO) { Netease.fetchArtistTopSongs(artist.id, cookie.ifBlank { null }) } },
-        coverKind = "artist",
-        subtitlePrefix = "网易云 · 歌手 · " + artist.albumCount + " 张专辑",
-        playLabel = "播放热门",
-        collectable = false,
-        cookie = cookie,
-        onBack = onBack,
-        onToast = onToast
-    )
 }
 
 @Composable
