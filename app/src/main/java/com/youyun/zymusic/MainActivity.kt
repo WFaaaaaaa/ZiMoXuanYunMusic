@@ -2443,7 +2443,7 @@ fun MineScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Text("ZYMusic v2.6.5", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("ZYMusic v2.6.6", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -2628,7 +2628,7 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(22.dp))
-                Text("ZYMusic v2.6.5", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                Text("ZYMusic v2.6.6", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -3061,13 +3061,22 @@ fun NowPlayingScreen(
                                         )
                                     }
                                     val lyricsListState = rememberLazyListState()
+                                    val focusedLyricIndex = remember(lyrics, engine.positionMs) {
+                                        val idx = lyrics.indexOfLast { it.timeMs <= engine.positionMs + 80 }
+                                        if (idx < 0) 0 else idx
+                                    }
+                                    LaunchedEffect(focusedLyricIndex) {
+                                        if (!lyricsListState.isScrollInProgress) {
+                                            lyricsListState.animateScrollToItem((focusedLyricIndex - 2).coerceAtLeast(0))
+                                        }
+                                    }
                                     KaraokeLyricsView(
                                         listState = lyricsListState,
                                         lyrics = syncedLyrics,
                                         currentPosition = { (engine.positionMs + 80).toInt() },
                                         onLineClicked = { line -> engine.seekTo(line.start.toLong()) },
                                         onLinePressed = { line -> engine.seekTo(line.start.toLong()) },
-                                        modifier = Modifier.fillMaxSize().padding(top = 90.dp, bottom = 40.dp),
+                                        modifier = Modifier.fillMaxSize(),
                                         normalLineTextStyle = androidx.compose.ui.text.TextStyle(
                                             fontSize = 28.sp,
                                             lineHeight = 36.sp,
