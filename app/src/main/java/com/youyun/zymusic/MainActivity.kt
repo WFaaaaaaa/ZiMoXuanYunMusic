@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Delete as DeleteIcon
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -133,6 +135,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
@@ -142,6 +151,9 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
@@ -499,6 +511,42 @@ class PlayerEngine {
     private var player: MediaPlayer? = null
     var queue: List<QueueItem> = emptyList()
     var index: Int = -1
+    var queueVersion by mutableIntStateOf(0)
+
+    fun moveQueue(from: Int, to: Int) {
+        if (from !in queue.indices || to !in queue.indices || from == to) return
+        val items = queue.toMutableList()
+        val item = items.removeAt(from)
+        items.add(to, item)
+        queue = items
+        index = when {
+            index == from -> to
+            from < index && to >= index -> index - 1
+            from > index && to <= index -> index + 1
+            else -> index
+        }
+        queueVersion++
+    }
+
+    fun removeQueue(i: Int) {
+        if (i !in queue.indices) return
+        val wasCurrent = i == index
+        queue = queue.toMutableList().also { it.removeAt(i) }
+        queueVersion++
+        when {
+            queue.isEmpty() -> {
+                index = -1
+                runCatching { player?.pause() }
+                playing = false
+                currentTitle = ""
+                currentArtist = ""
+                currentCover = ""
+                updateMediaService()
+            }
+            i < index -> index--
+            wasCurrent -> playAt(i.coerceAtMost(queue.lastIndex))
+        }
+    }
     var playing by mutableStateOf(false)
     var currentTitle by mutableStateOf("")
     var currentArtist by mutableStateOf("")
@@ -1114,26 +1162,28 @@ class PlaybackService : Service() {
             .setContentTitle(title)
             .setContentText(artist.ifBlank { "ZYMusic" })
             .setSubText(album.ifBlank { null })
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(if (playing) R.drawable.ic_notif_pause else R.drawable.ic_notif_play)
             .setLargeIcon(coverBitmap)
             .setContentIntent(openIntent)
             .setOngoing(playing)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous, "上一首", actionIntent(ACTION_PREV, 1)
+                    android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_notif_previous), "上一首", actionIntent(ACTION_PREV, 1)
                 ).build()
             )
             .addAction(
                 Notification.Action.Builder(
-                    if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    android.graphics.drawable.Icon.createWithResource(
+                        this, if (playing) R.drawable.ic_notif_pause else R.drawable.ic_notif_play
+                    ),
                     if (playing) "暂停" else "播放",
                     actionIntent(ACTION_TOGGLE, 2)
                 ).build()
             )
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_next, "下一首", actionIntent(ACTION_NEXT, 3)
+                    android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_notif_next), "下一首", actionIntent(ACTION_NEXT, 3)
                 ).build()
             )
             .setStyle(
@@ -1360,18 +1410,20 @@ fun ZYMusicApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val engine = remember { PlayerEngine() }
-    var notificationAsked by remember { mutableStateOf(false) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
-    LaunchedEffect(engine.playing) {
-        if (engine.playing && !notificationAsked && Build.VERSION.SDK_INT >= 33) {
-            notificationAsked = true
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33) {
             val granted = androidx.core.content.ContextCompat.checkSelfPermission(
                 context, Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
-                runCatching { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                val askPrefs = context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+                if (!askPrefs.getBoolean("notification_permission_asked", false)) {
+                    askPrefs.edit().putBoolean("notification_permission_asked", true).apply()
+                    runCatching { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                }
             }
         }
     }
@@ -1447,6 +1499,8 @@ fun ZYMusicApp() {
     }
 
     var playerClosing by remember { mutableStateOf(false) }
+    var playerCapsuleBottom by remember { mutableStateOf(62.dp) }
+    var suppressCapsuleEnter by remember { mutableStateOf(false) }
     fun popRoute() {
         if (routeStack.lastOrNull() is AppRoute.Player && !playerClosing) {
             playerClosing = true
@@ -1771,6 +1825,7 @@ fun ZYMusicApp() {
                 LaunchedEffect(playerClosing) {
                     if (playerClosing) {
                         playerExpansion.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 300f, visibilityThreshold = 0.0005f))
+                        suppressCapsuleEnter = true
                         routeStack.remove(route)
                         playerClosing = false
                     } else {
@@ -1779,31 +1834,49 @@ fun ZYMusicApp() {
                 }
             }
             val expansion = playerExpansion.value
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier.fillMaxSize()
                     .alpha(if (isTop) 1f else 0f)
-                    .then(
-                        if (route is AppRoute.Player) Modifier
-                            .graphicsLayer {
-                                val e = expansion.coerceIn(0f, 1f)
-                                scaleX = 0.94f + 0.06f * e
-                                scaleY = 0.94f + 0.06f * e
-                                translationY = (1f - e) * 140.dp.toPx()
-                                alpha = 0.55f + 0.45f * e
-                                shape = RoundedCornerShape(((1f - e) * 28f).dp)
-                                clip = true
-                            }
-                        else Modifier
-                    )
-                    .background(if (route is AppRoute.Player && flowBackground) Color.Black else Paper)
-                    .padding(
-                        top = if (route is AppRoute.Playlist || route is AppRoute.Player) 0.dp else statusBarPadding,
-                        bottom = if (route is AppRoute.Player) 0.dp else navBarPadding
-                    )
+                    .zIndex(if (route is AppRoute.Player) 10f else 0f)
             ) {
-                if (route is AppRoute.Player) {
+              if (route is AppRoute.Player) {
+                val e = expansion.coerceIn(0f, 1f)
+                val miniHeight = if (engine.durationMs > 0) 44.dp else 40.dp
+                val miniWidth = maxWidth - 16.dp
+                val miniY = maxHeight - navBarPadding - playerCapsuleBottom - miniHeight
+                val settledFullScreen = e >= 0.999f && !playerClosing
+                val restingCorner by animateDpAsState(
+                    targetValue = if (settledFullScreen) 0.dp else 28.dp,
+                    animationSpec = if (settledFullScreen) tween(180, easing = FastOutSlowInEasing) else snap(),
+                    label = "player-resting-corner"
+                )
+                val radius = if (settledFullScreen) restingCorner
+                    else (24f * (1f - e) + 28f * e).dp
+                val surfaceWidth = miniWidth * (1f - e) + maxWidth * e
+                val surfaceHeight = miniHeight * (1f - e) + maxHeight * e
+                val surfaceShape = RoundedCornerShape(radius)
+                Box(
+                    modifier = Modifier
+                        .offset(x = 8.dp * (1f - e), y = miniY * (1f - e))
+                        .size(surfaceWidth, surfaceHeight)
+                        .background(
+                            Brush.horizontalGradient(listOf(ChipBg, CardBg, CardBg)),
+                            surfaceShape
+                        )
+                        .background(
+                            (if (flowBackground) Color.Black else Paper).copy(alpha = e),
+                            surfaceShape
+                        )
+                        .clip(surfaceShape)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .wrapContentSize(Alignment.TopStart, unbounded = true)
+                            .requiredSize(maxWidth, maxHeight)
+                    ) {
                     NowPlayingScreen(
                         active = isTop,
+                        expansion = e,
                         flowBackground = flowBackground,
                         engine = engine,
                         qqCookie = qqCookie,
@@ -1814,7 +1887,65 @@ fun ZYMusicApp() {
                         onToast = { toast = it },
                         onClose = { popRoute() }
                     )
-                } else AnimatedRoute {
+                    }
+                    val miniAlpha = (1f - e / 0.34f).coerceIn(0f, 1f)
+                    if (miniAlpha > 0f) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().height(miniHeight)
+                                .graphicsLayer { alpha = miniAlpha }
+                                .blur((e * 24f).dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 6.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CoverImage(
+                                    engine.currentCover,
+                                    Modifier.size(30.dp).clip(RoundedCornerShape(15.dp))
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(engine.currentTitle, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(engine.currentArtist, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                                    Icon(painterResource(R.drawable.ic_player_previous), contentDescription = null, tint = Ink, modifier = Modifier.size(22.dp))
+                                }
+                                Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(30.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            painterResource(if (engine.playing) R.drawable.ic_player_pause else R.drawable.ic_player_play),
+                                            contentDescription = null, tint = Ink, modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                                    Icon(painterResource(R.drawable.ic_player_next), contentDescription = null, tint = Ink, modifier = Modifier.size(22.dp))
+                                }
+                            }
+                            if (engine.durationMs > 0) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)
+                                        .height(2.dp).clip(RoundedCornerShape(1.dp)).background(SoftBlue)
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxWidth((engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f))
+                                            .height(2.dp).background(VinylOrange)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+              } else Box(
+                modifier = Modifier.fillMaxSize()
+                    .background(Paper)
+                    .padding(
+                        top = if (route is AppRoute.Playlist) 0.dp else statusBarPadding,
+                        bottom = navBarPadding
+                    )
+              ) {
+                AnimatedRoute {
                     when (route) {
                         is AppRoute.Playlist -> Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
                             PlaylistDetailScreen(
@@ -1994,22 +2125,33 @@ fun ZYMusicApp() {
             }
         }
 
+        LaunchedEffect(suppressCapsuleEnter, routeStack.size) {
+            if (suppressCapsuleEnter && routeStack.none { it is AppRoute.Player }) {
+                delay(400)
+                suppressCapsuleEnter = false
+            }
+        }
         val topRoute = routeStack.lastOrNull()
         val capsuleBottom by androidx.compose.animation.core.animateDpAsState(
-            targetValue = (if (routeStack.isEmpty()) 62.dp else 16.dp) + navBarPadding,
+            targetValue = (if (routeStack.any { it is AppRoute.Player }) playerCapsuleBottom else if (routeStack.isEmpty()) 62.dp else 16.dp) + navBarPadding,
             animationSpec = tween(360),
             label = "capsule-bottom"
         )
         if (!showSplash && topRoute !is AppRoute.Settings && topRoute !is AppRoute.Player) {
             AnimatedVisibility(
                 visible = engine.currentTitle.isNotBlank(),
-                enter = slideInVertically(tween(320)) { it } + fadeIn(tween(240)),
+                enter = if (suppressCapsuleEnter) androidx.compose.animation.EnterTransition.None
+                    else slideInVertically(tween(320)) { it } + fadeIn(tween(240)),
                 exit = slideOutVertically(tween(240)) { it } + fadeOut(tween(180)),
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(bottom = capsuleBottom)
                     .zIndex(20f)
             ) {
-                CapsulePlayer(engine) { push(AppRoute.Player) }
+                CapsulePlayer(engine) {
+                    playerCapsuleBottom = if (routeStack.isEmpty()) 62.dp else 16.dp
+                    suppressCapsuleEnter = false
+                    push(AppRoute.Player)
+                }
             }
         }
 
@@ -5194,6 +5336,7 @@ fun QrLoginDialog(onDismiss: () -> Unit, onSuccess: (String) -> Unit, onToast: (
 @Composable
 fun NowPlayingScreen(
     active: Boolean = true,
+    expansion: Float = 1f,
     flowBackground: Boolean = true,
     engine: PlayerEngine,
     qqCookie: String = "",
@@ -5294,21 +5437,31 @@ fun NowPlayingScreen(
     }
 
     val morph by animateFloatAsState(
-        targetValue = if (showLyrics) 1f else 0f,
-        animationSpec = tween(durationMillis = 460, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        label = "cover-to-lyrics"
+        targetValue = if (showLyrics || showQueue) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 280f, visibilityThreshold = 0.0005f),
+        label = "cover-to-compact"
     )
+    val queueBlend by animateFloatAsState(
+        targetValue = if (showQueue) 1f else 0f,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "queue-blend"
+    )
+    val chromeAlpha = ((expansion - 0.12f) / 0.88f).coerceIn(0f, 1f)
     val pauseScale by animateFloatAsState(
         targetValue = if (engine.playing) 1f else 0.86f,
         animationSpec = tween(durationMillis = 320, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         label = "cover-pause-scale"
     )
 
-    Surface(modifier = Modifier.fillMaxSize(), color = if (flow) Color.Black else Paper) {
+    Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
         Box(
             modifier = Modifier.fillMaxSize().background(
-                if (flow) Brush.verticalGradient(listOf(Color(0xFF101216), Color(0xFF101216)))
-                else Brush.verticalGradient(listOf(ChipBg, Paper, CardBg))
+                if (flow) Brush.verticalGradient(
+                    listOf(Color(0xFF101216).copy(alpha = expansion), Color(0xFF101216).copy(alpha = expansion))
+                )
+                else Brush.verticalGradient(
+                    listOf(ChipBg.copy(alpha = expansion), Paper.copy(alpha = expansion), CardBg.copy(alpha = expansion))
+                )
             )
         ) {
             if (flow) {
@@ -5316,17 +5469,20 @@ fun NowPlayingScreen(
                     coverUrl = engine.currentCover,
                     playing = engine.playing,
                     active = active,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().alpha(expansion)
                 )
             }
             val playerStatusPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val playerNavPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             Column(
-                modifier = Modifier.fillMaxSize().padding(
-                    start = 24.dp, end = 24.dp,
-                    top = playerStatusPadding + 14.dp,
-                    bottom = playerNavPadding + 14.dp
-                )
+                modifier = Modifier.fillMaxSize()
+                    .graphicsLayer { alpha = chromeAlpha }
+                    .blur(((1f - chromeAlpha) * 14f).dp)
+                    .padding(
+                        start = 24.dp, end = 24.dp,
+                        top = playerStatusPadding + 14.dp,
+                        bottom = playerNavPadding + 14.dp
+                    )
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val largeCoverSize = maxWidth
@@ -5380,7 +5536,7 @@ fun NowPlayingScreen(
                             modifier = Modifier.fillMaxSize()
                                 .padding(top = 82.dp, bottom = 8.dp)
                                 .offset(y = (26 * (1f - morph)).dp)
-                                .alpha(morph)
+                                .alpha(morph * (1f - queueBlend))
                         ) {
                             when {
                                 lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -5431,14 +5587,8 @@ fun NowPlayingScreen(
                                     }
                                     val lyricDensity = androidx.compose.ui.platform.LocalDensity.current
                                     LaunchedEffect(focusedLyricIndex, lyrics) {
-                                        val lineHeightPx = lyricsListState.layoutInfo.visibleItemsInfo
-                                            .firstOrNull { it.index == focusedLyricIndex }?.size
-                                            ?: with(lyricDensity) { 72.dp.roundToPx() }
                                         if (focusedLyricIndex >= 2) {
-                                            lyricsListState.animateScrollToItem(
-                                                focusedLyricIndex - 2,
-                                                scrollOffset = lineHeightPx / 2
-                                            )
+                                            lyricsListState.animateScrollToItem(focusedLyricIndex - 2)
                                         } else {
                                             lyricsListState.animateScrollToItem(0)
                                         }
@@ -5511,7 +5661,7 @@ fun NowPlayingScreen(
                                 translationY = coverTranslationY,
                                 transformOrigin = TransformOrigin(0f, 0f)
                             )
-                            .clickable { showLyrics = !showLyrics }
+                            .clickable { if (showQueue) showQueue = false else showLyrics = !showLyrics }
                     ) {
                         CoverImage(engine.currentCover, Modifier.fillMaxSize())
                     }
@@ -5595,7 +5745,7 @@ fun NowPlayingScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(onClick = { showLyrics = !showLyrics }) {
+                    IconButton(onClick = { showQueue = false; showLyrics = !showLyrics }) {
                         Icon(
                             if (showLyrics) Icons.Filled.Album else Icons.Filled.FormatQuote,
                             contentDescription = if (showLyrics) "查看封面" else "查看歌词",
@@ -5618,8 +5768,12 @@ fun NowPlayingScreen(
                             modifier = Modifier.size(30.dp)
                         )
                     }
-                    IconButton(onClick = { showQueue = true }) {
-                        Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列", tint = playerIconColor, modifier = Modifier.size(30.dp))
+                    IconButton(onClick = { showLyrics = false; showQueue = !showQueue }) {
+                        Icon(
+                            Icons.Filled.QueueMusic, contentDescription = "播放队列",
+                            tint = if (showQueue) VinylOrange else playerIconColor,
+                            modifier = Modifier.size(30.dp)
+                        )
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -5629,47 +5783,173 @@ fun NowPlayingScreen(
                 }
                 }
                 }
-            AnimatedVisibility(
-                visible = showQueue,
-                enter = slideInVertically(tween(340)) { it / 3 } + fadeIn(tween(240)),
-                exit = slideOutVertically(tween(260)) { it / 3 } + fadeOut(tween(180))
-            ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
-                    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { showQueue = false },
-                                modifier = Modifier.offset(x = (-7).dp)
-                            ) {
-                                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = playerIconColor, modifier = Modifier.size(30.dp))
-                            }
-                            Text("播放队列", color = Ink, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            if (queueBlend > 0.001f) {
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                        .padding(
+                            start = 16.dp, end = 16.dp,
+                            top = playerStatusPadding + 96.dp,
+                            bottom = playerNavPadding + 252.dp
+                        )
+                        .graphicsLayer {
+                            alpha = morph * queueBlend
+                            translationY = (1f - morph) * 24.dp.toPx()
                         }
-                        Spacer(Modifier.height(10.dp))
-                        if (engine.queue.isEmpty()) {
-                            EmptyText("播放队列是空的")
-                        } else {
-                            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                                itemsIndexed(engine.queue) { i, item ->
+                        .blur((queueBlend * (1f - queueBlend) * 20f).dp)
+                ) {
+                    if (engine.queue.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("播放队列是空的", color = playerSubColor, fontSize = 15.sp)
+                        }
+                    } else {
+                        val queueListState = rememberLazyListState(
+                            initialFirstVisibleItemIndex = engine.index.coerceIn(0, engine.queue.lastIndex.coerceAtLeast(0))
+                        )
+                        val queueVersion = engine.queueVersion
+                        LazyColumn(
+                            state = queueListState,
+                            modifier = Modifier.fillMaxSize()
+                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        Brush.verticalGradient(
+                                            0f to Color.Transparent,
+                                            0.08f to Color.White,
+                                            0.92f to Color.White,
+                                            1f to Color.Transparent
+                                        ),
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            itemsIndexed(
+                                engine.queue,
+                                key = { i, item -> "$queueVersion-$i-${item.title}-${item.neteaseId}-${item.qqMid}" }
+                            ) { i, item ->
+                                val current = i == engine.index
+                                val rowShape = RoundedCornerShape(14.dp)
+                                val rowHighlight = when {
+                                    current && flow -> Color.White.copy(alpha = 0.14f)
+                                    current && IsDarkTheme -> Color.White.copy(alpha = 0.14f)
+                                    current -> Color.White.copy(alpha = 0.38f)
+                                    else -> Color.Transparent
+                                }
+                                val swipeOffset = remember(i, item.title, queueVersion) { Animatable(0f) }
+                                val rowScope = rememberCoroutineScope()
+                                val rowDensity = androidx.compose.ui.platform.LocalDensity.current
+                                val deleteWidthPx = with(rowDensity) { 92.dp.toPx() }
+                                val deleteProgress = (-swipeOffset.value / deleteWidthPx).coerceIn(0f, 1f)
+                                var reorderAccum by remember(i, queueVersion) { mutableStateOf(0f) }
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                                        .animateItem(
+                                            fadeInSpec = tween(220),
+                                            fadeOutSpec = tween(200),
+                                            placementSpec = spring(
+                                                dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                                                stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+                                            )
+                                        )
+                                        .clip(rowShape)
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxSize().background(
+                                            playerIconColor.copy(
+                                                alpha = if (deleteProgress > 0.001f) 0.08f + deleteProgress * 0.22f else 0f
+                                            )
+                                        ),
+                                        contentAlignment = Alignment.CenterEnd
+                                    ) {
+                                        Box(
+                                            Modifier.padding(end = 16.dp).size(38.dp)
+                                                .graphicsLayer {
+                                                    scaleX = 0.72f + 0.28f * deleteProgress
+                                                    scaleY = 0.72f + 0.28f * deleteProgress
+                                                    alpha = deleteProgress
+                                                }
+                                                .clip(CircleShape)
+                                                .background(playerIconColor.copy(alpha = 0.22f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(DeleteIcon, contentDescription = "删除", tint = playerIconColor, modifier = Modifier.size(21.dp))
+                                        }
+                                    }
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().clickable { engine.playAt(i) }.padding(vertical = 10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                            .graphicsLayer { translationX = swipeOffset.value }
+                                            .clip(rowShape)
+                                            .background(rowHighlight, rowShape)
+                                            .pointerInput(i, queueVersion) {
+                                                detectHorizontalDragGestures(
+                                                    onHorizontalDrag = { change, amount ->
+                                                        if (amount < 0f || swipeOffset.value < -1f) {
+                                                            change.consume()
+                                                            rowScope.launch {
+                                                                swipeOffset.snapTo(
+                                                                    (swipeOffset.value + amount).coerceIn(-deleteWidthPx, 0f)
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragEnd = {
+                                                        rowScope.launch {
+                                                            if (swipeOffset.value <= -deleteWidthPx * 0.78f) {
+                                                                swipeOffset.animateTo(-deleteWidthPx, spring(0.78f, 520f))
+                                                                engine.removeQueue(i)
+                                                            } else {
+                                                                swipeOffset.animateTo(0f, spring(0.82f, 380f))
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        rowScope.launch { swipeOffset.animateTo(0f, spring(0.82f, 380f)) }
+                                                    }
+                                                )
+                                            }
+                                            .clickable { if (swipeOffset.value > -1f) engine.playAt(i) }
+                                            .padding(vertical = 6.dp, horizontal = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        CoverImage(item.coverUrl, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        CoverImage(item.coverUrl, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                             Text(
-                                                item.title,
-                                                color = if (i == engine.index) VinylOrange else Ink,
-                                                fontWeight = if (i == engine.index) FontWeight.Bold else FontWeight.Normal,
+                                                item.title, color = playerTitleColor, fontSize = 15.sp,
+                                                fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                                             )
-                                            Text(item.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                item.artist, color = playerTitleColor.copy(alpha = 0.66f), fontSize = 12.sp,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                                            )
                                         }
-                                        if (i == engine.index) {
+                                        Box(
+                                            modifier = Modifier.size(width = 40.dp, height = 44.dp).clip(CircleShape)
+                                                .pointerInput(i, queueVersion) {
+                                                    detectVerticalDragGestures(
+                                                        onDragStart = { reorderAccum = 0f },
+                                                        onDragEnd = { reorderAccum = 0f },
+                                                        onDragCancel = { reorderAccum = 0f }
+                                                    ) { change, amount ->
+                                                        change.consume()
+                                                        reorderAccum += amount
+                                                        val step = with(rowDensity) { 40.dp.toPx() }
+                                                        if (reorderAccum > step && i < engine.queue.lastIndex) {
+                                                            engine.moveQueue(i, i + 1)
+                                                            reorderAccum = 0f
+                                                        } else if (reorderAccum < -step && i > 0) {
+                                                            engine.moveQueue(i, i - 1)
+                                                            reorderAccum = 0f
+                                                        }
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Icon(
-                                                if (engine.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                                contentDescription = null, tint = VinylOrange
+                                                Icons.Filled.DragHandle, contentDescription = "调整播放顺序",
+                                                tint = playerIconColor.copy(alpha = 0.42f), modifier = Modifier.size(22.dp)
                                             )
                                         }
                                     }
