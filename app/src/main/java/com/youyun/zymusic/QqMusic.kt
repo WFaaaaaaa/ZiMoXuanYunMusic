@@ -430,6 +430,20 @@ object QqMusic {
     private fun coverFromAlbumMid(albumMid: String): String =
         if (albumMid.isBlank()) "" else "https://y.gtimg.cn/music/photo_new/T002R300x300M000$albumMid.jpg"
 
+    fun fetchPlaylistCover(dissId: Long, cookie: String?): String {
+        val url = "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1" +
+            "&onlysong=0&new_format=1&disstid=$dissId&format=json&inCharset=utf8&outCharset=utf-8" +
+            "&platform=yqq.json&needNewCode=0"
+        val headers = mutableMapOf("Referer" to "https://y.qq.com/")
+        val safe = safeCookie(cookie)
+        if (safe.isNotBlank()) headers["Cookie"] = safe
+        val resp = runCatching { request(url, headers = headers) }.getOrNull() ?: return ""
+        val root = runCatching { JSONObject(resp.body) }.getOrNull() ?: return ""
+        val cd = root.optJSONArray("cdlist")?.optJSONObject(0) ?: return ""
+        return cd.optString("logo").ifBlank { cd.optString("diss_cover") }
+            .replace("http://", "https://")
+    }
+
     fun fetchPlaylistTracks(dissId: Long, cookie: String?): List<NeteaseTrack> {
         val url = "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1" +
             "&onlysong=0&new_format=1&disstid=$dissId&format=json&inCharset=utf8&outCharset=utf-8" +

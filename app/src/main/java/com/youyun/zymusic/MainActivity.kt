@@ -3825,11 +3825,11 @@ fun PlaylistsScreen(
                                     )
                                 }
                                 Box(
-                                    modifier = Modifier.width(150.dp).height(132.dp)
+                                    modifier = Modifier.width(142.dp).height(124.dp)
                                         .clickable { randomPlaylist?.let(onPlaylist) }
                                 ) {
                                     Box(
-                                        modifier = Modifier.size(112.dp).offset(x = 42.dp, y = 6.dp)
+                                        modifier = Modifier.size(106.dp).offset(x = 40.dp, y = 6.dp)
                                             .clip(CircleShape)
                                             .background(
                                                 Brush.radialGradient(
@@ -3858,13 +3858,13 @@ fun PlaylistsScreen(
                                     val backCover = sortedOwn.getOrNull(1)?.coverUrl ?: randomPlaylist?.coverUrl.orEmpty()
                                     CoverImage(
                                         backCover,
-                                        Modifier.size(100.dp).offset(x = 14.dp, y = 0.dp)
+                                        Modifier.size(94.dp).offset(x = 13.dp, y = 0.dp)
                                             .clip(RoundedCornerShape(10.dp))
                                             .border(2.dp, CardBg, RoundedCornerShape(10.dp))
                                     )
                                     CoverImage(
                                         randomPlaylist?.coverUrl.orEmpty(),
-                                        Modifier.size(104.dp).offset(x = 0.dp, y = 14.dp)
+                                        Modifier.size(98.dp).offset(x = 0.dp, y = 13.dp)
                                             .shadow(8.dp, RoundedCornerShape(10.dp))
                                             .clip(RoundedCornerShape(10.dp))
                                             .border(2.dp, CardBg, RoundedCornerShape(10.dp))
@@ -4216,6 +4216,7 @@ fun PlaylistDetailScreen(
     playlist: NeteasePlaylist,
     engine: PlayerEngine,
     tracksLoader: (suspend () -> List<NeteaseTrack>)? = null,
+    coverKind: String = "playlist",
     subtitlePrefix: String? = null,
     playLabel: String = "播放全部",
     qqCookie: String = "",
@@ -4248,9 +4249,29 @@ fun PlaylistDetailScreen(
     }
     val sourceLabel = platformLabel(playlist.source)
     val count = if (tracks.isNotEmpty()) tracks.size else playlist.trackCount
-    val headerCover = if (playlist.liked) {
-        tracks.firstOrNull()?.coverUrl?.takeIf { it.isNotBlank() } ?: playlist.coverUrl
-    } else playlist.coverUrl
+    var fetchedCover by remember(playlist.source, playlist.id, coverKind) { mutableStateOf("") }
+    LaunchedEffect(playlist.source, playlist.id, coverKind) {
+        if (playlist.source == "local" || playlist.id <= 0) return@LaunchedEffect
+        val cover = withContext(Dispatchers.IO) {
+            runCatching {
+                when {
+                    coverKind == "album" -> Netease.fetchAlbumCover(playlist.id, cookie.ifBlank { null })
+                    coverKind == "artist" -> Netease.fetchArtistCover(playlist.id, cookie.ifBlank { null })
+                    playlist.source == "qq" -> QqMusic.fetchPlaylistCover(playlist.id, qqCookie.ifBlank { null })
+                    playlist.source == "kugou" -> Platforms.kugouPlaylistCover(playlist.id)
+                    playlist.source == "netease" -> Netease.fetchPlaylistCover(playlist.id, cookie.ifBlank { null })
+                    else -> ""
+                }
+            }.getOrDefault("")
+        }
+        if (cover.isNotBlank()) fetchedCover = cover
+    }
+    val rawHeaderCover = if (playlist.liked) {
+        tracks.firstOrNull()?.coverUrl?.takeIf { it.isNotBlank() } ?: fetchedCover.ifBlank { playlist.coverUrl }
+    } else fetchedCover.ifBlank { playlist.coverUrl }
+    val headerCover = rawHeaderCover
+        .substringBefore("?param=").substringBefore("&param=")
+        .replace(Regex("R[0-9]+x[0-9]+"), "R800x800")
     val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val palette = rememberCoverPalette(headerCover)
     val accent = lerp(palette.orb0, Color.White, 0.16f)
@@ -5255,6 +5276,7 @@ fun AlbumDetailScreen(
         playlist = NeteasePlaylist(album.id, album.name, album.coverUrl, 0, 0),
         engine = engine,
         tracksLoader = { withContext(Dispatchers.IO) { Netease.fetchAlbumTracks(album.id, cookie.ifBlank { null }) } },
+        coverKind = "album",
         collectable = false,
         subtitlePrefix = "网易云 · 专辑 · " + album.artist,
         cookie = cookie,
@@ -5275,6 +5297,7 @@ fun ArtistDetailScreen(
         playlist = NeteasePlaylist(artist.id, artist.name, artist.avatarUrl, artist.musicCount, 0),
         engine = engine,
         tracksLoader = { withContext(Dispatchers.IO) { Netease.fetchArtistTopSongs(artist.id, cookie.ifBlank { null }) } },
+        coverKind = "artist",
         subtitlePrefix = "网易云 · 歌手 · " + artist.albumCount + " 张专辑",
         playLabel = "播放热门",
         collectable = false,
@@ -5673,7 +5696,7 @@ private fun formatListenDuration(seconds: Long): String {
 }
 
 
-private fun formatBytes(bytes: Long): String = when {
+private fun formatDownloadBytes(bytes: Long): String = when {
     bytes >= 1024L * 1024 -> String.format("%.1f MB", bytes / 1024f / 1024f)
     bytes >= 1024 -> String.format("%.0f KB", bytes / 1024f)
     else -> "$bytes B"
@@ -5729,9 +5752,9 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
                                 buildString {
                                     append(task.status)
                                     append(" · ")
-                                    append(formatBytes(task.downloadedBytes))
-                                    if (task.totalBytes > 0) append(" / " + formatBytes(task.totalBytes))
-                                    if (task.speedBps > 0) append(" · " + formatBytes(task.speedBps) + "/s")
+                                    append(formatDownloadBytes(task.downloadedBytes))
+                                    if (task.totalBytes > 0) append(" / " + formatDownloadBytes(task.totalBytes))
+                                    if (task.speedBps > 0) append(" · " + formatDownloadBytes(task.speedBps) + "/s")
                                 },
                                 color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f)
                             )
@@ -5771,7 +5794,7 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${item.artist} · ${formatBytes(item.sizeBytes)}", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${item.artist} · ${formatDownloadBytes(item.sizeBytes)}", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         IconButton(onClick = {
                             engine.playQueue(

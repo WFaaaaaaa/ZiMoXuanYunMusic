@@ -226,6 +226,22 @@ object Netease {
         return list
     }
 
+    fun fetchPlaylistCover(playlistId: Long, cookie: String?): String = runCatching {
+        val json = getJson("https://music.163.com/api/v6/playlist/detail?id=$playlistId&n=1&s=0", cookie)
+        json.optJSONObject("playlist")?.optString("coverImgUrl").orEmpty()
+    }.getOrDefault("")
+
+    fun fetchAlbumCover(albumId: Long, cookie: String?): String = runCatching {
+        val json = getJson("https://music.163.com/api/album/$albumId", cookie)
+        json.optJSONObject("album")?.optString("picUrl").orEmpty()
+    }.getOrDefault("")
+
+    fun fetchArtistCover(artistId: Long, cookie: String?): String = runCatching {
+        val json = getJson("https://music.163.com/api/artist/top/song?id=$artistId", cookie)
+        json.optJSONObject("artist")?.optString("picUrl").orEmpty()
+            .ifBlank { json.optJSONObject("artist")?.optString("img1v1Url").orEmpty() }
+    }.getOrDefault("")
+
     fun fetchPlaylistTracks(playlistId: Long, cookie: String): List<NeteaseTrack> {
         val json = getJson("https://music.163.com/api/v6/playlist/detail?id=$playlistId&n=100000&s=0", cookie)
         val playlist = json.optJSONObject("playlist") ?: return emptyList()

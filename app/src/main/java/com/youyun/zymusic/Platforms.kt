@@ -202,6 +202,14 @@ object Platforms {
         }.filter { it.id > 0 }
     }.getOrDefault(emptyList())
 
+    fun kugouPlaylistCover(id: Long): String = runCatching {
+        val body = get("http://mobilecdn.kugou.com/api/v3/special/info?format=json&specialid=$id")
+        val data = JSONObject(body).optJSONObject("data")
+        data?.optString("imgurl").orEmpty()
+            .ifBlank { data?.optString("img").orEmpty() }
+            .replace("{size}", "480")
+    }.getOrDefault("")
+
     fun kugouPlaylistTracks(id: Long): List<NeteaseTrack> = runCatching {
         val body = get("http://mobilecdn.kugou.com/api/v3/special/song?format=json&specialid=$id&page=1&pagesize=100&area_code=1&version=9108&with_res_tag=1")
         val info = JSONObject(body).optJSONObject("data")?.optJSONArray("info") ?: return emptyList()
