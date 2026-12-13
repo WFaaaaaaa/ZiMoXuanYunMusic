@@ -160,6 +160,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -1274,6 +1275,91 @@ fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
+fun GlowLyricsView(lyrics: List<Netease.LyricLine>, positionMs: Long, onSeek: (Long) -> Unit) {
+    val listState = rememberLazyListState()
+    val currentIndex = remember(lyrics, positionMs) {
+        val idx = lyrics.indexOfLast { it.timeMs <= positionMs }
+        if (idx < 0) 0 else idx
+    }
+    LaunchedEffect(currentIndex) {
+        if (!listState.isScrollInProgress && lyrics.isNotEmpty()) {
+            listState.animateScrollToItem((currentIndex - 2).coerceAtLeast(0))
+        }
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 120.dp)
+    ) {
+        itemsIndexed(lyrics, key = { index, line -> "$index-${line.timeMs}" }) { index, line ->
+            val isCurrent = index == currentIndex
+            val distance = kotlin.math.abs(index - currentIndex)
+            val alpha by animateFloatAsState(
+                targetValue = when {
+                    isCurrent -> 1f
+                    distance == 1 -> 0.45f
+                    distance == 2 -> 0.30f
+                    else -> 0.18f
+                },
+                animationSpec = tween(durationMillis = 450),
+                label = "lyric-alpha"
+            )
+            val scale by animateFloatAsState(
+                targetValue = if (isCurrent) 1f else 0.94f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+                label = "lyric-scale"
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable { onSeek(line.timeMs) }
+                    .padding(vertical = 10.dp)
+                    .graphicsLayer(scaleX = scale, scaleY = scale, transformOrigin = TransformOrigin(0f, 0.5f))
+                    .alpha(alpha)
+            ) {
+                if (isCurrent) {
+                    val endMs = lyrics.getOrNull(index + 1)?.timeMs ?: (line.timeMs + 4000)
+                    val progress = if (endMs > line.timeMs) {
+                        ((positionMs - line.timeMs).toFloat() / (endMs - line.timeMs)).coerceIn(0f, 1f)
+                    } else 1f
+                    val chars = line.text.toList()
+                    val sungCount = (chars.size * progress).toInt()
+                    Text(
+                        text = androidx.compose.ui.text.buildAnnotatedString {
+                            chars.forEachIndexed { charIndex, char ->
+                                val color = if (charIndex < sungCount) Ink else Ink.copy(alpha = 0.35f)
+                                pushStyle(androidx.compose.ui.text.SpanStyle(color = color))
+                                append(char.toString())
+                                pop()
+                            }
+                        },
+                        fontSize = 28.sp,
+                        lineHeight = 36.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Text(
+                        text = line.text,
+                        color = Ink,
+                        fontSize = 28.sp,
+                        lineHeight = 36.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (line.translation.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = line.translation,
+                        color = Muted,
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
     if (engine.currentTitle.isBlank()) return
     Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).zIndex(10f)) {
@@ -2357,7 +2443,7 @@ fun MineScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Text("ZYMusic v2.6.3", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("ZYMusic v2.6.4", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -2542,7 +2628,7 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(22.dp))
-                Text("ZYMusic v2.6.3", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                Text("ZYMusic v2.6.4", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -2949,47 +3035,10 @@ fun NowPlayingScreen(
                                     Text(if (songId == null) "本地歌曲暂无歌词" else "暂无歌词", color = Muted, fontSize = 16.sp)
                                 }
                                 else -> {
-                                    val syncedLyrics = remember(lyrics.size, songId) {
-                                        SyncedLyrics(
-                                            lines = lyrics.mapIndexed { index, line ->
-                                                val startMs = line.timeMs.toInt()
-                                                val endMs = (lyrics.getOrNull(index + 1)?.timeMs?.toInt()
-                                                    ?: (startMs + 4000)).coerceAtLeast(startMs + 300)
-                                                val chars = line.text.toList()
-                                                val step = if (chars.isEmpty()) 0 else (endMs - startMs) / chars.size
-                                                KaraokeLine(
-                                                    syllables = chars.mapIndexed { charIndex, char ->
-                                                        KaraokeSyllable(
-                                                            content = char.toString(),
-                                                            start = startMs + step * charIndex,
-                                                            end = if (charIndex == chars.lastIndex) endMs else startMs + step * (charIndex + 1)
-                                                        )
-                                                    },
-                                                    translation = line.translation.ifBlank { null },
-                                                    isAccompaniment = false,
-                                                    alignment = KaraokeAlignment.Unspecified,
-                                                    start = startMs,
-                                                    end = endMs
-                                                )
-                                            }
-                                        )
-                                    }
-                                    val lyricsListState = rememberLazyListState()
-                                    KaraokeLyricsView(
-                                        listState = lyricsListState,
-                                        lyrics = syncedLyrics,
-                                        currentPosition = { (engine.positionMs + 80).toInt() },
-                                        onLineClicked = { line -> engine.seekTo(line.start.toLong()) },
-                                        onLinePressed = { line -> engine.seekTo(line.start.toLong()) },
-                                        modifier = Modifier.fillMaxSize().padding(top = 150.dp, bottom = 80.dp),
-                                        normalLineTextStyle = androidx.compose.ui.text.TextStyle(
-                                            fontSize = 28.sp,
-                                            lineHeight = 36.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        textColor = Ink,
-                                        blendMode = androidx.compose.ui.graphics.BlendMode.SrcOver,
-                                        useBlurEffect = false
+                                    GlowLyricsView(
+                                        lyrics = lyrics,
+                                        positionMs = engine.positionMs + 80,
+                                        onSeek = { engine.seekTo(it) }
                                     )
                                 }
                             }
