@@ -2839,13 +2839,21 @@ fun HomeScreen(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            val bannerPagerState = rememberPagerState(pageCount = { 2 })
+            val bannerPagerState = rememberPagerState(pageCount = { 3 })
             LaunchedEffect(bannerPagerState) {
                 while (true) {
                     delay(3000)
                     if (!bannerPagerState.isScrollInProgress) {
-                        bannerPagerState.animateScrollToPage((bannerPagerState.currentPage + 1) % 2)
+                        bannerPagerState.animateScrollToPage((bannerPagerState.currentPage + 1) % 3)
                     }
+                }
+            }
+            var dailyImageSeed by remember { mutableLongStateOf(System.currentTimeMillis()) }
+            var dailyTextVisible by remember { mutableStateOf(true) }
+            LaunchedEffect(bannerPagerState.currentPage) {
+                if (bannerPagerState.currentPage == 2) {
+                    dailyImageSeed = System.currentTimeMillis()
+                    dailyTextVisible = true
                 }
             }
             Box {
@@ -2872,7 +2880,7 @@ fun HomeScreen(
                                 modifier = Modifier.size(96.dp).align(Alignment.BottomEnd)
                             )
                         }
-                    } else {
+                    } else if (page == 1) {
                         Box(
                             modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
                                 .background(Brush.horizontalGradient(listOf(Color(0xFF8E7BFF), Color(0xFFFF8FA3))))
@@ -2895,12 +2903,44 @@ fun HomeScreen(
                             )
                         }
                     }
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
+                                .background(Brush.horizontalGradient(listOf(Color(0xFF5B8DEF), Color(0xFF8E6FD8))))
+                                .clickable { dailyTextVisible = !dailyTextVisible }
+                        ) {
+                            CoverImage(
+                                "https://t.alcy.cc/moe?r=$dailyImageSeed",
+                                Modifier.fillMaxSize(),
+                                large = true
+                            )
+                            Box(
+                                modifier = Modifier.fillMaxSize().background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f))
+                                    )
+                                )
+                            )
+                            AnimatedVisibility(
+                                visible = dailyTextVisible,
+                                enter = fadeIn(tween(260)),
+                                exit = fadeOut(tween(260)),
+                                modifier = Modifier.align(Alignment.BottomStart)
+                            ) {
+                                Column(modifier = Modifier.padding(start = 20.dp, bottom = 22.dp)) {
+                                    Text("每日美图", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text("点按隐藏文字", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    repeat(2) { index ->
+                    repeat(3) { index ->
                         val selected = bannerPagerState.currentPage == index
                         Box(
                             modifier = Modifier.height(6.dp).width(if (selected) 18.dp else 6.dp)
