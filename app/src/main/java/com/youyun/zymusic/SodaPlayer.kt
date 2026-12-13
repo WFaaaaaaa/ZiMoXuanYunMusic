@@ -25,6 +25,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorInput
 import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.ForwardingExtractorOutput
 import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.TrackOutput
@@ -303,7 +304,7 @@ object SodaPlayer {
             override fun executeProvisionRequest(
                 uuid: UUID,
                 request: ExoMediaDrm.ProvisionRequest
-            ): MediaDrmCallback.Response {
+            ): ByteArray {
                 throw MediaDrmCallbackException(
                     DataSpec(uri), uri, emptyMap(), 0L,
                     IllegalStateException("汽水加密流不支持 ClearKey 置备")
@@ -313,7 +314,7 @@ object SodaPlayer {
             override fun executeKeyRequest(
                 uuid: UUID,
                 request: ExoMediaDrm.KeyRequest
-            ): MediaDrmCallback.Response {
+            ): ByteArray {
                 val key = SodaKey.decodeSpadeA(stream.spadeA)
                 if (uuid != C.CLEARKEY_UUID || kid == null || key == null) {
                     throw MediaDrmCallbackException(
@@ -325,7 +326,7 @@ object SodaPlayer {
                     key, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
                 )
                 val json = """{"keys":[{"kty":"oct","kid":"$kid","k":"$encoded"}],"type":"temporary"}"""
-                return MediaDrmCallback.Response(json.toByteArray(Charsets.UTF_8))
+                return json.toByteArray(Charsets.UTF_8)
             }
         }
         val manager = DefaultDrmSessionManager.Builder()
@@ -338,7 +339,7 @@ object SodaPlayer {
                     "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
             )
             .setAllowCrossProtocolRedirects(true)
-        return ProgressiveMediaSource.Factory(upstream) { arrayOf(SodaExtractor()) }
+        return ProgressiveMediaSource.Factory(upstream, ExtractorsFactory { arrayOf(SodaExtractor()) })
             .setDrmSessionManagerProvider { manager }
             .createMediaSource(MediaItem.fromUri(uri))
     }
