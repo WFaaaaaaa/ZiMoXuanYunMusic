@@ -533,24 +533,71 @@ object StatusLyricsStore {
 object StatusBarLyricsOverlay {
     private var textView: android.widget.TextView? = null
     private var params: android.view.WindowManager.LayoutParams? = null
+    private var currentText: String = ""
+    private var currentWidthPx: Int = 0
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var scrollOffsetPx = 0
+    private var scrollMaxPx = 0
+    private var scrollHoldTicks = 0
+    private val scrollRunnable = object : Runnable {
+        override fun run() {
+            val view = textView ?: return
+            if (scrollMaxPx <= 0) return
+            if (scrollHoldTicks > 0) {
+                scrollHoldTicks--
+            } else {
+                scrollOffsetPx += 2
+                if (scrollOffsetPx >= scrollMaxPx) {
+                    scrollOffsetPx = scrollMaxPx
+                    scrollHoldTicks = 60
+                    view.scrollTo(scrollOffsetPx, 0)
+                    handler.postDelayed({
+                        scrollOffsetPx = 0
+                        scrollHoldTicks = 40
+                        textView?.scrollTo(0, 0)
+                        handler.postDelayed(this, 30L)
+                    }, 900L)
+                    return
+                }
+                view.scrollTo(scrollOffsetPx, 0)
+            }
+            handler.postDelayed(this, 30L)
+        }
+    }
+
+    private fun stopScroll() {
+        handler.removeCallbacks(scrollRunnable)
+        scrollOffsetPx = 0
+        scrollMaxPx = 0
+        scrollHoldTicks = 0
+        textView?.scrollTo(0, 0)
+    }
 
     fun show(context: Context, text: String, colorArgb: Int, xDp: Float, yDp: Float, widthDp: Float) {
         if (!AndroidSettings.canDrawOverlays(context)) return
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
         val density = context.resources.displayMetrics.density
+        val widthPx = (widthDp * density).toInt().coerceAtLeast(1)
         val view = textView ?: android.widget.TextView(context.applicationContext).apply {
             textSize = 13f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            gravity = android.view.Gravity.CENTER
+            setSingleLine(true)
+            setHorizontallyScrolling(true)
+            ellipsize = null
+            gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
             setShadowLayer(4f, 0f, 1f, android.graphics.Color.argb(160, 0, 0, 0))
             setPadding((8 * density).toInt(), (2 * density).toInt(), (8 * density).toInt(), (2 * density).toInt())
         }.also { textView = it }
-        view.text = text
+        val textChanged = text != currentText
+        val widthChanged = widthPx != currentWidthPx
+        if (textChanged) {
+            currentText = text
+            view.text = text
+        }
         view.setTextColor(colorArgb)
         val lp = params ?: android.view.WindowManager.LayoutParams(
-            (widthDp * density).toInt(),
+            widthPx,
             android.view.WindowManager.LayoutParams.WRAP_CONTENT,
             android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -559,16 +606,30 @@ object StatusBarLyricsOverlay {
                 android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             android.graphics.PixelFormat.TRANSLUCENT
         ).also { params = it }
-        lp.width = (widthDp * density).toInt()
+        lp.width = widthPx
         lp.gravity = android.view.Gravity.TOP or android.view.Gravity.START
         lp.x = (xDp * density).toInt()
         lp.y = (yDp * density).toInt()
         runCatching {
             if (view.parent == null) wm.addView(view, lp) else wm.updateViewLayout(view, lp)
         }
+        if (textChanged || widthChanged) {
+            currentWidthPx = widthPx
+            stopScroll()
+            val textWidthPx = view.paint.measureText(text).toInt()
+            val availablePx = widthPx - view.paddingLeft - view.paddingRight
+            scrollMaxPx = (textWidthPx - availablePx).coerceAtLeast(0)
+            if (scrollMaxPx > 0) {
+                scrollHoldTicks = 40
+                handler.postDelayed(scrollRunnable, 30L)
+            }
+        }
     }
 
     fun hide(context: Context) {
+        stopScroll()
+        currentText = ""
+        currentWidthPx = 0
         val view = textView ?: return
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
         runCatching { if (view.parent != null) wm.removeView(view) }
@@ -1234,7 +1295,7 @@ class PlaybackService : Service() {
             .setContentTitle(title)
             .setContentText(artist.ifBlank { "ZYMusic" })
             .setSubText(album.ifBlank { null })
-            .setSmallIcon(if (playing) R.drawable.ic_notif_pause else R.drawable.ic_notif_play)
+            .setSmallIcon(R.drawable.app_icon)
             .setLargeIcon(coverBitmap)
             .setContentIntent(openIntent)
             .setOngoing(playing)
@@ -1876,6 +1937,17 @@ fun ZYMusicApp() {
         if (toast.isNotBlank()) {
             delay(3000)
             toast = ""
+        }
+    }
+    var easterEggKey by remember { mutableStateOf("") }
+    LaunchedEffect(engine.currentTitle, engine.currentArtist, engine.playing) {
+        val title = engine.currentTitle
+        val key = title + "|" + engine.currentArtist
+        if (engine.playing && title.isNotBlank() && key != easterEggKey &&
+            listOf("杂口", "杂鱼", "雑魚").any { title.contains(it) }
+        ) {
+            easterEggKey = key
+            toast = "❤️杂鱼～杂鱼～❤️"
         }
     }
 
@@ -2667,10 +2739,10 @@ fun CapsulePlayer(
             }
     ) {
     val capsulePalette = rememberCoverPalette(engine.currentCover)
-    val tintTarget = if (IsDarkTheme) lerp(capsulePalette.orb0, Color.Black, 0.58f)
-        else lerp(capsulePalette.orb0, Color.White, 0.80f)
-    val tintSoftTarget = if (IsDarkTheme) lerp(capsulePalette.orb1, Color.Black, 0.66f)
-        else lerp(capsulePalette.orb1, Color.White, 0.88f)
+    val tintTarget = if (IsDarkTheme) lerp(capsulePalette.orb0, Color.Black, 0.42f)
+        else lerp(capsulePalette.orb0, Color.White, 0.50f)
+    val tintSoftTarget = if (IsDarkTheme) lerp(capsulePalette.orb1, Color.Black, 0.55f)
+        else lerp(capsulePalette.orb1, Color.White, 0.70f)
     val capsuleTintColor by animateColorAsState(
         if (tintEnabled) tintTarget else ChipBg, tween(600), label = "capsule-tint"
     )
@@ -2678,7 +2750,7 @@ fun CapsulePlayer(
         if (tintEnabled) tintSoftTarget else CardBg, tween(600), label = "capsule-tint-soft"
     )
     Surface(
-        color = CardBg.copy(alpha = 0.96f),
+        color = Color.Transparent,
         shape = RoundedCornerShape(24.dp),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
@@ -5505,19 +5577,49 @@ private fun StatusLyricsSettingsContent(
     }
     Spacer(Modifier.height(8.dp))
     Text("开启后播放时会在状态栏区域悬浮显示当前歌词行，触摸不拦截、不影响状态栏图标点击；暂停或无歌词时自动隐藏。", color = Muted, fontSize = 12.sp)
+    SectionTitle("位置与宽度")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("左右", color = Ink, fontSize = 13.sp, modifier = Modifier.width(40.dp))
+                Slider(
+                    value = xDp, onValueChange = { onChange(enabled, colorArgb, it, yDp, widthDp) },
+                    valueRange = 0f..260f, modifier = Modifier.weight(1f)
+                )
+                Text(xDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("上下", color = Ink, fontSize = 13.sp, modifier = Modifier.width(40.dp))
+                Slider(
+                    value = yDp, onValueChange = { onChange(enabled, colorArgb, xDp, it, widthDp) },
+                    valueRange = 0f..80f, modifier = Modifier.weight(1f)
+                )
+                Text(yDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("最长宽度", color = Ink, fontSize = 13.sp, modifier = Modifier.width(64.dp))
+                Slider(
+                    value = widthDp, onValueChange = { onChange(enabled, colorArgb, xDp, yDp, it) },
+                    valueRange = 100f..360f, modifier = Modifier.weight(1f)
+                )
+                Text(widthDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
+            }
+            Text("宽度是歌词最长显示宽度，歌词超过这个宽度会自动向左滚动显示后面的部分。在本页开启开关后顶部会显示预览，拖动滑杆实时调整，避开状态栏图标。", color = Muted, fontSize = 12.sp)
+        }
+    }
     SectionTitle("颜色")
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 listOf(
-                    android.graphics.Color.WHITE to "白",
-                    android.graphics.Color.BLACK to "黑",
-                    android.graphics.Color.rgb(91, 141, 239) to "蓝",
-                    android.graphics.Color.rgb(255, 143, 163) to "粉",
-                    android.graphics.Color.rgb(255, 183, 77) to "橙",
-                    android.graphics.Color.rgb(102, 204, 153) to "绿",
-                    android.graphics.Color.rgb(186, 140, 255) to "紫"
-                ).forEach { (color, label) ->
+                    android.graphics.Color.WHITE,
+                    android.graphics.Color.BLACK,
+                    android.graphics.Color.rgb(91, 141, 239),
+                    android.graphics.Color.rgb(255, 143, 163),
+                    android.graphics.Color.rgb(255, 183, 77),
+                    android.graphics.Color.rgb(102, 204, 153),
+                    android.graphics.Color.rgb(186, 140, 255)
+                ).forEach { color ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Surface(
                             color = Color(color), shape = CircleShape,
@@ -5536,8 +5638,6 @@ private fun StatusLyricsSettingsContent(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(5.dp))
-                        Text(label, color = Muted, fontSize = 11.sp)
                     }
                 }
             }
@@ -5568,36 +5668,7 @@ private fun StatusLyricsSettingsContent(
             Text("上方色板快速选色，也可以用红绿蓝滑杆自定义颜色，调整实时生效。", color = Muted, fontSize = 12.sp)
         }
     }
-    SectionTitle("位置与宽度")
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("左右", color = Ink, fontSize = 13.sp, modifier = Modifier.width(40.dp))
-                Slider(
-                    value = xDp, onValueChange = { onChange(enabled, colorArgb, it, yDp, widthDp) },
-                    valueRange = 0f..260f, modifier = Modifier.weight(1f)
-                )
-                Text(xDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("上下", color = Ink, fontSize = 13.sp, modifier = Modifier.width(40.dp))
-                Slider(
-                    value = yDp, onValueChange = { onChange(enabled, colorArgb, xDp, it, widthDp) },
-                    valueRange = 0f..80f, modifier = Modifier.weight(1f)
-                )
-                Text(yDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("宽度", color = Ink, fontSize = 13.sp, modifier = Modifier.width(40.dp))
-                Slider(
-                    value = widthDp, onValueChange = { onChange(enabled, colorArgb, xDp, yDp, it) },
-                    valueRange = 100f..360f, modifier = Modifier.weight(1f)
-                )
-                Text(widthDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
-            }
-            Text("在本页开启开关后顶部会显示预览，拖动滑杆实时调整位置和宽度，避开状态栏图标。", color = Muted, fontSize = 12.sp)
-        }
-    }
+
 }
 
 @Composable
@@ -6355,6 +6426,149 @@ fun NowPlayingScreen(
         }
     }
 
+    @Composable
+    fun LandscapePlayerLayout() {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val coverSize = minOf(maxHeight - 24.dp, maxWidth * 0.40f).coerceAtLeast(180.dp)
+            Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier.width(coverSize + 24.dp).fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp), shadowElevation = 10.dp,
+                        modifier = Modifier.size(coverSize)
+                            .graphicsLayer(scaleX = pauseScale, scaleY = pauseScale)
+                            .clickable { if (showQueue) showQueue = false else showLyrics = true }
+                    ) {
+                        CoverImage(engine.currentCover, Modifier.fillMaxSize())
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxSize()
+                        .padding(start = 20.dp, end = 8.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                engine.currentTitle.ifBlank { "未在播放" },
+                                color = playerTitleColor, fontWeight = FontWeight.SemiBold, fontSize = 20.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { copyTitle() }
+                                )
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                engine.currentArtist, color = playerSubColor, fontSize = 15.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        CircleAction(
+                            if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            if (isFavorite) "取消收藏" else "收藏",
+                            tint = if (isFavorite) Color(0xFFE5484D) else playerIconColor
+                        ) { onToggleFavorite() }
+                        Spacer(Modifier.width(8.dp))
+                        MoreMenu()
+                    }
+                    Spacer(Modifier.height(22.dp))
+                    val progress = if (dragging) dragFraction
+                        else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
+                        else 0f
+                    AppleMusicProgress(
+                        flow = flow,
+                        progress = progress,
+                        dragging = dragging,
+                        onDrag = {
+                            dragging = true
+                            dragFraction = it
+                        },
+                        onFinished = {
+                            if (engine.durationMs > 0) engine.seekTo((dragFraction * engine.durationMs).toLong())
+                            dragging = false
+                        }
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(formatClock(engine.positionMs), color = playerSubColor, fontSize = 12.sp)
+                        Spacer(Modifier.weight(1f))
+                        Surface(
+                            color = if (flow) Color.White.copy(alpha = 0.18f) else ChipBg, shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.clickable { showQualitySheet = true }
+                        ) {
+                            Text(
+                                engine.qualityLabel.ifBlank { "音质" },
+                                color = if (flow) Color.White.copy(alpha = 0.85f) else Muted, fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(formatClock(engine.durationMs), color = playerSubColor, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        IconButton(onClick = { engine.previous() }, modifier = Modifier.size(60.dp)) {
+                            Icon(painterResource(R.drawable.ic_player_previous), contentDescription = "上一首", tint = playerIconColor, modifier = Modifier.size(42.dp))
+                        }
+                        IconButton(onClick = { engine.toggle() }, modifier = Modifier.size(72.dp)) {
+                            Icon(
+                                painterResource(if (engine.playing) R.drawable.ic_player_pause else R.drawable.ic_player_play),
+                                contentDescription = if (engine.playing) "暂停" else "播放",
+                                tint = playerIconColor, modifier = Modifier.size(54.dp)
+                            )
+                        }
+                        IconButton(onClick = { engine.next() }, modifier = Modifier.size(60.dp)) {
+                            Icon(painterResource(R.drawable.ic_player_next), contentDescription = "下一首", tint = playerIconColor, modifier = Modifier.size(42.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        IconButton(onClick = { showQueue = false; showLyrics = true }) {
+                            Icon(
+                                Icons.Filled.FormatQuote,
+                                contentDescription = "查看歌词",
+                                tint = playerIconDimColor, modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        IconButton(onClick = { cyclePlayMode() }) {
+                            Icon(
+                                when {
+                                    engine.repeatOne -> Icons.Filled.RepeatOne
+                                    engine.shuffle -> Icons.Filled.Shuffle
+                                    else -> Icons.Filled.Repeat
+                                },
+                                contentDescription = when {
+                                    engine.repeatOne -> "单曲循环"
+                                    engine.shuffle -> "随机播放"
+                                    else -> "顺序播放"
+                                },
+                                tint = if (engine.shuffle || engine.repeatOne) playerIconColor else playerIconDimColor,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        IconButton(onClick = { showLyrics = false; showQueue = !showQueue }) {
+                            Icon(
+                                Icons.Filled.QueueMusic, contentDescription = "播放队列",
+                                tint = if (showQueue) playerIconColor else playerIconDimColor,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
         Box(
             modifier = Modifier.fillMaxSize().background(
@@ -6436,6 +6650,8 @@ fun NowPlayingScreen(
                     val isLandscape = maxWidth > maxHeight
                     if (isLandscape && showLyrics && !showQueue) {
                         LandscapeLyricsLayout()
+                    } else if (isLandscape) {
+                        LandscapePlayerLayout()
                     } else {
                     val largeCoverSize = minOf(maxWidth, (maxHeight - 360.dp).coerceAtLeast(180.dp))
                     val coverTop = (maxHeight - 236.dp - largeCoverSize - 104.dp).coerceAtLeast(8.dp)
@@ -6826,14 +7042,6 @@ fun NowPlayingScreen(
                                         color = Muted, fontSize = 12.sp
                                     )
                                 }
-                                Surface(
-                                    color = ChipBg, shape = CircleShape,
-                                    modifier = Modifier.size(34.dp).clickable { showQualitySheet = false }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(18.dp))
-                                    }
-                                }
                             }
                             Spacer(Modifier.height(16.dp))
                             options.forEach { option ->
@@ -6895,12 +7103,14 @@ fun NowPlayingScreen(
                 }
             }
             if (queueBlend > 0.001f) {
+                val queueLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+                    android.content.res.Configuration.ORIENTATION_LANDSCAPE
                 Box(
                     modifier = Modifier.fillMaxSize()
                         .padding(
-                            start = 16.dp, end = 16.dp,
-                            top = playerStatusPadding + 96.dp,
-                            bottom = playerNavPadding + 252.dp
+                            start = if (queueLandscape) 380.dp else 16.dp, end = 16.dp,
+                            top = playerStatusPadding + if (queueLandscape) 64.dp else 96.dp,
+                            bottom = playerNavPadding + if (queueLandscape) 16.dp else 252.dp
                         )
                         .graphicsLayer {
                             alpha = morph * queueBlend
