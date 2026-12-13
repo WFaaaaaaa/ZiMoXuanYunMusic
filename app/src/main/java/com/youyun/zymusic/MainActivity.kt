@@ -23,6 +23,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
 import androidx.compose.ui.draw.blur
@@ -530,6 +533,7 @@ class PlayerEngine {
                 pausedByInterrupt = false
                 runCatching { player?.pause() }
                 playing = false
+                updateMediaService()
             }
         }
     }
@@ -594,17 +598,20 @@ class PlayerEngine {
         runCatching { am.requestAudioFocus(request) }
     }
 
-    private fun updateKeepAliveService() {
+    fun updateMediaService() {
         val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return
+        if (currentTitle.isBlank()) return
         runCatching {
-            if (keepAlive && playing) {
-                val intent = Intent(ctx, PlaybackService::class.java)
-                    .putExtra("title", currentTitle)
-                    .putExtra("artist", currentArtist)
-                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
-            } else if (!keepAlive) {
-                ctx.stopService(Intent(ctx, PlaybackService::class.java))
-            }
+            val intent = Intent(ctx, PlaybackService::class.java)
+                .setAction(PlaybackService.ACTION_UPDATE)
+                .putExtra("title", currentTitle)
+                .putExtra("artist", currentArtist)
+                .putExtra("album", currentAlbum)
+                .putExtra("cover", currentCover)
+                .putExtra("playing", playing)
+                .putExtra("position", positionMs)
+                .putExtra("duration", durationMs)
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
         }
     }
     var onError: ((String) -> Unit)? = null
@@ -616,6 +623,18 @@ class PlayerEngine {
 
     fun attach(scope: kotlinx.coroutines.CoroutineScope) {
         this.scope = scope
+        PlaybackService.commandHandler = { action, seekPos ->
+            scope.launch(Dispatchers.Main) {
+                when (action) {
+                    PlaybackService.ACTION_PLAY -> if (!playing) toggle()
+                    PlaybackService.ACTION_PAUSE -> if (playing) toggle()
+                    PlaybackService.ACTION_TOGGLE -> toggle()
+                    PlaybackService.ACTION_NEXT -> next()
+                    PlaybackService.ACTION_PREV -> previous()
+                    PlaybackService.ACTION_SEEK -> { seekTo(seekPos); updateMediaService() }
+                }
+            }
+        }
         if (!noisyReceiverRegistered) {
             runCatching {
                 AppContextHolder.context.registerReceiver(
@@ -836,7 +855,7 @@ class PlayerEngine {
                 started = true
                 pendingError = null
                 playing = true
-                updateKeepAliveService()
+                updateMediaService()
             }
             mp.setOnCompletionListener {
                 if (attempt != attemptId) return@setOnCompletionListener
@@ -916,6 +935,7 @@ class PlayerEngine {
             pausedByInterrupt = false
             p.pause()
             playing = false
+            updateMediaService()
         } else {
             runCatching {
                 requestFocus()
@@ -923,7 +943,7 @@ class PlayerEngine {
                 started = true
                 pendingError = null
                 playing = true
-                updateKeepAliveService()
+                updateMediaService()
             }.onFailure {
                 if (index in queue.indices) playAt(index, positionMs)
             }
@@ -971,11 +991,106 @@ object AppContextHolder {
 }
 
 class PlaybackService : Service() {
+    companion object {
+        const val ACTION_UPDATE = "com.youyun.zymusic.action.UPDATE"
+        const val ACTION_PLAY = "com.youyun.zymusic.action.PLAY"
+        const val ACTION_PAUSE = "com.youyun.zymusic.action.PAUSE"
+        const val ACTION_TOGGLE = "com.youyun.zymusic.action.TOGGLE"
+        const val ACTION_NEXT = "com.youyun.zymusic.action.NEXT"
+        const val ACTION_PREV = "com.youyun.zymusic.action.PREV"
+        const val ACTION_SEEK = "com.youyun.zymusic.action.SEEK"
+        @Volatile var commandHandler: ((String, Long) -> Unit)? = null
+    }
+
+    private var mediaSession: MediaSession? = null
+    private var title = "ZYMusic"
+    private var artist = ""
+    private var album = ""
+    private var coverUrl = ""
+    private var coverBitmap: Bitmap? = null
+    private var playing = false
+    private var positionMs = 0L
+    private var durationMs = 0L
+
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        val session = MediaSession(this, "ZYMusicSession")
+        session.setCallback(object : MediaSession.Callback() {
+            override fun onPlay() { commandHandler?.invoke(ACTION_PLAY, 0L) }
+            override fun onPause() { commandHandler?.invoke(ACTION_PAUSE, 0L) }
+            override fun onSkipToNext() { commandHandler?.invoke(ACTION_NEXT, 0L) }
+            override fun onSkipToPrevious() { commandHandler?.invoke(ACTION_PREV, 0L) }
+            override fun onSeekTo(pos: Long) { commandHandler?.invoke(ACTION_SEEK, pos) }
+            override fun onStop() { commandHandler?.invoke(ACTION_PAUSE, 0L) }
+        })
+        session.setFlags(
+            MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+        )
+        session.isActive = true
+        mediaSession = session
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val title = intent?.getStringExtra("title").orEmpty().ifBlank { "ZYMusic" }
-        val artist = intent?.getStringExtra("artist").orEmpty()
+        when (intent?.action) {
+            ACTION_PLAY, ACTION_PAUSE, ACTION_TOGGLE, ACTION_NEXT, ACTION_PREV -> {
+                commandHandler?.invoke(intent.action!!, 0L)
+                return START_STICKY
+            }
+            else -> {
+                title = intent?.getStringExtra("title").orEmpty().ifBlank { title }
+                artist = intent?.getStringExtra("artist").orEmpty()
+                album = intent?.getStringExtra("album").orEmpty()
+                val newCover = intent?.getStringExtra("cover").orEmpty()
+                playing = intent?.getBooleanExtra("playing", playing) ?: playing
+                positionMs = intent?.getLongExtra("position", positionMs) ?: positionMs
+                durationMs = intent?.getLongExtra("duration", durationMs) ?: durationMs
+                if (newCover != coverUrl) {
+                    coverUrl = newCover
+                    coverBitmap = ImageCache.cached(newCover)
+                    if (coverBitmap == null && newCover.isNotBlank()) {
+                        Thread {
+                            val bmp = runCatching { ImageCache.load(applicationContext, newCover) }.getOrNull()
+                            if (bmp != null && coverUrl == newCover) {
+                                coverBitmap = bmp
+                                android.os.Handler(mainLooper).post { publish() }
+                            }
+                        }.start()
+                    }
+                }
+            }
+        }
+        publish()
+        return START_STICKY
+    }
+
+    private fun publish() {
+        val session = mediaSession ?: return
+        val metadata = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+        coverBitmap?.let {
+            metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
+            metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, it)
+        }
+        session.setMetadata(metadata.build())
+        val state = PlaybackState.Builder()
+            .setActions(
+                PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+                    PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or
+                    PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO
+            )
+            .setState(
+                if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                positionMs,
+                if (playing) 1f else 0f
+            )
+            .build()
+        session.setPlaybackState(state)
+
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
@@ -987,21 +1102,62 @@ class PlaybackService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        fun actionIntent(action: String, requestCode: Int): PendingIntent =
+            PendingIntent.getService(
+                this, requestCode,
+                Intent(this, PlaybackService::class.java).setAction(action),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "playback")
         else Notification.Builder(this)
         val notification = builder
             .setContentTitle(title)
-            .setContentText(if (artist.isBlank()) "正在播放" else artist)
+            .setContentText(artist.ifBlank { "ZYMusic" })
+            .setSubText(album.ifBlank { null })
             .setSmallIcon(android.R.drawable.ic_media_play)
+            .setLargeIcon(coverBitmap)
             .setContentIntent(openIntent)
-            .setOngoing(true)
+            .setOngoing(playing)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_media_previous, "上一首", actionIntent(ACTION_PREV, 1)
+                ).build()
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    if (playing) "暂停" else "播放",
+                    actionIntent(ACTION_TOGGLE, 2)
+                ).build()
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_media_next, "下一首", actionIntent(ACTION_NEXT, 3)
+                ).build()
+            )
+            .setStyle(
+                Notification.MediaStyle()
+                    .setMediaSession(session.sessionToken)
+                    .setShowActionsInCompactView(0, 1, 2)
+            )
             .build()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else {
-            startForeground(1001, notification)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(1001, notification)
+            }
+        }.onFailure {
+            runCatching { manager.notify(1001, notification) }
         }
-        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        mediaSession?.isActive = false
+        mediaSession?.release()
+        mediaSession = null
+        super.onDestroy()
     }
 }
 
@@ -1204,6 +1360,21 @@ fun ZYMusicApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val engine = remember { PlayerEngine() }
+    var notificationAsked by remember { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(engine.playing) {
+        if (engine.playing && !notificationAsked && Build.VERSION.SDK_INT >= 33) {
+            notificationAsked = true
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                runCatching { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            }
+        }
+    }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var toast by remember { mutableStateOf("") }
     val routeStack = remember { mutableStateListOf<AppRoute>() }
@@ -5496,18 +5667,77 @@ private fun AppleMusicProgress(
             },
         contentAlignment = Alignment.CenterStart
     ) {
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .height(trackHeight.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(if (flow) Color.White.copy(alpha = 0.25f) else if (IsDarkTheme) Color(0xFF33415E) else Color(0xFFD7DEEA))
-        ) {
-            Box(
-                modifier = Modifier.fillMaxWidth(progress.coerceIn(0f, 1f))
-                    .height(trackHeight.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (flow) Color.White else Color(0xFF8A94B8))
+        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+            val fraction = progress.coerceIn(0f, 1f)
+            val cy = size.height / 2f
+            val thickness = trackHeight.dp.toPx()
+            val radius = thickness / 2f
+            val trackColor = if (flow) Color.White.copy(alpha = 0.25f)
+                else if (IsDarkTheme) Color(0xFF33415E) else Color(0xFFD7DEEA)
+            val accent = if (flow) Color.White else VinylOrange
+            val glowColor = if (flow) Color(0xFFFFD9A0) else VinylOrange
+            drawRoundRect(
+                color = trackColor,
+                topLeft = androidx.compose.ui.geometry.Offset(0f, cy - radius),
+                size = androidx.compose.ui.geometry.Size(size.width, thickness),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius)
             )
+            val fillWidth = (size.width * fraction).coerceAtLeast(0f)
+            if (fillWidth > 0f) {
+                val glowLayers = listOf(
+                    (if (dragging) 13.dp else 10.dp).toPx() to 0.10f,
+                    (if (dragging) 9.dp else 7.dp).toPx() to 0.16f,
+                    (if (dragging) 6.dp else 4.5.dp).toPx() to 0.24f
+                )
+                glowLayers.forEach { (extra, alpha) ->
+                    val glowHeight = thickness + extra
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                glowColor.copy(alpha = alpha * 0.55f),
+                                glowColor.copy(alpha = alpha)
+                            ),
+                            startX = 0f,
+                            endX = fillWidth.coerceAtLeast(1f)
+                        ),
+                        topLeft = androidx.compose.ui.geometry.Offset(0f, cy - glowHeight / 2f),
+                        size = androidx.compose.ui.geometry.Size(fillWidth, glowHeight),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(glowHeight / 2f, glowHeight / 2f)
+                    )
+                }
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            if (flow) Color.White.copy(alpha = 0.82f) else VinylOrange.copy(alpha = 0.75f),
+                            accent
+                        ),
+                        startX = 0f,
+                        endX = fillWidth.coerceAtLeast(1f)
+                    ),
+                    topLeft = androidx.compose.ui.geometry.Offset(0f, cy - radius),
+                    size = androidx.compose.ui.geometry.Size(fillWidth, thickness),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius)
+                )
+                val haloRadius = (if (dragging) 15.dp else 11.dp).toPx()
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(
+                            glowColor.copy(alpha = if (dragging) 0.55f else 0.42f),
+                            glowColor.copy(alpha = 0.16f),
+                            Color.Transparent
+                        ),
+                        center = androidx.compose.ui.geometry.Offset(fillWidth, cy),
+                        radius = haloRadius
+                    ),
+                    radius = haloRadius,
+                    center = androidx.compose.ui.geometry.Offset(fillWidth, cy)
+                )
+                drawCircle(
+                    color = accent,
+                    radius = (if (dragging) 4.5.dp else 3.5.dp).toPx(),
+                    center = androidx.compose.ui.geometry.Offset(fillWidth, cy)
+                )
+            }
         }
     }
 }

@@ -2,11 +2,15 @@ package com.youyun.zymusic
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLSurface
 import android.opengl.GLES20
-import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
-import android.os.Handler
-import android.os.Looper
+import android.view.TextureView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -32,8 +36,6 @@ import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import javax.microedition.khronos.egl.EGLConfig
-import javax.microedition.khronos.opengles.GL10
 
 @Composable
 fun FlowCoverBackground(
@@ -50,12 +52,12 @@ fun FlowCoverBackground(
             bitmap = withContext(Dispatchers.IO) { ImageCache.load(context.applicationContext, coverUrl) }
         }
     }
-    Box(modifier = modifier.background(Color(0xFF101216))) {
+    Box(modifier = modifier.background(Color(0xFF1A1D26))) {
         val bmp = bitmap
         if (glFailed) {
             if (bmp != null) {
                 val small = remember(bmp) {
-                    runCatching { Bitmap.createScaledBitmap(bmp, 40, 40, true) }.getOrNull()
+                    runCatching { Bitmap.createScaledBitmap(bmp, 48, 48, true) }.getOrNull()
                 }
                 if (small != null) {
                     Image(
@@ -66,27 +68,28 @@ fun FlowCoverBackground(
                     )
                 }
             }
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
         } else {
             val lifecycleOwner = LocalLifecycleOwner.current
-            var glView by remember { mutableStateOf<FlowGlView?>(null) }
+            var glView by remember { mutableStateOf<FlowTextureView?>(null) }
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
-                        Lifecycle.Event.ON_PAUSE -> glView?.pauseRendering()
-                        Lifecycle.Event.ON_RESUME -> glView?.resumeRendering()
+                        Lifecycle.Event.ON_PAUSE -> glView?.setResumed(false)
+                        Lifecycle.Event.ON_RESUME -> glView?.setResumed(true)
                         else -> Unit
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose {
                     lifecycleOwner.lifecycle.removeObserver(observer)
-                    glView?.pauseRendering()
+                    glView?.release()
                 }
             }
             AndroidView(
                 factory = { ctx ->
-                    FlowGlView(ctx).also { view ->
+                    FlowTextureView(ctx).also { view ->
+                        view.isOpaque = true
                         view.onGlFailed = { glFailed = true }
                         glView = view
                     }
@@ -104,91 +107,200 @@ fun FlowCoverBackground(
     }
 }
 
-class FlowGlView(context: Context) : GLSurfaceView(context) {
+class FlowTextureView(context: Context) : TextureView(context), TextureView.SurfaceTextureListener {
     var onGlFailed: (() -> Unit)? = null
     var lastBitmap: Bitmap? = null
-    private val renderer = FlowRenderer { post { onGlFailed?.invoke() } }
-    private val handler = Handler(Looper.getMainLooper())
+
     @Volatile private var playing = false
     @Volatile private var active = true
-    @Volatile private var lifecycleResumed = true
-    @Volatile private var dirtyFrames = 3
-    private var loopRunning = false
-
-    private val frameRunnable = object : Runnable {
-        override fun run() {
-            if (!shouldRender()) {
-                loopRunning = false
-                return
-            }
-            requestRender()
-            if (dirtyFrames > 0) dirtyFrames--
-            handler.postDelayed(this, 33L)
-        }
-    }
+    @Volatile private var resumed = true
+    @Volatile private var surfaceReady = false
+    @Volatile private var released = false
+    @Volatile private var pendingBitmap: Bitmap? = null
+    @Volatile private var dirtyFrames = 5
+    private var surfaceTextureRef: SurfaceTexture? = null
+    private var renderThread: Thread? = null
+    private val lock = Object()
 
     init {
-        runCatching {
-            setEGLContextClientVersion(2)
-            preserveEGLContextOnPause = true
-            setRenderer(renderer)
-            renderMode = RENDERMODE_WHEN_DIRTY
-        }.onFailure { post { onGlFailed?.invoke() } }
-    }
-
-    private fun shouldRender(): Boolean =
-        lifecycleResumed && active && (playing || renderer.isCrossfading() || dirtyFrames > 0)
-
-    private fun kickLoop() {
-        if (!loopRunning && shouldRender()) {
-            loopRunning = true
-            handler.post(frameRunnable)
-        }
+        surfaceTextureListener = this
     }
 
     fun setPlaybackState(playing: Boolean, active: Boolean) {
-        val changed = this.playing != playing || this.active != active
-        this.playing = playing
-        this.active = active
-        renderer.playing = playing
-        if (changed) {
-            dirtyFrames = maxOf(dirtyFrames, 2)
-            kickLoop()
+        if (this.playing != playing || this.active != active) {
+            this.playing = playing
+            this.active = active
+            dirtyFrames = maxOf(dirtyFrames, 3)
+            wake()
         }
     }
 
     fun setCoverBitmap(bitmap: Bitmap) {
-        queueEvent { renderer.setBitmap(bitmap) }
+        pendingBitmap = bitmap
+        dirtyFrames = maxOf(dirtyFrames, 5)
+        wake()
+    }
+
+    fun setResumed(value: Boolean) {
+        resumed = value
+        if (value) dirtyFrames = maxOf(dirtyFrames, 3)
+        wake()
+    }
+
+    fun release() {
+        released = true
+        wake()
+    }
+
+    private fun wake() {
+        synchronized(lock) { lock.notifyAll() }
+    }
+
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        surfaceTextureRef = surface
+        surface.setDefaultBufferSize(maxOf(1, width / 2), maxOf(1, height / 2))
+        surfaceReady = true
+        dirtyFrames = maxOf(dirtyFrames, 5)
+        startThread()
+        wake()
+    }
+
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        surface.setDefaultBufferSize(maxOf(1, width / 2), maxOf(1, height / 2))
         dirtyFrames = maxOf(dirtyFrames, 3)
-        kickLoop()
+        wake()
     }
 
-    fun pauseRendering() {
-        lifecycleResumed = false
-        handler.removeCallbacks(frameRunnable)
-        loopRunning = false
-        runCatching { onPause() }
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        surfaceReady = false
+        wake()
+        return true
     }
 
-    fun resumeRendering() {
-        lifecycleResumed = true
-        runCatching { onResume() }
-        dirtyFrames = maxOf(dirtyFrames, 3)
-        kickLoop()
-    }
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        if (w > 0 && h > 0) {
-            runCatching { holder.setFixedSize(maxOf(1, w / 4), maxOf(1, h / 4)) }
+    private fun startThread() {
+        if (renderThread?.isAlive == true) return
+        renderThread = Thread({ renderLoop() }, "flow-gl").apply {
+            isDaemon = true
+            start()
         }
-        dirtyFrames = maxOf(dirtyFrames, 3)
-        kickLoop()
+    }
+
+    private fun renderLoop() {
+        val egl = EglCore()
+        if (!egl.init()) {
+            post { onGlFailed?.invoke() }
+            return
+        }
+        val renderer = FlowRenderer()
+        var eglSurface: EGLSurface? = null
+        var programReady = false
+        try {
+            while (!released) {
+                val st = surfaceTextureRef
+                if (!surfaceReady || st == null) {
+                    synchronized(lock) { lock.wait(200) }
+                    continue
+                }
+                if (eglSurface == null) {
+                    eglSurface = egl.createWindowSurface(st)
+                    if (eglSurface == null) {
+                        post { onGlFailed?.invoke() }
+                        return
+                    }
+                    egl.makeCurrent(eglSurface)
+                    programReady = renderer.initProgram()
+                    if (!programReady) {
+                        post { onGlFailed?.invoke() }
+                        return
+                    }
+                    dirtyFrames = maxOf(dirtyFrames, 5)
+                }
+                val shouldDraw = resumed && active && (playing || renderer.isCrossfading() || dirtyFrames > 0)
+                if (!shouldDraw) {
+                    synchronized(lock) { lock.wait(200) }
+                    continue
+                }
+                egl.makeCurrent(eglSurface)
+                val w = maxOf(1, width / 2)
+                val h = maxOf(1, height / 2)
+                pendingBitmap?.let { bmp ->
+                    if (bmp !== renderer.uploadedBitmap) renderer.uploadBitmap(bmp)
+                }
+                renderer.draw(w, h, playing)
+                egl.swapBuffers(eglSurface)
+                if (dirtyFrames > 0) dirtyFrames--
+                Thread.sleep(33)
+            }
+        } catch (_: InterruptedException) {
+        } catch (_: Exception) {
+            post { onGlFailed?.invoke() }
+        } finally {
+            eglSurface?.let { egl.destroySurface(it) }
+            egl.release()
+        }
     }
 }
 
-private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Renderer {
-    @Volatile var playing = false
+private class EglCore {
+    private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
+    private var context: EGLContext = EGL14.EGL_NO_CONTEXT
+    private var config: EGLConfig? = null
+
+    fun init(): Boolean {
+        display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        if (display == EGL14.EGL_NO_DISPLAY) return false
+        val version = IntArray(2)
+        if (!EGL14.eglInitialize(display, version, 0, version, 1)) return false
+        val attribList = intArrayOf(
+            EGL14.EGL_RED_SIZE, 8,
+            EGL14.EGL_GREEN_SIZE, 8,
+            EGL14.EGL_BLUE_SIZE, 8,
+            EGL14.EGL_ALPHA_SIZE, 8,
+            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+            EGL14.EGL_NONE
+        )
+        val configs = arrayOfNulls<EGLConfig>(1)
+        val numConfigs = IntArray(1)
+        if (!EGL14.eglChooseConfig(display, attribList, 0, configs, 0, 1, numConfigs, 0) || numConfigs[0] <= 0) return false
+        config = configs[0]
+        val contextAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+        context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, contextAttribs, 0)
+        return context != EGL14.EGL_NO_CONTEXT
+    }
+
+    fun createWindowSurface(surfaceTexture: SurfaceTexture): EGLSurface? {
+        val attribs = intArrayOf(EGL14.EGL_NONE)
+        val surface = EGL14.eglCreateWindowSurface(display, config, surfaceTexture, attribs, 0)
+        return if (surface == EGL14.EGL_NO_SURFACE) null else surface
+    }
+
+    fun makeCurrent(surface: EGLSurface) {
+        EGL14.eglMakeCurrent(display, surface, surface, context)
+    }
+
+    fun swapBuffers(surface: EGLSurface) {
+        EGL14.eglSwapBuffers(display, surface)
+    }
+
+    fun destroySurface(surface: EGLSurface) {
+        EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+        EGL14.eglDestroySurface(display, surface)
+    }
+
+    fun release() {
+        if (display != EGL14.EGL_NO_DISPLAY) {
+            EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+            if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
+            EGL14.eglTerminate(display)
+        }
+        display = EGL14.EGL_NO_DISPLAY
+        context = EGL14.EGL_NO_CONTEXT
+    }
+}
+
+private class FlowRenderer {
     private var program = 0
     private var positionHandle = 0
     private var texCurrentHandle = 0
@@ -197,8 +309,6 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
     private var mixHandle = 0
     private var uvScaleHandle = 0
     private var hasTexHandle = 0
-    private var surfaceWidth = 1
-    private var surfaceHeight = 1
     private var texCurrent = 0
     private var texPrev = 0
     private var texAspect = 1f
@@ -206,9 +316,7 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
     @Volatile private var crossfading = false
     private var flowTime = 0f
     private var lastFrameMs = 0L
-    private var failed = false
-    @Volatile private var pendingBitmap: Bitmap? = null
-    @Volatile private var uploadedBitmap: Bitmap? = null
+    @Volatile var uploadedBitmap: Bitmap? = null
 
     private val vertices: FloatBuffer = ByteBuffer
         .allocateDirect(8 * 4)
@@ -221,15 +329,34 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
 
     fun isCrossfading(): Boolean = crossfading
 
-    fun setBitmap(bitmap: Bitmap) {
-        if (failed) return
-        pendingBitmap = bitmap
-        if (program == 0) return
-        uploadBitmap(bitmap)
+    fun initProgram(): Boolean {
+        GLES20.glClearColor(0.16f, 0.18f, 0.28f, 1f)
+        val vertexShader = compileShader(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER)
+        val fragmentShader = compileShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
+        if (vertexShader == 0 || fragmentShader == 0) return false
+        program = GLES20.glCreateProgram()
+        GLES20.glAttachShader(program, vertexShader)
+        GLES20.glAttachShader(program, fragmentShader)
+        GLES20.glLinkProgram(program)
+        val linkStatus = IntArray(1)
+        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linkStatus, 0)
+        if (linkStatus[0] == 0) return false
+        positionHandle = GLES20.glGetAttribLocation(program, "aPosition")
+        texCurrentHandle = GLES20.glGetUniformLocation(program, "uTexCurrent")
+        texPrevHandle = GLES20.glGetUniformLocation(program, "uTexPrev")
+        timeHandle = GLES20.glGetUniformLocation(program, "uTime")
+        mixHandle = GLES20.glGetUniformLocation(program, "uMix")
+        uvScaleHandle = GLES20.glGetUniformLocation(program, "uUvScale")
+        hasTexHandle = GLES20.glGetUniformLocation(program, "uHasTex")
+        texCurrent = 0
+        texPrev = 0
+        crossfading = false
+        uploadedBitmap = null
+        return true
     }
 
-    private fun uploadBitmap(bitmap: Bitmap) {
-        if (failed || program == 0) return
+    fun uploadBitmap(bitmap: Bitmap) {
+        if (program == 0) return
         val scaled = if (bitmap.width > 256 || bitmap.height > 256) {
             val ratio = 256f / maxOf(bitmap.width, bitmap.height)
             runCatching {
@@ -270,52 +397,14 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
         uploadedBitmap = bitmap
     }
 
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES20.glClearColor(0.06f, 0.07f, 0.09f, 1f)
-        val vertexShader = compileShader(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER)
-        val fragmentShader = compileShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
-        if (vertexShader == 0 || fragmentShader == 0) {
-            fail()
-            return
-        }
-        program = GLES20.glCreateProgram()
-        GLES20.glAttachShader(program, vertexShader)
-        GLES20.glAttachShader(program, fragmentShader)
-        GLES20.glLinkProgram(program)
-        val linkStatus = IntArray(1)
-        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linkStatus, 0)
-        if (linkStatus[0] == 0) {
-            fail()
-            return
-        }
-        positionHandle = GLES20.glGetAttribLocation(program, "aPosition")
-        texCurrentHandle = GLES20.glGetUniformLocation(program, "uTexCurrent")
-        texPrevHandle = GLES20.glGetUniformLocation(program, "uTexPrev")
-        timeHandle = GLES20.glGetUniformLocation(program, "uTime")
-        mixHandle = GLES20.glGetUniformLocation(program, "uMix")
-        uvScaleHandle = GLES20.glGetUniformLocation(program, "uUvScale")
-        hasTexHandle = GLES20.glGetUniformLocation(program, "uHasTex")
-        texCurrent = 0
-        texPrev = 0
-        crossfading = false
-        uploadedBitmap = null
-        pendingBitmap?.let { uploadBitmap(it) }
-    }
-
-    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        surfaceWidth = maxOf(1, width)
-        surfaceHeight = maxOf(1, height)
-        GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
-    }
-
-    override fun onDrawFrame(gl: GL10?) {
+    fun draw(width: Int, height: Int, playing: Boolean) {
+        GLES20.glViewport(0, 0, width, height)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        if (failed || program == 0) return
-        val pending = pendingBitmap
-        if (pending != null && pending !== uploadedBitmap) uploadBitmap(pending)
+        if (program == 0) return
         val now = System.currentTimeMillis()
-        if (playing && lastFrameMs > 0L) {
-            flowTime += ((now - lastFrameMs).coerceIn(0L, 100L)) / 1000f
+        if (lastFrameMs > 0L) {
+            val delta = ((now - lastFrameMs).coerceIn(0L, 100L)) / 1000f
+            flowTime += if (playing) delta else delta * 0.25f
         }
         lastFrameMs = now
         val mix = if (crossfading) {
@@ -341,7 +430,7 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (texPrev != 0) texPrev else texCurrent)
         GLES20.glUniform1i(texPrevHandle, 1)
 
-        val screenAspect = surfaceWidth.toFloat() / surfaceHeight
+        val screenAspect = width.toFloat() / maxOf(1, height)
         val uvScaleX: Float
         val uvScaleY: Float
         if (screenAspect < texAspect) {
@@ -371,13 +460,6 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
             return 0
         }
         return shader
-    }
-
-    private fun fail() {
-        if (!failed) {
-            failed = true
-            onFailed()
-        }
     }
 
     companion object {
@@ -429,7 +511,7 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
                 for (int i = 0; i < 24; i++) {
                     float fi = float(i);
                     float angle = fi * 2.39996;
-                    float radius = 0.165 * sqrt((fi + 0.5) / 24.0);
+                    float radius = 0.20 * sqrt((fi + 0.5) / 24.0);
                     vec2 offset = vec2(cos(angle), sin(angle)) * radius;
                     offset.x *= uUvScale.x;
                     color += texture2D(tex, uv + offset).rgb;
@@ -440,29 +522,35 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
             void main() {
                 vec2 uv = (vUv - 0.5) * uUvScale + 0.5;
                 uv.y = 1.0 - uv.y;
-                float zoom = 1.05 + 0.035 * sin(uTime * 0.07);
+                float zoom = 1.08 + 0.05 * sin(uTime * 0.10);
                 uv = (uv - 0.5) / zoom + 0.5;
                 vec2 p = vUv * vec2(1.7, 2.7);
                 vec2 warp = vec2(
-                    fbm(p + vec2(uTime * 0.028, uTime * 0.012)),
-                    fbm(p + vec2(5.2 - uTime * 0.02, 1.3 + uTime * 0.017))
+                    fbm(p + vec2(uTime * 0.055, uTime * 0.024)),
+                    fbm(p + vec2(5.2 - uTime * 0.04, 1.3 + uTime * 0.034))
                 ) - 0.5;
-                uv += warp * 0.13;
+                uv += warp * 0.17;
                 vec3 color;
                 if (uHasTex < 0.5) {
-                    color = mix(vec3(0.14, 0.16, 0.22), vec3(0.24, 0.27, 0.36), vUv.y);
+                    float n = fbm(p + vec2(uTime * 0.05, -uTime * 0.03));
+                    vec3 deep = vec3(0.16, 0.20, 0.42);
+                    vec3 violet = vec3(0.38, 0.22, 0.55);
+                    vec3 rose = vec3(0.55, 0.28, 0.38);
+                    color = mix(deep, violet, smoothstep(0.25, 0.75, n));
+                    color = mix(color, rose, smoothstep(0.55, 0.95, fbm(p * 1.3 - uTime * 0.04)));
+                    color = mix(color, color * 0.75, vUv.y * 0.35);
                 } else {
                     vec3 current = sampleBlur(uTexCurrent, uv);
                     vec3 previous = sampleBlur(uTexPrev, uv);
                     color = mix(previous, current, uMix);
+                    float gray = dot(color, vec3(0.299, 0.587, 0.114));
+                    color = mix(vec3(gray), color, 1.38);
+                    color = mix(color, sqrt(max(color, vec3(0.0))), 0.22);
+                    color *= 0.80;
+                    color = color * 0.97 + 0.022;
                 }
-                float gray = dot(color, vec3(0.299, 0.587, 0.114));
-                color = mix(vec3(gray), color, 1.30);
-                color = mix(color, sqrt(max(color, vec3(0.0))), 0.30);
-                color *= 0.62;
-                color = color * 0.96 + 0.030;
-                float vignette = smoothstep(1.25, 0.45, length(vUv - 0.5) * 1.6);
-                color *= mix(0.86, 1.0, vignette);
+                float vignette = smoothstep(1.30, 0.45, length(vUv - 0.5) * 1.6);
+                color *= mix(0.90, 1.0, vignette);
                 gl_FragColor = vec4(color, 1.0);
             }
         """
