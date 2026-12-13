@@ -1276,30 +1276,30 @@ fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
 @Composable
 fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
     if (engine.currentTitle.isBlank()) return
-    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).zIndex(10f)) {
+    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).zIndex(10f)) {
     Surface(
         color = CardBg.copy(alpha = 0.96f),
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(24.dp),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         border = BorderStroke(1.5.dp, VinylOrange.copy(alpha = if (IsDarkTheme) 0.45f else 0.30f)),
         modifier = Modifier.fillMaxWidth()
             .background(
                 Brush.horizontalGradient(listOf(ChipBg, CardBg, CardBg)),
-                RoundedCornerShape(28.dp)
+                RoundedCornerShape(24.dp)
             )
             .clickable { onOpen() }
     ) {
         Column {
             Row(
-                modifier = Modifier.padding(start = 7.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                modifier = Modifier.padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val coverScale by animateFloatAsState(if (engine.playing) 1f else 0.88f, spring(), label = "capsule-cover")
                 CoverImage(
                     engine.currentCover,
-                    Modifier.size(38.dp).graphicsLayer(scaleX = coverScale, scaleY = coverScale)
-                        .clip(RoundedCornerShape(19.dp))
+                    Modifier.size(34.dp).graphicsLayer(scaleX = coverScale, scaleY = coverScale)
+                        .clip(RoundedCornerShape(17.dp))
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1309,7 +1309,7 @@ fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
                 IconButton(onClick = { engine.previous() }, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Filled.SkipPrevious, contentDescription = "上一首", tint = Ink, modifier = Modifier.size(22.dp))
                 }
-                Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(38.dp).clickable { engine.toggle() }) {
+                Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(34.dp).clickable { engine.toggle() }) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             if (engine.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -1331,7 +1331,7 @@ fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
                             .height(2.dp).background(VinylOrange)
                     )
                 }
-                Spacer(Modifier.height(5.dp))
+                Spacer(Modifier.height(3.dp))
             }
         }
     }
@@ -1481,7 +1481,7 @@ fun PlaylistsScreen(
                     it.artist.contains(word, ignoreCase = true) ||
                     it.album.contains(word, ignoreCase = true)
             }
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
                 if (matchedTracks.isNotEmpty()) {
                     item { SectionTitle("本页歌曲 (${matchedTracks.size})") }
                     itemsIndexed(matchedTracks, key = { _, track -> track.key() }) { _, track ->
@@ -1540,12 +1540,12 @@ fun PlaylistsScreen(
                     !loggedIn -> LoginPrompt(onLogin)
                     loading && playlists.isEmpty() -> LoadingBox()
                     myOwn.isEmpty() -> EmptyText("还没有自己创建的歌单")
-                    else -> PlaylistGrid(myOwn, onPlaylist)
+                    else -> PlaylistGrid(myOwn, 96.dp, onPlaylist)
                 }
             }
             1 -> {
                 SectionTitle("推荐歌单 (${recommended.size})", "换一批", onRefreshRecommended)
-                if (recommended.isEmpty()) LoadingBox() else PlaylistGrid(recommended, onPlaylist)
+                if (recommended.isEmpty()) LoadingBox() else PlaylistGrid(recommended, 96.dp, onPlaylist)
             }
             2 -> {
                 SectionTitle("收藏歌单 (${subscribed.size})")
@@ -1553,7 +1553,7 @@ fun PlaylistsScreen(
                     !loggedIn -> LoginPrompt(onLogin)
                     loading && playlists.isEmpty() -> LoadingBox()
                     subscribed.isEmpty() -> EmptyText("还没有收藏的歌单，去推荐歌单里逛逛吧")
-                    else -> PlaylistGrid(subscribed, onPlaylist)
+                    else -> PlaylistGrid(subscribed, 96.dp, onPlaylist)
                 }
             }
             else -> {
@@ -1561,7 +1561,7 @@ fun PlaylistsScreen(
                 if (recentTracks.isEmpty()) {
                     EmptyText("还没有播放记录，点一首歌开始吧")
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
                         itemsIndexed(recentTracks, key = { _, track -> track.key() }) { index, track ->
                             SavedTrackRow(track, engine.currentTitle == track.title && engine.playing) {
                                 engine.playQueue(recentTracks.map { it.toQueueItem() }, index)
@@ -1601,11 +1601,12 @@ private fun LoginPrompt(onLogin: () -> Unit) {
 }
 
 @Composable
-private fun PlaylistGrid(playlists: List<NeteasePlaylist>, onPlaylist: (NeteasePlaylist) -> Unit) {
+private fun PlaylistGrid(playlists: List<NeteasePlaylist>, bottomPadding: androidx.compose.ui.unit.Dp = 0.dp, onPlaylist: (NeteasePlaylist) -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(bottom = bottomPadding),
         modifier = Modifier.fillMaxSize()
     ) {
         gridItemsIndexed(playlists, key = { _, p -> p.id }) { _, playlist ->
@@ -2356,7 +2357,7 @@ fun MineScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Text("ZYMusic v2.6.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("ZYMusic v2.6.1", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -2541,7 +2542,7 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(22.dp))
-                Text("ZYMusic v2.6.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                Text("ZYMusic v2.6.1", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -2980,7 +2981,7 @@ fun NowPlayingScreen(
                                         currentPosition = { (engine.positionMs + 80).toInt() },
                                         onLineClicked = { line -> engine.seekTo(line.start.toLong()) },
                                         onLinePressed = { line -> engine.seekTo(line.start.toLong()) },
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = Modifier.fillMaxSize().padding(top = 110.dp, bottom = 80.dp),
                                         normalLineTextStyle = androidx.compose.ui.text.TextStyle(
                                             fontSize = 28.sp,
                                             lineHeight = 36.sp,
