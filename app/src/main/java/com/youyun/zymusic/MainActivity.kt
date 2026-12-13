@@ -10,6 +10,19 @@ import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.util.LruCache
 import android.media.MediaPlayer
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import android.os.PowerManager
+import android.provider.Settings as AndroidSettings
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -51,6 +64,11 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
@@ -141,7 +159,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.geometry.OffsetDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -206,11 +232,20 @@ import java.io.File
 import java.security.MessageDigest
 
 private var Paper by mutableStateOf(Color(0xFFF7F9FF))
-private val VinylOrange = Color(0xFF5B8DEF)
+private var VinylOrange by mutableStateOf(Color(0xFF5B8DEF))
 private var Ink by mutableStateOf(Color(0xFF1B2340))
 private var Muted by mutableStateOf(Color(0xFF8A94B8))
 private var CardBg by mutableStateOf(Color(0xFFFFFFFF))
 private var IsDarkTheme by mutableStateOf(false)
+
+private fun themeColorValue(name: String): Color = when (name) {
+    "mint" -> Color(0xFF3FA98A)
+    "peach" -> Color(0xFFE08A6C)
+    "lavender" -> Color(0xFF8B7FD4)
+    "rose" -> Color(0xFFD46A8A)
+    "sky" -> Color(0xFF4FA8C9)
+    else -> Color(0xFF5B8DEF)
+}
 
 private fun applyAppTheme(dark: Boolean) {
     IsDarkTheme = dark
@@ -246,7 +281,9 @@ data class QueueItem(
     val localUri: Uri? = null,
     val neteaseId: Long? = null,
     val coverUrl: String = "",
-    val album: String = ""
+    val album: String = "",
+    val qqMid: String = "",
+    val qqMediaMid: String = ""
 )
 
 data class SavedTrack(
@@ -255,18 +292,33 @@ data class SavedTrack(
     val neteaseId: Long? = null,
     val localUri: String = "",
     val coverUrl: String = "",
-    val album: String = ""
+    val album: String = "",
+    val qqMid: String = "",
+    val qqMediaMid: String = ""
 ) {
-    fun key(): String = neteaseId?.let { "n:$it" } ?: "l:$localUri:$title"
+    fun key(): String = when {
+        qqMid.isNotBlank() -> "q:$qqMid"
+        neteaseId != null -> "n:$neteaseId"
+        else -> "l:$localUri:$title"
+    }
     fun toQueueItem(): QueueItem = QueueItem(
         title = title,
         artist = artist,
         localUri = localUri.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
         neteaseId = neteaseId,
         coverUrl = coverUrl,
-        album = album
+        album = album,
+        qqMid = qqMid,
+        qqMediaMid = qqMediaMid
     )
 }
+
+private fun NeteaseTrack.toQueueItem(): QueueItem = QueueItem(
+    title = name, artist = artists,
+    neteaseId = if (source == "qq") null else id,
+    coverUrl = coverUrl, album = album,
+    qqMid = qqMid, qqMediaMid = qqMediaMid
+)
 
 private fun QueueItem.toSavedTrack(): SavedTrack = SavedTrack(
     title = title,
@@ -274,7 +326,9 @@ private fun QueueItem.toSavedTrack(): SavedTrack = SavedTrack(
     neteaseId = neteaseId,
     localUri = localUri?.toString().orEmpty(),
     coverUrl = coverUrl,
-    album = album
+    album = album,
+    qqMid = qqMid,
+    qqMediaMid = qqMediaMid
 )
 
 private fun loadSavedTracks(prefs: android.content.SharedPreferences, key: String): MutableList<SavedTrack> {
@@ -290,7 +344,9 @@ private fun loadSavedTracks(prefs: android.content.SharedPreferences, key: Strin
                 neteaseId = item.optLong("neteaseId", 0L).takeIf { it > 0 },
                 localUri = item.optString("localUri"),
                 coverUrl = item.optString("coverUrl"),
-                album = item.optString("album")
+                album = item.optString("album"),
+                qqMid = item.optString("qqMid"),
+                qqMediaMid = item.optString("qqMediaMid")
             )
         }.filter { it.title.isNotBlank() }.toMutableList()
     }.getOrDefault(mutableListOf())
@@ -307,6 +363,8 @@ private fun saveSavedTracks(prefs: android.content.SharedPreferences, key: Strin
                 .put("localUri", track.localUri)
                 .put("coverUrl", track.coverUrl)
                 .put("album", track.album)
+                .put("qqMid", track.qqMid)
+                .put("qqMediaMid", track.qqMediaMid)
         )
     }
     prefs.edit().putString(key, arr.toString()).apply()
@@ -391,6 +449,84 @@ class PlayerEngine {
     var positionMs by mutableLongStateOf(0L)
     var durationMs by mutableLongStateOf(0L)
     var onNeedUrl: (suspend (Long) -> Pair<String, String>?)? = null
+    var onNeedQqUrl: (suspend (String, String) -> String?)? = null
+    var resumeAfterInterrupt: Boolean = true
+    var simultaneousPlay: Boolean = false
+    var keepAlive: Boolean = false
+    private var audioManager: AudioManager? = null
+    private var focusRequest: AudioFocusRequest? = null
+    private var pausedByInterrupt = false
+    private var ducked = false
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS -> {
+                if (player?.isPlaying == true) {
+                    if (resumeAfterInterrupt && change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                        pausedByInterrupt = true
+                    }
+                    runCatching { player?.pause() }
+                    playing = false
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (resumeAfterInterrupt) {
+                    if (player?.isPlaying == true) {
+                        pausedByInterrupt = true
+                        runCatching { player?.pause() }
+                        playing = false
+                    }
+                } else {
+                    ducked = true
+                    runCatching { player?.setVolume(0.2f, 0.2f) }
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (ducked) {
+                    ducked = false
+                    runCatching { player?.setVolume(1f, 1f) }
+                }
+                if (pausedByInterrupt && resumeAfterInterrupt) {
+                    pausedByInterrupt = false
+                    runCatching {
+                        player?.start()
+                        playing = true
+                        started = true
+                    }
+                }
+            }
+        }
+    }
+
+    private fun requestFocus() {
+        if (simultaneousPlay) return
+        val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return
+        val am = audioManager ?: (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).also { audioManager = it }
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener(focusListener)
+            .setWillPauseWhenDucked(resumeAfterInterrupt)
+            .build()
+        focusRequest = request
+        runCatching { am.requestAudioFocus(request) }
+    }
+
+    private fun updateKeepAliveService() {
+        val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return
+        runCatching {
+            if (keepAlive && playing) {
+                val intent = Intent(ctx, PlaybackService::class.java)
+                    .putExtra("title", currentTitle)
+                    .putExtra("artist", currentArtist)
+                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
+            } else if (!keepAlive) {
+                ctx.stopService(Intent(ctx, PlaybackService::class.java))
+            }
+        }
+    }
     var onError: ((String) -> Unit)? = null
     var onTrackStarted: ((QueueItem) -> Unit)? = null
     var effectPreset: String = "original"
@@ -495,6 +631,15 @@ class PlayerEngine {
         scope?.launch {
             val source: Any? = when {
                 item.localUri != null -> item.localUri
+                item.qqMid.isNotBlank() -> {
+                    val url = withContext(Dispatchers.IO) { onNeedQqUrl?.invoke(item.qqMid, item.qqMediaMid) }
+                    if (url.isNullOrBlank()) {
+                        recordPendingError(attempt, "QQ 音乐拿不到播放地址：未登录、非会员或版权受限，请在设置-音源登录 QQ 音乐后重试")
+                        return@launch
+                    }
+                    qualityLabel = "QQ音乐"
+                    url
+                }
                 item.neteaseId != null -> {
                     val resolved = withContext(Dispatchers.IO) { onNeedUrl?.invoke(item.neteaseId) }
                     val url = resolved?.first
@@ -535,10 +680,12 @@ class PlayerEngine {
                     positionMs = resumePositionMs.coerceAtMost(durationMs)
                 }
                 applyEffect()
+                requestFocus()
                 it.start()
                 started = true
                 pendingError = null
                 playing = true
+                updateKeepAliveService()
             }
             mp.setOnCompletionListener {
                 if (repeatOne) playAt(index) else next()
@@ -605,14 +752,17 @@ class PlayerEngine {
             return
         }
         if (p.isPlaying) {
+            pausedByInterrupt = false
             p.pause()
             playing = false
         } else {
             runCatching {
+                requestFocus()
                 p.start()
                 started = true
                 pendingError = null
                 playing = true
+                updateKeepAliveService()
             }.onFailure {
                 if (index in queue.indices) playAt(index, positionMs)
             }
@@ -642,6 +792,10 @@ class PlayerEngine {
     }
 
     fun release() {
+        runCatching { focusRequest?.let { audioManager?.abandonAudioFocusRequest(it) } }
+        runCatching {
+            AppContextHolder.context.stopService(Intent(AppContextHolder.context, PlaybackService::class.java))
+        }
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
         equalizer = null
@@ -653,6 +807,41 @@ class PlayerEngine {
 
 object AppContextHolder {
     lateinit var context: Context
+}
+
+class PlaybackService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val title = intent?.getStringExtra("title").orEmpty().ifBlank { "ZYMusic" }
+        val artist = intent?.getStringExtra("artist").orEmpty()
+        val manager = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(
+                NotificationChannel("playback", "播放", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val openIntent = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "playback")
+        else Notification.Builder(this)
+        val notification = builder
+            .setContentTitle(title)
+            .setContentText(if (artist.isBlank()) "正在播放" else artist)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentIntent(openIntent)
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(1001, notification)
+        }
+        return START_STICKY
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -819,7 +1008,7 @@ private sealed class AppRoute(val key: String) {
     object Local : AppRoute("local")
     object MorePlaylists : AppRoute("more-playlists")
     data class Saved(val title: String) : AppRoute("saved-$title")
-    object Settings : AppRoute("settings")
+    data class Settings(val page: String = "main") : AppRoute("settings-$page-${System.nanoTime()}")
     data class Search(val initialTab: Int) : AppRoute("search-$initialTab-${System.nanoTime()}")
     object Player : AppRoute("player")
 }
@@ -866,6 +1055,20 @@ fun ZYMusicApp() {
     }
     var quality by remember { mutableStateOf(prefs.getString("netease_quality", "lossless") ?: "lossless") }
     var effect by remember { mutableStateOf(prefs.getString("audio_effect", "original") ?: "original") }
+    var qqCookie by remember { mutableStateOf(prefs.getString("qq_cookie", "") ?: "") }
+    var qqNickname by remember { mutableStateOf(prefs.getString("qq_nickname", "") ?: "") }
+    var musicSource by remember { mutableStateOf(prefs.getString("music_source", "netease") ?: "netease") }
+    var resumeAfterInterrupt by remember { mutableStateOf(prefs.getBoolean("resume_after_interrupt", true)) }
+    var keepAlive by remember { mutableStateOf(prefs.getBoolean("keep_alive", false)) }
+    var simultaneousPlay by remember { mutableStateOf(prefs.getBoolean("simultaneous_play", false)) }
+    var autoplayOnOpen by remember { mutableStateOf(prefs.getBoolean("autoplay_on_open", false)) }
+    var themeColorName by remember { mutableStateOf(prefs.getString("theme_color", "blue") ?: "blue") }
+    LaunchedEffect(themeColorName) { VinylOrange = themeColorValue(themeColorName) }
+    LaunchedEffect(resumeAfterInterrupt, keepAlive, simultaneousPlay) {
+        engine.resumeAfterInterrupt = resumeAfterInterrupt
+        engine.keepAlive = keepAlive
+        engine.simultaneousPlay = simultaneousPlay
+    }
     var profile by remember { mutableStateOf<NeteaseProfile?>(null) }
     val myPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val recommended = remember { mutableStateListOf<NeteasePlaylist>() }
@@ -909,7 +1112,23 @@ fun ZYMusicApp() {
     fun loadRecommended() {
         recommendedLoading = true
         scope.launch {
-            val list = withContext(Dispatchers.IO) { Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 30) }
+            val list = withContext(Dispatchers.IO) {
+                when (musicSource) {
+                    "qq" -> QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 30)
+                    "both" -> {
+                        val netease = Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 18)
+                        val qq = QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 18)
+                        val merged = mutableListOf<NeteasePlaylist>()
+                        val maxSize = maxOf(netease.size, qq.size)
+                        for (i in 0 until maxSize) {
+                            netease.getOrNull(i)?.let { merged.add(it) }
+                            qq.getOrNull(i)?.let { merged.add(it) }
+                        }
+                        merged
+                    }
+                    else -> Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 30)
+                }
+            }
             if (list.isNotEmpty()) {
                 recommended.clear()
                 recommended.addAll(list)
@@ -917,6 +1136,7 @@ fun ZYMusicApp() {
             recommendedLoading = false
         }
     }
+    LaunchedEffect(musicSource) { loadRecommended() }
 
     fun currentSavedTrack(): SavedTrack? {
         if (engine.currentTitle.isBlank()) return null
@@ -926,7 +1146,9 @@ fun ZYMusicApp() {
             neteaseId = engine.currentNeteaseId,
             localUri = engine.queue.getOrNull(engine.index)?.localUri?.toString().orEmpty(),
             coverUrl = engine.currentCover,
-            album = engine.currentAlbum
+            album = engine.currentAlbum,
+            qqMid = engine.queue.getOrNull(engine.index)?.qqMid.orEmpty(),
+            qqMediaMid = engine.queue.getOrNull(engine.index)?.qqMediaMid.orEmpty()
         )
     }
 
@@ -961,6 +1183,10 @@ fun ZYMusicApp() {
         engine.onError = { toast = it }
         engine.effectPreset = effect
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
+        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }) }
+        engine.resumeAfterInterrupt = resumeAfterInterrupt
+        engine.keepAlive = keepAlive
+        engine.simultaneousPlay = simultaneousPlay
         engine.onTrackStarted = { item ->
             val saved = item.toSavedTrack()
             recentTracks.removeAll { it.key() == saved.key() }
@@ -979,12 +1205,18 @@ fun ZYMusicApp() {
                 shuffleMode = prefs.getBoolean("playback_shuffle", false),
                 repeatMode = prefs.getBoolean("playback_repeat_one", false)
             )
+            if (autoplayOnOpen && engine.index in engine.queue.indices) {
+                engine.playAt(engine.index, engine.positionMs)
+            }
         }
         loadRecommended()
         if (cookie.isNotBlank()) loadAccount()
     }
     LaunchedEffect(cookie, quality) {
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
+    }
+    LaunchedEffect(qqCookie) {
+        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }) }
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -1035,6 +1267,7 @@ fun ZYMusicApp() {
                         1 -> PlaylistsScreen(
                             playlists = myPlaylists,
                             recommended = recommended,
+                            favoriteTracks = favoriteTracks,
                             recentTracks = recentTracks,
                             engine = engine,
                             loggedIn = cookie.isNotBlank(), loading = accountLoading,
@@ -1063,7 +1296,7 @@ fun ZYMusicApp() {
                             onLocal = { push(AppRoute.Local) },
                             onRecent = { push(AppRoute.Saved("最近播放")) },
                             onFavorites = { push(AppRoute.Saved("我喜欢")) },
-                            onSettings = { push(AppRoute.Settings) },
+                            onSettings = { push(AppRoute.Settings()) },
                             onPlaylists = { tab = 1 },
                             onToast = { toast = it }
                         )
@@ -1084,7 +1317,7 @@ fun ZYMusicApp() {
                     when (route) {
                         is AppRoute.Playlist -> Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
                             PlaylistDetailScreen(
-                                playlist = route.playlist, engine = engine, cookie = cookie,
+                                playlist = route.playlist, engine = engine, cookie = cookie, qqCookie = qqCookie,
                                 onBack = { popRoute() }, onToast = { toast = it }
                             )
                         }
@@ -1122,7 +1355,8 @@ fun ZYMusicApp() {
                                 }
                             }
                         )
-                        AppRoute.Settings -> SettingsScreen(
+                        is AppRoute.Settings -> SettingsScreen(
+                            initialPage = route.page,
                             themeMode = themeMode,
                             onThemeModeChange = { mode ->
                                 themeMode = mode
@@ -1148,11 +1382,58 @@ fun ZYMusicApp() {
                                 saveSavedTracks(prefs, "recent_tracks", recentTracks)
                                 toast = "最近播放已清空"
                             },
+                            resumeAfterInterrupt = resumeAfterInterrupt,
+                            keepAlive = keepAlive,
+                            simultaneousPlay = simultaneousPlay,
+                            autoplayOnOpen = autoplayOnOpen,
+                            onPlaybackSettingChange = { key, value ->
+                                when (key) {
+                                    "resume" -> { resumeAfterInterrupt = value; prefs.edit().putBoolean("resume_after_interrupt", value).apply() }
+                                    "keepAlive" -> { keepAlive = value; prefs.edit().putBoolean("keep_alive", value).apply() }
+                                    "simultaneous" -> { simultaneousPlay = value; prefs.edit().putBoolean("simultaneous_play", value).apply() }
+                                    "autoplay" -> { autoplayOnOpen = value; prefs.edit().putBoolean("autoplay_on_open", value).apply() }
+                                }
+                            },
+                            themeColorName = themeColorName,
+                            onThemeColorChange = { name ->
+                                themeColorName = name
+                                prefs.edit().putString("theme_color", name).apply()
+                            },
+                            musicSource = musicSource,
+                            onMusicSourceChange = { source ->
+                                musicSource = source
+                                prefs.edit().putString("music_source", source).apply()
+                            },
+                            neteaseLoggedIn = cookie.isNotBlank(),
+                            qqLoggedIn = qqCookie.isNotBlank(),
+                            qqNickname = qqNickname,
+                            onQqLoginSuccess = { session ->
+                                qqCookie = session.cookie
+                                qqNickname = session.nickname
+                                prefs.edit().putString("qq_cookie", session.cookie)
+                                    .putString("qq_nickname", session.nickname).apply()
+                                toast = "QQ 音乐登录成功"
+                                loadRecommended()
+                            },
+                            onQqLogout = {
+                                qqCookie = ""
+                                qqNickname = ""
+                                prefs.edit().remove("qq_cookie").remove("qq_nickname").apply()
+                                toast = "已退出 QQ 音乐登录"
+                            },
+                            onNeteaseLoginSuccess = { newCookie ->
+                                cookie = newCookie
+                                prefs.edit().putString("netease_cookie", newCookie).apply()
+                                loadAccount()
+                                loadRecommended()
+                            },
                             onToast = { toast = it },
                             onBack = { popRoute() }
                         )
                         is AppRoute.Search -> SearchScreen(
                             engine = engine,
+                            qqCookie = qqCookie,
+                            musicSource = musicSource,
                             cookie = cookie,
                             initialTab = route.initialTab,
                             onClose = { popRoute() },
@@ -1164,7 +1445,7 @@ fun ZYMusicApp() {
                             cookie = cookie,
                             isFavorite = currentSavedTrack()?.let { track -> favoriteTracks.any { it.key() == track.key() } } == true,
                             onToggleFavorite = { toggleFavoriteCurrent() },
-                            onOpenSettings = { push(AppRoute.Settings) },
+                            onOpenSettings = { push(AppRoute.Settings("quality")) },
                             onToast = { toast = it },
                             onClose = { popRoute() }
                         )
@@ -1174,13 +1455,18 @@ fun ZYMusicApp() {
         }
 
         val topRoute = routeStack.lastOrNull()
-        if (topRoute !is AppRoute.Settings && topRoute !is AppRoute.Player) {
+        val capsuleBottom by androidx.compose.animation.core.animateDpAsState(
+            targetValue = if (routeStack.isEmpty()) 62.dp else 16.dp,
+            animationSpec = tween(360),
+            label = "capsule-bottom"
+        )
+        if (!showSplash && topRoute !is AppRoute.Settings && topRoute !is AppRoute.Player) {
             AnimatedVisibility(
                 visible = engine.currentTitle.isNotBlank(),
                 enter = slideInVertically(tween(320)) { it } + fadeIn(tween(240)),
                 exit = slideOutVertically(tween(240)) { it } + fadeOut(tween(180)),
                 modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = if (routeStack.isEmpty()) 54.dp else 16.dp)
+                    .padding(bottom = capsuleBottom)
                     .zIndex(20f)
             ) {
                 CapsulePlayer(engine) { push(AppRoute.Player) }
@@ -1215,6 +1501,36 @@ fun ZYMusicApp() {
 
 @Composable
 private fun SplashScreen() {
+    val context = LocalContext.current
+    val customSplash = remember {
+        val prefs = context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+        val file = File(context.filesDir, "splash_custom.jpg")
+        if (prefs.getBoolean("splash_custom_enabled", false) && file.exists()) {
+            BitmapFactory.decodeFile(file.absolutePath)?.let { bitmap ->
+                Triple(
+                    bitmap,
+                    prefs.getFloat("splash_scale", 1f),
+                    prefs.getFloat("splash_offset_x", 0f) to prefs.getFloat("splash_offset_y", 0f)
+                )
+            }
+        } else null
+    }
+    if (customSplash != null) {
+        Box(modifier = Modifier.fillMaxSize().background(Paper)) {
+            Image(
+                bitmap = customSplash.first.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().graphicsLayer(
+                    scaleX = customSplash.second,
+                    scaleY = customSplash.second,
+                    translationX = customSplash.third.first,
+                    translationY = customSplash.third.second
+                )
+            )
+        }
+        return
+    }
     var started by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { started = true }
     val logoScale by animateFloatAsState(
@@ -1261,7 +1577,7 @@ private fun SplashScreen() {
 @Composable
 fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
     Surface(color = Paper, shadowElevation = 0.dp) {
-        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 15.dp)) {
             val items = listOf(
                 Triple(Icons.Outlined.Home, "主页", 0),
                 Triple(Icons.Outlined.LibraryMusic, "歌单", 1),
@@ -1530,6 +1846,7 @@ fun HomeScreen(
 fun PlaylistsScreen(
     playlists: List<NeteasePlaylist>,
     recommended: List<NeteasePlaylist>,
+    favoriteTracks: List<SavedTrack> = emptyList(),
     recentTracks: List<SavedTrack>,
     engine: PlayerEngine,
     loggedIn: Boolean,
@@ -1541,7 +1858,7 @@ fun PlaylistsScreen(
 ) {
     var selectedTab by androidx.compose.runtime.remember { mutableIntStateOf(0) }
     var localQuery by rememberSaveable { mutableStateOf("") }
-    val labels = listOf("我的歌单", "推荐歌单", "收藏歌单", "最近播放")
+    val labels = listOf("我的歌单", "红心音乐", "收藏歌单", "最近播放")
     val myOwn = playlists.filter { !it.subscribed }
     val subscribed = playlists.filter { it.subscribed }
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
@@ -1639,8 +1956,19 @@ fun PlaylistsScreen(
                 }
             }
             1 -> {
-                SectionTitle("推荐歌单 (${recommended.size})", "换一批", onRefreshRecommended)
-                if (recommended.isEmpty()) LoadingBox() else PlaylistGrid(recommended, 96.dp, onPlaylist)
+                SectionTitle("红心音乐 (${favoriteTracks.size})")
+                if (favoriteTracks.isEmpty()) {
+                    EmptyText("还没有红心音乐，在播放界面点爱心添加")
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+                        itemsIndexed(favoriteTracks, key = { _, track -> track.key() }) { index, track ->
+                            SavedTrackRow(track, engine.currentTitle == track.title && engine.playing) {
+                                engine.playQueue(favoriteTracks.map { it.toQueueItem() }, index)
+                            }
+                        }
+                        item { Spacer(Modifier.height(16.dp)) }
+                    }
+                }
             }
             2 -> {
                 SectionTitle("收藏歌单 (${subscribed.size})")
@@ -1704,7 +2032,7 @@ private fun PlaylistGrid(playlists: List<NeteasePlaylist>, bottomPadding: androi
         contentPadding = PaddingValues(bottom = bottomPadding),
         modifier = Modifier.fillMaxSize()
     ) {
-        gridItemsIndexed(playlists, key = { _, p -> p.id }) { _, playlist ->
+        gridItemsIndexed(playlists, key = { _, p -> p.source + p.id }) { _, playlist ->
             PlaylistGridCard(playlist) { onPlaylist(playlist) }
         }
     }
@@ -1747,7 +2075,7 @@ fun MorePlaylistsScreen(
             when {
                 loading && playlists.isEmpty() -> LoadingBox()
                 playlists.isEmpty() -> EmptyText("推荐歌单暂时没加载出来，点右上角刷新试试")
-                else -> PlaylistGrid(playlists, onPlaylist = onPlaylist)
+                else -> PlaylistGrid(playlists, 72.dp, onPlaylist)
             }
         }
     }
@@ -1788,7 +2116,7 @@ fun SavedTracksScreen(
             if (tracks.isEmpty()) {
                 EmptyText(if (title == "我喜欢") "还没有收藏的歌曲，在播放页点爱心添加" else "还没有播放记录")
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
                     itemsIndexed(tracks, key = { _, track -> track.key() }) { index, track ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(modifier = Modifier.weight(1f)) {
@@ -1812,6 +2140,7 @@ fun SavedTracksScreen(
 fun PlaylistDetailScreen(
     playlist: NeteasePlaylist,
     engine: PlayerEngine,
+    qqCookie: String = "",
     cookie: String,
     onBack: () -> Unit,
     onToast: (String) -> Unit
@@ -1821,7 +2150,10 @@ fun PlaylistDetailScreen(
     LaunchedEffect(playlist.id) {
         loading = true
         runCatching {
-            val list = withContext(Dispatchers.IO) { Netease.fetchPlaylistTracks(playlist.id, cookie) }
+            val list = withContext(Dispatchers.IO) {
+                if (playlist.source == "qq") QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
+                else Netease.fetchPlaylistTracks(playlist.id, cookie)
+            }
             tracks.clear()
             tracks.addAll(list)
         }.onFailure { onToast("获取歌曲失败：${it.message}") }
@@ -1857,7 +2189,7 @@ fun PlaylistDetailScreen(
                 onClick = {
                     if (tracks.isNotEmpty()) {
                         engine.shuffle = false
-                        engine.playQueue(tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) }, 0)
+                        engine.playQueue(tracks.map { it.toQueueItem() }, 0)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
@@ -1877,7 +2209,7 @@ fun PlaylistDetailScreen(
                         engine.shuffle = true
                         engine.repeatOne = false
                         engine.playQueue(
-                            tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) },
+                            tracks.map { it.toQueueItem() },
                             tracks.indices.random()
                         )
                     }
@@ -1898,10 +2230,10 @@ fun PlaylistDetailScreen(
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = VinylOrange) }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
+                itemsIndexed(tracks, key = { _, t -> t.source + t.id + t.qqMid }) { index, track ->
                     TrackRow(track, engine.currentTitle == track.name && engine.playing) {
-                        engine.playQueue(tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) }, index)
+                        engine.playQueue(tracks.map { it.toQueueItem() }, index)
                     }
                 }
             }
@@ -1913,6 +2245,8 @@ fun PlaylistDetailScreen(
 @Composable
 fun SearchScreen(
     engine: PlayerEngine,
+    qqCookie: String = "",
+    musicSource: String = "netease",
     cookie: String,
     initialTab: Int = 0,
     onClose: () -> Unit,
@@ -1961,14 +2295,41 @@ fun SearchScreen(
         searchJob = scope.launch {
             runCatching {
                 coroutineScope {
-                    val songsDeferred = async(Dispatchers.IO) { Netease.searchSongs(word, cookie.ifBlank { null }) }
-                    val albumsDeferred = async(Dispatchers.IO) { Netease.searchAlbums(word, cookie.ifBlank { null }) }
-                    val artistsDeferred = async(Dispatchers.IO) { Netease.searchArtists(word, cookie.ifBlank { null }) }
-                    val playlistsDeferred = async(Dispatchers.IO) { Netease.searchPlaylists(word, cookie.ifBlank { null }) }
+                    val songsDeferred = async(Dispatchers.IO) {
+                        when (musicSource) {
+                            "qq" -> QqMusic.searchSongs(word, qqCookie.ifBlank { null })
+                            "both" -> {
+                                val neteaseSongs = Netease.searchSongs(word, cookie.ifBlank { null })
+                                val qqSongs = QqMusic.searchSongs(word, qqCookie.ifBlank { null })
+                                val seen = mutableSetOf<String>()
+                                (neteaseSongs + qqSongs).filter { track ->
+                                    seen.add(track.name.trim().lowercase() + "|" + track.artists.trim().lowercase())
+                                }
+                            }
+                            else -> Netease.searchSongs(word, cookie.ifBlank { null })
+                        }
+                    }
+                    val albumsDeferred = async(Dispatchers.IO) {
+                        if (musicSource == "qq") emptyList() else Netease.searchAlbums(word, cookie.ifBlank { null })
+                    }
+                    val artistsDeferred = async(Dispatchers.IO) {
+                        if (musicSource == "qq") emptyList() else Netease.searchArtists(word, cookie.ifBlank { null })
+                    }
+                    val playlistsDeferred = async(Dispatchers.IO) {
+                        when (musicSource) {
+                            "qq" -> QqMusic.searchPlaylists(word, qqCookie.ifBlank { null })
+                            "both" -> Netease.searchPlaylists(word, cookie.ifBlank { null }) +
+                                QqMusic.searchPlaylists(word, qqCookie.ifBlank { null })
+                            else -> Netease.searchPlaylists(word, cookie.ifBlank { null })
+                        }
+                    }
                     val songList = songsDeferred.await()
                     val albumList = albumsDeferred.await()
                     val artistList = artistsDeferred.await()
                     val playlistList = playlistsDeferred.await()
+                    if (musicSource != "netease" && songList.isEmpty()) {
+                        onToast("QQ 音乐搜索没有返回结果，可能需要登录 QQ 音乐或接口受限")
+                    }
                     songs.clear(); songs.addAll(songList)
                     albums.clear(); albums.addAll(albumList)
                     artists.clear(); artists.addAll(artistList)
@@ -2057,7 +2418,7 @@ fun SearchScreen(
                     )
                 }
                 if (!searched) {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
                         if (hot.isNotEmpty()) {
                             item {
                                 SectionTitle("热门搜索", "换一换") {
@@ -2126,16 +2487,16 @@ fun SearchScreen(
                             }
                         }
                     } else {
-                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
                             if (tab == 0 || tab == 1) {
                                 item { SectionTitle("歌曲", if (tab == 0 && songs.size > 5) "更多" else "") { tab = 1 } }
                                 if (songs.isEmpty()) {
                                     item { Text("没有找到相关歌曲", color = Muted, modifier = Modifier.padding(vertical = 12.dp)) }
                                 }
-                                itemsIndexed(if (tab == 0) songs.take(5) else songs, key = { _, t -> t.id }) { _, track ->
+                                itemsIndexed(if (tab == 0) songs.take(5) else songs, key = { _, t -> t.source + t.id + t.qqMid }) { _, track ->
                                     TrackRow(track, engine.currentNeteaseId == track.id && engine.playing) {
                                         engine.playQueue(
-                                            songs.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) },
+                                            songs.map { it.toQueueItem() },
                                             songs.indexOf(track)
                                         )
                                     }
@@ -2240,7 +2601,7 @@ fun AlbumDetailScreen(
                 Button(
                     onClick = {
                         if (tracks.isNotEmpty()) {
-                            engine.playQueue(tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) }, 0)
+                            engine.playQueue(tracks.map { it.toQueueItem() }, 0)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
@@ -2257,10 +2618,10 @@ fun AlbumDetailScreen(
         } else if (tracks.isEmpty()) {
             EmptyText("这张专辑暂时没有可播放的歌曲")
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
                 itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
                     TrackRow(track, engine.currentNeteaseId == track.id && engine.playing) {
-                        engine.playQueue(tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) }, index)
+                        engine.playQueue(tracks.map { it.toQueueItem() }, index)
                     }
                 }
             }
@@ -2301,7 +2662,7 @@ fun ArtistDetailScreen(
                 Button(
                     onClick = {
                         if (tracks.isNotEmpty()) {
-                            engine.playQueue(tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) }, 0)
+                            engine.playQueue(tracks.map { it.toQueueItem() }, 0)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
@@ -2318,10 +2679,10 @@ fun ArtistDetailScreen(
         } else if (tracks.isEmpty()) {
             EmptyText("暂时没有拿到这位歌手的热门歌曲")
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
                 itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
                     TrackRow(track, engine.currentNeteaseId == track.id && engine.playing) {
-                        engine.playQueue(tracks.map { QueueItem(it.name, it.artists, neteaseId = it.id, coverUrl = it.coverUrl, album = it.album) }, index)
+                        engine.playQueue(tracks.map { it.toQueueItem() }, index)
                     }
                 }
             }
@@ -2452,7 +2813,7 @@ fun MineScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Text("ZYMusic v2.6.6", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("ZYMusic v2.8.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -2460,6 +2821,7 @@ fun MineScreen(
 
 @Composable
 fun SettingsScreen(
+    initialPage: String = "main",
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
     quality: String,
@@ -2468,13 +2830,28 @@ fun SettingsScreen(
     onEffectChange: (String) -> Unit,
     onClearHistory: () -> Unit,
     onClearRecent: () -> Unit,
+    resumeAfterInterrupt: Boolean = true,
+    keepAlive: Boolean = false,
+    simultaneousPlay: Boolean = false,
+    autoplayOnOpen: Boolean = false,
+    onPlaybackSettingChange: (String, Boolean) -> Unit = { _, _ -> },
+    themeColorName: String = "blue",
+    onThemeColorChange: (String) -> Unit = {},
+    musicSource: String = "netease",
+    onMusicSourceChange: (String) -> Unit = {},
+    neteaseLoggedIn: Boolean = false,
+    qqLoggedIn: Boolean = false,
+    qqNickname: String = "",
+    onQqLoginSuccess: (QqSession) -> Unit = {},
+    onQqLogout: () -> Unit = {},
+    onNeteaseLoginSuccess: (String) -> Unit = {},
     onToast: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var cacheBytes by remember { mutableLongStateOf(ImageCache.cacheSizeBytes(context)) }
-    var settingsPage by rememberSaveable { mutableStateOf("main") }
+    var settingsPage by rememberSaveable { mutableStateOf(initialPage) }
     BackHandler(enabled = settingsPage != "main") { settingsPage = "main" }
     val qualityDescriptions = mapOf(
         "sky" to "空间感更强，适合耳机",
@@ -2509,6 +2886,9 @@ fun SettingsScreen(
                             "quality" -> "音质"
                             "effect" -> "音效"
                             "data" -> "数据与缓存"
+                            "playback" -> "播放设置"
+                            "beauty" -> "美观"
+                            "source" -> "音源"
                             else -> "设置"
                         },
                         fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink,
@@ -2524,6 +2904,9 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.LightMode, "外观", when (themeMode) { "dark" -> "暗色"; "light" -> "浅色"; else -> "跟随系统" }) { settingsPage = "appearance" }
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "音质", Netease.qualityLevels.firstOrNull { it.first == quality }?.second ?: quality) { settingsPage = "quality" }
                             SettingsEntryRow(Icons.Outlined.MusicNote, "音效", effects.firstOrNull { it.first == effect }?.second ?: effect) { settingsPage = "effect" }
+                            SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
+                            SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
+                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", when (musicSource) { "qq" -> "QQ音乐"; "both" -> "综合"; else -> "网易云" }) { settingsPage = "source" }
                         }
                     }
                     Spacer(Modifier.height(24.dp))
@@ -2536,7 +2919,7 @@ fun SettingsScreen(
                     Text("关于", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
                     Spacer(Modifier.height(10.dp))
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                        SettingsEntryRow(Icons.Outlined.Info, "版本", "2.7.1") { }
+                        SettingsEntryRow(Icons.Outlined.Info, "版本", "2.8.0") { }
                     }
                 }
                 if (settingsPage == "appearance") {
@@ -2686,7 +3069,420 @@ fun SettingsScreen(
                     }
                 }
                 }
+                if (settingsPage == "playback") {
+                    PlaybackSettingsContent(
+                        resumeAfterInterrupt = resumeAfterInterrupt,
+                        keepAlive = keepAlive,
+                        simultaneousPlay = simultaneousPlay,
+                        autoplayOnOpen = autoplayOnOpen,
+                        onChange = onPlaybackSettingChange,
+                        onToast = onToast
+                    )
+                }
+                if (settingsPage == "beauty") {
+                    BeautySettingsContent(
+                        themeColorName = themeColorName,
+                        onThemeColorChange = onThemeColorChange,
+                        onToast = onToast
+                    )
+                }
+                if (settingsPage == "source") {
+                    SourceSettingsContent(
+                        musicSource = musicSource,
+                        onMusicSourceChange = onMusicSourceChange,
+                        neteaseLoggedIn = neteaseLoggedIn,
+                        qqLoggedIn = qqLoggedIn,
+                        qqNickname = qqNickname,
+                        onQqLoginSuccess = onQqLoginSuccess,
+                        onQqLogout = onQqLogout,
+                        onNeteaseLoginSuccess = onNeteaseLoginSuccess,
+                        onToast = onToast
+                    )
+                }
                 Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = Ink, fontSize = 16.sp)
+            Spacer(Modifier.height(3.dp))
+            Text(subtitle, color = Muted, fontSize = 12.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = VinylOrange)
+        )
+    }
+}
+
+@Composable
+private fun PlaybackSettingsContent(
+    resumeAfterInterrupt: Boolean,
+    keepAlive: Boolean,
+    simultaneousPlay: Boolean,
+    autoplayOnOpen: Boolean,
+    onChange: (String, Boolean) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    SectionTitle("播放设置")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            SettingsSwitchRow("被打断后自动恢复", "来电等中断结束后自动继续播放", resumeAfterInterrupt) { onChange("resume", it) }
+            SettingsSwitchRow("后台保活", "播放时运行前台服务通知，降低被系统杀掉的概率", keepAlive) { value ->
+                onChange("keepAlive", value)
+                if (value && Build.VERSION.SDK_INT >= 33) {
+                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            SettingsSwitchRow("允许与其他应用同时播放", "开启后不抢占独占音频焦点", simultaneousPlay) { onChange("simultaneous", it) }
+            SettingsSwitchRow("打开应用自动播放", "启动后自动播放上次未播完的音乐", autoplayOnOpen) { onChange("autoplay", it) }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text("电池优化白名单", color = Ink, fontSize = 16.sp)
+            Spacer(Modifier.height(4.dp))
+            Text("把 ZYMusic 加入白名单并在系统设置里完全允许后台行为，后台播放更稳定。", color = Muted, fontSize = 12.sp)
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    runCatching {
+                        val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                        if (powerManager.isIgnoringBatteryOptimizations(context.packageName)) {
+                            onToast("已经在电池优化白名单里了")
+                        } else {
+                            context.startActivity(
+                                Intent(
+                                    AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:" + context.packageName)
+                                )
+                            )
+                        }
+                    }.onFailure {
+                        runCatching {
+                            context.startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        }.onFailure { onToast("无法打开电池优化设置，请到系统设置里手动允许") }
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
+                shape = RoundedCornerShape(24.dp)
+            ) { Text("申请加入白名单") }
+        }
+    }
+}
+
+@Composable
+private fun ImageAdjustDialog(
+    title: String,
+    bitmap: Bitmap,
+    onDismiss: () -> Unit,
+    onConfirm: (Float, Float, Float) -> Unit
+) {
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    Dialog(onDismissRequest = onDismiss) {
+        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CardBg)) {
+            Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Ink)
+                Spacer(Modifier.height(6.dp))
+                Text("双指缩放、拖动调整位置", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(18.dp))
+                        .background(Paper)
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                scale = (scale * zoom).coerceIn(0.5f, 4f)
+                                offset += pan
+                            }
+                        }
+                ) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().graphicsLayer(
+                            scaleX = scale, scaleY = scale,
+                            translationX = offset.x, translationY = offset.y
+                        )
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Row {
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                    Spacer(Modifier.width(12.dp))
+                    Button(
+                        onClick = { onConfirm(scale, offset.x, offset.y) },
+                        colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
+                        shape = RoundedCornerShape(24.dp)
+                    ) { Text("确认使用") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BeautySettingsContent(
+    themeColorName: String,
+    onThemeColorChange: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    var splashEnabled by remember { mutableStateOf(prefs.getBoolean("splash_custom_enabled", false)) }
+    var pendingBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingKind by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                val bitmap = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                if (bytes == null || bitmap == null) onToast("这张图片读不出来，换一张试试")
+                else {
+                    pendingBytes = bytes
+                    pendingBitmap = bitmap
+                }
+            }.onFailure { onToast("读取图片失败：${it.message}") }
+        }
+    }
+    pendingBitmap?.let { bitmap ->
+        ImageAdjustDialog(
+            title = if (pendingKind == "icon") "预览应用图标" else "预览开屏图片",
+            bitmap = bitmap,
+            onDismiss = { pendingBitmap = null; pendingBytes = null },
+            onConfirm = { scale, offsetX, offsetY ->
+                runCatching {
+                    val fileName = if (pendingKind == "icon") "icon_custom.jpg" else "splash_custom.jpg"
+                    pendingBytes?.let { File(context.filesDir, fileName).writeBytes(it) }
+                    if (pendingKind == "icon") {
+                        prefs.edit().putFloat("icon_scale", scale)
+                            .putFloat("icon_offset_x", offsetX)
+                            .putFloat("icon_offset_y", offsetY).apply()
+                        onToast("图标已保存预览。安卓不允许任意图片直接当启动器图标，桌面图标暂不能这样替换")
+                    } else {
+                        prefs.edit().putBoolean("splash_custom_enabled", true)
+                            .putFloat("splash_scale", scale)
+                            .putFloat("splash_offset_x", offsetX)
+                            .putFloat("splash_offset_y", offsetY).apply()
+                        splashEnabled = true
+                        onToast("开屏图片已生效，下次打开应用时显示")
+                    }
+                }.onFailure { onToast("保存失败：${it.message}") }
+                pendingBitmap = null
+                pendingBytes = null
+            }
+        )
+    }
+    SectionTitle("美观")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            SettingsEntryRow(Icons.Outlined.Image, "自定义开屏图片", if (splashEnabled) "已启用" else "未启用") {
+                pendingKind = "splash"
+                picker.launch("image/*")
+            }
+            if (splashEnabled) {
+                SettingsEntryRow(Icons.Outlined.Close, "恢复默认开屏", "") {
+                    prefs.edit().putBoolean("splash_custom_enabled", false).apply()
+                    splashEnabled = false
+                    onToast("已恢复默认开屏")
+                }
+            }
+            SettingsEntryRow(Icons.Outlined.Apps, "自定义应用图标", "预览") {
+                pendingKind = "icon"
+                picker.launch("image/*")
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Text("说明：安卓系统不允许任意图片直接替换启动器图标，这里只能选图预览并保存；开屏图片可以真正生效。", color = Muted, fontSize = 12.sp)
+    SectionTitle("主题色")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            listOf(
+                "blue" to "淡蓝", "mint" to "薄荷", "peach" to "蜜桃",
+                "lavender" to "薰衣草", "rose" to "玫瑰", "sky" to "天青"
+            ).forEach { (name, label) ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Surface(
+                        color = themeColorValue(name),
+                        shape = CircleShape,
+                        modifier = Modifier.size(42.dp).clickable { onThemeColorChange(name) }
+                    ) {
+                        if (themeColorName == name) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = Color.White, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(label, color = if (themeColorName == name) Ink else Muted, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceSettingsContent(
+    musicSource: String,
+    onMusicSourceChange: (String) -> Unit,
+    neteaseLoggedIn: Boolean,
+    qqLoggedIn: Boolean,
+    qqNickname: String,
+    onQqLoginSuccess: (QqSession) -> Unit,
+    onQqLogout: () -> Unit,
+    onNeteaseLoginSuccess: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    var showNeteaseQr by remember { mutableStateOf(false) }
+    var showQqQr by remember { mutableStateOf(false) }
+    if (showNeteaseQr) {
+        QrLoginDialog(
+            onDismiss = { showNeteaseQr = false },
+            onSuccess = { cookie ->
+                showNeteaseQr = false
+                onNeteaseLoginSuccess(cookie)
+                onToast("网易云登录成功")
+            },
+            onToast = onToast
+        )
+    }
+    if (showQqQr) {
+        QqQrLoginDialog(
+            onDismiss = { showQqQr = false },
+            onSuccess = { session ->
+                showQqQr = false
+                onQqLoginSuccess(session)
+            },
+            onToast = onToast
+        )
+    }
+    SectionTitle("当前音源")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            listOf(
+                Triple("netease", "网易云", "推荐歌单与搜索使用网易云"),
+                Triple("qq", "QQ音乐", "推荐歌单与搜索使用 QQ 音乐"),
+                Triple("both", "综合", "两边合并显示，重复歌曲合并为一条")
+            ).forEach { (value, label, description) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onMusicSourceChange(value) }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(label, color = Ink, fontSize = 16.sp)
+                        Text(description, color = Muted, fontSize = 12.sp)
+                    }
+                    Icon(
+                        if (musicSource == value) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                        contentDescription = if (musicSource == value) "已选择" else null,
+                        tint = if (musicSource == value) VinylOrange else Muted
+                    )
+                }
+            }
+        }
+    }
+    SectionTitle("账号登录")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            SettingsEntryRow(Icons.Outlined.MusicNote, "网易云音乐", if (neteaseLoggedIn) "已登录" else "未登录") {
+                if (!neteaseLoggedIn) showNeteaseQr = true else onToast("网易云已登录，退出登录在“我的”页面")
+            }
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "QQ音乐", if (qqLoggedIn) qqNickname.ifBlank { "已登录" } else "未登录") {
+                if (!qqLoggedIn) showQqQr = true
+            }
+            if (qqLoggedIn) {
+                SettingsEntryRow(Icons.Outlined.Close, "退出 QQ 音乐登录", "") { onQqLogout() }
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Text("QQ 会员歌曲播放需要登录会员账号；未登录时 QQ 歌曲可能拿不到播放地址。", color = Muted, fontSize = 12.sp)
+}
+
+@Composable
+private fun QqQrLoginDialog(
+    onDismiss: () -> Unit,
+    onSuccess: (QqSession) -> Unit,
+    onToast: (String) -> Unit
+) {
+    var ticket by remember { mutableStateOf<QqQrTicket?>(null) }
+    var status by remember { mutableStateOf("正在获取二维码…") }
+    var round by remember { mutableIntStateOf(0) }
+    LaunchedEffect(round) {
+        ticket = null
+        status = "正在获取二维码…"
+        val created = runCatching { withContext(Dispatchers.IO) { QqMusic.createQr() } }
+            .getOrElse {
+                status = "获取二维码失败：${it.message}"
+                return@LaunchedEffect
+            }
+        ticket = created
+        status = "请用 QQ 扫码登录 QQ 音乐"
+        while (true) {
+            delay(2000)
+            val state = withContext(Dispatchers.IO) { QqMusic.checkQr(created) }
+            when (state) {
+                is QqQrState.Waiting -> status = "请用 QQ 扫码登录 QQ 音乐"
+                is QqQrState.Scanned -> status = "已扫码，请在手机上确认登录"
+                is QqQrState.Expired -> {
+                    status = "二维码已过期，正在刷新…"
+                    delay(1000)
+                    round++
+                    return@LaunchedEffect
+                }
+                is QqQrState.Success -> {
+                    onSuccess(state.session)
+                    return@LaunchedEffect
+                }
+                is QqQrState.Failed -> {
+                    status = state.message
+                    onToast(state.message)
+                    return@LaunchedEffect
+                }
+            }
+        }
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CardBg)) {
+            Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("QQ 音乐扫码登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                Spacer(Modifier.height(16.dp))
+                Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+                    val current = ticket
+                    if (current != null) {
+                        Image(bitmap = current.image.asImageBitmap(), contentDescription = "QQ 登录二维码", modifier = Modifier.fillMaxSize())
+                    } else {
+                        CircularProgressIndicator(color = VinylOrange)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(status, color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                Row {
+                    TextButton(onClick = { round++ }) { Text("刷新二维码") }
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                }
             }
         }
     }
@@ -2799,7 +3595,7 @@ fun LocalMusicScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String)
             }
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = VinylOrange) }
             filtered.isEmpty() -> Text("没有找到本地歌曲", color = Muted, modifier = Modifier.padding(top = 30.dp))
-            else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+            else -> LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
                 item { Text("共 ${filtered.size} 首", color = Muted, fontSize = 12.sp) }
                 itemsIndexed(filtered, key = { _, s -> s.id }) { index, song ->
                     Row(
@@ -2934,7 +3730,6 @@ fun NowPlayingScreen(
 ) {
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
-    var showMore by remember { mutableStateOf(false) }
     val lyrics = remember { mutableStateListOf<Netease.LyricLine>() }
     var lyricsLoading by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
@@ -2996,44 +3791,12 @@ fun NowPlayingScreen(
 
     @Composable
     fun MoreMenu() {
-        Box {
-            CircleAction(Icons.Filled.MoreVert, "更多") { showMore = true }
-            DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                DropdownMenuItem(
-                    text = { Text("播放队列") },
-                    onClick = { showMore = false; showQueue = true }
-                )
-                DropdownMenuItem(
-                    text = { Text(if (showLyrics) "查看封面" else "查看歌词") },
-                    onClick = { showMore = false; showLyrics = !showLyrics }
-                )
-                DropdownMenuItem(
-                    text = { Text(if (engine.shuffle) "关闭随机播放" else "随机播放") },
-                    onClick = {
-                        showMore = false
-                        engine.shuffle = !engine.shuffle
-                        if (engine.shuffle) engine.repeatOne = false
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text(if (engine.repeatOne) "关闭单曲循环" else "单曲循环") },
-                    onClick = {
-                        showMore = false
-                        engine.repeatOne = !engine.repeatOne
-                        if (engine.repeatOne) engine.shuffle = false
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text("音质与音效") },
-                    onClick = { showMore = false; onOpenSettings() }
-                )
-            }
-        }
+        CircleAction(Icons.Filled.MoreVert, "更多") { onToast("该功能正在开发中") }
     }
 
     val morph by animateFloatAsState(
         targetValue = if (showLyrics) 1f else 0f,
-        animationSpec = tween(durationMillis = 560),
+        animationSpec = tween(durationMillis = 520, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         label = "cover-to-lyrics"
     )
     val pauseScale by animateFloatAsState(
@@ -3051,13 +3814,13 @@ fun NowPlayingScreen(
             Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp)) {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     val largeCoverSize = maxWidth
-                    val smallCoverSize = 56.dp
-                    val coverSize = largeCoverSize + (smallCoverSize - largeCoverSize) * morph
-                    val coverX = 0.dp
                     val coverTop = (maxHeight - largeCoverSize - 104.dp).coerceAtLeast(8.dp)
-                    val coverY = coverTop * (1f - morph) + 6.dp * morph
-                    val coverRadius = 18.dp + (10.dp - 18.dp) * morph
-                    val effectiveScale = 1f - (1f - pauseScale) * (1f - morph)
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    val coverScale = ((56f / largeCoverSize.value) * morph + (1f - morph)) *
+                        (1f - (1f - pauseScale) * (1f - morph))
+                    val coverTranslationY = with(density) {
+                        (coverTop * (1f - morph) + 6.dp * morph).toPx()
+                    }
 
                     if (morph > 0.02f) {
                         Row(
@@ -3197,12 +3960,16 @@ fun NowPlayingScreen(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(coverRadius),
-                        shadowElevation = (14 * (1f - morph) + 4 * morph).dp,
+                        shape = RoundedCornerShape(18.dp),
+                        shadowElevation = 10.dp,
                         modifier = Modifier
-                            .offset(x = coverX, y = coverY)
-                            .size(coverSize)
-                            .graphicsLayer(scaleX = effectiveScale, scaleY = effectiveScale)
+                            .size(largeCoverSize)
+                            .graphicsLayer(
+                                scaleX = coverScale,
+                                scaleY = coverScale,
+                                translationY = coverTranslationY,
+                                transformOrigin = TransformOrigin(0f, 0f)
+                            )
                             .clickable { showLyrics = !showLyrics }
                     ) {
                         CoverImage(engine.currentCover, Modifier.fillMaxSize())

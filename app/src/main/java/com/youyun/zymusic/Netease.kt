@@ -14,8 +14,8 @@ import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
 data class NeteaseProfile(val userId: Long, val nickname: String, val avatarUrl: String, val vipType: Int = 0)
-data class NeteasePlaylist(val id: Long, val name: String, val coverUrl: String, val trackCount: Int, val playCount: Long, val subscribed: Boolean = false)
-data class NeteaseTrack(val id: Long, val name: String, val artists: String, val album: String, val coverUrl: String, val durationMs: Long)
+data class NeteasePlaylist(val id: Long, val name: String, val coverUrl: String, val trackCount: Int, val playCount: Long, val subscribed: Boolean = false, val source: String = "netease")
+data class NeteaseTrack(val id: Long, val name: String, val artists: String, val album: String, val coverUrl: String, val durationMs: Long, val source: String = "netease", val qqMid: String = "", val qqMediaMid: String = "")
 
 sealed class QrState {
     object Waiting : QrState()
