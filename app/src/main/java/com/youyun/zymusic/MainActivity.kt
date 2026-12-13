@@ -44,7 +44,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.Delete as DeleteIcon
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -1859,6 +1858,8 @@ fun ZYMusicApp() {
                 val surfaceWidth = miniWidth * (1f - e) + maxWidth * e
                 val surfaceHeight = miniHeight * (1f - e) + maxHeight * e
                 val surfaceShape = RoundedCornerShape(radius)
+                val screenWidth = maxWidth
+                val screenHeight = maxHeight
                 Box(
                     modifier = Modifier
                         .offset(x = 8.dp * (1f - e), y = miniY * (1f - e))
@@ -1876,7 +1877,7 @@ fun ZYMusicApp() {
                     Box(
                         modifier = Modifier
                             .wrapContentSize(Alignment.TopStart, unbounded = true)
-                            .requiredSize(maxWidth, maxHeight)
+                            .requiredSize(screenWidth, screenHeight)
                     ) {
                     NowPlayingScreen(
                         active = isTop,
@@ -6043,7 +6044,7 @@ fun NowPlayingScreen(
                                                 .background(playerIconColor.copy(alpha = 0.22f)),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(DeleteIcon, contentDescription = "删除", tint = playerIconColor, modifier = Modifier.size(21.dp))
+                                            Icon(Icons.Filled.Delete, contentDescription = "删除", tint = playerIconColor, modifier = Modifier.size(21.dp))
                                         }
                                     }
                                     Row(
