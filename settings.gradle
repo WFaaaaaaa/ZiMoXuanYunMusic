@@ -13,6 +13,23 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = 'ZYMusic'
+
+def kotlinErrors = []
+gradle.ext.kotlinErrors = kotlinErrors
+gradle.rootProject { project ->
+    project.logging.addStandardOutputListener { message ->
+        def text = message.toString()
+        if (text.contains('.kt') && (text.contains('error') || text.contains('e: '))) {
+            kotlinErrors.add(text.trim())
+        }
+    }
+    project.logging.addStandardErrorListener { message ->
+        def text = message.toString()
+        if (text.contains('.kt')) {
+            kotlinErrors.add(text.trim())
+        }
+    }
+}
 include ':app'
 
 gradle.buildFinished { result ->
@@ -28,6 +45,10 @@ gradle.buildFinished { result ->
                 println "::error title=Gradle suppressed::${smsg}"
             }
             cause = cause.cause
+        }
+        gradle.ext.kotlinErrors.unique().take(30).each { line ->
+            def lmsg = line.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
+            println "::error title=Kotlin compile::${lmsg}"
         }
         def sw = new StringWriter()
         result.failure.printStackTrace(new PrintWriter(sw))

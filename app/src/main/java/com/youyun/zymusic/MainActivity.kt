@@ -23,12 +23,6 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
-import android.content.pm.ShortcutInfo
-import android.content.pm.ShortcutManager
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.drawable.Icon as AndroidIcon
 import androidx.compose.ui.draw.blur
 import android.net.Uri
 import android.os.Build
@@ -75,7 +69,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -3364,37 +3357,6 @@ private fun ImageAdjustDialog(
     }
 }
 
-private fun makeSquareIconBitmap(source: Bitmap, scale: Float, offsetX: Float, offsetY: Float): Bitmap {
-    val size = 512
-    val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(out)
-    canvas.drawColor(android.graphics.Color.WHITE)
-    val baseScale = maxOf(size.toFloat() / source.width, size.toFloat() / source.height) * scale
-    val width = source.width * baseScale
-    val height = source.height * baseScale
-    val left = (size - width) / 2f + offsetX
-    val top = (size - height) / 2f + offsetY
-    canvas.drawBitmap(
-        source, null, RectF(left, top, left + width, top + height),
-        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    )
-    return out
-}
-
-private fun requestDesktopShortcut(context: Context, bitmap: Bitmap): Boolean {
-    if (Build.VERSION.SDK_INT < 26) return false
-    val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
-    if (!manager.isRequestPinShortcutSupported) return false
-    val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW)
-    val info = ShortcutInfo.Builder(context, "zymusic_custom_icon")
-        .setShortLabel("ZYMusic")
-        .setLongLabel("ZYMusic")
-        .setIcon(AndroidIcon.createWithBitmap(bitmap))
-        .setIntent(intent)
-        .build()
-    return manager.requestPinShortcut(info, null)
-}
-
 @Composable
 private fun BeautySettingsContent(
     themeColorName: String,
@@ -3404,7 +3366,6 @@ private fun BeautySettingsContent(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
     var splashEnabled by remember { mutableStateOf(prefs.getBoolean("splash_custom_enabled", false)) }
-    var hasCustomIcon by remember { mutableStateOf(File(context.filesDir, "icon_custom.png").exists()) }
     var pendingBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pendingBytes by remember { mutableStateOf<ByteArray?>(null) }
     var pendingKind by remember { mutableStateOf("") }
@@ -3423,34 +3384,18 @@ private fun BeautySettingsContent(
     }
     pendingBitmap?.let { bitmap ->
         ImageAdjustDialog(
-            title = if (pendingKind == "icon") "预览应用图标" else "预览开屏图片",
+            title = "预览开屏图片",
             bitmap = bitmap,
             onDismiss = { pendingBitmap = null; pendingBytes = null },
             onConfirm = { scale, offsetX, offsetY ->
                 runCatching {
-                    if (pendingKind == "icon") {
-                        val square = makeSquareIconBitmap(bitmap, scale, offsetX, offsetY)
-                        File(context.filesDir, "icon_custom.png").outputStream().use { out ->
-                            square.compress(Bitmap.CompressFormat.PNG, 100, out)
-                        }
-                        prefs.edit().putFloat("icon_scale", scale)
-                            .putFloat("icon_offset_x", offsetX)
-                            .putFloat("icon_offset_y", offsetY).apply()
-                        hasCustomIcon = true
-                        val ok = requestDesktopShortcut(context, square)
-                        onToast(
-                            if (ok) "已请求把自定义图标放到桌面，请在系统弹窗里确认。原应用图标本身改不了，这是安卓允许的最接近方案"
-                            else "图标已裁成方形保存，但这台手机的桌面不支持添加快捷方式，原应用图标本身也改不了"
-                        )
-                    } else {
-                        pendingBytes?.let { File(context.filesDir, "splash_custom.jpg").writeBytes(it) }
-                        prefs.edit().putBoolean("splash_custom_enabled", true)
-                            .putFloat("splash_scale", scale)
-                            .putFloat("splash_offset_x", offsetX)
-                            .putFloat("splash_offset_y", offsetY).apply()
-                        splashEnabled = true
-                        onToast("开屏图片已生效，下次打开应用时显示")
-                    }
+                    pendingBytes?.let { File(context.filesDir, "splash_custom.jpg").writeBytes(it) }
+                    prefs.edit().putBoolean("splash_custom_enabled", true)
+                        .putFloat("splash_scale", scale)
+                        .putFloat("splash_offset_x", offsetX)
+                        .putFloat("splash_offset_y", offsetY).apply()
+                    splashEnabled = true
+                    onToast("开屏图片已生效，下次打开应用时显示")
                 }.onFailure { onToast("保存失败：${it.message}") }
                 pendingBitmap = null
                 pendingBytes = null
@@ -3471,29 +3416,10 @@ private fun BeautySettingsContent(
                     onToast("已恢复默认开屏")
                 }
             }
-            SettingsEntryRow(Icons.Outlined.Apps, "自定义应用图标", if (hasCustomIcon) "已保存" else "选图") {
-                pendingKind = "icon"
-                picker.launch("image/*")
-            }
-            if (hasCustomIcon) {
-                SettingsEntryRow(Icons.Outlined.Apps, "设为桌面图标", "快捷方式") {
-                    val file = File(context.filesDir, "icon_custom.png")
-                    val bitmap = BitmapFactory.decodeFile(file.absolutePath)
-                    if (bitmap == null) {
-                        onToast("自定义图标文件读不出来，请重新选图")
-                    } else {
-                        val ok = requestDesktopShortcut(context, bitmap)
-                        onToast(
-                            if (ok) "已请求把自定义图标放到桌面，请在系统弹窗里确认"
-                            else "这台手机的桌面不支持添加快捷方式"
-                        )
-                    }
-                }
-            }
         }
     }
     Spacer(Modifier.height(8.dp))
-    Text("说明：安卓不允许任意图片直接替换原应用图标；选图确认后会裁成方形，并生成带自定义图标的桌面快捷方式，这是安卓允许的最接近方案。开屏图片可以真正生效。", color = Muted, fontSize = 12.sp)
+    Text("自定义开屏后，打开应用只显示你的图片，不再显示默认图标和文字。", color = Muted, fontSize = 12.sp)
     SectionTitle("主题色")
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Row(
