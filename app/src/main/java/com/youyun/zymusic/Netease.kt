@@ -14,7 +14,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
 data class NeteaseProfile(val userId: Long, val nickname: String, val avatarUrl: String, val vipType: Int = 0)
-data class NeteasePlaylist(val id: Long, val name: String, val coverUrl: String, val trackCount: Int, val playCount: Long, val subscribed: Boolean = false, val source: String = "netease")
+data class NeteasePlaylist(val id: Long, val name: String, val coverUrl: String, val trackCount: Int, val playCount: Long, val subscribed: Boolean = false, val source: String = "netease", val liked: Boolean = false)
 data class NeteaseTrack(val id: Long, val name: String, val artists: String, val album: String, val coverUrl: String, val durationMs: Long, val source: String = "netease", val qqMid: String = "", val qqMediaMid: String = "")
 
 sealed class QrState {
@@ -218,7 +218,8 @@ object Netease {
                     coverUrl = item.optString("coverImgUrl"),
                     trackCount = item.optInt("trackCount"),
                     playCount = item.optLong("playCount"),
-                    subscribed = item.optBoolean("subscribed")
+                    subscribed = item.optBoolean("subscribed"),
+                    liked = item.optInt("specialType") == 5 || item.optString("name").contains("喜欢的音乐")
                 )
             )
         }
@@ -294,14 +295,16 @@ object Netease {
         return if (url.isBlank()) null else url to "standard"
     }
 
-    data class LyricLine(val timeMs: Long, val text: String, val translation: String = "")
+    data class LyricSyllable(val text: String, val startMs: Long, val endMs: Long)
 
-    fun fetchLyrics(songId: Long, cookie: String?): List<LyricLine> {
-        val json = runCatching {
-            getJson("https://music.163.com/api/song/lyric?id=$songId&lv=-1&kv=-1&tv=-1", cookie)
-        }.getOrNull() ?: return emptyList()
-        val lrc = json.optJSONObject("lrc")?.optString("lyric").orEmpty()
-        if (lrc.isBlank()) return emptyList()
+    data class LyricLine(
+        val timeMs: Long,
+        val text: String,
+        val translation: String = "",
+        val syllables: List<LyricSyllable> = emptyList()
+    )
+
+    fun parseLrcLines(lrc: String): List<LyricLine> {
         val pattern = Regex("""\[(\d+):(\d+)(?:\.(\d+))?]""")
         val lines = mutableListOf<LyricLine>()
         lrc.lineSequence().forEach { raw ->
@@ -316,29 +319,85 @@ object Netease {
                 lines.add(LyricLine(min * 60000 + sec * 1000 + frac, text))
             }
         }
-        val sorted = lines.sortedBy { it.timeMs }
-        val translated = json.optJSONObject("tlyric")?.optString("lyric").orEmpty()
-        if (translated.isBlank()) return sorted
-        val translations = mutableListOf<Pair<Long, String>>()
-        translated.lineSequence().forEach { raw ->
-            val matches = pattern.findAll(raw).toList()
+        return lines.sortedBy { it.timeMs }
+    }
+
+    private fun parseYrcLines(yrc: String): List<LyricLine> {
+        val linePattern = Regex("""^\[(\d+),(\d+)]""")
+        val wordPattern = Regex("""\((\d+),(\d+),\d+\)""")
+        val lines = mutableListOf<LyricLine>()
+        yrc.lineSequence().forEach { raw ->
+            val lineMatch = linePattern.find(raw) ?: return@forEach
+            val start = lineMatch.groupValues[1].toLongOrNull() ?: return@forEach
+            val duration = lineMatch.groupValues[2].toLongOrNull() ?: 0
+            val body = raw.substring(lineMatch.range.last + 1)
+            val matches = wordPattern.findAll(body).toList()
             if (matches.isEmpty()) return@forEach
-            val text = raw.replace(pattern, "").trim()
-            if (text.isEmpty()) return@forEach
-            matches.forEach { m ->
-                val min = m.groupValues[1].toLongOrNull() ?: 0
-                val sec = m.groupValues[2].toLongOrNull() ?: 0
-                val frac = m.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0
-                translations.add((min * 60000 + sec * 1000 + frac) to text)
+            val syllables = mutableListOf<LyricSyllable>()
+            matches.forEachIndexed { i, m ->
+                val wordStart = m.groupValues[1].toLongOrNull() ?: start
+                val wordDuration = m.groupValues[2].toLongOrNull() ?: 0
+                val textEnd = if (i + 1 < matches.size) matches[i + 1].range.first else body.length
+                val text = body.substring(m.range.last + 1, textEnd)
+                if (text.isNotEmpty()) {
+                    syllables.add(LyricSyllable(text, wordStart, wordStart + wordDuration.coerceAtLeast(1)))
+                }
             }
+            val text = syllables.joinToString("") { it.text }.trim()
+            if (text.isEmpty() || syllables.isEmpty()) return@forEach
+            lines.add(LyricLine(start, text, syllables = syllables))
+            if (duration <= 0) return@forEach
         }
-        if (translations.isEmpty()) return sorted
-        return sorted.map { line ->
-            val match = translations.minByOrNull { kotlin.math.abs(it.first - line.timeMs) }
-            if (match != null && kotlin.math.abs(match.first - line.timeMs) <= 600 && match.second != line.text) {
-                line.copy(translation = match.second)
+        return lines.sortedBy { it.timeMs }
+    }
+
+    private fun mergeTranslation(lines: List<LyricLine>, translated: String): List<LyricLine> {
+        if (translated.isBlank() || lines.isEmpty()) return lines
+        val translations = parseLrcLines(translated)
+        if (translations.isEmpty()) return lines
+        return lines.map { line ->
+            val match = translations.minByOrNull { kotlin.math.abs(it.timeMs - line.timeMs) }
+            if (match != null && kotlin.math.abs(match.timeMs - line.timeMs) <= 600 && match.text != line.text) {
+                line.copy(translation = match.text)
             } else line
         }
+    }
+
+    fun fetchLyrics(songId: Long, cookie: String?): List<LyricLine> {
+        val json = runCatching {
+            getJson("https://music.163.com/api/song/lyric?id=$songId&lv=-1&kv=-1&tv=-1", cookie)
+        }.getOrNull()
+        val lrc = json?.optJSONObject("lrc")?.optString("lyric").orEmpty()
+        val plain = mergeTranslation(
+            parseLrcLines(lrc),
+            json?.optJSONObject("tlyric")?.optString("lyric").orEmpty()
+        )
+        val wordLines = runCatching {
+            val payload = JSONObject()
+                .put("id", songId)
+                .put("cp", false)
+                .put("tv", 0).put("lv", 0).put("rv", 0).put("kv", 0)
+                .put("yv", 0).put("ytv", 0).put("yrv", 0)
+            val result = eapiPost("/api/song/lyric/v1", payload, cookie)
+            val root = JSONObject(result.body.ifBlank { "{}" })
+            val yrc = root.optJSONObject("yrc")?.optString("lyric").orEmpty()
+            val parsed = parseYrcLines(yrc)
+            val translated = root.optJSONObject("ytlrc")?.optString("lyric").orEmpty()
+                .ifBlank { root.optJSONObject("tlyric")?.optString("lyric").orEmpty() }
+            mergeTranslation(parsed, translated)
+        }.getOrDefault(emptyList())
+        if (wordLines.size >= 3) {
+            return wordLines.map { line ->
+                if (line.translation.isNotBlank()) line
+                else {
+                    val match = plain.minByOrNull { kotlin.math.abs(it.timeMs - line.timeMs) }
+                    if (match != null && kotlin.math.abs(match.timeMs - line.timeMs) <= 600) {
+                        line.copy(translation = match.translation)
+                    } else line
+                }
+            }
+        }
+        return plain
     }
 
     data class SearchAlbum(val id: Long, val name: String, val artist: String, val coverUrl: String)

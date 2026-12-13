@@ -128,6 +128,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
@@ -380,6 +385,43 @@ private fun saveSavedTracks(prefs: android.content.SharedPreferences, key: Strin
     prefs.edit().putString(key, arr.toString()).apply()
 }
 
+private fun loadCollectedPlaylists(prefs: android.content.SharedPreferences): MutableList<NeteasePlaylist> {
+    val raw = prefs.getString("collected_playlists", "") ?: ""
+    if (raw.isBlank()) return mutableListOf()
+    return runCatching {
+        val arr = JSONArray(raw)
+        MutableList(arr.length()) { i ->
+            val item = arr.optJSONObject(i) ?: JSONObject()
+            NeteasePlaylist(
+                id = item.optLong("id"),
+                name = item.optString("name"),
+                coverUrl = item.optString("coverUrl"),
+                trackCount = item.optInt("trackCount"),
+                playCount = item.optLong("playCount"),
+                source = item.optString("source").ifBlank { "netease" },
+                liked = item.optBoolean("liked")
+            )
+        }.filter { it.id > 0 && it.name.isNotBlank() }.toMutableList()
+    }.getOrDefault(mutableListOf())
+}
+
+private fun saveCollectedPlaylists(prefs: android.content.SharedPreferences, playlists: List<NeteasePlaylist>) {
+    val arr = JSONArray()
+    playlists.forEach { playlist ->
+        arr.put(
+            JSONObject()
+                .put("id", playlist.id)
+                .put("name", playlist.name)
+                .put("coverUrl", playlist.coverUrl)
+                .put("trackCount", playlist.trackCount)
+                .put("playCount", playlist.playCount)
+                .put("source", playlist.source)
+                .put("liked", playlist.liked)
+        )
+    }
+    prefs.edit().putString("collected_playlists", arr.toString()).apply()
+}
+
 object ImageCache {
     private val memory = object : LruCache<String, Bitmap>(32 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -448,6 +490,7 @@ class PlayerEngine {
     var currentCover by mutableStateOf("")
     var currentAlbum by mutableStateOf("")
     var currentNeteaseId by mutableStateOf<Long?>(null)
+    var currentQqMid by mutableStateOf("")
     var qualityLabel by mutableStateOf("")
     var shuffle by mutableStateOf(false)
     var repeatOne by mutableStateOf(false)
@@ -459,7 +502,7 @@ class PlayerEngine {
     var positionMs by mutableLongStateOf(0L)
     var durationMs by mutableLongStateOf(0L)
     var onNeedUrl: (suspend (Long) -> Pair<String, String>?)? = null
-    var onNeedQqUrl: (suspend (String, String) -> String?)? = null
+    var onNeedQqUrl: (suspend (String, String) -> QqPlayResult?)? = null
     var resumeAfterInterrupt: Boolean = true
     var simultaneousPlay: Boolean = false
     var keepAlive: Boolean = false
@@ -584,6 +627,7 @@ class PlayerEngine {
         currentCover = item.coverUrl
         currentAlbum = item.album
         currentNeteaseId = item.neteaseId
+        currentQqMid = item.qqMid
         positionMs = position.coerceAtLeast(0)
         durationMs = duration.coerceAtLeast(0)
         qualityLabel = quality
@@ -634,6 +678,7 @@ class PlayerEngine {
         currentCover = item.coverUrl
         currentAlbum = item.album
         currentNeteaseId = item.neteaseId
+        currentQqMid = item.qqMid
         val attempt = beginAttempt()
         onTrackStarted?.invoke(item)
         positionMs = resumePositionMs.coerceAtLeast(0)
@@ -642,12 +687,13 @@ class PlayerEngine {
             val source: Any? = when {
                 item.localUri != null -> item.localUri
                 item.qqMid.isNotBlank() -> {
-                    val url = withContext(Dispatchers.IO) { onNeedQqUrl?.invoke(item.qqMid, item.qqMediaMid) }
+                    val result = withContext(Dispatchers.IO) { onNeedQqUrl?.invoke(item.qqMid, item.qqMediaMid) }
+                    val url = result?.url
                     if (url.isNullOrBlank()) {
-                        recordPendingError(attempt, "QQ 音乐拿不到播放地址：未登录、非会员或版权受限，请在设置-音源登录 QQ 音乐后重试")
+                        recordPendingError(attempt, result?.error?.ifBlank { null } ?: "QQ 音乐拿不到播放地址，请在设置-音源登录 QQ 音乐后重试")
                         return@launch
                     }
-                    qualityLabel = "QQ音乐"
+                    qualityLabel = result.qualityLabel
                     url
                 }
                 item.neteaseId != null -> {
@@ -876,9 +922,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppContextHolder.context = applicationContext
-        WindowCompat.setDecorFitsSystemWindows(window, true)
-        window.statusBarColor = android.graphics.Color.rgb(247, 249, 255)
-        window.navigationBarColor = android.graphics.Color.WHITE
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
         WindowInsetsControllerCompat(window, window.decorView).apply {
             show(WindowInsetsCompat.Type.statusBars())
             show(WindowInsetsCompat.Type.navigationBars())
@@ -1074,8 +1120,8 @@ fun ZYMusicApp() {
     LaunchedEffect(darkTheme) {
         applyAppTheme(darkTheme)
         val activity = context as? android.app.Activity
-        activity?.window?.statusBarColor = if (darkTheme) android.graphics.Color.rgb(14, 20, 36) else android.graphics.Color.rgb(247, 249, 255)
-        activity?.window?.navigationBarColor = if (darkTheme) android.graphics.Color.rgb(26, 35, 56) else android.graphics.Color.WHITE
+        activity?.window?.statusBarColor = android.graphics.Color.TRANSPARENT
+        activity?.window?.navigationBarColor = android.graphics.Color.TRANSPARENT
         activity?.window?.let { window ->
             WindowInsetsControllerCompat(window, window.decorView).apply {
                 isAppearanceLightStatusBars = !darkTheme
@@ -1107,7 +1153,19 @@ fun ZYMusicApp() {
         engine.simultaneousPlay = simultaneousPlay
     }
     var profile by remember { mutableStateOf<NeteaseProfile?>(null) }
+    var qqProfile by remember {
+        mutableStateOf(
+            if ((prefs.getString("qq_cookie", "") ?: "").isNotBlank()) QqProfile(
+                nickname = prefs.getString("qq_nickname", "") ?: "",
+                avatarUrl = prefs.getString("qq_avatar", "") ?: "",
+                vip = prefs.getBoolean("qq_vip", false),
+                uin = QqMusic.normalizedUin(prefs.getString("qq_cookie", ""))
+            ) else null
+        )
+    }
     val myPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
+    val qqPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
+    val collectedPlaylists = remember { mutableStateListOf<NeteasePlaylist>().apply { addAll(loadCollectedPlaylists(prefs)) } }
     val recommended = remember { mutableStateListOf<NeteasePlaylist>() }
     val recentTracks = remember { mutableStateListOf<SavedTrack>().apply { addAll(loadSavedTracks(prefs, "recent_tracks")) } }
     val favoriteTracks = remember { mutableStateListOf<SavedTrack>().apply { addAll(loadSavedTracks(prefs, "favorite_tracks")) } }
@@ -1144,6 +1202,39 @@ fun ZYMusicApp() {
             }.onFailure { toast = "获取歌单失败：${it.message}" }
             accountLoading = false
         }
+    }
+
+    fun loadQqAccount() {
+        if (qqCookie.isBlank()) return
+        scope.launch {
+            runCatching {
+                val p = withContext(Dispatchers.IO) { QqMusic.fetchProfile(qqCookie) }
+                if (p != null) {
+                    qqProfile = p
+                    qqNickname = p.nickname
+                    prefs.edit().putString("qq_nickname", p.nickname)
+                        .putString("qq_avatar", p.avatarUrl)
+                        .putBoolean("qq_vip", p.vip).apply()
+                }
+                val list = withContext(Dispatchers.IO) { QqMusic.fetchUserPlaylists(qqCookie) }
+                if (list.isNotEmpty()) {
+                    qqPlaylists.clear()
+                    qqPlaylists.addAll(list)
+                }
+            }
+        }
+    }
+
+    fun toggleCollectPlaylist(playlist: NeteasePlaylist) {
+        val existing = collectedPlaylists.firstOrNull { it.source == playlist.source && it.id == playlist.id }
+        if (existing != null) {
+            collectedPlaylists.remove(existing)
+            toast = "已取消收藏歌单"
+        } else {
+            collectedPlaylists.add(0, playlist)
+            toast = "已收藏到收藏歌单"
+        }
+        saveCollectedPlaylists(prefs, collectedPlaylists)
     }
 
     fun loadRecommended() {
@@ -1249,6 +1340,7 @@ fun ZYMusicApp() {
         }
         loadRecommended()
         if (cookie.isNotBlank()) loadAccount()
+        if (qqCookie.isNotBlank()) loadQqAccount()
     }
     LaunchedEffect(cookie, quality) {
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
@@ -1281,8 +1373,20 @@ fun ZYMusicApp() {
         showSplash = false
     }
 
+    val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val topRouteForStatus = routeStack.lastOrNull()
+    LaunchedEffect(topRouteForStatus, darkTheme) {
+        val activity = context as? android.app.Activity
+        activity?.window?.let { window ->
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                isAppearanceLightStatusBars = if (topRouteForStatus is AppRoute.Playlist) false else !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
+            }
+        }
+    }
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = statusBarPadding, bottom = navBarPadding)) {
             Box(modifier = Modifier.weight(1f)) {
                 AnimatedContent(
                     targetState = tab,
@@ -1303,12 +1407,13 @@ fun ZYMusicApp() {
                             onMorePlaylists = { push(AppRoute.MorePlaylists) }
                         )
                         1 -> PlaylistsScreen(
-                            playlists = myPlaylists,
+                            playlists = myPlaylists + qqPlaylists,
+                            collectedPlaylists = collectedPlaylists,
                             recommended = recommended,
                             favoriteTracks = favoriteTracks,
                             recentTracks = recentTracks,
                             engine = engine,
-                            loggedIn = cookie.isNotBlank(), loading = accountLoading,
+                            loggedIn = cookie.isNotBlank() || qqCookie.isNotBlank(), loading = accountLoading,
                             onSearch = { push(AppRoute.Search(0)) },
                             onPlaylist = { push(AppRoute.Playlist(it)) },
                             onLogin = { tab = 2 },
@@ -1316,7 +1421,9 @@ fun ZYMusicApp() {
                         )
                         else -> MineScreen(
                             profile = profile, loggedIn = cookie.isNotBlank(),
-                            playlistCount = myPlaylists.size,
+                            qqProfile = qqProfile, qqLoggedIn = qqCookie.isNotBlank(),
+                            onQqLogin = { push(AppRoute.Settings("source")) },
+                            playlistCount = myPlaylists.size + qqPlaylists.size,
                             favoriteCount = favoriteTracks.size,
                             onLoginSuccess = { newCookie ->
                                 cookie = newCookie
@@ -1350,12 +1457,18 @@ fun ZYMusicApp() {
                 modifier = Modifier.fillMaxSize()
                     .alpha(if (isTop) 1f else 0f)
                     .background(Paper)
+                    .padding(
+                        top = if (route is AppRoute.Playlist) 0.dp else statusBarPadding,
+                        bottom = navBarPadding
+                    )
             ) {
                 AnimatedRoute {
                     when (route) {
                         is AppRoute.Playlist -> Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
                             PlaylistDetailScreen(
                                 playlist = route.playlist, engine = engine, cookie = cookie, qqCookie = qqCookie,
+                                isCollected = collectedPlaylists.any { it.source == route.playlist.source && it.id == route.playlist.id },
+                                onToggleCollect = { toggleCollectPlaylist(route.playlist) },
                                 favoriteTracks = favoriteTracks,
                                 onToggleFavoriteTrack = { track ->
                                     val saved = track.toQueueItem().toSavedTrack()
@@ -1474,11 +1587,15 @@ fun ZYMusicApp() {
                                     .putString("qq_nickname", session.nickname).apply()
                                 toast = "QQ 音乐登录成功"
                                 loadRecommended()
+                                loadQqAccount()
                             },
                             onQqLogout = {
                                 qqCookie = ""
                                 qqNickname = ""
-                                prefs.edit().remove("qq_cookie").remove("qq_nickname").apply()
+                                qqProfile = null
+                                qqPlaylists.clear()
+                                prefs.edit().remove("qq_cookie").remove("qq_nickname")
+                                    .remove("qq_avatar").remove("qq_vip").apply()
                                 toast = "已退出 QQ 音乐登录"
                             },
                             onNeteaseLoginSuccess = { newCookie ->
@@ -1504,6 +1621,7 @@ fun ZYMusicApp() {
                         AppRoute.Player -> NowPlayingScreen(
                             active = isTop,
                             engine = engine,
+                            qqCookie = qqCookie,
                             cookie = cookie,
                             isFavorite = currentSavedTrack()?.let { track -> favoriteTracks.any { it.key() == track.key() } } == true,
                             onToggleFavorite = { toggleFavoriteCurrent() },
@@ -1518,7 +1636,7 @@ fun ZYMusicApp() {
 
         val topRoute = routeStack.lastOrNull()
         val capsuleBottom by androidx.compose.animation.core.animateDpAsState(
-            targetValue = if (routeStack.isEmpty()) 62.dp else 16.dp,
+            targetValue = (if (routeStack.isEmpty()) 62.dp else 16.dp) + navBarPadding,
             animationSpec = tween(360),
             label = "capsule-bottom"
         )
@@ -1750,7 +1868,38 @@ fun GlowLyricsView(lyrics: List<Netease.LyricLine>, positionMs: Long, onSeek: (L
 @Composable
 fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
     if (engine.currentTitle.isBlank()) return
-    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).zIndex(10f)) {
+    val scope = rememberCoroutineScope()
+    val dragOffset = remember { Animatable(0f) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).zIndex(10f)
+            .graphicsLayer(translationX = dragOffset.value)
+            .pointerInput(engine.currentTitle) {
+                val threshold = with(density) { 72.dp.toPx() }
+                val maxDrag = with(density) { 110.dp.toPx() }
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        val offset = dragOffset.value
+                        scope.launch {
+                            when {
+                                offset <= -threshold -> engine.next()
+                                offset >= threshold -> engine.previous()
+                            }
+                            dragOffset.animateTo(0f, tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch { dragOffset.animateTo(0f, tween(220)) }
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            dragOffset.snapTo((dragOffset.value + dragAmount).coerceIn(-maxDrag, maxDrag))
+                        }
+                    }
+                )
+            }
+    ) {
     Surface(
         color = CardBg.copy(alpha = 0.96f),
         shape = RoundedCornerShape(24.dp),
@@ -1907,6 +2056,7 @@ fun HomeScreen(
 @Composable
 fun PlaylistsScreen(
     playlists: List<NeteasePlaylist>,
+    collectedPlaylists: List<NeteasePlaylist> = emptyList(),
     recommended: List<NeteasePlaylist>,
     favoriteTracks: List<SavedTrack> = emptyList(),
     recentTracks: List<SavedTrack>,
@@ -1922,7 +2072,8 @@ fun PlaylistsScreen(
     var localQuery by rememberSaveable { mutableStateOf("") }
     val labels = listOf("我的歌单", "红心音乐", "收藏歌单", "最近播放")
     val myOwn = playlists.filter { !it.subscribed }
-    val subscribed = playlists.filter { it.subscribed }
+    val subscribed = (collectedPlaylists + playlists.filter { it.subscribed })
+        .distinctBy { it.source + ":" + it.id }
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         Spacer(Modifier.height(14.dp))
         Text("歌单", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
@@ -2035,9 +2186,8 @@ fun PlaylistsScreen(
             2 -> {
                 SectionTitle("收藏歌单 (${subscribed.size})")
                 when {
-                    !loggedIn -> LoginPrompt(onLogin)
-                    loading && playlists.isEmpty() -> LoadingBox()
-                    subscribed.isEmpty() -> EmptyText("还没有收藏的歌单，去推荐歌单里逛逛吧")
+                    loading && playlists.isEmpty() && subscribed.isEmpty() -> LoadingBox()
+                    subscribed.isEmpty() -> EmptyText("还没有收藏的歌单，在歌单详情点爱心收藏")
                     else -> PlaylistGrid(subscribed, 96.dp, onPlaylist)
                 }
             }
@@ -2206,6 +2356,9 @@ fun PlaylistDetailScreen(
     subtitlePrefix: String? = null,
     playLabel: String = "播放全部",
     qqCookie: String = "",
+    isCollected: Boolean = false,
+    collectable: Boolean = true,
+    onToggleCollect: () -> Unit = {},
     favoriteTracks: List<SavedTrack> = emptyList(),
     onToggleFavoriteTrack: (NeteaseTrack) -> Unit = {},
     cookie: String,
@@ -2229,10 +2382,14 @@ fun PlaylistDetailScreen(
     }
     val sourceLabel = if (playlist.source == "qq") "QQ音乐" else "网易云"
     val count = if (tracks.isNotEmpty()) tracks.size else playlist.trackCount
+    val headerCover = if (playlist.liked) {
+        tracks.firstOrNull()?.coverUrl?.takeIf { it.isNotBlank() } ?: playlist.coverUrl
+    } else playlist.coverUrl
+    val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         Box(modifier = Modifier.fillMaxWidth().height(460.dp)) {
             CoverImage(
-                playlist.coverUrl,
+                headerCover,
                 Modifier.fillMaxSize()
                     .graphicsLayer(scaleX = 1.25f, scaleY = 1.25f)
                     .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(28.dp) else Modifier)
@@ -2244,19 +2401,26 @@ fun PlaylistDetailScreen(
                     )
                 )
             )
+            Box(
+                modifier = Modifier.fillMaxWidth().height(statusBarPadding + 56.dp).background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.32f), Color.Transparent)
+                    )
+                )
+            )
         }
         Column(modifier = Modifier.fillMaxSize()) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(statusBarPadding + 8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
-                    Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink, modifier = Modifier.size(26.dp))
+                    Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(26.dp))
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { onToast("该功能正在开发中") }, modifier = Modifier.size(42.dp)) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Ink, modifier = Modifier.size(26.dp))
+                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Color.White, modifier = Modifier.size(26.dp))
                 }
             }
             Spacer(Modifier.height(150.dp))
@@ -2308,10 +2472,17 @@ fun PlaylistDetailScreen(
                     }
                     Surface(
                         color = CardBg, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp,
-                        modifier = Modifier.size(46.dp).clickable { onToast("该功能正在开发中") }
+                        modifier = Modifier.size(46.dp).clickable {
+                            if (collectable) onToggleCollect() else onToast("该功能正在开发中")
+                        }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.FavoriteBorder, contentDescription = "收藏歌单", tint = Ink, modifier = Modifier.size(21.dp))
+                            Icon(
+                                if (isCollected) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = if (isCollected) "取消收藏歌单" else "收藏歌单",
+                                tint = if (isCollected) Color(0xFFE5484D) else Ink,
+                                modifier = Modifier.size(21.dp)
+                            )
                         }
                     }
                 }
@@ -2740,6 +2911,7 @@ fun AlbumDetailScreen(
         playlist = NeteasePlaylist(album.id, album.name, album.coverUrl, 0, 0),
         engine = engine,
         tracksLoader = { withContext(Dispatchers.IO) { Netease.fetchAlbumTracks(album.id, cookie.ifBlank { null }) } },
+        collectable = false,
         subtitlePrefix = "网易云 · 专辑 · " + album.artist,
         cookie = cookie,
         onBack = onBack,
@@ -2761,6 +2933,7 @@ fun ArtistDetailScreen(
         tracksLoader = { withContext(Dispatchers.IO) { Netease.fetchArtistTopSongs(artist.id, cookie.ifBlank { null }) } },
         subtitlePrefix = "网易云 · 歌手 · " + artist.albumCount + " 张专辑",
         playLabel = "播放热门",
+        collectable = false,
         cookie = cookie,
         onBack = onBack,
         onToast = onToast
@@ -2771,6 +2944,9 @@ fun ArtistDetailScreen(
 fun MineScreen(
     profile: NeteaseProfile?,
     loggedIn: Boolean,
+    qqProfile: QqProfile? = null,
+    qqLoggedIn: Boolean = false,
+    onQqLogin: () -> Unit = {},
     playlistCount: Int,
     favoriteCount: Int,
     onLoginSuccess: (String) -> Unit,
@@ -2851,6 +3027,43 @@ fun MineScreen(
                             }
                         }
                     }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                color = ChipBg, shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth().clickable { onQqLogin() }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (qqLoggedIn && qqProfile != null && qqProfile.avatarUrl.isNotBlank()) {
+                        CoverImage(qqProfile.avatarUrl, Modifier.size(56.dp).clip(CircleShape))
+                    } else {
+                        Box(
+                            Modifier.size(56.dp).clip(CircleShape).background(VinylOrange),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (qqLoggedIn) {
+                                (qqProfile?.nickname?.ifBlank { "QQ 音乐用户" } ?: "QQ 音乐用户") +
+                                    if (qqProfile?.vip == true) " · 绿钻会员" else ""
+                            } else "QQ 音乐未登录",
+                            fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            if (qqLoggedIn) "QQ 音乐已登录，会员歌曲可播放" else "扫码登录 QQ 音乐，同步你的歌单",
+                            color = Muted, fontSize = 13.sp
+                        )
+                    }
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                 }
             }
             SectionTitle("音乐库管理")
@@ -2952,17 +3165,30 @@ fun SettingsScreen(
         Triple("custom", "自定义", "在均衡器里手动调节")
     )
     Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
+        AnimatedContent(
+            targetState = settingsPage,
+            transitionSpec = {
+                if (targetState == "main") {
+                    (slideInHorizontally(tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { -it / 4 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(260)) { it / 4 } + fadeOut(tween(180)))
+                } else {
+                    (slideInHorizontally(tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(260)) { -it / 4 } + fadeOut(tween(180)))
+                }
+            },
+            label = "settings-page"
+        ) { page ->
         LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
             item {
                 Spacer(Modifier.height(10.dp))
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(40.dp).align(Alignment.CenterStart).clickable { if (settingsPage == "main") onBack() else settingsPage = "main" }) {
+                    Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(40.dp).align(Alignment.CenterStart).clickable { if (page == "main") onBack() else settingsPage = "main" }) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(26.dp))
                         }
                     }
                     Text(
-                        when (settingsPage) {
+                        when (page) {
                             "appearance" -> "外观"
                             "quality" -> "音质"
                             "effect" -> "音效"
@@ -2977,7 +3203,7 @@ fun SettingsScreen(
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }
-                if (settingsPage == "main") {
+                if (page == "main") {
                     Spacer(Modifier.height(22.dp))
                     Text("应用", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
                     Spacer(Modifier.height(10.dp))
@@ -3005,7 +3231,7 @@ fun SettingsScreen(
                         SettingsEntryRow(Icons.Outlined.Info, "版本", "1.0.0") { }
                     }
                 }
-                if (settingsPage == "appearance") {
+                if (page == "appearance") {
                 SectionTitle("外观")
                 Text("暗色模式会立即应用到整个应用", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
@@ -3050,13 +3276,13 @@ fun SettingsScreen(
                     }
                 }
                 }
-                if (settingsPage == "quality") {
+                if (page == "quality") {
                 SectionTitle("播放音质")
                 Text("拿不到所选音质时会自动降档，播放页会显示实际音质", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
                 }
             }
-            if (settingsPage == "quality") itemsIndexed(Netease.qualityLevels.chunked(2)) { _, row ->
+            if (page == "quality") itemsIndexed(Netease.qualityLevels.chunked(2)) { _, row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 12.dp)) {
                     row.forEach { (level, label) ->
                         val selected = quality == level
@@ -3090,14 +3316,14 @@ fun SettingsScreen(
                 }
             }
             item {
-                if (settingsPage == "quality") Spacer(Modifier.height(8.dp))
-                if (settingsPage == "effect") {
+                if (page == "quality") Spacer(Modifier.height(8.dp))
+                if (page == "effect") {
                 SectionTitle("播放音效")
                 Text("切换后立即作用到正在播放的歌曲", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
                 }
             }
-            if (settingsPage == "effect") itemsIndexed(effects.chunked(2)) { _, row ->
+            if (page == "effect") itemsIndexed(effects.chunked(2)) { _, row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 12.dp)) {
                     row.forEach { (value, label, description) ->
                         val selected = effect == value
@@ -3131,8 +3357,8 @@ fun SettingsScreen(
                 }
             }
             item {
-                if (settingsPage == "effect") Spacer(Modifier.height(8.dp))
-                if (settingsPage == "data") {
+                if (page == "effect") Spacer(Modifier.height(8.dp))
+                if (page == "data") {
                 SectionTitle("数据与缓存")
                 Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                     Column {
@@ -3152,10 +3378,10 @@ fun SettingsScreen(
                     }
                 }
                 }
-                if (settingsPage == "equalizer") {
+                if (page == "equalizer") {
                     EqualizerSettingsContent(eqGains = eqGains, onEqChange = onEqChange)
                 }
-                if (settingsPage == "playback") {
+                if (page == "playback") {
                     PlaybackSettingsContent(
                         resumeAfterInterrupt = resumeAfterInterrupt,
                         keepAlive = keepAlive,
@@ -3165,14 +3391,14 @@ fun SettingsScreen(
                         onToast = onToast
                     )
                 }
-                if (settingsPage == "beauty") {
+                if (page == "beauty") {
                     BeautySettingsContent(
                         themeColorName = themeColorName,
                         onThemeColorChange = onThemeColorChange,
                         onToast = onToast
                     )
                 }
-                if (settingsPage == "source") {
+                if (page == "source") {
                     SourceSettingsContent(
                         musicSource = musicSource,
                         onMusicSourceChange = onMusicSourceChange,
@@ -3187,6 +3413,7 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(24.dp))
             }
+        }
         }
     }
 }
@@ -3234,7 +3461,7 @@ private fun EqualizerSettingsContent(eqGains: List<Int>, onEqChange: (List<Int>)
 @Composable
 private fun IosSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val thumbOffset by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (checked) 26.dp else 2.dp,
+        targetValue = if (checked) 22.dp else 2.dp,
         animationSpec = tween(220),
         label = "ios-switch-thumb"
     )
@@ -3244,14 +3471,14 @@ private fun IosSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
         label = "ios-switch-track"
     )
     Box(
-        modifier = Modifier.width(58.dp).height(34.dp)
-            .clip(RoundedCornerShape(17.dp))
+        modifier = Modifier.width(48.dp).height(28.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(trackColor)
             .clickable { onCheckedChange(!checked) }
     ) {
         Surface(
             color = Color.White, shape = CircleShape, shadowElevation = 2.dp,
-            modifier = Modifier.size(30.dp).offset(x = thumbOffset, y = 2.dp)
+            modifier = Modifier.size(24.dp).offset(x = thumbOffset, y = 2.dp)
         ) {}
     }
 }
@@ -3261,10 +3488,10 @@ private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean,
     Column(modifier = Modifier.fillMaxWidth()) {
         Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text(title, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 IosSwitch(checked = checked, onCheckedChange = onCheckedChange)
             }
         }
@@ -3886,6 +4113,7 @@ fun QrLoginDialog(onDismiss: () -> Unit, onSuccess: (String) -> Unit, onToast: (
 fun NowPlayingScreen(
     active: Boolean = true,
     engine: PlayerEngine,
+    qqCookie: String = "",
     cookie: String,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
@@ -3900,18 +4128,20 @@ fun NowPlayingScreen(
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableStateOf(0f) }
     val songId = engine.currentNeteaseId
+    val qqMid = engine.currentQqMid
     val clipboard = LocalClipboardManager.current
 
     BackHandler(enabled = active && (showQueue || showLyrics)) {
         if (showQueue) showQueue = false else showLyrics = false
     }
 
-    LaunchedEffect(songId) {
+    LaunchedEffect(songId, qqMid) {
         lyrics.clear()
-        if (songId != null) {
+        if (songId != null || qqMid.isNotBlank()) {
             lyricsLoading = true
             val list = withContext(Dispatchers.IO) {
-                Netease.fetchLyrics(songId, cookie.ifBlank { null })
+                if (qqMid.isNotBlank()) QqMusic.fetchLyrics(qqMid, qqCookie.ifBlank { null })
+                else Netease.fetchLyrics(songId!!, cookie.ifBlank { null })
             }
             lyrics.clear()
             lyrics.addAll(list)
@@ -3961,12 +4191,12 @@ fun NowPlayingScreen(
 
     val morph by animateFloatAsState(
         targetValue = if (showLyrics) 1f else 0f,
-        animationSpec = tween(durationMillis = 520, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 460, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         label = "cover-to-lyrics"
     )
     val pauseScale by animateFloatAsState(
         targetValue = if (engine.playing) 1f else 0.86f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+        animationSpec = tween(durationMillis = 320, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         label = "cover-pause-scale"
     )
 
@@ -3981,13 +4211,18 @@ fun NowPlayingScreen(
                     val largeCoverSize = maxWidth
                     val coverTop = (maxHeight - largeCoverSize - 104.dp).coerceAtLeast(8.dp)
                     val density = androidx.compose.ui.platform.LocalDensity.current
-                    val coverScale = ((56f / largeCoverSize.value) * morph + (1f - morph)) *
-                        (1f - (1f - pauseScale) * (1f - morph))
+                    val morphScale = (56f / largeCoverSize.value) * morph + (1f - morph)
+                    val pauseFactor = 1f - (1f - pauseScale) * (1f - morph)
+                    val coverScale = morphScale * pauseFactor
+                    val pauseCenterOffset = with(density) {
+                        (largeCoverSize.toPx() * morphScale * (1f - pauseFactor) / 2f)
+                    }
+                    val coverTranslationX = pauseCenterOffset
                     val coverTranslationY = with(density) {
                         (coverTop * (1f - morph) + 6.dp * morph).toPx()
-                    }
+                    } + pauseCenterOffset
 
-                    if (morph > 0.02f) {
+                    if (true) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .padding(start = 68.dp)
@@ -4031,23 +4266,31 @@ fun NowPlayingScreen(
                                     CircularProgressIndicator(color = VinylOrange)
                                 }
                                 lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(if (songId == null) "本地歌曲暂无歌词" else "暂无歌词", color = Muted, fontSize = 16.sp)
+                                    Text(if (songId == null && qqMid.isBlank()) "本地歌曲暂无歌词" else "暂无歌词", color = Muted, fontSize = 16.sp)
                                 }
                                 else -> {
-                                    val syncedLyrics = remember(lyrics.size, songId) {
+                                    val syncedLyrics = remember(lyrics.size, songId, qqMid) {
                                         SyncedLyrics(
                                             lines = lyrics.mapIndexed { index, line ->
                                                 val startMs = line.timeMs.toInt()
                                                 val endMs = (lyrics.getOrNull(index + 1)?.timeMs?.toInt()
                                                     ?: (startMs + 4000)).coerceAtLeast(startMs + 300)
-                                                val chars = line.text.toList()
-                                                val step = if (chars.isEmpty()) 0 else (endMs - startMs) / chars.size
                                                 KaraokeLine(
-                                                    syllables = chars.mapIndexed { charIndex, char ->
-                                                        KaraokeSyllable(
-                                                            content = char.toString(),
-                                                            start = startMs + step * charIndex,
-                                                            end = if (charIndex == chars.lastIndex) endMs else startMs + step * (charIndex + 1)
+                                                    syllables = if (line.syllables.isNotEmpty()) {
+                                                        line.syllables.map { syllable ->
+                                                            KaraokeSyllable(
+                                                                content = syllable.text,
+                                                                start = syllable.startMs.toInt(),
+                                                                end = syllable.endMs.toInt().coerceAtLeast(syllable.startMs.toInt() + 1)
+                                                            )
+                                                        }
+                                                    } else {
+                                                        listOf(
+                                                            KaraokeSyllable(
+                                                                content = line.text,
+                                                                start = startMs,
+                                                                end = endMs
+                                                            )
                                                         )
                                                     },
                                                     translation = line.translation.ifBlank { null },
@@ -4073,8 +4316,8 @@ fun NowPlayingScreen(
                                         listState = lyricsListState,
                                         lyrics = syncedLyrics,
                                         currentPosition = { (engine.positionMs + 80).toInt() },
-                                        onLineClicked = { line -> engine.seekTo(line.start.toLong()) },
-                                        onLinePressed = { line -> engine.seekTo(line.start.toLong()) },
+                                        onLineClicked = { line -> if (showLyrics) engine.seekTo(line.start.toLong()) },
+                                        onLinePressed = { line -> if (showLyrics) engine.seekTo(line.start.toLong()) },
                                         modifier = Modifier.fillMaxSize(),
                                         normalLineTextStyle = androidx.compose.ui.text.TextStyle(
                                             fontSize = 28.sp,
@@ -4090,7 +4333,7 @@ fun NowPlayingScreen(
                         }
                     }
 
-                    if (morph < 0.98f) {
+                    if (true) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .offset(y = coverTop + largeCoverSize + 22.dp)
@@ -4132,6 +4375,7 @@ fun NowPlayingScreen(
                             .graphicsLayer(
                                 scaleX = coverScale,
                                 scaleY = coverScale,
+                                translationX = coverTranslationX,
                                 translationY = coverTranslationY,
                                 transformOrigin = TransformOrigin(0f, 0f)
                             )
@@ -4141,6 +4385,7 @@ fun NowPlayingScreen(
                     }
                 }
 
+                Box(modifier = Modifier.fillMaxWidth().height(236.dp)) {
                 AnimatedVisibility(
                     visible = !showLyrics,
                     enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 },
@@ -4249,6 +4494,7 @@ fun NowPlayingScreen(
             }
 
                     }
+                }
                 }
             AnimatedVisibility(
                 visible = showQueue,
