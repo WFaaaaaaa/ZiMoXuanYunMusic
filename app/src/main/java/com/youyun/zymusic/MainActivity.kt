@@ -2902,7 +2902,6 @@ fun HomeScreen(
                                 modifier = Modifier.size(96.dp).align(Alignment.BottomEnd)
                             )
                         }
-                    }
                     } else {
                         Box(
                             modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
