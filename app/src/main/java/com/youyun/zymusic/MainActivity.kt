@@ -102,7 +102,12 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -858,6 +863,15 @@ class PlaybackService : Service() {
     }
 }
 
+private object NoIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        object : Modifier.Node(), DrawModifierNode {
+            override fun ContentDrawScope.draw() { drawContent() }
+        }
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = System.identityHashCode(this)
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -887,7 +901,7 @@ class MainActivity : ComponentActivity() {
                     onSurface = Ink
                 )
             ) {
-                CompositionLocalProvider(LocalIndication provides null) {
+                CompositionLocalProvider(LocalIndication provides NoIndication) {
                     Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
                         ZYMusicApp()
                     }
@@ -3218,28 +3232,47 @@ private fun EqualizerSettingsContent(eqGains: List<Int>, onEqChange: (List<Int>)
 }
 
 @Composable
-private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+private fun IosSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val thumbOffset by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (checked) 26.dp else 2.dp,
+        animationSpec = tween(220),
+        label = "ios-switch-thumb"
+    )
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) VinylOrange else Color(0xFFE3E5EA),
+        animationSpec = tween(220),
+        label = "ios-switch-track"
+    )
+    Box(
+        modifier = Modifier.width(58.dp).height(34.dp)
+            .clip(RoundedCornerShape(17.dp))
+            .background(trackColor)
+            .clickable { onCheckedChange(!checked) }
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Ink, fontSize = 16.sp)
-            Spacer(Modifier.height(3.dp))
-            Text(subtitle, color = Muted, fontSize = 12.sp)
+        Surface(
+            color = Color.White, shape = CircleShape, shadowElevation = 2.dp,
+            modifier = Modifier.size(30.dp).offset(x = thumbOffset, y = 2.dp)
+        ) {}
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(title, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                IosSwitch(checked = checked, onCheckedChange = onCheckedChange)
+            }
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = VinylOrange,
-                checkedThumbColor = Color.White,
-                checkedBorderColor = Color.Transparent,
-                uncheckedTrackColor = Muted.copy(alpha = 0.35f),
-                uncheckedThumbColor = Color.White,
-                uncheckedBorderColor = Color.Transparent
-            )
-        )
+        if (subtitle.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(subtitle, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp))
+        }
+        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -3278,8 +3311,7 @@ private fun PlaybackSettingsContent(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     SectionTitle("播放设置")
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column {
+    Column {
             SettingsSwitchRow("被打断后自动恢复", "来电等中断结束后自动继续播放", resumeAfterInterrupt) { onChange("resume", it) }
             SettingsSwitchRow("后台保活", "播放时运行前台服务通知，降低被系统杀掉的概率", keepAlive) { value ->
                 onChange("keepAlive", value)
@@ -3289,9 +3321,8 @@ private fun PlaybackSettingsContent(
             }
             SettingsSwitchRow("允许与其他应用同时播放", "开启后不抢占独占音频焦点", simultaneousPlay) { onChange("simultaneous", it) }
             SettingsSwitchRow("打开应用自动播放", "启动后自动播放上次未播完的音乐", autoplayOnOpen) { onChange("autoplay", it) }
-        }
     }
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(4.dp))
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(18.dp)) {
             Text("电池优化白名单", color = Ink, fontSize = 16.sp)
