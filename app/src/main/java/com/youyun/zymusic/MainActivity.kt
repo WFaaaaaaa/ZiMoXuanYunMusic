@@ -46,6 +46,11 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
@@ -2492,8 +2497,12 @@ fun SettingsScreen(
         LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
             item {
                 Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { if (settingsPage == "main") onBack() else settingsPage = "main" }, modifier = Modifier.offset(x = (-7).dp)) { Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp)) }
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(40.dp).align(Alignment.CenterStart).clickable { if (settingsPage == "main") onBack() else settingsPage = "main" }) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(26.dp))
+                        }
+                    }
                     Text(
                         when (settingsPage) {
                             "appearance" -> "外观"
@@ -2502,21 +2511,33 @@ fun SettingsScreen(
                             "data" -> "数据与缓存"
                             else -> "设置"
                         },
-                        fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink
+                        fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink,
+                        modifier = Modifier.align(Alignment.Center)
                     )
                 }
                 if (settingsPage == "main") {
-                    Spacer(Modifier.height(14.dp))
-                    Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(22.dp))
+                    Text("应用", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                         Column {
-                            SettingsEntryRow(Icons.Filled.DarkMode, "外观", when (themeMode) { "dark" -> "暗色"; "light" -> "浅色"; else -> "跟随系统" }) { settingsPage = "appearance" }
-                            SettingsEntryRow(Icons.Filled.GraphicEq, "音质", Netease.qualityLevels.firstOrNull { it.first == quality }?.second ?: quality) { settingsPage = "quality" }
-                            SettingsEntryRow(Icons.Filled.MusicNote, "音效", effects.firstOrNull { it.first == effect }?.second ?: effect) { settingsPage = "effect" }
-                            SettingsEntryRow(Icons.Filled.Delete, "数据与缓存", "图片缓存、搜索历史、最近播放") { settingsPage = "data" }
+                            SettingsEntryRow(Icons.Outlined.LightMode, "外观", when (themeMode) { "dark" -> "暗色"; "light" -> "浅色"; else -> "跟随系统" }) { settingsPage = "appearance" }
+                            SettingsEntryRow(Icons.Outlined.GraphicEq, "音质", Netease.qualityLevels.firstOrNull { it.first == quality }?.second ?: quality) { settingsPage = "quality" }
+                            SettingsEntryRow(Icons.Outlined.MusicNote, "音效", effects.firstOrNull { it.first == effect }?.second ?: effect) { settingsPage = "effect" }
                         }
                     }
-                    Spacer(Modifier.height(22.dp))
-                    Text("ZYMusic v2.7.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(24.dp))
+                    Text("数据", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        SettingsEntryRow(Icons.Outlined.Delete, "数据与缓存", "") { settingsPage = "data" }
+                    }
+                    Spacer(Modifier.height(24.dp))
+                    Text("关于", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        SettingsEntryRow(Icons.Outlined.Info, "版本", "2.7.1") { }
+                    }
                 }
                 if (settingsPage == "appearance") {
                 SectionTitle("外观")
@@ -2674,16 +2695,12 @@ fun SettingsScreen(
 @Composable
 private fun SettingsEntryRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 16.dp),
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 18.dp, vertical = 17.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(38.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(title, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
         Text(value, color = Muted, fontSize = 13.sp)
         Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
     }
