@@ -16,19 +16,19 @@ rootProject.name = 'ZYMusic'
 
 def kotlinErrors = []
 gradle.ext.kotlinErrors = kotlinErrors
-gradle.rootProject { project ->
-    project.logging.addStandardOutputListener({ message ->
-        def text = message.toString()
-        if (text.contains('.kt') && (text.contains('error') || text.contains('e: '))) {
-            kotlinErrors.add(text.trim())
+try {
+    def loggingManager = gradle.services.get(org.gradle.internal.logging.LoggingManagerInternal)
+    loggingManager.addOutputEventListener({ event ->
+        try {
+            def text = event.toString()
+            def message = event.hasProperty('message') ? event.message.toString() : text
+            if (message.contains('.kt') && (message.contains('error') || message.contains('e: '))) {
+                kotlinErrors.add(message.trim())
+            }
+        } catch (Exception ignored) {
         }
-    } as org.gradle.api.logging.StandardOutputListener)
-    project.logging.addStandardErrorListener({ message ->
-        def text = message.toString()
-        if (text.contains('.kt')) {
-            kotlinErrors.add(text.trim())
-        }
-    } as org.gradle.api.logging.StandardOutputListener)
+    } as org.gradle.internal.logging.events.OutputEventListener)
+} catch (Exception ignored) {
 }
 include ':app'
 
