@@ -5385,10 +5385,19 @@ fun NowPlayingScreen(
                                                 .coerceAtLeast(0)
                                         }
                                     }
+                                    val lyricDensity = androidx.compose.ui.platform.LocalDensity.current
                                     LaunchedEffect(focusedLyricIndex, lyrics) {
-                                        lyricsListState.animateScrollToItem(
-                                            (focusedLyricIndex - 1).coerceAtLeast(0)
-                                        )
+                                        val lineHeightPx = lyricsListState.layoutInfo.visibleItemsInfo
+                                            .firstOrNull { it.index == focusedLyricIndex }?.size
+                                            ?: with(lyricDensity) { 72.dp.roundToPx() }
+                                        if (focusedLyricIndex >= 2) {
+                                            lyricsListState.animateScrollToItem(
+                                                focusedLyricIndex - 2,
+                                                scrollOffset = lineHeightPx / 2
+                                            )
+                                        } else {
+                                            lyricsListState.animateScrollToItem(0)
+                                        }
                                         lyricsListState.scroll { delay(150) }
                                     }
                                     KaraokeLyricsView(

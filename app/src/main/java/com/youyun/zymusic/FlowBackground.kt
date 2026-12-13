@@ -158,7 +158,7 @@ class FlowTextureView(context: Context) : TextureView(context), TextureView.Surf
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         surfaceTextureRef = surface
-        surface.setDefaultBufferSize(maxOf(1, width / 2), maxOf(1, height / 2))
+        surface.setDefaultBufferSize(maxOf(1, width / 3), maxOf(1, height / 3))
         surfaceReady = true
         dirtyFrames = maxOf(dirtyFrames, 5)
         startThread()
@@ -166,7 +166,7 @@ class FlowTextureView(context: Context) : TextureView(context), TextureView.Surf
     }
 
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-        surface.setDefaultBufferSize(maxOf(1, width / 2), maxOf(1, height / 2))
+        surface.setDefaultBufferSize(maxOf(1, width / 3), maxOf(1, height / 3))
         dirtyFrames = maxOf(dirtyFrames, 3)
         wake()
     }
@@ -223,8 +223,8 @@ class FlowTextureView(context: Context) : TextureView(context), TextureView.Surf
                     continue
                 }
                 egl.makeCurrent(eglSurface)
-                val w = maxOf(1, width / 2)
-                val h = maxOf(1, height / 2)
+                val w = maxOf(1, width / 3)
+                val h = maxOf(1, height / 3)
                 pendingBitmap?.let { bmp ->
                     if (bmp !== renderer.uploadedBitmap) renderer.uploadBitmap(bmp)
                 }
@@ -357,8 +357,8 @@ private class FlowRenderer {
 
     fun uploadBitmap(bitmap: Bitmap) {
         if (program == 0) return
-        val scaled = if (bitmap.width > 256 || bitmap.height > 256) {
-            val ratio = 256f / maxOf(bitmap.width, bitmap.height)
+        val scaled = if (bitmap.width > 48 || bitmap.height > 48) {
+            val ratio = 48f / maxOf(bitmap.width, bitmap.height)
             runCatching {
                 Bitmap.createScaledBitmap(
                     bitmap,
@@ -497,11 +497,11 @@ private class FlowRenderer {
             }
             float fbm(vec2 p) {
                 float value = 0.0;
-                float amplitude = 0.55;
-                for (int i = 0; i < 3; i++) {
+                float amplitude = 0.65;
+                for (int i = 0; i < 2; i++) {
                     value += amplitude * noise(p);
-                    p = p * 2.03 + vec2(11.7, 7.3);
-                    amplitude *= 0.5;
+                    p = p * 1.7 + vec2(11.7, 7.3);
+                    amplitude *= 0.35;
                 }
                 return value;
             }
@@ -511,7 +511,7 @@ private class FlowRenderer {
                 for (int i = 0; i < 24; i++) {
                     float fi = float(i);
                     float angle = fi * 2.39996;
-                    float radius = 0.20 * sqrt((fi + 0.5) / 24.0);
+                    float radius = 0.34 * sqrt((fi + 0.5) / 24.0);
                     vec2 offset = vec2(cos(angle), sin(angle)) * radius;
                     offset.x *= uUvScale.x;
                     color += texture2D(tex, uv + offset).rgb;
@@ -522,14 +522,14 @@ private class FlowRenderer {
             void main() {
                 vec2 uv = (vUv - 0.5) * uUvScale + 0.5;
                 uv.y = 1.0 - uv.y;
-                float zoom = 1.08 + 0.05 * sin(uTime * 0.10);
+                float zoom = 1.25 + 0.04 * sin(uTime * 0.06);
                 uv = (uv - 0.5) / zoom + 0.5;
-                vec2 p = vUv * vec2(1.7, 2.7);
+                vec2 p = vUv * vec2(0.9, 1.4);
                 vec2 warp = vec2(
-                    fbm(p + vec2(uTime * 0.055, uTime * 0.024)),
-                    fbm(p + vec2(5.2 - uTime * 0.04, 1.3 + uTime * 0.034))
+                    fbm(p + vec2(uTime * 0.030, uTime * 0.013)),
+                    fbm(p + vec2(5.2 - uTime * 0.022, 1.3 + uTime * 0.018))
                 ) - 0.5;
-                uv += warp * 0.17;
+                uv += warp * 0.10;
                 vec3 color;
                 if (uHasTex < 0.5) {
                     float n = fbm(p + vec2(uTime * 0.05, -uTime * 0.03));
@@ -546,7 +546,7 @@ private class FlowRenderer {
                     float gray = dot(color, vec3(0.299, 0.587, 0.114));
                     color = mix(vec3(gray), color, 1.38);
                     color = mix(color, sqrt(max(color, vec3(0.0))), 0.22);
-                    color *= 0.80;
+                    color *= 0.72;
                     color = color * 0.97 + 0.022;
                 }
                 float vignette = smoothstep(1.30, 0.45, length(vUv - 0.5) * 1.6);
