@@ -535,6 +535,7 @@ object StatusBarLyricsOverlay {
     private var params: android.view.WindowManager.LayoutParams? = null
     private var currentText: String = ""
     private var currentWidthPx: Int = 0
+    private var currentTextSizeSp: Float = 13f
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var scrollOffsetPx = 0
     private var scrollMaxPx = 0
@@ -573,7 +574,7 @@ object StatusBarLyricsOverlay {
         textView?.scrollTo(0, 0)
     }
 
-    fun show(context: Context, text: String, colorArgb: Int, xDp: Float, yDp: Float, widthDp: Float) {
+    fun show(context: Context, text: String, colorArgb: Int, xDp: Float, yDp: Float, widthDp: Float, textSizeSp: Float = 13f) {
         if (!AndroidSettings.canDrawOverlays(context)) return
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
         val density = context.resources.displayMetrics.density
@@ -591,6 +592,11 @@ object StatusBarLyricsOverlay {
         }.also { textView = it }
         val textChanged = text != currentText
         val widthChanged = widthPx != currentWidthPx
+        val sizeChanged = textSizeSp != currentTextSizeSp
+        if (sizeChanged) {
+            currentTextSizeSp = textSizeSp
+            view.textSize = textSizeSp
+        }
         if (textChanged) {
             currentText = text
             view.text = text
@@ -613,7 +619,7 @@ object StatusBarLyricsOverlay {
         runCatching {
             if (view.parent == null) wm.addView(view, lp) else wm.updateViewLayout(view, lp)
         }
-        if (textChanged || widthChanged) {
+        if (textChanged || widthChanged || sizeChanged) {
             currentWidthPx = widthPx
             stopScroll()
             val textWidthPx = view.paint.measureText(text).toInt()
@@ -630,6 +636,7 @@ object StatusBarLyricsOverlay {
         stopScroll()
         currentText = ""
         currentWidthPx = 0
+        currentTextSizeSp = 13f
         val view = textView ?: return
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
         runCatching { if (view.parent != null) wm.removeView(view) }
@@ -1619,6 +1626,7 @@ fun ZYMusicApp() {
     var statusLyricsX by remember { mutableFloatStateOf(prefs.getFloat("status_lyrics_x", 70f)) }
     var statusLyricsY by remember { mutableFloatStateOf(prefs.getFloat("status_lyrics_y", 2f)) }
     var statusLyricsWidth by remember { mutableFloatStateOf(prefs.getFloat("status_lyrics_width", 220f)) }
+    var statusLyricsSize by remember { mutableFloatStateOf(prefs.getFloat("status_lyrics_size", 13f)) }
     var statusLyricsPreview by remember { mutableStateOf(false) }
     var themeColorName by remember { mutableStateOf(prefs.getString("theme_color", "blue") ?: "blue") }
     LaunchedEffect(themeColorName) { VinylOrange = themeColorValue(themeColorName) }
@@ -1874,7 +1882,7 @@ fun ZYMusicApp() {
         }
         if (StatusLyricsStore.key == key) StatusLyricsStore.lines = list
     }
-    LaunchedEffect(statusLyricsEnabled, statusLyricsColor, statusLyricsX, statusLyricsY, statusLyricsWidth, statusLyricsPreview) {
+    LaunchedEffect(statusLyricsEnabled, statusLyricsColor, statusLyricsX, statusLyricsY, statusLyricsWidth, statusLyricsSize, statusLyricsPreview) {
         val appContext = context.applicationContext
         if (!statusLyricsEnabled) {
             StatusBarLyricsOverlay.hide(appContext)
@@ -1886,10 +1894,10 @@ fun ZYMusicApp() {
             } else ""
             when {
                 line.isNotBlank() -> StatusBarLyricsOverlay.show(
-                    appContext, line, statusLyricsColor, statusLyricsX, statusLyricsY, statusLyricsWidth
+                    appContext, line, statusLyricsColor, statusLyricsX, statusLyricsY, statusLyricsWidth, statusLyricsSize
                 )
                 statusLyricsPreview -> StatusBarLyricsOverlay.show(
-                    appContext, "状态栏歌词预览", statusLyricsColor, statusLyricsX, statusLyricsY, statusLyricsWidth
+                    appContext, "状态栏歌词预览", statusLyricsColor, statusLyricsX, statusLyricsY, statusLyricsWidth, statusLyricsSize
                 )
                 else -> StatusBarLyricsOverlay.hide(appContext)
             }
@@ -2290,17 +2298,20 @@ fun ZYMusicApp() {
                             statusLyricsX = statusLyricsX,
                             statusLyricsY = statusLyricsY,
                             statusLyricsWidth = statusLyricsWidth,
-                            onStatusLyricsChange = { enabled, color, x, y, width ->
+                            statusLyricsSize = statusLyricsSize,
+                            onStatusLyricsChange = { enabled, color, x, y, width, size ->
                                 statusLyricsEnabled = enabled
                                 statusLyricsColor = color
                                 statusLyricsX = x
                                 statusLyricsY = y
                                 statusLyricsWidth = width
+                                statusLyricsSize = size
                                 prefs.edit().putBoolean("status_lyrics_enabled", enabled)
                                     .putInt("status_lyrics_color", color)
                                     .putFloat("status_lyrics_x", x)
                                     .putFloat("status_lyrics_y", y)
-                                    .putFloat("status_lyrics_width", width).apply()
+                                    .putFloat("status_lyrics_width", width)
+                                    .putFloat("status_lyrics_size", size).apply()
                             },
                             onStatusLyricsPreview = { statusLyricsPreview = it },
                             onPlaybackSettingChange = { key, value ->
@@ -4081,7 +4092,8 @@ fun SettingsScreen(
     statusLyricsX: Float = 70f,
     statusLyricsY: Float = 2f,
     statusLyricsWidth: Float = 220f,
-    onStatusLyricsChange: (Boolean, Int, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
+    statusLyricsSize: Float = 13f,
+    onStatusLyricsChange: (Boolean, Int, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _ -> },
     onStatusLyricsPreview: (Boolean) -> Unit = {},
     onPlaybackSettingChange: (String, Boolean) -> Unit = { _, _ -> },
     themeColorName: String = "blue",
@@ -4386,6 +4398,7 @@ fun SettingsScreen(
                         xDp = statusLyricsX,
                         yDp = statusLyricsY,
                         widthDp = statusLyricsWidth,
+                        textSizeSp = statusLyricsSize,
                         onChange = onStatusLyricsChange,
                         onPreview = onStatusLyricsPreview,
                         onToast = onToast
@@ -5535,7 +5548,8 @@ private fun StatusLyricsSettingsContent(
     xDp: Float,
     yDp: Float,
     widthDp: Float,
-    onChange: (Boolean, Int, Float, Float, Float) -> Unit,
+    textSizeSp: Float = 13f,
+    onChange: (Boolean, Int, Float, Float, Float, Float) -> Unit,
     onPreview: (Boolean) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -5567,7 +5581,7 @@ private fun StatusLyricsSettingsContent(
                     onToast("需要悬浮窗权限，授权后回来再打开开关")
                     requestPermission()
                 } else {
-                    onChange(want, colorArgb, xDp, yDp, widthDp)
+                    onChange(want, colorArgb, xDp, yDp, widthDp, textSizeSp)
                 }
             }
             if (!hasPermission) {
@@ -5583,7 +5597,7 @@ private fun StatusLyricsSettingsContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("左右", color = Ink, fontSize = 13.sp, modifier = Modifier.width(40.dp))
                 Slider(
-                    value = xDp, onValueChange = { onChange(enabled, colorArgb, it, yDp, widthDp) },
+                    value = xDp, onValueChange = { onChange(enabled, colorArgb, it, yDp, widthDp, textSizeSp) },
                     valueRange = 0f..260f, modifier = Modifier.weight(1f)
                 )
                 Text(xDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
@@ -5591,7 +5605,7 @@ private fun StatusLyricsSettingsContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("上下", color = Ink, fontSize = 13.sp, modifier = Modifier.width(40.dp))
                 Slider(
-                    value = yDp, onValueChange = { onChange(enabled, colorArgb, xDp, it, widthDp) },
+                    value = yDp, onValueChange = { onChange(enabled, colorArgb, xDp, it, widthDp, textSizeSp) },
                     valueRange = 0f..80f, modifier = Modifier.weight(1f)
                 )
                 Text(yDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
@@ -5599,10 +5613,18 @@ private fun StatusLyricsSettingsContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("最长宽度", color = Ink, fontSize = 13.sp, modifier = Modifier.width(64.dp))
                 Slider(
-                    value = widthDp, onValueChange = { onChange(enabled, colorArgb, xDp, yDp, it) },
+                    value = widthDp, onValueChange = { onChange(enabled, colorArgb, xDp, yDp, it, textSizeSp) },
                     valueRange = 100f..360f, modifier = Modifier.weight(1f)
                 )
                 Text(widthDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("字号", color = Ink, fontSize = 13.sp, modifier = Modifier.width(64.dp))
+                Slider(
+                    value = textSizeSp, onValueChange = { onChange(enabled, colorArgb, xDp, yDp, widthDp, it) },
+                    valueRange = 10f..20f, modifier = Modifier.weight(1f)
+                )
+                Text(textSizeSp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
             }
             Text("宽度是歌词最长显示宽度，歌词超过这个宽度会自动向左滚动显示后面的部分。在本页开启开关后顶部会显示预览，拖动滑杆实时调整，避开状态栏图标。", color = Muted, fontSize = 12.sp)
         }
@@ -5625,7 +5647,7 @@ private fun StatusLyricsSettingsContent(
                             color = Color(color), shape = CircleShape,
                             border = BorderStroke(1.dp, Muted.copy(alpha = 0.35f)),
                             modifier = Modifier.size(38.dp).clickable {
-                                onChange(enabled, color, xDp, yDp, widthDp)
+                                onChange(enabled, color, xDp, yDp, widthDp, textSizeSp)
                             }
                         ) {
                             if (colorArgb == color) {
@@ -5647,10 +5669,10 @@ private fun StatusLyricsSettingsContent(
             val blue = android.graphics.Color.blue(colorArgb).toFloat()
             listOf(
                 Triple("红", red) { v: Float ->
-                    onChange(enabled, android.graphics.Color.rgb(v.toInt(), green.toInt(), blue.toInt()), xDp, yDp, widthDp)
+                    onChange(enabled, android.graphics.Color.rgb(v.toInt(), green.toInt(), blue.toInt()), xDp, yDp, widthDp, textSizeSp)
                 },
                 Triple("绿", green) { v: Float ->
-                    onChange(enabled, android.graphics.Color.rgb(red.toInt(), v.toInt(), blue.toInt()), xDp, yDp, widthDp)
+                    onChange(enabled, android.graphics.Color.rgb(red.toInt(), v.toInt(), blue.toInt()), xDp, yDp, widthDp, textSizeSp)
                 },
                 Triple("蓝", blue) { v: Float ->
                     onChange(enabled, android.graphics.Color.rgb(red.toInt(), green.toInt(), v.toInt()), xDp, yDp, widthDp)
