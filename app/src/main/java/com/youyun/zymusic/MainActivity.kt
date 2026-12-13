@@ -5326,14 +5326,14 @@ fun MineScreen(
                 modifier = Modifier.fillMaxWidth().clickable { onStats() }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
-                        Modifier.size(48.dp).clip(CircleShape).background(ChipBg),
+                        Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Filled.BarChart, contentDescription = "播放统计", tint = VinylOrange, modifier = Modifier.size(26.dp))
+                        Icon(Icons.Filled.BarChart, contentDescription = "播放统计", tint = VinylOrange, modifier = Modifier.size(23.dp))
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -5350,14 +5350,14 @@ fun MineScreen(
                 modifier = Modifier.fillMaxWidth().clickable { onDownloads() }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
-                        Modifier.size(48.dp).clip(CircleShape).background(ChipBg),
+                        Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Filled.Download, contentDescription = "下载管理", tint = VinylOrange, modifier = Modifier.size(26.dp))
+                        Icon(Icons.Filled.Download, contentDescription = "下载管理", tint = VinylOrange, modifier = Modifier.size(23.dp))
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -6013,7 +6013,7 @@ fun SettingsScreen(
     var pluginAddSignal by remember { mutableIntStateOf(0) }
     var pluginRepoOpen by remember { mutableStateOf(false) }
     BackHandler(enabled = active && (settingsPage != "main" || pluginRepoOpen)) {
-        if (pluginRepoOpen) pluginRepoOpen = false else settingsPage = "main"
+        if (pluginRepoOpen) pluginRepoOpen = false else if (settingsPage == "thanks") settingsPage = "about" else settingsPage = "main"
     }
     val qualityDescriptions = mapOf(
         "sky" to "空间感更强，适合耳机",
@@ -6051,7 +6051,7 @@ fun SettingsScreen(
             item {
                 Spacer(Modifier.height(10.dp))
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(40.dp).align(Alignment.CenterStart).clickable { if (pluginRepoOpen) pluginRepoOpen = false else if (page == "main") onBack() else settingsPage = "main" }) {
+                    Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(40.dp).align(Alignment.CenterStart).clickable { if (pluginRepoOpen) pluginRepoOpen = false else if (page == "main") onBack() else if (page == "thanks") settingsPage = "about" else settingsPage = "main" }) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(26.dp))
                         }
@@ -6068,6 +6068,7 @@ fun SettingsScreen(
                             "beauty" -> "美观"
                             "statuslyrics" -> "状态栏歌词"
                             "about" -> "关于"
+                            "thanks" -> "特别鸣谢"
                             "source" -> "音源"
                             else -> "设置"
                         },
@@ -6112,7 +6113,10 @@ fun SettingsScreen(
                     }
                 }
                 if (page == "about") {
-                    AboutSettingsContent()
+                    AboutSettingsContent { settingsPage = "thanks" }
+                }
+                if (page == "thanks") {
+                    SpecialThanksContent()
                 }
                 if (page == "appearance") {
                 SectionTitle("外观")
@@ -7369,7 +7373,7 @@ private fun BeautySettingsContent(
 
 
 @Composable
-private fun AboutSettingsContent() {
+private fun AboutSettingsContent(onSpecialThanks: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -7394,6 +7398,30 @@ private fun AboutSettingsContent() {
             color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 12.dp)
         )
+    }
+    Spacer(Modifier.height(22.dp))
+    Surface(
+        color = CardBg, shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth().clickable { onSpecialThanks() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Favorite, contentDescription = "特别鸣谢", tint = VinylOrange, modifier = Modifier.size(23.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("特别鸣谢", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Spacer(Modifier.height(3.dp))
+                Text("感谢为 ZYMusic 付出的人", color = Muted, fontSize = 13.sp)
+            }
+            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
+        }
     }
     SectionTitle("功能亮点")
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
@@ -7455,6 +7483,160 @@ private fun AboutSettingsContent() {
         color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth()
     )
+}
+
+private data class ThanksPerson(
+    val name: String,
+    val github: String?,
+    val roleLabel: String,
+    val role: String,
+    val avatarUrl: String,
+    val x: Float,
+    val y: Float
+)
+
+@Composable
+private fun SpecialThanksContent() {
+    val people = remember {
+        listOf(
+            ThanksPerson(
+                name = "轻语优芸",
+                github = "Xiao-youyu",
+                roleLabel = "负责",
+                role = "APP 设计/开发/运维",
+                avatarUrl = "https://q1.qlogo.cn/g?b=qq&nk=3782426036&s=640",
+                x = 96f, y = 120f
+            ),
+            ThanksPerson(
+                name = "Karuha",
+                github = null,
+                roleLabel = "贡献",
+                role = "提交 APP 漏洞",
+                avatarUrl = "https://q1.qlogo.cn/g?b=qq&nk=3973245992&s=640",
+                x = 320f, y = 380f
+            )
+        )
+    }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var selected by remember { mutableStateOf<ThanksPerson?>(null) }
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
+    Spacer(Modifier.height(14.dp))
+    Box(
+        modifier = Modifier.fillMaxWidth().height(620.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(CardBg.copy(alpha = 0.55f))
+            .pointerInput(Unit) {
+                detectTransformGestures { centroid, pan, zoom, _ ->
+                    val oldScale = scale
+                    val newScale = (scale * zoom).coerceIn(0.55f, 2.4f)
+                    val cx = centroid.x / density
+                    val cy = centroid.y / density
+                    panX += cx / newScale - cx / oldScale + pan.x / density / newScale
+                    panY += cy / newScale - cy / oldScale + pan.y / density / newScale
+                    scale = newScale
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures { tap ->
+                    val vx = tap.x / density / scale - panX
+                    val vy = tap.y / density / scale - panY
+                    selected = people.firstOrNull { person ->
+                        val dx = vx - person.x
+                        val dy = vy - person.y
+                        dx * dx + dy * dy <= 52f * 52f
+                    }
+                }
+            }
+    ) {
+        listOf(180f to 260f, 60f to 430f, 300f to 90f, 430f to 540f, 150f to 580f).forEach { (dx, dy) ->
+            Box(
+                Modifier
+                    .offset(x = ((dx + panX) * scale).dp, y = ((dy + panY) * scale).dp)
+                    .size((10f * scale).dp)
+                    .clip(CircleShape)
+                    .background(VinylOrange.copy(alpha = 0.28f))
+            )
+        }
+        people.forEach { person ->
+            val size = 88f * scale
+            val centerX = (person.x + panX) * scale
+            val centerY = (person.y + panY) * scale
+            Box(
+                Modifier
+                    .offset(x = (centerX - size / 2).dp, y = (centerY - size / 2).dp)
+                    .size(size.dp)
+                    .clip(CircleShape)
+                    .background(ChipBg)
+                    .border(3.dp, CardBg, CircleShape)
+            ) {
+                CoverImage(person.avatarUrl, Modifier.fillMaxSize())
+            }
+            Text(
+                person.name,
+                color = Ink, fontSize = (13f * scale).coerceIn(10f, 18f).sp, fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .offset(x = (centerX - 60f * scale).dp, y = (centerY + size / 2 + 8f * scale).dp)
+                    .size(width = (120f * scale).dp, height = 24.dp)
+            )
+        }
+        Surface(
+            color = ChipBg.copy(alpha = 0.9f), shape = RoundedCornerShape(999.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
+        ) {
+            Text(
+                "拖动探索 · 双指缩放 · 点击头像查看",
+                color = Muted, fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+        }
+    }
+    selected?.let { person ->
+        Dialog(onDismissRequest = { selected = null }) {
+            Surface(color = Color.White, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        Modifier.size(92.dp).clip(CircleShape).background(ChipBg)
+                            .border(3.dp, ChipBg, CircleShape)
+                    ) {
+                        CoverImage(person.avatarUrl, Modifier.fillMaxSize())
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text(person.name, color = Color.Black, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    if (!person.github.isNullOrBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(person.github, color = Color(0xFF8A94B8), fontSize = 14.sp)
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Surface(color = ChipBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(person.roleLabel, color = VinylOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                person.role, color = Color.Black, fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(22.dp))
+                    Button(
+                        onClick = { selected = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                    ) { Text("关闭", color = Color.White, fontSize = 15.sp) }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -8738,7 +8920,7 @@ fun NowPlayingScreen(
                         Text(
                             engine.qualityLabel.ifBlank { "音质" },
                             color = if (flow) Color.White.copy(alpha = 0.85f) else Muted, fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
                         )
                     }
                     Spacer(Modifier.weight(1f))
@@ -9104,7 +9286,7 @@ fun NowPlayingScreen(
                         Text(
                             engine.qualityLabel.ifBlank { "音质" },
                             color = if (flow) Color.White.copy(alpha = 0.85f) else Muted, fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
                         )
                     }
                     Spacer(Modifier.weight(1f))
