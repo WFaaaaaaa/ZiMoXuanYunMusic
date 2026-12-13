@@ -39,6 +39,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
@@ -463,42 +465,50 @@ object ImageCache {
 
     fun cached(url: String): Bitmap? = memory.get(url)
 
-    fun load(context: Context, url: String): Bitmap? {
-        memory.get(url)?.let { return it }
+    fun load(context: Context, url: String, large: Boolean = false): Bitmap? {
+        val cacheKey = if (large) url + "#large" else url
+        memory.get(cacheKey)?.let { return it }
         val dir = File(context.cacheDir, "image_cache").apply { mkdirs() }
-        val name = MessageDigest.getInstance("MD5").digest(url.toByteArray())
+        val name = MessageDigest.getInstance("MD5").digest(cacheKey.toByteArray())
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val file = File(dir, name)
         val bitmap = if (file.exists() && file.length() > 0) {
-            decodeSampled(file.readBytes())
+            decodeSampled(file.readBytes(), large)
         } else {
             runCatching {
-                val conn = java.net.URL(thumbnailUrl(url)).openConnection() as java.net.HttpURLConnection
+                val conn = java.net.URL(thumbnailUrl(url, large)).openConnection() as java.net.HttpURLConnection
                 conn.connectTimeout = 10000
                 conn.readTimeout = 10000
                 conn.setRequestProperty("Referer", "https://music.163.com/")
                 conn.inputStream.use { input ->
                     val bytes = input.readBytes()
                     runCatching { file.writeBytes(bytes) }
-                    decodeSampled(bytes)
+                    decodeSampled(bytes, large)
                 }
             }.getOrNull()
         }
-        if (bitmap != null) memory.put(url, bitmap)
+        if (bitmap != null) memory.put(cacheKey, bitmap)
         return bitmap
     }
 
-    private fun thumbnailUrl(url: String): String {
-        return if (url.contains("music.126.net") && !url.contains("param=")) {
-            url + if (url.contains("?")) "&param=400y400" else "?param=400y400"
-        } else url
+    private fun thumbnailUrl(url: String, large: Boolean = false): String {
+        if (url.contains("music.126.net")) {
+            val base = url.substringBefore("?param=").substringBefore("&param=")
+            val size = if (large) "1000y1000" else "400y400"
+            return base + if (base.contains("?")) "&param=$size" else "?param=$size"
+        }
+        if (large && url.contains("y.gtimg.cn")) {
+            return url.replace(Regex("R\d+x\d+"), "R800x800")
+        }
+        return url
     }
 
-    private fun decodeSampled(bytes: ByteArray): Bitmap? {
+    private fun decodeSampled(bytes: ByteArray, large: Boolean = false): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val maxSide = if (large) 1280 else 640
         var sample = 1
-        while (bounds.outWidth / sample > 640 || bounds.outHeight / sample > 640) sample *= 2
+        while (bounds.outWidth / sample > maxSide || bounds.outHeight / sample > maxSide) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
@@ -1475,6 +1485,7 @@ fun ZYMusicApp() {
     var autoplayOnOpen by remember { mutableStateOf(prefs.getBoolean("autoplay_on_open", false)) }
     var pauseOnHeadsetDisconnect by remember { mutableStateOf(prefs.getBoolean("pause_on_headset_disconnect", true)) }
     var flowBackground by remember { mutableStateOf(prefs.getBoolean("flow_background", true)) }
+    var capsuleTint by remember { mutableStateOf(prefs.getBoolean("capsule_tint", false)) }
     var themeColorName by remember { mutableStateOf(prefs.getString("theme_color", "blue") ?: "blue") }
     LaunchedEffect(themeColorName) { VinylOrange = themeColorValue(themeColorName) }
     LaunchedEffect(resumeAfterInterrupt, keepAlive, simultaneousPlay, pauseOnHeadsetDisconnect) {
@@ -2090,6 +2101,11 @@ fun ZYMusicApp() {
                                 flowBackground = value
                                 prefs.edit().putBoolean("flow_background", value).apply()
                             },
+                            capsuleTint = capsuleTint,
+                            onCapsuleTintChange = { value ->
+                                capsuleTint = value
+                                prefs.edit().putBoolean("capsule_tint", value).apply()
+                            },
                             onPlaybackSettingChange = { key, value ->
                                 when (key) {
                                     "resume" -> { resumeAfterInterrupt = value; prefs.edit().putBoolean("resume_after_interrupt", value).apply() }
@@ -2207,6 +2223,7 @@ fun ZYMusicApp() {
             ) {
                 CapsulePlayer(
                     engine = engine,
+                    tintEnabled = capsuleTint,
                     onOpen = {
                         playerCapsuleBottom = if (routeStack.isEmpty()) 62.dp else 16.dp
                         suppressCapsuleEnter = false
@@ -2441,6 +2458,7 @@ fun GlowLyricsView(lyrics: List<Netease.LyricLine>, positionMs: Long, onSeek: (L
 @Composable
 fun CapsulePlayer(
     engine: PlayerEngine,
+    tintEnabled: Boolean = false,
     onOpen: () -> Unit,
     onExpandDrag: (Float) -> Unit = {},
     onExpandRelease: (Float) -> Unit = {}
@@ -2517,6 +2535,17 @@ fun CapsulePlayer(
                 )
             }
     ) {
+    val capsulePalette = rememberCoverPalette(engine.currentCover)
+    val tintTarget = if (IsDarkTheme) lerp(capsulePalette.orb0, Color.Black, 0.58f)
+        else lerp(capsulePalette.orb0, Color.White, 0.80f)
+    val tintSoftTarget = if (IsDarkTheme) lerp(capsulePalette.orb1, Color.Black, 0.66f)
+        else lerp(capsulePalette.orb1, Color.White, 0.88f)
+    val capsuleTintColor by animateColorAsState(
+        if (tintEnabled) tintTarget else ChipBg, tween(600), label = "capsule-tint"
+    )
+    val capsuleTintSoft by animateColorAsState(
+        if (tintEnabled) tintSoftTarget else CardBg, tween(600), label = "capsule-tint-soft"
+    )
     Surface(
         color = CardBg.copy(alpha = 0.96f),
         shape = RoundedCornerShape(24.dp),
@@ -2524,7 +2553,7 @@ fun CapsulePlayer(
         tonalElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
             .background(
-                Brush.horizontalGradient(listOf(ChipBg, CardBg, CardBg)),
+                Brush.horizontalGradient(listOf(capsuleTintColor, capsuleTintSoft, capsuleTintSoft)),
                 RoundedCornerShape(24.dp)
             )
             .clickable { onOpen() }
@@ -2548,7 +2577,7 @@ fun CapsulePlayer(
                 IconButton(onClick = { engine.previous() }, modifier = Modifier.size(36.dp)) {
                     Icon(painterResource(R.drawable.ic_player_previous), contentDescription = "上一首", tint = Ink, modifier = Modifier.size(22.dp))
                 }
-                Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(30.dp).clickable { engine.toggle() }) {
+                Surface(color = if (tintEnabled) Color.White.copy(alpha = if (IsDarkTheme) 0.18f else 0.55f) else ChipBg, shape = CircleShape, modifier = Modifier.size(30.dp).clickable { engine.toggle() }) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             painterResource(if (engine.playing) R.drawable.ic_player_pause else R.drawable.ic_player_play),
@@ -2565,6 +2594,7 @@ fun CapsulePlayer(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     engine: PlayerEngine,
@@ -2595,48 +2625,75 @@ fun HomeScreen(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(
-                    modifier = Modifier.weight(1f).height(150.dp).clip(RoundedCornerShape(20.dp))
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF7FB2FF), Color(0xFFB9D6FF))))
-                        .clickable { onMorePlaylists() }
-                        .padding(16.dp)
-                ) {
-                    Column(modifier = Modifier.align(Alignment.CenterStart)) {
-                        Text("与音乐相伴", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        Text("在旋律中，遇见更好的自己", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
-                        Spacer(Modifier.height(10.dp))
-                        Surface(color = Color.White.copy(alpha = 0.28f), shape = RoundedCornerShape(16.dp)) {
-                            Text("看看推荐歌单", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                        }
+            val bannerPagerState = rememberPagerState(pageCount = { 2 })
+            LaunchedEffect(bannerPagerState) {
+                while (true) {
+                    delay(3000)
+                    if (!bannerPagerState.isScrollInProgress) {
+                        bannerPagerState.animateScrollToPage((bannerPagerState.currentPage + 1) % 2)
                     }
-                    Icon(
-                        Icons.Filled.Album, contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.45f),
-                        modifier = Modifier.size(72.dp).align(Alignment.BottomEnd)
-                    )
                 }
-                Box(
-                    modifier = Modifier.weight(1f).height(150.dp).clip(RoundedCornerShape(20.dp))
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF8E7BFF), Color(0xFFFF8FA3))))
-                        .clickable { onRadar() }
-                        .padding(16.dp)
-                ) {
-                    Column(modifier = Modifier.align(Alignment.CenterStart)) {
-                        Text("私人雷达", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        Text("每日更新 · 35 首", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
-                        Spacer(Modifier.height(10.dp))
-                        Surface(color = Color.White.copy(alpha = 0.28f), shape = RoundedCornerShape(16.dp)) {
-                            Text("开始播放", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            }
+            Box {
+                HorizontalPager(state = bannerPagerState, modifier = Modifier.fillMaxWidth().height(150.dp)) { page ->
+                    if (page == 0) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
+                                .background(Brush.horizontalGradient(listOf(Color(0xFF7FB2FF), Color(0xFFB9D6FF))))
+                                .clickable { onMorePlaylists() }
+                                .padding(20.dp)
+                        ) {
+                            Column(modifier = Modifier.align(Alignment.CenterStart)) {
+                                Text("与音乐相伴", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(6.dp))
+                                Text("在旋律中，遇见更好的自己", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
+                                Spacer(Modifier.height(12.dp))
+                                Surface(color = Color.White.copy(alpha = 0.28f), shape = RoundedCornerShape(16.dp)) {
+                                    Text("看看推荐歌单", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                                }
+                            }
+                            Icon(
+                                Icons.Filled.Album, contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.45f),
+                                modifier = Modifier.size(96.dp).align(Alignment.BottomEnd)
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
+                                .background(Brush.horizontalGradient(listOf(Color(0xFF8E7BFF), Color(0xFFFF8FA3))))
+                                .clickable { onRadar() }
+                                .padding(20.dp)
+                        ) {
+                            Column(modifier = Modifier.align(Alignment.CenterStart)) {
+                                Text("私人雷达", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(6.dp))
+                                Text("每日更新 · 35 首", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
+                                Spacer(Modifier.height(12.dp))
+                                Surface(color = Color.White.copy(alpha = 0.28f), shape = RoundedCornerShape(16.dp)) {
+                                    Text("开始播放", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                                }
+                            }
+                            Icon(
+                                Icons.Filled.Radar, contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.45f),
+                                modifier = Modifier.size(96.dp).align(Alignment.BottomEnd)
+                            )
                         }
                     }
-                    Icon(
-                        Icons.Filled.Radar, contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.45f),
-                        modifier = Modifier.size(72.dp).align(Alignment.BottomEnd)
-                    )
+                }
+                Row(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    repeat(2) { index ->
+                        val selected = bannerPagerState.currentPage == index
+                        Box(
+                            modifier = Modifier.height(6.dp).width(if (selected) 18.dp else 6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color.White.copy(alpha = if (selected) 0.95f else 0.45f))
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -3045,7 +3102,8 @@ fun PlaylistDetailScreen(
                 headerCover,
                 Modifier.fillMaxSize()
                     .graphicsLayer(scaleX = 1.25f, scaleY = 1.25f)
-                    .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(28.dp) else Modifier)
+                    .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(28.dp) else Modifier),
+                large = true
             )
             Box(
                 modifier = Modifier.fillMaxSize().background(
@@ -3813,6 +3871,8 @@ fun SettingsScreen(
     pauseOnHeadsetDisconnect: Boolean = true,
     flowBackground: Boolean = true,
     onFlowBackgroundChange: (Boolean) -> Unit = {},
+    capsuleTint: Boolean = false,
+    onCapsuleTintChange: (Boolean) -> Unit = {},
     onPlaybackSettingChange: (String, Boolean) -> Unit = { _, _ -> },
     themeColorName: String = "blue",
     onThemeColorChange: (String) -> Unit = {},
@@ -4096,6 +4156,8 @@ fun SettingsScreen(
                         onThemeColorChange = onThemeColorChange,
                         flowBackground = flowBackground,
                         onFlowBackgroundChange = onFlowBackgroundChange,
+                        capsuleTint = capsuleTint,
+                        onCapsuleTintChange = onCapsuleTintChange,
                         onToast = onToast
                     )
                 }
@@ -5043,6 +5105,8 @@ private fun BeautySettingsContent(
     onThemeColorChange: (String) -> Unit,
     flowBackground: Boolean = true,
     onFlowBackgroundChange: (Boolean) -> Unit = {},
+    capsuleTint: Boolean = false,
+    onCapsuleTintChange: (Boolean) -> Unit = {},
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -5086,8 +5150,13 @@ private fun BeautySettingsContent(
     }
     SectionTitle("美观")
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        SettingsSwitchLine("播放界面背景流光", flowBackground) { onFlowBackgroundChange(it) }
+        Column {
+            SettingsSwitchLine("播放界面背景流光", flowBackground) { onFlowBackgroundChange(it) }
+            SettingsSwitchLine("音乐胶囊背景取色", capsuleTint) { onCapsuleTintChange(it) }
+        }
     }
+    Spacer(Modifier.height(8.dp))
+    Text("开启后，悬浮音乐胶囊的背景会取当前专辑图的颜色，柔和显示。", color = Muted, fontSize = 12.sp)
     Spacer(Modifier.height(16.dp))
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column {
@@ -5420,12 +5489,12 @@ fun LocalMusicScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String)
 }
 
 @Composable
-fun CoverImage(url: String, modifier: Modifier = Modifier) {
+fun CoverImage(url: String, modifier: Modifier = Modifier, large: Boolean = false) {
     val context = LocalContext.current
-    var bitmap by remember(url) { mutableStateOf(ImageCache.cached(url)) }
-    LaunchedEffect(url) {
+    var bitmap by remember(url, large) { mutableStateOf(if (large) null else ImageCache.cached(url)) }
+    LaunchedEffect(url, large) {
         if (url.isNotBlank() && bitmap == null) {
-            bitmap = withContext(Dispatchers.IO) { ImageCache.load(context.applicationContext, url) }
+            bitmap = withContext(Dispatchers.IO) { ImageCache.load(context.applicationContext, url, large) }
         }
     }
     val bmp = bitmap
@@ -5668,6 +5737,198 @@ fun NowPlayingScreen(
         label = "cover-pause-scale"
     )
 
+
+    @Composable
+    fun LandscapeLyricsLayout() {
+        Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                modifier = Modifier.width(320.dp).fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp), shadowElevation = 8.dp,
+                    modifier = Modifier.size(150.dp).clickable { showLyrics = false }
+                ) {
+                    CoverImage(engine.currentCover, Modifier.fillMaxSize())
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    engine.currentTitle.ifBlank { "未在播放" },
+                    color = playerTitleColor, fontWeight = FontWeight.SemiBold, fontSize = 18.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp).combinedClickable(
+                        onClick = {},
+                        onLongClick = { copyTitle() }
+                    )
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    engine.currentArtist, color = playerSubColor, fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                Spacer(Modifier.height(14.dp))
+                val progress = if (dragging) dragFraction
+                    else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
+                    else 0f
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    AppleMusicProgress(
+                        flow = flow,
+                        progress = progress,
+                        dragging = dragging,
+                        onDrag = {
+                            dragging = true
+                            dragFraction = it
+                        },
+                        onFinished = {
+                            if (engine.durationMs > 0) engine.seekTo((dragFraction * engine.durationMs).toLong())
+                            dragging = false
+                        }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(formatClock(engine.positionMs), color = playerSubColor, fontSize = 12.sp)
+                    Spacer(Modifier.weight(1f))
+                    Surface(
+                        color = if (flow) Color.White.copy(alpha = 0.18f) else ChipBg, shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.clickable { showQualitySheet = true }
+                    ) {
+                        Text(
+                            engine.qualityLabel.ifBlank { "音质" },
+                            color = if (flow) Color.White.copy(alpha = 0.85f) else Muted, fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(formatClock(engine.durationMs), color = playerSubColor, fontSize = 12.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    IconButton(onClick = { engine.previous() }, modifier = Modifier.size(56.dp)) {
+                        Icon(painterResource(R.drawable.ic_player_previous), contentDescription = "上一首", tint = playerIconColor, modifier = Modifier.size(38.dp))
+                    }
+                    IconButton(onClick = { engine.toggle() }, modifier = Modifier.size(68.dp)) {
+                        Icon(
+                            painterResource(if (engine.playing) R.drawable.ic_player_pause else R.drawable.ic_player_play),
+                            contentDescription = if (engine.playing) "暂停" else "播放",
+                            tint = playerIconColor, modifier = Modifier.size(50.dp)
+                        )
+                    }
+                    IconButton(onClick = { engine.next() }, modifier = Modifier.size(56.dp)) {
+                        Icon(painterResource(R.drawable.ic_player_next), contentDescription = "下一首", tint = playerIconColor, modifier = Modifier.size(38.dp))
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = { showLyrics = false }) {
+                        Icon(Icons.Filled.Album, contentDescription = "查看封面", tint = playerIconColor, modifier = Modifier.size(28.dp))
+                    }
+                    IconButton(onClick = { cyclePlayMode() }) {
+                        Icon(
+                            when {
+                                engine.repeatOne -> Icons.Filled.RepeatOne
+                                engine.shuffle -> Icons.Filled.Shuffle
+                                else -> Icons.Filled.Repeat
+                            },
+                            contentDescription = "播放模式",
+                            tint = if (engine.shuffle || engine.repeatOne) playerIconColor else playerIconDimColor,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    IconButton(onClick = { showLyrics = false; showQueue = true }) {
+                        Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列", tint = playerIconDimColor, modifier = Modifier.size(28.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.width(20.dp))
+            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                when {
+                    lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = if (flow) Color.White else VinylOrange)
+                    }
+                    lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(if (songId == null && qqMid.isBlank()) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
+                    }
+                    else -> {
+                        val syncedLyrics = remember(lyrics.size, songId, qqMid) {
+                            SyncedLyrics(
+                                lines = lyrics.mapIndexed { index, line ->
+                                    val startMs = line.timeMs.toInt()
+                                    val endMs = (lyrics.getOrNull(index + 1)?.timeMs?.toInt()
+                                        ?: (startMs + 4000)).coerceAtLeast(startMs + 300)
+                                    if (line.syllables.size >= 2) {
+                                        KaraokeLine(
+                                            syllables = line.syllables.map { syllable ->
+                                                KaraokeSyllable(
+                                                    content = syllable.text,
+                                                    start = syllable.startMs.toInt(),
+                                                    end = syllable.endMs.toInt().coerceAtLeast(syllable.startMs.toInt() + 1)
+                                                )
+                                            },
+                                            translation = line.translation.ifBlank { null },
+                                            isAccompaniment = false,
+                                            alignment = KaraokeAlignment.Unspecified,
+                                            start = startMs,
+                                            end = endMs
+                                        )
+                                    } else {
+                                        SyncedLine(
+                                            content = line.text,
+                                            translation = line.translation.ifBlank { null },
+                                            start = startMs,
+                                            end = endMs
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                        val lyricsListState = rememberLazyListState()
+                        val focusedLyricIndex by remember(lyrics) {
+                            derivedStateOf {
+                                lyrics.indexOfLast { it.timeMs <= engine.positionMs + 80 }
+                                    .coerceAtLeast(0)
+                            }
+                        }
+                        LaunchedEffect(focusedLyricIndex, lyrics) {
+                            if (focusedLyricIndex >= 2) {
+                                lyricsListState.animateScrollToItem(focusedLyricIndex - 2)
+                            } else {
+                                lyricsListState.animateScrollToItem(0)
+                            }
+                            lyricsListState.scroll { delay(150) }
+                        }
+                        KaraokeLyricsView(
+                            listState = lyricsListState,
+                            lyrics = syncedLyrics,
+                            currentPosition = { (engine.positionMs + 80).toInt() },
+                            onLineClicked = { line -> engine.seekTo(line.start.toLong()) },
+                            onLinePressed = { line -> engine.seekTo(line.start.toLong()) },
+                            modifier = Modifier.fillMaxSize(),
+                            normalLineTextStyle = androidx.compose.ui.text.TextStyle(
+                                fontSize = 26.sp,
+                                lineHeight = 34.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            textColor = playerTitleColor,
+                            blendMode = androidx.compose.ui.graphics.BlendMode.SrcOver,
+                            useBlurEffect = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
         Box(
             modifier = Modifier.fillMaxSize().background(
@@ -5746,7 +6007,11 @@ fun NowPlayingScreen(
                     )
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val largeCoverSize = maxWidth
+                    val isLandscape = maxWidth > maxHeight
+                    if (isLandscape && showLyrics && !showQueue) {
+                        LandscapeLyricsLayout()
+                    } else {
+                    val largeCoverSize = minOf(maxWidth, (maxHeight - 360.dp).coerceAtLeast(180.dp))
                     val coverTop = (maxHeight - 236.dp - largeCoverSize - 104.dp).coerceAtLeast(8.dp)
                     val density = androidx.compose.ui.platform.LocalDensity.current
                     val morphScale = (56f / largeCoverSize.value) * morph + (1f - morph)
@@ -6068,6 +6333,7 @@ fun NowPlayingScreen(
                     }
                 }
                 }
+                    }
                 }
 
             if (showQualitySheet) {
@@ -6113,42 +6379,42 @@ fun NowPlayingScreen(
                         QualityOption("SK", "沉浸环绕声", "sky", quality == "sky")
                     )
                 }
-                ModalBottomSheet(
-                    onDismissRequest = { showQualitySheet = false },
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                    containerColor = Color(0xFF1B1B1D),
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    dragHandle = {
-                        Box(
-                            Modifier.padding(top = 14.dp, bottom = 6.dp)
-                                .size(width = 44.dp, height = 5.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(Color.White.copy(alpha = 0.28f))
-                        )
-                    }
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                            .padding(bottom = playerNavPadding + 20.dp)
+                Dialog(onDismissRequest = { showQualitySheet = false }) {
+                    Card(
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = CardBg),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
                     ) {
-                        Text(sheetTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            when {
-                                isBuiltin -> "当前播放：${engine.qualityLabel}，上限网易云 320kbps、QQ 128kbps"
-                                isLocal -> "本地文件按原始音质播放"
-                                isPlugin -> "当前播放：${engine.qualityLabel}，插件不支持所选档时自动降档"
-                                else -> "当前播放：${engine.qualityLabel.ifBlank { "未知" }}，拿不到所选音质时自动降档"
-                            },
-                            color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        options.forEach { option ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable {
+                        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(sheetTitle, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        when {
+                                            isBuiltin -> "当前播放：${engine.qualityLabel}，上限网易云 320kbps、QQ 128kbps"
+                                            isLocal -> "本地文件按原始音质播放"
+                                            isPlugin -> "当前播放：${engine.qualityLabel}，插件不支持所选档时自动降档"
+                                            else -> "当前播放：${engine.qualityLabel.ifBlank { "未知" }}，拿不到所选音质时自动降档"
+                                        },
+                                        color = Muted, fontSize = 12.sp
+                                    )
+                                }
+                                Surface(
+                                    color = ChipBg, shape = CircleShape,
+                                    modifier = Modifier.size(34.dp).clickable { showQualitySheet = false }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            options.forEach { option ->
+                                Surface(
+                                    color = if (option.selected) ChipBg else Color.Transparent,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable {
                                         showQualitySheet = false
                                         if (!option.selected) {
                                             when {
@@ -6162,34 +6428,41 @@ fun NowPlayingScreen(
                                             onToast("已切换到${option.label}")
                                         }
                                     }
-                                    .padding(vertical = 9.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier.size(40.dp).clip(CircleShape)
-                                        .background(if (option.selected) Color(0xFF5A1F1F) else Color(0xFF3A4548)),
-                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        option.badge,
-                                        color = if (option.selected) Color(0xFFE5484D) else Color(0xFF9FB3B8),
-                                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(20.dp).clip(CircleShape)
+                                                .background(if (option.selected) VinylOrange else Color.Transparent)
+                                                .then(
+                                                    if (option.selected) Modifier
+                                                    else Modifier.background(Color.Transparent, CircleShape)
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (option.selected) {
+                                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier.size(16.dp).clip(CircleShape)
+                                                        .background(Muted.copy(alpha = 0.25f))
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(
+                                            option.label,
+                                            color = Ink,
+                                            fontSize = 15.sp,
+                                            fontWeight = if (option.selected) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(option.badge, color = Muted, fontSize = 12.sp)
+                                    }
                                 }
-                                Spacer(Modifier.width(14.dp))
-                                Text(
-                                    option.label,
-                                    color = if (option.selected) Color.White else Color.White.copy(alpha = 0.88f),
-                                    fontSize = 15.sp,
-                                    fontWeight = if (option.selected) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (option.selected) {
-                                    Icon(
-                                        Icons.Filled.CheckCircle, contentDescription = "当前音质",
-                                        tint = Color(0xFFE5484D), modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                                Spacer(Modifier.height(4.dp))
                             }
                         }
                     }
