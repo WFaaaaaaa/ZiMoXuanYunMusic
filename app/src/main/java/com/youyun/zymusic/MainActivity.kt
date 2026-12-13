@@ -214,6 +214,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -289,7 +290,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -551,57 +554,215 @@ private fun platformLabel(source: String): String = when (source) {
     else -> "网易云"
 }
 
-private fun downloadTrackFile(
-    context: Context,
-    track: NeteaseTrack,
-    neteaseCookie: String,
-    qqCookie: String
-): Boolean {
-    val url = when {
-        track.source == "qq" || track.qqMid.isNotBlank() ->
-            runCatching { QqMusic.fetchSongUrl(track.qqMid, track.qqMediaMid, qqCookie.ifBlank { null }, "320k").url }.getOrNull()
-        track.source == "netease" && track.id > 0 ->
-            runCatching { Netease.fetchSongUrl(track.id, neteaseCookie.ifBlank { null }, "exhigh")?.first }.getOrNull()
-        else -> null
+
+object UiState {
+    var multiSelectActive by mutableStateOf(false)
+}
+
+object DownloadManager {
+    class Task(
+        val id: Long,
+        val title: String,
+        val artist: String,
+        val coverUrl: String,
+        val fileName: String
+    ) {
+        var progress by mutableStateOf(0f)
+        var downloadedBytes by mutableStateOf(0L)
+        var totalBytes by mutableStateOf(0L)
+        var speedBps by mutableStateOf(0L)
+        var status by mutableStateOf("等待中")
+        @Volatile var paused = false
+        @Volatile var cancelled = false
     }
-    if (url.isNullOrBlank()) return false
-    return runCatching {
-        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-        conn.connectTimeout = 15000
-        conn.readTimeout = 60000
-        conn.setRequestProperty("Referer", "https://music.163.com/")
-        val bytes = conn.inputStream.use { it.readBytes() }
-        if (bytes.isEmpty()) return false
+
+    data class DoneItem(
+        val title: String, val artist: String, val coverUrl: String,
+        val fileName: String, val uri: String, val sizeBytes: Long, val timeMs: Long
+    )
+
+    val tasks = mutableStateListOf<Task>()
+    val doneItems = mutableStateListOf<DoneItem>()
+    private var nextId = 1L
+    private var loaded = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun ensureLoaded(context: Context) {
+        if (loaded) return
+        loaded = true
+        runCatching {
+            val prefs = context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+            val arr = JSONArray(prefs.getString("downloaded_items", "[]") ?: "[]")
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                doneItems.add(
+                    DoneItem(
+                        o.optString("title"), o.optString("artist"), o.optString("cover"),
+                        o.optString("fileName"), o.optString("uri"),
+                        o.optLong("size"), o.optLong("time")
+                    )
+                )
+            }
+        }
+    }
+
+    private fun persistDone(context: Context) {
+        runCatching {
+            val arr = JSONArray()
+            doneItems.forEach { item ->
+                arr.put(
+                    JSONObject().put("title", item.title).put("artist", item.artist)
+                        .put("cover", item.coverUrl).put("fileName", item.fileName)
+                        .put("uri", item.uri).put("size", item.sizeBytes).put("time", item.timeMs)
+                )
+            }
+            context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+                .edit().putString("downloaded_items", arr.toString()).apply()
+        }
+    }
+
+    fun enqueue(context: Context, tracks: List<NeteaseTrack>, neteaseCookie: String, qqCookie: String) {
+        ensureLoaded(context)
+        val appContext = context.applicationContext
+        tracks.forEach { track ->
+            val safeName = (track.name + " - " + track.artists)
+                .replace(Regex("[\\/:*?\"<>|]"), "_").take(80)
+            val task = Task(nextId++, track.name, track.artists, track.coverUrl, safeName)
+            tasks.add(task)
+            scope.launch { runTask(appContext, task, track, neteaseCookie, qqCookie) }
+        }
+    }
+
+    fun togglePause(task: Task) {
+        task.paused = !task.paused
+        task.status = if (task.paused) "已暂停" else "下载中"
+    }
+
+    fun cancel(task: Task) {
+        task.cancelled = true
+        task.paused = false
+        task.status = "已取消"
+    }
+
+    fun removeDone(context: Context, item: DoneItem, deleteFile: Boolean) {
+        doneItems.remove(item)
+        if (deleteFile && item.uri.isNotBlank()) {
+            runCatching { context.contentResolver.delete(Uri.parse(item.uri), null, null) }
+        }
+        persistDone(context)
+    }
+
+    private suspend fun runTask(
+        context: Context, task: Task, track: NeteaseTrack,
+        neteaseCookie: String, qqCookie: String
+    ) {
+        task.status = "获取地址"
+        val url = when {
+            track.source == "qq" || track.qqMid.isNotBlank() ->
+                runCatching { QqMusic.fetchSongUrl(track.qqMid, track.qqMediaMid, qqCookie.ifBlank { null }, "320k").url }.getOrNull()
+            track.source == "netease" && track.id > 0 ->
+                runCatching { Netease.fetchSongUrl(track.id, neteaseCookie.ifBlank { null }, "exhigh")?.first }.getOrNull()
+            else -> null
+        }
+        if (url.isNullOrBlank()) {
+            task.status = "失败：拿不到地址"
+            return
+        }
         val ext = when {
             url.contains(".flac", ignoreCase = true) -> "flac"
             url.contains(".m4a", ignoreCase = true) -> "m4a"
             else -> "mp3"
         }
-        val safeName = (track.name + " - " + track.artists)
-            .replace(Regex("[\\/:*?\"<>|]"), "_").take(80)
-        val resolver = context.contentResolver
-        val values = android.content.ContentValues().apply {
-            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "$safeName.$ext")
-            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, if (ext == "flac") "audio/flac" else "audio/mpeg")
-            if (Build.VERSION.SDK_INT >= 29) {
-                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Music/ZYMusic")
-                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        var uri: Uri? = null
+        try {
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 15000
+            conn.readTimeout = 60000
+            conn.setRequestProperty("Referer", "https://music.163.com/")
+            val total = conn.contentLengthLong
+            task.totalBytes = if (total > 0) total else 0L
+            val resolver = context.contentResolver
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "${task.fileName}.$ext")
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, if (ext == "flac") "audio/flac" else "audio/mpeg")
+                if (Build.VERSION.SDK_INT >= 29) {
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Music/ZYMusic")
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                }
             }
+            val collection = if (Build.VERSION.SDK_INT >= 29) {
+                android.provider.MediaStore.Audio.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            }
+            uri = resolver.insert(collection, values)
+            if (uri == null) {
+                task.status = "失败：无法创建文件"
+                return
+            }
+            task.status = "下载中"
+            var done = 0L
+            var windowStart = System.currentTimeMillis()
+            var windowBytes = 0L
+            conn.inputStream.use { input ->
+                resolver.openOutputStream(uri)?.use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        if (task.cancelled) break
+                        while (task.paused && !task.cancelled) delay(200)
+                        if (task.cancelled) break
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        done += read
+                        windowBytes += read
+                        task.downloadedBytes = done
+                        if (task.totalBytes > 0) task.progress = (done.toFloat() / task.totalBytes).coerceIn(0f, 1f)
+                        val now = System.currentTimeMillis()
+                        if (now - windowStart >= 500) {
+                            task.speedBps = windowBytes * 1000 / (now - windowStart).coerceAtLeast(1)
+                            windowStart = now
+                            windowBytes = 0
+                        }
+                    }
+                }
+            }
+            if (task.cancelled) {
+                runCatching { resolver.delete(uri, null, null) }
+                task.status = "已取消"
+                task.speedBps = 0
+                return
+            }
+            if (done == 0L) {
+                runCatching { resolver.delete(uri, null, null) }
+                task.status = "失败：文件为空"
+                return
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                values.clear()
+                values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+            task.progress = 1f
+            task.speedBps = 0
+            task.status = "已完成"
+            withContext(Dispatchers.Main) {
+                tasks.remove(task)
+                doneItems.add(
+                    0,
+                    DoneItem(
+                        task.title, task.artist, task.coverUrl,
+                        "${task.fileName}.$ext", uri.toString(), done, System.currentTimeMillis()
+                    )
+                )
+                persistDone(context)
+            }
+        } catch (e: Exception) {
+            uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+            task.status = if (task.cancelled) "已取消" else "失败：${e.message ?: "网络错误"}"
+            task.speedBps = 0
         }
-        val collection = if (Build.VERSION.SDK_INT >= 29) {
-            android.provider.MediaStore.Audio.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        } else {
-            android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        }
-        val uri = resolver.insert(collection, values) ?: return false
-        resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return false
-        if (Build.VERSION.SDK_INT >= 29) {
-            values.clear()
-            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-        }
-        true
-    }.getOrDefault(false)
+    }
 }
 
 object ImageCache {
@@ -1780,6 +1941,7 @@ private sealed class AppRoute(val key: String) {
     data class Search(val initialTab: Int) : AppRoute("search-$initialTab-${System.nanoTime()}")
     object Player : AppRoute("player")
     object Stats : AppRoute("stats")
+    object Downloads : AppRoute("downloads")
 }
 
 @Composable
@@ -2394,6 +2556,7 @@ fun ZYMusicApp() {
                             onSettings = { push(AppRoute.Settings()) },
                             onPlaylists = { tab = 1 },
                             onStats = { push(AppRoute.Stats) },
+                            onDownloads = { push(AppRoute.Downloads) },
                             onToast = { toast = it }
                         )
                     }
@@ -2585,6 +2748,7 @@ fun ZYMusicApp() {
                             }
                         )
                         AppRoute.Stats -> PlayStatsScreen(onBack = { popRoute() })
+                        AppRoute.Downloads -> DownloadManagerScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it })
                         is AppRoute.Settings -> SettingsScreen(
                             active = isTop,
                             initialPage = route.page,
@@ -2806,7 +2970,7 @@ fun ZYMusicApp() {
             animationSpec = tween(360),
             label = "capsule-bottom"
         )
-        if (!showSplash && topRoute !is AppRoute.Settings && (topRoute !is AppRoute.Player || playerGestureActive)) {
+        if (!showSplash && !UiState.multiSelectActive && topRoute !is AppRoute.Settings && (topRoute !is AppRoute.Player || playerGestureActive)) {
             AnimatedVisibility(
                 visible = engine.currentTitle.isNotBlank(),
                 enter = if (suppressCapsuleEnter) androidx.compose.animation.EnterTransition.None
@@ -3447,7 +3611,6 @@ fun PlaylistsScreen(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
-    var selectedTab by remember { mutableIntStateOf(0) }
     var localQuery by rememberSaveable { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
     var platformFilter by remember { mutableStateOf("all") }
@@ -3459,11 +3622,9 @@ fun PlaylistsScreen(
     var showImportDialog by remember { mutableStateOf(false) }
     var customNames by remember { mutableStateOf(loadCustomPlaylistNames(prefs)) }
     var openCustom by remember { mutableStateOf<String?>(null) }
-    val labels = listOf("我的歌单", "红心音乐", "收藏歌单", "最近播放")
-    val myOwnAll = playlists.filter { !it.subscribed }
-    val subscribed = (collectedPlaylists + playlists.filter { it.subscribed })
+    val allPlaylists = (playlists + collectedPlaylists)
         .distinctBy { it.source + ":" + it.id }
-    val filteredOwn = myOwnAll.filter { platformFilter == "all" || it.source == platformFilter }
+    val filteredOwn = allPlaylists.filter { platformFilter == "all" || it.source == platformFilter }
     val sortedOwn = when (sortMode) {
         "name" -> filteredOwn.sortedBy { it.name.lowercase() }
         "count" -> filteredOwn.sortedByDescending { it.trackCount }
@@ -3475,7 +3636,6 @@ fun PlaylistsScreen(
         if (sortedOwn.isEmpty()) null
         else sortedOwn[(randomSeed * 7919).mod(sortedOwn.size.coerceAtLeast(1))]
     }
-    val serif = androidx.compose.ui.text.font.FontFamily.Serif
 
     fun playPlaylist(playlist: NeteasePlaylist) {
         scope.launch {
@@ -3602,7 +3762,7 @@ fun PlaylistsScreen(
         item {
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("我的歌单", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink, fontFamily = serif, modifier = Modifier.weight(1f))
+                Text("我的歌单", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
                 Box {
                     Surface(
                         color = CardBg, shape = RoundedCornerShape(999.dp),
@@ -3636,60 +3796,40 @@ fun PlaylistsScreen(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-            ) {
-                labels.forEachIndexed { i, label ->
-                    val chipColor by animateColorAsState(if (selectedTab == i) SoftBlue else ChipBg, tween(240), label = "playlist-chip")
-                    Surface(
-                        color = chipColor, shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.wrapContentWidth().clickable { selectedTab = i }
-                    ) {
-                        Text(
-                            label, fontSize = 13.sp, maxLines = 1, softWrap = false,
-                            color = if (selectedTab == i) OnChip else Muted,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
-                        )
-                    }
-                }
-            }
             Spacer(Modifier.height(14.dp))
         }
-        when (selectedTab) {
-            0 -> {
                 item {
                     Surface(
-                        color = CardBg, shape = RoundedCornerShape(28.dp),
+                        color = CardBg, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        "随机歌单", color = Muted, fontSize = 13.sp, fontFamily = serif,
+                                        "随机歌单", color = Muted, fontSize = 12.sp,
                                         modifier = Modifier.clickable { randomSeed++ }.padding(vertical = 2.dp)
                                     )
                                     Spacer(Modifier.height(8.dp))
                                     Text(
                                         randomPlaylist?.name ?: "还没有歌单",
-                                        color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                                        fontFamily = serif, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                        lineHeight = 30.sp
+                                        color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 24.sp
                                     )
                                     Spacer(Modifier.height(8.dp))
                                     Text(
                                         if (randomPlaylist != null) "${randomPlaylist.trackCount} 首 · ${platformLabel(randomPlaylist.source)}"
                                         else "登录后同步你的歌单",
-                                        color = Muted, fontSize = 13.sp, fontFamily = serif
+                                        color = Muted, fontSize = 12.sp
                                     )
                                 }
                                 Box(
-                                    modifier = Modifier.width(178.dp).height(158.dp)
+                                    modifier = Modifier.width(150.dp).height(132.dp)
                                         .clickable { randomPlaylist?.let(onPlaylist) }
                                 ) {
                                     Box(
-                                        modifier = Modifier.size(138.dp).offset(x = 44.dp, y = 8.dp)
+                                        modifier = Modifier.size(112.dp).offset(x = 42.dp, y = 6.dp)
                                             .clip(CircleShape)
                                             .background(
                                                 Brush.radialGradient(
@@ -3718,14 +3858,13 @@ fun PlaylistsScreen(
                                     val backCover = sortedOwn.getOrNull(1)?.coverUrl ?: randomPlaylist?.coverUrl.orEmpty()
                                     CoverImage(
                                         backCover,
-                                        Modifier.size(124.dp).offset(x = 16.dp, y = 2.dp)
-                                            .graphicsLayer { rotationZ = 2.5f }
+                                        Modifier.size(100.dp).offset(x = 14.dp, y = 0.dp)
                                             .clip(RoundedCornerShape(10.dp))
                                             .border(2.dp, CardBg, RoundedCornerShape(10.dp))
                                     )
                                     CoverImage(
                                         randomPlaylist?.coverUrl.orEmpty(),
-                                        Modifier.size(128.dp).offset(x = 0.dp, y = 16.dp)
+                                        Modifier.size(104.dp).offset(x = 0.dp, y = 14.dp)
                                             .shadow(8.dp, RoundedCornerShape(10.dp))
                                             .clip(RoundedCornerShape(10.dp))
                                             .border(2.dp, CardBg, RoundedCornerShape(10.dp))
@@ -3742,7 +3881,7 @@ fun PlaylistsScreen(
                                 ) {
                                     Icon(Icons.Filled.Add, contentDescription = null, tint = Ink, modifier = Modifier.size(20.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("新建歌单", color = Ink, fontSize = 15.sp, fontFamily = serif)
+                                    Text("新建歌单", color = Ink, fontSize = 14.sp)
                                 }
                                 Box(Modifier.width(1.dp).height(28.dp).background(OutlineSoft.copy(alpha = 0.6f)).align(Alignment.CenterVertically))
                                 Row(
@@ -3752,16 +3891,16 @@ fun PlaylistsScreen(
                                 ) {
                                     Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Ink, modifier = Modifier.size(20.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("导入歌单", color = Ink, fontSize = 15.sp, fontFamily = serif)
+                                    Text("导入歌单", color = Ink, fontSize = 14.sp)
                                 }
                             }
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
-                    Surface(color = CardBg, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f), modifier = Modifier.padding(horizontal = 20.dp))
+                    Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("全部歌单", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, fontFamily = serif)
+                                Text("全部歌单", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.width(10.dp))
                                 Text("$totalCount 个", color = Muted, fontSize = 13.sp)
                                 Spacer(Modifier.weight(1f))
@@ -3786,21 +3925,27 @@ fun PlaylistsScreen(
                                 }
                             }
                             if (searchOpen) {
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedTextField(
-                                    value = localQuery, onValueChange = { localQuery = it },
-                                    placeholder = { Text("搜索本页歌单", fontSize = 14.sp) },
-                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                    trailingIcon = {
-                                        if (localQuery.isNotEmpty()) {
-                                            IconButton(onClick = { localQuery = "" }) {
-                                                Icon(Icons.Filled.Close, contentDescription = "清除")
+                                Spacer(Modifier.height(4.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.width(10.dp))
+                                    androidx.compose.foundation.text.BasicTextField(
+                                        value = localQuery,
+                                        onValueChange = { localQuery = it },
+                                        singleLine = true,
+                                        textStyle = androidx.compose.ui.text.TextStyle(color = Ink, fontSize = 15.sp),
+                                        modifier = Modifier.weight(1f).padding(vertical = 10.dp),
+                                        decorationBox = { inner ->
+                                            if (localQuery.isEmpty()) {
+                                                Text("搜索歌单", color = Muted, fontSize = 15.sp)
                                             }
+                                            inner()
                                         }
-                                    },
-                                    singleLine = true, shape = RoundedCornerShape(24.dp),
-                                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                                )
+                                    )
+                                    IconButton(onClick = { searchOpen = false; localQuery = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "关闭搜索", tint = Muted)
+                                    }
+                                }
                             }
                             HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f), modifier = Modifier.padding(top = 10.dp))
                             if (!loggedIn && sortedOwn.isEmpty() && customVisible.isEmpty()) {
@@ -3808,7 +3953,7 @@ fun PlaylistsScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 26.dp)
                                 ) {
-                                    Text("登录后显示你的歌单", color = Muted, fontFamily = serif)
+                                    Text("登录后显示你的歌单", color = Muted)
                                     Spacer(Modifier.height(12.dp))
                                     Button(
                                         onClick = onLogin,
@@ -3821,7 +3966,7 @@ fun PlaylistsScreen(
                                     CircularProgressIndicator(color = VinylOrange)
                                 }
                             } else if (totalCount == 0) {
-                                Text("这个平台下还没有歌单", color = Muted, fontFamily = serif, modifier = Modifier.padding(vertical = 24.dp))
+                                Text("这个平台下还没有歌单", color = Muted, modifier = Modifier.padding(vertical = 24.dp))
                             }
                         }
                     }
@@ -3841,7 +3986,7 @@ fun PlaylistsScreen(
                             CoverImage(tracks.firstOrNull()?.coverUrl.orEmpty(), Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, fontFamily = serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(4.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.size(5.dp).clip(CircleShape).background(VinylOrange))
@@ -3885,12 +4030,12 @@ fun PlaylistsScreen(
                             CoverImage(playlist.coverUrl, Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(playlist.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, fontFamily = serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(playlist.name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(4.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.size(5.dp).clip(CircleShape).background(VinylOrange))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("${platformLabel(playlist.source)} · ${playlist.trackCount} 首", color = Muted, fontSize = 12.sp)
+                                    Text((if (playlist.subscribed) "收藏 · " else "") + "${platformLabel(playlist.source)} · ${playlist.trackCount} 首", color = Muted, fontSize = 12.sp)
                                 }
                             }
                             IconButton(onClick = { playPlaylist(playlist) }) {
@@ -3916,57 +4061,14 @@ fun PlaylistsScreen(
                         }
                     }
                 }
-            }
-            1 -> {
-                item { SectionTitle("红心音乐 (${favoriteTracks.size})") }
-                if (favoriteTracks.isEmpty()) {
-                    item { EmptyText("还没有红心音乐，在播放界面点爱心添加") }
-                } else {
-                    itemsIndexed(favoriteTracks, key = { index, track -> index.toString() + "|" + track.key() }) { index, track ->
-                        SavedTrackRow(track, engine.currentTitle == track.title && engine.playing) {
-                            engine.playQueue(favoriteTracks.map { it.toQueueItem() }, index)
-                        }
-                    }
+
+                item {
+                    Surface(
+                        color = CardBg,
+                        shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
+                        modifier = Modifier.fillMaxWidth().height(14.dp)
+                    ) {}
                 }
-            }
-            2 -> {
-                item { SectionTitle("收藏歌单 (${subscribed.size})") }
-                if (loading && playlists.isEmpty() && subscribed.isEmpty()) {
-                    item { LoadingBox() }
-                } else if (subscribed.isEmpty()) {
-                    item { EmptyText("还没有收藏的歌单，在歌单详情点爱心收藏") }
-                } else {
-                    itemsIndexed(subscribed, key = { index, playlist -> index.toString() + "|" + playlist.source + playlist.id }) { _, playlist ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { onPlaylist(playlist) }.padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CoverImage(playlist.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(playlist.name, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${platformLabel(playlist.source)} · ${playlist.trackCount} 首", color = Muted, fontSize = 12.sp)
-                            }
-                            IconButton(onClick = { playPlaylist(playlist) }) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
-                            }
-                        }
-                    }
-                }
-            }
-            else -> {
-                item { SectionTitle("最近播放 (${recentTracks.size})") }
-                if (recentTracks.isEmpty()) {
-                    item { EmptyText("还没有播放记录，点一首歌开始吧") }
-                } else {
-                    itemsIndexed(recentTracks, key = { index, track -> index.toString() + "|" + track.key() }) { index, track ->
-                        SavedTrackRow(track, engine.currentTitle == track.title && engine.playing) {
-                            engine.playQueue(recentTracks.map { it.toQueueItem() }, index)
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -4174,6 +4276,8 @@ fun PlaylistDetailScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var multiSelect by remember { mutableStateOf(false) }
+    LaunchedEffect(multiSelect) { UiState.multiSelectActive = multiSelect }
+    DisposableEffect(Unit) { onDispose { UiState.multiSelectActive = false } }
     val selectedIndices = remember { mutableStateListOf<Int>() }
     var showSortSheet by remember { mutableStateOf(false) }
     var showPlaylistMenu by remember { mutableStateOf(false) }
@@ -4181,7 +4285,6 @@ fun PlaylistDetailScreen(
     var showOpsSheet by remember { mutableStateOf(false) }
     var addToTracks by remember { mutableStateOf<List<NeteaseTrack>>(emptyList()) }
     var showAddToSheet by remember { mutableStateOf(false) }
-    var downloading by remember { mutableStateOf(false) }
     val displayTracks = remember(tracks.toList(), sortMode, searchQuery) {
         val indexed = tracks.mapIndexed { index, track -> index to track }
         val filtered = if (searchQuery.isBlank()) indexed else indexed.filter { (_, track) ->
@@ -4206,29 +4309,8 @@ fun PlaylistDetailScreen(
         showOpsSheet = true
     }
     fun doDownload(list: List<NeteaseTrack>) {
-        if (downloading) {
-            onToast("正在下载，请稍等")
-            return
-        }
-        downloading = true
-        onToast("开始下载 ${list.size} 首到 Music/ZYMusic")
-        detailScope.launch {
-            var ok = 0
-            list.forEach { track ->
-                val done = withContext(Dispatchers.IO) {
-                    downloadTrackFile(detailContext.applicationContext, track, cookie, qqCookie)
-                }
-                if (done) ok++
-            }
-            downloading = false
-            onToast(
-                when {
-                    ok == list.size -> "已下载 $ok 首到 Music/ZYMusic"
-                    ok > 0 -> "下载完成 $ok/${list.size} 首，其余平台暂不支持或拿不到地址"
-                    else -> "下载失败，这个平台暂不支持或拿不到播放地址"
-                }
-            )
-        }
+        DownloadManager.enqueue(detailContext.applicationContext, list, cookie, qqCookie)
+        onToast("已加入下载 ${list.size} 首，可在「我的 - 下载管理」查看进度")
     }
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         Box(
@@ -4441,7 +4523,7 @@ fun PlaylistDetailScreen(
                         }
                         if (multiSelect) {
                             Box(
-                                modifier = Modifier.size(30.dp).clip(CircleShape)
+                                modifier = Modifier.size(22.dp).clip(CircleShape)
                                     .background(if (isSelected) Color(0xFFE5484D) else Color.Transparent)
                                     .border(
                                         if (isSelected) 0.dp else 1.5.dp,
@@ -4454,7 +4536,7 @@ fun PlaylistDetailScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isSelected) {
-                                    Icon(Icons.Filled.Check, contentDescription = "已选", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.Check, contentDescription = "已选", tint = Color.White, modifier = Modifier.size(13.dp))
                                 }
                             }
                         } else {
@@ -4507,7 +4589,7 @@ fun PlaylistDetailScreen(
             Surface(
                 color = CardBg, shape = RoundedCornerShape(999.dp), shadowElevation = 10.dp,
                 modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(horizontal = 14.dp, vertical = 92.dp)
+                    .padding(horizontal = 14.dp, vertical = 24.dp)
                     .fillMaxWidth()
             ) {
                 Row(
@@ -4719,7 +4801,7 @@ fun PlaylistDetailScreen(
                             onToast(if (added > 0) "已收藏 $added 首" else "这些歌已经在红心音乐里了")
                             showOpsSheet = false
                         },
-                        Triple(Icons.Filled.Download, if (downloading) "下载中…" else "下载") {
+                        Triple(Icons.Filled.Download, "下载") {
                             val list = opsTracks
                             showOpsSheet = false
                             doDownload(list)
@@ -4736,11 +4818,11 @@ fun PlaylistDetailScreen(
                         }
                     ).forEach { (icon, label, action) ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().clickable { action() }.padding(vertical = 16.dp),
+                            modifier = Modifier.fillMaxWidth().clickable { action() }.padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(25.dp))
-                            Spacer(Modifier.width(18.dp))
+                            Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(23.dp))
+                            Spacer(Modifier.width(16.dp))
                             Text(label, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
                             if (label == "添加到歌单") {
                                 Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
@@ -5219,6 +5301,7 @@ fun MineScreen(
     onSettings: () -> Unit,
     onPlaylists: () -> Unit,
     onStats: () -> Unit = {},
+    onDownloads: () -> Unit = {},
     onToast: (String) -> Unit
 ) {
     var showQr by remember { mutableStateOf(false) }
@@ -5316,6 +5399,30 @@ fun MineScreen(
                     Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                color = CardBg, shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth().clickable { onDownloads() }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(48.dp).clip(CircleShape).background(ChipBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = "下载管理", tint = VinylOrange, modifier = Modifier.size(26.dp))
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("下载管理", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Spacer(Modifier.height(3.dp))
+                        Text("查看下载进度与已下载音乐", color = Muted, fontSize = 13.sp)
+                    }
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
+                }
+            }
             SectionTitle("音乐库管理")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 listOf(
@@ -5374,6 +5481,25 @@ object PlayStats {
 
     private fun today(): String = java.time.LocalDate.now().toString()
 
+    fun splitArtists(raw: String): List<String> =
+        raw.split("/", "、", ",", "，", " & ", " feat. ", " feat ", " ft. ", " ft ")
+            .map { it.trim().replace(Regex("\\s+"), " ") }
+            .filter { it.isNotBlank() }
+            .distinctBy { artistKey(it) }
+
+    fun artistKey(name: String): String {
+        val cleaned = name.lowercase()
+            .replace(Regex("""[\s\u3000·・._\-—'’"“”()（）\[\]【】]"""), "")
+        val sb = StringBuilder()
+        var last: Char? = null
+        var run = 0
+        for (ch in cleaned) {
+            if (ch == last) run++ else { last = ch; run = 1 }
+            if (run <= 2) sb.append(ch)
+        }
+        return sb.toString()
+    }
+
     private fun dayObj(root: JSONObject, date: String): JSONObject {
         val days = root.optJSONObject("days") ?: JSONObject().also { root.put("days", it) }
         return days.optJSONObject(date) ?: JSONObject().also { days.put(date, it) }
@@ -5398,9 +5524,9 @@ object PlayStats {
             song.put("artist", track.artist)
             song.put("cover", track.coverUrl)
             song.put("plays", song.optInt("plays") + 1)
-            if (track.artist.isNotBlank()) {
+            splitArtists(track.artist).forEach { name ->
                 val artists = root.optJSONObject("artists") ?: JSONObject().also { root.put("artists", it) }
-                val artist = artists.optJSONObject(track.artist) ?: JSONObject().also { artists.put(track.artist, it) }
+                val artist = artists.optJSONObject(name) ?: JSONObject().also { artists.put(name, it) }
                 artist.put("plays", artist.optInt("plays") + 1)
             }
             save(prefs, root)
@@ -5423,9 +5549,9 @@ object PlayStats {
             song.put("artist", track.artist)
             if (track.coverUrl.isNotBlank()) song.put("cover", track.coverUrl)
             song.put("sec", song.optLong("sec") + seconds)
-            if (track.artist.isNotBlank()) {
+            splitArtists(track.artist).forEach { name ->
                 val artists = root.optJSONObject("artists") ?: JSONObject().also { root.put("artists", it) }
-                val artist = artists.optJSONObject(track.artist) ?: JSONObject().also { artists.put(track.artist, it) }
+                val artist = artists.optJSONObject(name) ?: JSONObject().also { artists.put(name, it) }
                 artist.put("sec", artist.optLong("sec") + seconds)
             }
             save(prefs, root)
@@ -5500,13 +5626,29 @@ object PlayStats {
             )
         }
         val artistsObj = root.optJSONObject("artists") ?: JSONObject()
-        val artists = mutableListOf<ArtistStat>()
+        val mergedArtists = linkedMapOf<String, ArtistStat>()
         val artistKeys = artistsObj.keys()
         while (artistKeys.hasNext()) {
-            val name = artistKeys.next()
-            val obj = artistsObj.optJSONObject(name) ?: continue
-            artists.add(ArtistStat(name, obj.optInt("plays"), obj.optLong("sec"), obj.optString("avatar")))
+            val rawName = artistKeys.next()
+            val obj = artistsObj.optJSONObject(rawName) ?: continue
+            val names = splitArtists(rawName).ifEmpty { listOf(rawName.trim()) }
+            names.forEach { name ->
+                val key = artistKey(name)
+                if (key.isBlank()) return@forEach
+                val existing = mergedArtists[key]
+                mergedArtists[key] = if (existing == null) {
+                    ArtistStat(name, obj.optInt("plays"), obj.optLong("sec"), obj.optString("avatar"))
+                } else {
+                    ArtistStat(
+                        if (name.length < existing.name.length) name else existing.name,
+                        existing.plays + obj.optInt("plays"),
+                        existing.seconds + obj.optLong("sec"),
+                        existing.avatar.ifBlank { obj.optString("avatar") }
+                    )
+                }
+            }
         }
+        val artists = mergedArtists.values.toList()
         return Summary(
             totalSeconds = allDays.sumOf { it.seconds },
             totalPlays = allDays.sumOf { it.plays },
@@ -5528,6 +5670,128 @@ private fun formatListenDuration(seconds: Long): String {
     val hours = minutes / 60
     val rest = minutes % 60
     return if (rest == 0L) "${hours}小时" else "${hours}小时${rest}分钟"
+}
+
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024 -> String.format("%.1f MB", bytes / 1024f / 1024f)
+    bytes >= 1024 -> String.format("%.0f KB", bytes / 1024f)
+    else -> "$bytes B"
+}
+
+@Composable
+fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -> Unit) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { DownloadManager.ensureLoaded(context) }
+    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+            contentPadding = PaddingValues(bottom = 96.dp)
+        ) {
+            item {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) {
+                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
+                    }
+                    Text("下载管理", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)
+                }
+                SectionTitle("正在下载 (${DownloadManager.tasks.size})")
+                if (DownloadManager.tasks.isEmpty()) {
+                    Text("暂无下载任务，在歌单里点下载后这里看进度", color = Muted, fontSize = 13.sp)
+                }
+            }
+            itemsIndexed(DownloadManager.tasks, key = { _, task -> task.id }) { _, task ->
+                Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CoverImage(task.coverUrl, Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)))
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(task.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(task.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(
+                                if (task.totalBytes > 0) "${(task.progress * 100).toInt()}%" else task.status,
+                                color = VinylOrange, fontWeight = FontWeight.Bold, fontSize = 14.sp
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = { task.progress },
+                            color = VinylOrange,
+                            trackColor = ChipBg,
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp))
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                buildString {
+                                    append(task.status)
+                                    append(" · ")
+                                    append(formatBytes(task.downloadedBytes))
+                                    if (task.totalBytes > 0) append(" / " + formatBytes(task.totalBytes))
+                                    if (task.speedBps > 0) append(" · " + formatBytes(task.speedBps) + "/s")
+                                },
+                                color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f)
+                            )
+                            if (!task.status.startsWith("失败") && task.status != "已取消") {
+                                TextButton(onClick = { DownloadManager.togglePause(task) }) {
+                                    Text(if (task.paused) "继续" else "暂停", color = VinylOrange, fontSize = 13.sp)
+                                }
+                                TextButton(onClick = { DownloadManager.cancel(task) }) {
+                                    Text("取消", color = Color(0xFFD64545), fontSize = 13.sp)
+                                }
+                            } else {
+                                TextButton(onClick = { DownloadManager.tasks.remove(task) }) {
+                                    Text("清除", color = Muted, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item { SectionTitle("已下载 (${DownloadManager.doneItems.size})") }
+            if (DownloadManager.doneItems.isEmpty()) {
+                item { Text("还没有已下载的音乐", color = Muted, fontSize = 13.sp) }
+            } else {
+                itemsIndexed(DownloadManager.doneItems, key = { index, item -> index.toString() + "|" + item.uri }) { index, item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            engine.playQueue(
+                                DownloadManager.doneItems.map {
+                                    QueueItem(it.title, it.artist, localUri = Uri.parse(it.uri), coverUrl = it.coverUrl, source = "local")
+                                },
+                                index
+                            )
+                        }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverImage(item.coverUrl, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${item.artist} · ${formatBytes(item.sizeBytes)}", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = {
+                            engine.playQueue(
+                                listOf(QueueItem(item.title, item.artist, localUri = Uri.parse(item.uri), coverUrl = item.coverUrl, source = "local")),
+                                0
+                            )
+                        }) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
+                        }
+                        IconButton(onClick = {
+                            DownloadManager.removeDone(context, item, deleteFile = true)
+                            onToast("已删除下载文件")
+                        }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "删除", tint = Muted, modifier = Modifier.size(21.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
