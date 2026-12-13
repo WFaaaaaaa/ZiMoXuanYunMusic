@@ -43,6 +43,9 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
@@ -1065,17 +1068,6 @@ fun ZYMusicApp() {
             BottomNav(tab) { tab = it }
         }
 
-        if (routeStack.isEmpty()) {
-            AnimatedVisibility(
-                visible = engine.currentTitle.isNotBlank(),
-                enter = slideInVertically(tween(320)) { it } + fadeIn(tween(240)),
-                exit = slideOutVertically(tween(240)) { it } + fadeOut(tween(180)),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 66.dp)
-            ) {
-                CapsulePlayer(engine) { push(AppRoute.Player) }
-            }
-        }
-
         routeStack.forEachIndexed { routeIndex, route ->
             val isTop = routeIndex == routeStack.lastIndex
             Box(
@@ -1176,6 +1168,20 @@ fun ZYMusicApp() {
             }
         }
 
+        val topRoute = routeStack.lastOrNull()
+        if (topRoute !is AppRoute.Settings && topRoute !is AppRoute.Player) {
+            AnimatedVisibility(
+                visible = engine.currentTitle.isNotBlank(),
+                enter = slideInVertically(tween(320)) { it } + fadeIn(tween(240)),
+                exit = slideOutVertically(tween(240)) { it } + fadeOut(tween(180)),
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = if (routeStack.isEmpty()) 54.dp else 16.dp)
+                    .zIndex(20f)
+            ) {
+                CapsulePlayer(engine) { push(AppRoute.Player) }
+            }
+        }
+
         AnimatedVisibility(
             visible = showSplash,
             enter = fadeIn(tween(300)),
@@ -1249,12 +1255,12 @@ private fun SplashScreen() {
 
 @Composable
 fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
-    Surface(color = CardBg, shadowElevation = 8.dp) {
-        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+    Surface(color = Paper, shadowElevation = 0.dp) {
+        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
             val items = listOf(
-                Triple(Icons.Filled.Home, "主页", 0),
-                Triple(Icons.Filled.LibraryMusic, "歌单", 1),
-                Triple(Icons.Filled.Person, "我的", 2)
+                Triple(Icons.Outlined.Home, "主页", 0),
+                Triple(Icons.Outlined.LibraryMusic, "歌单", 1),
+                Triple(Icons.Outlined.Person, "我的", 2)
             )
             items.forEach { (icon, label, index) ->
                 Column(
@@ -1267,7 +1273,6 @@ fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
                         tint = if (tab == index) VinylOrange else Muted,
                         modifier = Modifier.size(26.dp).graphicsLayer(scaleX = iconScale, scaleY = iconScale)
                     )
-                    Text(label, fontSize = 12.sp, color = if (tab == index) VinylOrange else Muted)
                 }
             }
         }
@@ -1368,7 +1373,6 @@ fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
         shape = RoundedCornerShape(24.dp),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
-        border = BorderStroke(1.5.dp, VinylOrange.copy(alpha = if (IsDarkTheme) 0.45f else 0.30f)),
         modifier = Modifier.fillMaxWidth()
             .background(
                 Brush.horizontalGradient(listOf(ChipBg, CardBg, CardBg)),
@@ -1378,14 +1382,14 @@ fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
     ) {
         Column {
             Row(
-                modifier = Modifier.padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp),
+                modifier = Modifier.padding(start = 6.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val coverScale by animateFloatAsState(if (engine.playing) 1f else 0.88f, spring(), label = "capsule-cover")
                 CoverImage(
                     engine.currentCover,
-                    Modifier.size(34.dp).graphicsLayer(scaleX = coverScale, scaleY = coverScale)
-                        .clip(RoundedCornerShape(17.dp))
+                    Modifier.size(30.dp).graphicsLayer(scaleX = coverScale, scaleY = coverScale)
+                        .clip(RoundedCornerShape(15.dp))
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1395,7 +1399,7 @@ fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
                 IconButton(onClick = { engine.previous() }, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Filled.SkipPrevious, contentDescription = "上一首", tint = Ink, modifier = Modifier.size(22.dp))
                 }
-                Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(34.dp).clickable { engine.toggle() }) {
+                Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(30.dp).clickable { engine.toggle() }) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             if (engine.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -1417,7 +1421,7 @@ fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
                             .height(2.dp).background(VinylOrange)
                     )
                 }
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(2.dp))
             }
         }
     }
@@ -2465,6 +2469,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var cacheBytes by remember { mutableLongStateOf(ImageCache.cacheSizeBytes(context)) }
+    var settingsPage by rememberSaveable { mutableStateOf("main") }
+    BackHandler(enabled = settingsPage != "main") { settingsPage = "main" }
     val qualityDescriptions = mapOf(
         "sky" to "空间感更强，适合耳机",
         "jymaster" to "母带级细节，文件最大",
@@ -2487,9 +2493,32 @@ fun SettingsScreen(
             item {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) { Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp)) }
-                    Text("设置", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    IconButton(onClick = { if (settingsPage == "main") onBack() else settingsPage = "main" }, modifier = Modifier.offset(x = (-7).dp)) { Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp)) }
+                    Text(
+                        when (settingsPage) {
+                            "appearance" -> "外观"
+                            "quality" -> "音质"
+                            "effect" -> "音效"
+                            "data" -> "数据与缓存"
+                            else -> "设置"
+                        },
+                        fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink
+                    )
                 }
+                if (settingsPage == "main") {
+                    Spacer(Modifier.height(14.dp))
+                    Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column {
+                            SettingsEntryRow(Icons.Filled.DarkMode, "外观", when (themeMode) { "dark" -> "暗色"; "light" -> "浅色"; else -> "跟随系统" }) { settingsPage = "appearance" }
+                            SettingsEntryRow(Icons.Filled.GraphicEq, "音质", Netease.qualityLevels.firstOrNull { it.first == quality }?.second ?: quality) { settingsPage = "quality" }
+                            SettingsEntryRow(Icons.Filled.MusicNote, "音效", effects.firstOrNull { it.first == effect }?.second ?: effect) { settingsPage = "effect" }
+                            SettingsEntryRow(Icons.Filled.Delete, "数据与缓存", "图片缓存、搜索历史、最近播放") { settingsPage = "data" }
+                        }
+                    }
+                    Spacer(Modifier.height(22.dp))
+                    Text("ZYMusic v2.7.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                }
+                if (settingsPage == "appearance") {
                 SectionTitle("外观")
                 Text("暗色模式会立即应用到整个应用", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
@@ -2533,11 +2562,14 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
+                if (settingsPage == "quality") {
                 SectionTitle("播放音质")
                 Text("拿不到所选音质时会自动降档，播放页会显示实际音质", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
+                }
             }
-            itemsIndexed(Netease.qualityLevels.chunked(2)) { _, row ->
+            if (settingsPage == "quality") itemsIndexed(Netease.qualityLevels.chunked(2)) { _, row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 12.dp)) {
                     row.forEach { (level, label) ->
                         val selected = quality == level
@@ -2571,11 +2603,14 @@ fun SettingsScreen(
                 }
             }
             item {
+                if (settingsPage == "quality") Spacer(Modifier.height(8.dp))
+                if (settingsPage == "effect") {
                 SectionTitle("播放音效")
                 Text("切换后立即作用到正在播放的歌曲", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
+                }
             }
-            itemsIndexed(effects.chunked(2)) { _, row ->
+            if (settingsPage == "effect") itemsIndexed(effects.chunked(2)) { _, row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 12.dp)) {
                     row.forEach { (value, label, description) ->
                         val selected = effect == value
@@ -2609,6 +2644,8 @@ fun SettingsScreen(
                 }
             }
             item {
+                if (settingsPage == "effect") Spacer(Modifier.height(8.dp))
+                if (settingsPage == "data") {
                 SectionTitle("数据与缓存")
                 Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                     Column {
@@ -2627,11 +2664,28 @@ fun SettingsScreen(
                         SettingsActionRow("清空最近播放", "删除本机保存的播放记录", onClearRecent)
                     }
                 }
-                Spacer(Modifier.height(22.dp))
-                Text("ZYMusic v2.6.6", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                }
                 Spacer(Modifier.height(24.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsEntryRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(38.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text(value, color = Muted, fontSize = 13.sp)
+        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
     }
 }
 
