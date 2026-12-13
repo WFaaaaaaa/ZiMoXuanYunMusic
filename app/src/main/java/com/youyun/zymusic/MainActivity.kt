@@ -1652,7 +1652,7 @@ fun MorePlaylistsScreen(
             when {
                 loading && playlists.isEmpty() -> LoadingBox()
                 playlists.isEmpty() -> EmptyText("推荐歌单暂时没加载出来，点右上角刷新试试")
-                else -> PlaylistGrid(playlists, onPlaylist)
+                else -> PlaylistGrid(playlists, onPlaylist = onPlaylist)
             }
         }
     }
