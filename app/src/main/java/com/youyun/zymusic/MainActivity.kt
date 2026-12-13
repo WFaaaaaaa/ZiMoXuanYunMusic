@@ -2053,7 +2053,7 @@ fun ZYMusicApp() {
                         else -> MineScreen(
                             profile = profile, loggedIn = cookie.isNotBlank(),
                             qqProfile = qqProfile, qqLoggedIn = qqCookie.isNotBlank(),
-                            onQqLogin = { push(AppRoute.Settings("source")) },
+                            onGoSource = { push(AppRoute.Settings("source")) },
                             playlistCount = myPlaylists.size + qqPlaylists.size,
                             favoriteCount = favoriteTracks.size,
                             onLoginSuccess = { newCookie ->
@@ -4026,7 +4026,7 @@ fun MineScreen(
     loggedIn: Boolean,
     qqProfile: QqProfile? = null,
     qqLoggedIn: Boolean = false,
-    onQqLogin: () -> Unit = {},
+    onGoSource: () -> Unit = {},
     playlistCount: Int,
     favoriteCount: Int,
     onLoginSuccess: (String) -> Unit,
@@ -4051,6 +4051,8 @@ fun MineScreen(
             onToast = onToast
         )
     }
+    val mineContext = LocalContext.current
+    val totalListenSeconds = remember { PlayStats.summary(mineContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE)).totalSeconds }
     LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Spacer(Modifier.height(14.dp))
@@ -4095,9 +4097,7 @@ fun MineScreen(
                         listOf<Triple<String, String, () -> Unit>>(
                             Triple(playlistCount.toString(), "歌单", onPlaylists),
                             Triple(favoriteCount.toString(), "我喜欢", onFavorites),
-                            Triple(if (loggedIn) "已登录" else "未登录", "网易云") {
-                                if (loggedIn) onPlaylists() else showQr = true
-                            }
+                            Triple(formatListenDuration(totalListenSeconds), "听歌总时长", onStats)
                         ).forEach { (value, label, action) ->
                             Column(
                                 modifier = Modifier.weight(1f).clickable { action() }.padding(vertical = 4.dp),
@@ -4108,43 +4108,6 @@ fun MineScreen(
                             }
                         }
                     }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Surface(
-                color = ChipBg, shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.fillMaxWidth().clickable { onQqLogin() }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (qqLoggedIn && qqProfile != null && qqProfile.avatarUrl.isNotBlank()) {
-                        CoverImage(qqProfile.avatarUrl, Modifier.size(56.dp).clip(CircleShape))
-                    } else {
-                        Box(
-                            Modifier.size(56.dp).clip(CircleShape).background(VinylOrange),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
-                        }
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            if (qqLoggedIn) {
-                                (qqProfile?.nickname?.ifBlank { "QQ 音乐用户" } ?: "QQ 音乐用户") +
-                                    if (qqProfile?.vip == true) " · 绿钻会员" else ""
-                            } else "QQ 音乐未登录",
-                            fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            if (qqLoggedIn) "QQ 音乐已登录，会员歌曲可播放" else "扫码登录 QQ 音乐，同步你的歌单",
-                            color = Muted, fontSize = 13.sp
-                        )
-                    }
-                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -4197,14 +4160,14 @@ fun MineScreen(
                 ) { Text("退出网易云登录") }
             } else {
                 Button(
-                    onClick = { showQr = true },
+                    onClick = onGoSource,
                     colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Filled.QrCode2, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("网易云扫码登录")
+                    Text("前往扫码登录")
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -6249,6 +6212,20 @@ private fun SourceSettingsContent(
             onToast = onToast
         )
     }
+    SectionTitle("账号登录")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            SettingsEntryRow(Icons.Outlined.MusicNote, "网易云音乐", if (neteaseLoggedIn) "已登录" else "未登录") {
+                if (!neteaseLoggedIn) showNeteaseQr = true else onToast("网易云已登录，退出登录在“我的”页面")
+            }
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "QQ音乐", if (qqLoggedIn) qqNickname.ifBlank { "已登录" } else "未登录") {
+                if (!qqLoggedIn) showQqQr = true
+            }
+            if (qqLoggedIn) {
+                SettingsEntryRow(Icons.Outlined.Close, "退出 QQ 音乐登录", "") { onQqLogout() }
+            }
+        }
+    }
     SectionTitle("结果返回")
     Text("决定搜索、推荐歌单等结果从哪个平台返回，不影响播放地址从哪里获取。", color = Muted, fontSize = 12.sp)
     Spacer(Modifier.height(8.dp))
@@ -6302,20 +6279,6 @@ private fun SourceSettingsContent(
                         tint = if (playSource == value) VinylOrange else Muted
                     )
                 }
-            }
-        }
-    }
-    SectionTitle("账号登录")
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column {
-            SettingsEntryRow(Icons.Outlined.MusicNote, "网易云音乐", if (neteaseLoggedIn) "已登录" else "未登录") {
-                if (!neteaseLoggedIn) showNeteaseQr = true else onToast("网易云已登录，退出登录在“我的”页面")
-            }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "QQ音乐", if (qqLoggedIn) qqNickname.ifBlank { "已登录" } else "未登录") {
-                if (!qqLoggedIn) showQqQr = true
-            }
-            if (qqLoggedIn) {
-                SettingsEntryRow(Icons.Outlined.Close, "退出 QQ 音乐登录", "") { onQqLogout() }
             }
         }
     }
