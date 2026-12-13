@@ -4385,7 +4385,7 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Box(modifier = Modifier.fillMaxWidth().height(236.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().height(236.dp)) {
                 AnimatedVisibility(
                     visible = !showLyrics,
                     enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 },
