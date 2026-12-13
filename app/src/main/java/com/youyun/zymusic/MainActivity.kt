@@ -2357,7 +2357,7 @@ fun MineScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Text("ZYMusic v2.6.1", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("ZYMusic v2.6.2", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -2542,7 +2542,7 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(22.dp))
-                Text("ZYMusic v2.6.1", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                Text("ZYMusic v2.6.2", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -2981,13 +2981,14 @@ fun NowPlayingScreen(
                                         currentPosition = { (engine.positionMs + 80).toInt() },
                                         onLineClicked = { line -> engine.seekTo(line.start.toLong()) },
                                         onLinePressed = { line -> engine.seekTo(line.start.toLong()) },
-                                        modifier = Modifier.fillMaxSize().padding(top = 110.dp, bottom = 80.dp),
+                                        modifier = Modifier.fillMaxSize().padding(top = 24.dp, bottom = 80.dp),
                                         normalLineTextStyle = androidx.compose.ui.text.TextStyle(
                                             fontSize = 28.sp,
                                             lineHeight = 36.sp,
                                             fontWeight = FontWeight.Bold
                                         ),
                                         textColor = Ink,
+                                        blendMode = androidx.compose.ui.graphics.BlendMode.SrcOver,
                                         useBlurEffect = false
                                     )
                                 }
