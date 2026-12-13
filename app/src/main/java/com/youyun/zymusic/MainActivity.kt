@@ -5714,7 +5714,7 @@ private fun StatusLyricsSettingsContent(
                     onChange(enabled, android.graphics.Color.rgb(red.toInt(), v.toInt(), blue.toInt()), xDp, yDp, widthDp, textSizeSp)
                 },
                 Triple("蓝", blue) { v: Float ->
-                    onChange(enabled, android.graphics.Color.rgb(red.toInt(), green.toInt(), v.toInt()), xDp, yDp, widthDp)
+                    onChange(enabled, android.graphics.Color.rgb(red.toInt(), green.toInt(), v.toInt()), xDp, yDp, widthDp, textSizeSp)
                 }
             ).forEach { (label, value, onValue) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
