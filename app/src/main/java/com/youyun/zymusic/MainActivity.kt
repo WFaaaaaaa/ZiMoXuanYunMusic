@@ -225,6 +225,7 @@ import com.mocharealm.accompanist.lyrics.core.model.SyncedLyrics
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeAlignment
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeSyllable
+import com.mocharealm.accompanist.lyrics.core.model.synced.SyncedLine
 import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeLyricsView
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -4207,9 +4208,9 @@ fun NowPlayingScreen(
             )
         ) {
             Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp)) {
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val largeCoverSize = maxWidth
-                    val coverTop = (maxHeight - largeCoverSize - 104.dp).coerceAtLeast(8.dp)
+                    val coverTop = (maxHeight - 236.dp - largeCoverSize - 104.dp).coerceAtLeast(8.dp)
                     val density = androidx.compose.ui.platform.LocalDensity.current
                     val morphScale = (56f / largeCoverSize.value) * morph + (1f - morph)
                     val pauseFactor = 1f - (1f - pauseScale) * (1f - morph)
@@ -4257,7 +4258,7 @@ fun NowPlayingScreen(
 
                         Box(
                             modifier = Modifier.fillMaxSize()
-                                .padding(top = 82.dp)
+                                .padding(top = 82.dp, bottom = 8.dp)
                                 .offset(y = (26 * (1f - morph)).dp)
                                 .alpha(morph)
                         ) {
@@ -4275,43 +4276,33 @@ fun NowPlayingScreen(
                                                 val startMs = line.timeMs.toInt()
                                                 val endMs = (lyrics.getOrNull(index + 1)?.timeMs?.toInt()
                                                     ?: (startMs + 4000)).coerceAtLeast(startMs + 300)
-                                                KaraokeLine(
-                                                    syllables = if (line.syllables.isNotEmpty()) {
-                                                        line.syllables.map { syllable ->
+                                                if (line.syllables.size >= 2) {
+                                                    KaraokeLine(
+                                                        syllables = line.syllables.map { syllable ->
                                                             KaraokeSyllable(
                                                                 content = syllable.text,
                                                                 start = syllable.startMs.toInt(),
                                                                 end = syllable.endMs.toInt().coerceAtLeast(syllable.startMs.toInt() + 1)
                                                             )
-                                                        }
-                                                    } else {
-                                                        listOf(
-                                                            KaraokeSyllable(
-                                                                content = line.text,
-                                                                start = startMs,
-                                                                end = endMs
-                                                            )
-                                                        )
-                                                    },
-                                                    translation = line.translation.ifBlank { null },
-                                                    isAccompaniment = false,
-                                                    alignment = KaraokeAlignment.Unspecified,
-                                                    start = startMs,
-                                                    end = endMs
-                                                )
+                                                        },
+                                                        translation = line.translation.ifBlank { null },
+                                                        isAccompaniment = false,
+                                                        alignment = KaraokeAlignment.Unspecified,
+                                                        start = startMs,
+                                                        end = endMs
+                                                    )
+                                                } else {
+                                                    SyncedLine(
+                                                        content = line.text,
+                                                        translation = line.translation.ifBlank { null },
+                                                        start = startMs,
+                                                        end = endMs
+                                                    )
+                                                }
                                             }
                                         )
                                     }
                                     val lyricsListState = rememberLazyListState()
-                                    val focusedLyricIndex = remember(lyrics, engine.positionMs) {
-                                        val idx = lyrics.indexOfLast { it.timeMs <= engine.positionMs + 80 }
-                                        if (idx < 0) 0 else idx
-                                    }
-                                    LaunchedEffect(focusedLyricIndex) {
-                                        if (!lyricsListState.isScrollInProgress) {
-                                            lyricsListState.animateScrollToItem((focusedLyricIndex - 1).coerceAtLeast(0))
-                                        }
-                                    }
                                     KaraokeLyricsView(
                                         listState = lyricsListState,
                                         lyrics = syncedLyrics,
@@ -4383,9 +4374,8 @@ fun NowPlayingScreen(
                     ) {
                         CoverImage(engine.currentCover, Modifier.fillMaxSize())
                     }
-                }
 
-                Column(modifier = Modifier.fillMaxWidth().height(236.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().height(236.dp).align(Alignment.BottomCenter)) {
                 AnimatedVisibility(
                     visible = !showLyrics,
                     enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 },
@@ -4494,6 +4484,7 @@ fun NowPlayingScreen(
             }
 
                     }
+                }
                 }
                 }
             AnimatedVisibility(

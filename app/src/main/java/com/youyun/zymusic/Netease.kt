@@ -386,7 +386,7 @@ object Netease {
                 .ifBlank { root.optJSONObject("tlyric")?.optString("lyric").orEmpty() }
             mergeTranslation(parsed, translated)
         }.getOrDefault(emptyList())
-        if (wordLines.size >= 3) {
+        if (wordLines.size >= 3 && wordLines.count { it.syllables.size >= 2 } * 2 >= wordLines.size) {
             return wordLines.map { line ->
                 if (line.translation.isNotBlank()) line
                 else {
