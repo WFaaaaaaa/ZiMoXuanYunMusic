@@ -2912,6 +2912,13 @@ fun ZYMusicApp() {
                                 loadAccount()
                                 loadRecommended()
                             },
+                            onNeteaseLogout = {
+                                cookie = ""
+                                profile = null
+                                myPlaylists.clear()
+                                prefs.edit().putString("netease_cookie", "").apply()
+                                toast = "已退出网易云登录"
+                            },
                             onToast = { toast = it },
                             onBack = { popRoute() }
                         )
@@ -6080,6 +6087,7 @@ fun SettingsScreen(
     onSodaLoginSuccess: (String) -> Unit = {},
     onSodaLogout: () -> Unit = {},
     onNeteaseLoginSuccess: (String) -> Unit = {},
+    onNeteaseLogout: () -> Unit = {},
     onToast: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -6404,6 +6412,7 @@ fun SettingsScreen(
                         onSodaLoginSuccess = onSodaLoginSuccess,
                         onSodaLogout = onSodaLogout,
                         onNeteaseLoginSuccess = onNeteaseLoginSuccess,
+                        onNeteaseLogout = onNeteaseLogout,
                         onToast = onToast
                     )
                 }
@@ -7752,12 +7761,30 @@ private fun SourceSettingsContent(
     onSodaLoginSuccess: (String) -> Unit = {},
     onSodaLogout: () -> Unit = {},
     onNeteaseLoginSuccess: (String) -> Unit,
+    onNeteaseLogout: () -> Unit = {},
     onToast: (String) -> Unit
 ) {
     var showNeteaseQr by remember { mutableStateOf(false) }
     var showQqQr by remember { mutableStateOf(false) }
     var showKugouQr by remember { mutableStateOf(false) }
     var showSodaWeb by remember { mutableStateOf(false) }
+    var logoutTarget by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    logoutTarget?.let { (platformName, action) ->
+        AlertDialog(
+            onDismissRequest = { logoutTarget = null },
+            title = { Text("退出登录", color = Ink) },
+            text = { Text("确定要退出$platformName账号吗？", color = Muted) },
+            confirmButton = {
+                TextButton(onClick = { logoutTarget = null; action() }) {
+                    Text("确认退出", color = Color(0xFFD64545))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { logoutTarget = null }) { Text("取消", color = Muted) }
+            },
+            containerColor = CardBg
+        )
+    }
     if (showKugouQr) {
         KugouQrLoginDialog(
             onDismiss = { showKugouQr = false },
@@ -7803,25 +7830,16 @@ private fun SourceSettingsContent(
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column {
             SettingsEntryRow(Icons.Outlined.MusicNote, "网易云音乐", if (neteaseLoggedIn) "已登录" else "未登录") {
-                if (!neteaseLoggedIn) showNeteaseQr = true else onToast("网易云已登录，退出登录在“我的”页面")
+                if (!neteaseLoggedIn) showNeteaseQr = true else logoutTarget = "网易云音乐" to onNeteaseLogout
             }
             SettingsEntryRow(Icons.Outlined.LibraryMusic, "QQ音乐", if (qqLoggedIn) qqNickname.ifBlank { "已登录" } else "未登录") {
-                if (!qqLoggedIn) showQqQr = true
-            }
-            if (qqLoggedIn) {
-                SettingsEntryRow(Icons.Outlined.Close, "退出 QQ 音乐登录", "") { onQqLogout() }
+                if (!qqLoggedIn) showQqQr = true else logoutTarget = "QQ音乐" to onQqLogout
             }
             SettingsEntryRow(Icons.Outlined.LibraryMusic, "酷狗音乐", if (kugouLoggedIn) "已登录" else "未登录") {
-                if (!kugouLoggedIn) showKugouQr = true
-            }
-            if (kugouLoggedIn) {
-                SettingsEntryRow(Icons.Outlined.Close, "退出酷狗登录", "") { onKugouLogout() }
+                if (!kugouLoggedIn) showKugouQr = true else logoutTarget = "酷狗音乐" to onKugouLogout
             }
             SettingsEntryRow(Icons.Outlined.LibraryMusic, "汽水音乐", if (sodaLoggedIn) "已登录" else "未登录") {
-                if (!sodaLoggedIn) showSodaWeb = true
-            }
-            if (sodaLoggedIn) {
-                SettingsEntryRow(Icons.Outlined.Close, "退出汽水音乐登录", "") { onSodaLogout() }
+                if (!sodaLoggedIn) showSodaWeb = true else logoutTarget = "汽水音乐" to onSodaLogout
             }
         }
     }
