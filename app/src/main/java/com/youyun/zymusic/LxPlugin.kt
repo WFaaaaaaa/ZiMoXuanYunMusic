@@ -40,7 +40,17 @@ data class LxPluginInfo(
     val description: String,
     val enabled: Boolean,
     val sourcesLabel: String = "",
-    val sourcesJson: String = ""
+    val sourcesJson: String = "",
+    val speedJson: String = ""
+)
+
+data class LxSpeedResult(
+    val platform: String,
+    val platformName: String,
+    val quality: String,
+    val state: String,
+    val elapsedMs: Long = -1L,
+    val error: String = ""
 )
 
 data class LxPlayResult(val url: String?, val error: String = "", val qualityLabel: String = "")
@@ -65,7 +75,8 @@ object LxPluginStore {
                     description = o.optString("description"),
                     enabled = o.optBoolean("enabled", true),
                     sourcesLabel = o.optString("sourcesLabel"),
-                    sourcesJson = o.optString("sourcesJson")
+                    sourcesJson = o.optString("sourcesJson"),
+                    speedJson = o.optString("speedJson")
                 )
             }.filter { it.id.isNotBlank() && scriptFile(context, it.id).exists() }
         }.getOrDefault(emptyList())
@@ -79,6 +90,7 @@ object LxPluginStore {
                     .put("id", p.id).put("name", p.name).put("version", p.version)
                     .put("author", p.author).put("description", p.description)
                     .put("enabled", p.enabled).put("sourcesLabel", p.sourcesLabel).put("sourcesJson", p.sourcesJson)
+                    .put("speedJson", p.speedJson)
             )
         }
         metaFile(context).writeText(arr.toString())
@@ -137,6 +149,19 @@ object LxPluginStore {
                 ) else it
             }
         )
+    }
+
+    fun setSpeedResults(context: Context, id: String, results: List<LxSpeedResult>) {
+        val arr = JSONArray()
+        results.forEach { r ->
+            arr.put(
+                JSONObject()
+                    .put("platform", r.platform).put("platformName", r.platformName)
+                    .put("quality", r.quality).put("state", r.state)
+                    .put("elapsedMs", r.elapsedMs).put("error", r.error)
+            )
+        }
+        save(context, list(context).map { if (it.id == id) it.copy(speedJson = arr.toString()) else it })
     }
 
     fun delete(context: Context, id: String) {
@@ -213,43 +238,55 @@ object LxPluginEngine {
     suspend fun testPluginDetailed(
         context: Context,
         plugin: LxPluginInfo,
-        onLine: (String) -> Unit
+        onMessage: (String) -> Unit = {},
+        onResult: (LxSpeedResult) -> Unit
     ) {
         val script = withContext(Dispatchers.IO) { LxPluginStore.script(context, plugin.id) }
-        if (script.isBlank()) { onLine("脚本为空"); return }
+        if (script.isBlank()) { onMessage("脚本为空"); return }
         var declared = runCatching { JSONObject(plugin.sourcesJson) }.getOrNull()
         if (declared == null || declared.length() == 0) {
-            onLine("正在初始化获取支持平台…")
+            onMessage("正在初始化获取支持平台…")
             checkPlugin(context, plugin)
             val refreshed = withContext(Dispatchers.IO) {
                 LxPluginStore.list(context).firstOrNull { it.id == plugin.id }
             }
             declared = runCatching { JSONObject(refreshed?.sourcesJson.orEmpty()) }.getOrNull()
         }
-        if (declared == null || declared.length() == 0) { onLine("未获取到支持平台，无法测速"); return }
+        if (declared == null || declared.length() == 0) { onMessage("未获取到支持平台，无法测速"); return }
+        onMessage("")
         val names = mapOf("wy" to "网易云", "tx" to "QQ音乐", "kw" to "酷我", "kg" to "酷狗", "mg" to "咪咕", "local" to "本地")
         val keys = mutableListOf<String>()
         val iter = declared.keys()
         while (iter.hasNext()) keys.add(iter.next())
+        val finals = mutableListOf<LxSpeedResult>()
         for (key in keys) {
-            if (key == "local") { onLine("本地：跳过"); continue }
+            val platformName = names[key] ?: key
+            if (key == "local") {
+                val skipped = LxSpeedResult(key, platformName, "", "skip")
+                finals.add(skipped)
+                onResult(skipped)
+                continue
+            }
             val qualitys = declared.optJSONObject(key)?.optJSONArray("qualitys")
             val qualityList = if (qualitys != null && qualitys.length() > 0) {
                 (0 until qualitys.length()).map { qualitys.optString(it) }.filter { it.isNotBlank() }
             } else listOf("320k")
             for (quality in qualityList) {
-                val label = "${names[key] ?: key} $quality"
-                onLine("$label：测速中…")
+                onResult(LxSpeedResult(key, platformName, quality, "testing"))
                 val info = testMusicInfo(key)
                 val startedAt = System.currentTimeMillis()
                 val result = runPlugin(context, plugin, script, key, info, quality)
                 val elapsed = System.currentTimeMillis() - startedAt
-                onLine(
-                    if (!result.url.isNullOrBlank()) "$label：可用 · ${elapsed}ms"
-                    else "$label：不可用 · ${elapsed}ms" + if (result.error.isNotBlank()) "（${result.error}）" else ""
-                )
+                val final = if (!result.url.isNullOrBlank()) {
+                    LxSpeedResult(key, platformName, quality, "ok", elapsed)
+                } else {
+                    LxSpeedResult(key, platformName, quality, "fail", elapsed, result.error)
+                }
+                finals.add(final)
+                onResult(final)
             }
         }
+        withContext(Dispatchers.IO) { LxPluginStore.setSpeedResults(context, plugin.id, finals) }
     }
 
     private fun testMusicInfo(source: String): JSONObject {

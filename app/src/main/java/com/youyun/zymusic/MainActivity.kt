@@ -217,6 +217,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -3660,6 +3661,31 @@ private fun AddSourceOption(
     }
 }
 
+private fun speedLatencyColor(elapsedMs: Long): Color = when {
+    elapsedMs < 0L -> Color(0xFF8A94B8)
+    elapsedMs < 800L -> Color(0xFF1FA855)
+    elapsedMs <= 2000L -> Color(0xFFE8A100)
+    else -> Color(0xFFE5484D)
+}
+
+private fun parseSpeedResults(json: String): List<LxSpeedResult> {
+    if (json.isBlank()) return emptyList()
+    return runCatching {
+        val arr = org.json.JSONArray(json)
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            LxSpeedResult(
+                platform = o.optString("platform"),
+                platformName = o.optString("platformName"),
+                quality = o.optString("quality"),
+                state = o.optString("state"),
+                elapsedMs = o.optLong("elapsedMs", -1L),
+                error = o.optString("error")
+            )
+        }
+    }.getOrDefault(emptyList())
+}
+
 @Composable
 private fun PluginsSettingsContent(
     onToast: (String) -> Unit,
@@ -3679,7 +3705,9 @@ private fun PluginsSettingsContent(
     var repoError by remember { mutableStateOf("") }
     var platformPlugin by remember { mutableStateOf<LxPluginInfo?>(null) }
     var speedPlugin by remember { mutableStateOf<LxPluginInfo?>(null) }
-    val speedLines = remember { mutableStateListOf<String>() }
+    val speedResults = remember { mutableStateListOf<LxSpeedResult>() }
+    var speedMessage by remember { mutableStateOf("") }
+    val expandedSpeedPlatforms = remember { mutableStateListOf<String>() }
     var speedRunning by remember { mutableStateOf(false) }
 
     fun refresh() {
@@ -3845,13 +3873,19 @@ private fun PluginsSettingsContent(
                         }
                         Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable {
                             speedPlugin = plugin
-                            speedLines.clear()
+                            speedResults.clear()
+                            expandedSpeedPlatforms.clear()
+                            speedMessage = ""
                             speedRunning = true
                             scope.launch {
-                                LxPluginEngine.testPluginDetailed(context, plugin) { line ->
-                                    val prefix = line.substringBefore("：")
-                                    val idx = speedLines.indexOfFirst { it.startsWith("$prefix：") }
-                                    if (idx >= 0) speedLines[idx] = line else speedLines.add(line)
+                                LxPluginEngine.testPluginDetailed(
+                                    context, plugin,
+                                    onMessage = { speedMessage = it }
+                                ) { result ->
+                                    val idx = speedResults.indexOfFirst {
+                                        it.platform == result.platform && it.quality == result.quality
+                                    }
+                                    if (idx >= 0) speedResults[idx] = result else speedResults.add(result)
                                 }
                                 speedRunning = false
                                 refresh()
@@ -3885,9 +3919,14 @@ private fun PluginsSettingsContent(
     }
 
 
-    platformPlugin?.let { plugin ->
+    platformPlugin?.let { shown ->
+        val plugin = plugins.firstOrNull { it.id == shown.id } ?: shown
+        val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
         Dialog(onDismissRequest = { platformPlugin = null }) {
-            Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                color = CardBg, shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = maxDialogHeight)
+            ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("支持平台", color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
@@ -3901,7 +3940,8 @@ private fun PluginsSettingsContent(
                     Text(plugin.name, color = Muted, fontSize = 12.sp)
                     Spacer(Modifier.height(14.dp))
                     val names = mapOf("wy" to "网易云", "tx" to "QQ音乐", "kw" to "酷我", "kg" to "酷狗", "mg" to "咪咕", "local" to "本地")
-                    val lines = mutableListOf<String>()
+                    val speedByPlatform = parseSpeedResults(plugin.speedJson).groupBy { it.platform }
+                    val lines = mutableListOf<Pair<String, String>>()
                     runCatching {
                         val sources = org.json.JSONObject(plugin.sourcesJson)
                         val keys = sources.keys()
@@ -3911,15 +3951,52 @@ private fun PluginsSettingsContent(
                             val qualityText = if (qualitys != null && qualitys.length() > 0) {
                                 (0 until qualitys.length()).joinToString(" / ") { qualitys.optString(it) }
                             } else ""
-                            lines.add((names[key] ?: key) + if (qualityText.isBlank()) "" else "（$qualityText）")
+                            lines.add(key to ( (names[key] ?: key) + if (qualityText.isBlank()) "" else "（$qualityText）"))
                         }
                     }
-                    if (lines.isEmpty()) {
-                        Text("未获取到支持平台，重新导入或测速后查看。", color = Muted, fontSize = 13.sp)
-                    } else {
-                        lines.forEach { line ->
-                            Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                                Text(line, color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                    Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        if (lines.isEmpty()) {
+                            Text("未获取到支持平台，重新导入或测速后查看。", color = Muted, fontSize = 13.sp)
+                        } else {
+                            lines.forEach { line ->
+                                val results = speedByPlatform[line.first].orEmpty()
+                                val okResults = results.filter { it.state == "ok" }
+                                val statusText: String
+                                val statusColor: Color
+                                when {
+                                    okResults.isNotEmpty() -> {
+                                        val best = okResults.minOf { it.elapsedMs }
+                                        statusText = "可用 · ${best}ms"
+                                        statusColor = speedLatencyColor(best)
+                                    }
+                                    results.any { it.state == "fail" } -> {
+                                        statusText = "不可用"
+                                        statusColor = Color(0xFFE5484D)
+                                    }
+                                    results.any { it.state == "skip" } -> {
+                                        statusText = "跳过"
+                                        statusColor = Muted
+                                    }
+                                    else -> {
+                                        statusText = "未测速"
+                                        statusColor = Muted
+                                    }
+                                }
+                                Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(line.second, color = Ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                        Surface(color = statusColor.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp)) {
+                                            Text(
+                                                statusText, color = statusColor, fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -3929,8 +4006,12 @@ private fun PluginsSettingsContent(
     }
 
     speedPlugin?.let { plugin ->
+        val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
         Dialog(onDismissRequest = { speedPlugin = null }) {
-            Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                color = CardBg, shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = maxDialogHeight)
+            ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("测速", color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
@@ -3943,20 +4024,119 @@ private fun PluginsSettingsContent(
                     Spacer(Modifier.height(4.dp))
                     Text(plugin.name, color = Muted, fontSize = 12.sp)
                     Spacer(Modifier.height(14.dp))
-                    if (speedLines.isEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text("正在测速…", color = Muted, fontSize = 13.sp)
-                        }
-                    } else {
-                        speedLines.forEach { line ->
-                            Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                                Text(line, color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                    Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        if (speedMessage.isNotBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
+                                if (speedRunning) {
+                                    CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text(speedMessage, color = Muted, fontSize = 13.sp)
                             }
                         }
-                        if (speedRunning) {
+                        if (speedResults.isEmpty() && speedMessage.isBlank()) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text("正在测速…", color = Muted, fontSize = 13.sp)
+                            }
+                        }
+                        val grouped = speedResults.groupBy { it.platform }
+                        grouped.forEach { (platformKey, results) ->
+                            val expanded = expandedSpeedPlatforms.contains(platformKey)
+                            val okResults = results.filter { it.state == "ok" }
+                            val summaryText: String
+                            val summaryColor: Color
+                            when {
+                                results.any { it.state == "testing" } && okResults.isEmpty() &&
+                                    results.none { it.state == "fail" } -> {
+                                    summaryText = "测速中…"
+                                    summaryColor = Muted
+                                }
+                                okResults.isNotEmpty() -> {
+                                    val best = okResults.minOf { it.elapsedMs }
+                                    summaryText = "可用 ${okResults.size}/${results.count { it.state != "skip" }} · 最快 ${best}ms"
+                                    summaryColor = speedLatencyColor(best)
+                                }
+                                results.all { it.state == "skip" } -> {
+                                    summaryText = "跳过"
+                                    summaryColor = Muted
+                                }
+                                results.any { it.state == "testing" } -> {
+                                    summaryText = "测速中…"
+                                    summaryColor = Muted
+                                }
+                                else -> {
+                                    summaryText = "不可用"
+                                    summaryColor = Color(0xFFE5484D)
+                                }
+                            }
+                            Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                                Column {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            if (expanded) expandedSpeedPlatforms.remove(platformKey)
+                                            else expandedSpeedPlatforms.add(platformKey)
+                                        }.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            results.firstOrNull()?.platformName ?: platformKey,
+                                            color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(summaryText, color = summaryColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            Icons.Filled.KeyboardArrowDown, contentDescription = if (expanded) "收起" else "展开",
+                                            tint = Muted, modifier = Modifier.size(20.dp)
+                                                .graphicsLayer(rotationZ = if (expanded) 180f else 0f)
+                                        )
+                                    }
+                                    AnimatedVisibility(visible = expanded) {
+                                        Column(modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)) {
+                                            results.forEach { result ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        result.quality.ifBlank { "—" }, color = Ink, fontSize = 13.sp,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    when (result.state) {
+                                                        "testing" -> {
+                                                            CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("测速中…", color = Muted, fontSize = 12.sp)
+                                                        }
+                                                        "ok" -> Text(
+                                                            "可用 · ${result.elapsedMs}ms",
+                                                            color = speedLatencyColor(result.elapsedMs),
+                                                            fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                                                        )
+                                                        "skip" -> Text("跳过", color = Muted, fontSize = 12.sp)
+                                                        else -> Text(
+                                                            "不可用 · ${result.elapsedMs}ms",
+                                                            color = Color(0xFFE5484D),
+                                                            fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    }
+                                                }
+                                                if (result.state == "fail" && result.error.isNotBlank()) {
+                                                    Text(
+                                                        result.error, color = Muted, fontSize = 11.sp,
+                                                        modifier = Modifier.padding(bottom = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (speedRunning && speedResults.isNotEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                                 CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("继续测速中…", color = Muted, fontSize = 12.sp)
