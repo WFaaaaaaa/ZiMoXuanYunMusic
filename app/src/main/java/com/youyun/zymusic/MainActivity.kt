@@ -4421,13 +4421,24 @@ object PlayStats {
 
     data class DayStat(val date: java.time.LocalDate, val seconds: Long, val plays: Int, val covers: List<String>, val topCover: String = "")
     data class SongStat(val title: String, val artist: String, val cover: String, val plays: Int, val seconds: Long)
-    data class ArtistStat(val name: String, val plays: Int, val seconds: Long)
+    data class ArtistStat(val name: String, val plays: Int, val seconds: Long, val avatar: String = "")
     data class Summary(
         val totalSeconds: Long, val totalPlays: Int,
         val todaySeconds: Long, val todayPlays: Int,
         val weekSeconds: Long, val weekPlays: Int,
         val days: List<DayStat>, val songs: List<SongStat>, val artists: List<ArtistStat>
     )
+
+    fun cacheArtistAvatar(prefs: android.content.SharedPreferences, name: String, avatar: String) {
+        if (name.isBlank() || avatar.isBlank()) return
+        runCatching {
+            val root = load(prefs)
+            val artists = root.optJSONObject("artists") ?: JSONObject().also { root.put("artists", it) }
+            val artist = artists.optJSONObject(name) ?: JSONObject().also { artists.put(name, it) }
+            artist.put("avatar", avatar)
+            save(prefs, root)
+        }
+    }
 
     fun summary(prefs: android.content.SharedPreferences): Summary {
         val root = load(prefs)
@@ -4481,7 +4492,7 @@ object PlayStats {
         while (artistKeys.hasNext()) {
             val name = artistKeys.next()
             val obj = artistsObj.optJSONObject(name) ?: continue
-            artists.add(ArtistStat(name, obj.optInt("plays"), obj.optLong("sec")))
+            artists.add(ArtistStat(name, obj.optInt("plays"), obj.optLong("sec"), obj.optString("avatar")))
         }
         return Summary(
             totalSeconds = allDays.sumOf { it.seconds },
@@ -4513,6 +4524,27 @@ fun PlayStatsScreen(onBack: () -> Unit) {
     val summary = remember { PlayStats.summary(prefs) }
     var selectedDay by remember { mutableStateOf<PlayStats.DayStat?>(null) }
     var curveByPlays by remember { mutableStateOf(false) }
+    var artistAvatars by remember {
+        mutableStateOf(summary.artists.filter { it.avatar.isNotBlank() }.associate { it.name to it.avatar })
+    }
+    LaunchedEffect(summary.artists) {
+        val missing = summary.artists.filter { it.avatar.isBlank() }
+        if (missing.isEmpty()) return@LaunchedEffect
+        val found = withContext(Dispatchers.IO) {
+            missing.mapNotNull { artist ->
+                val query = artist.name.split("/", "、", "&", ",").firstOrNull()?.trim().orEmpty()
+                if (query.isBlank()) return@mapNotNull null
+                val results = Netease.searchArtists(query, null)
+                val match = results.firstOrNull { it.name == query } ?: results.firstOrNull()
+                val avatar = match?.avatarUrl.orEmpty()
+                if (avatar.isBlank()) null else artist.name to avatar
+            }.toMap()
+        }
+        if (found.isNotEmpty()) {
+            found.forEach { (name, avatar) -> PlayStats.cacheArtistAvatar(prefs, name, avatar) }
+            artistAvatars = artistAvatars + found
+        }
+    }
     Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
@@ -4670,11 +4702,16 @@ fun PlayStatsScreen(onBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("${index + 1}", color = Muted, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.width(28.dp))
-                        Box(
-                            Modifier.size(40.dp).clip(CircleShape).background(ChipBg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(artist.name.take(1), color = VinylOrange, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        val avatarUrl = artistAvatars[artist.name].orEmpty()
+                        if (avatarUrl.isNotBlank()) {
+                            CoverImage(avatarUrl, Modifier.size(40.dp).clip(CircleShape))
+                        } else {
+                            Box(
+                                Modifier.size(40.dp).clip(CircleShape).background(ChipBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(artist.name.take(1), color = VinylOrange, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            }
                         }
                         Text(
                             artist.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
