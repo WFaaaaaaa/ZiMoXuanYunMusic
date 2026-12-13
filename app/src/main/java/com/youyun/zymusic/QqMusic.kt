@@ -87,7 +87,7 @@ object QqMusic {
             val first = raw.substringBefore(';')
             val name = first.substringBefore('=', "").trim()
             if (name.isNotBlank() && '=' in first && name.lowercase() !in cookieAttrs) {
-                target.putIfAbsent(name, first.substringAfter('=').trim())
+                if (!target.containsKey(name)) target[name] = first.substringAfter('=').trim()
             }
         }
     }
@@ -299,7 +299,7 @@ object QqMusic {
         first("avatar", "avatarUrl", "headpic", "head_url").takeIf { it.isNotBlank() }?.let {
             cookies["qqmusic_avatar"] = it
         }
-        first("nick", "name").takeIf { it.isNotBlank() }?.let { cookies.putIfAbsent("nickname", it) }
+        first("nick", "name").takeIf { it.isNotBlank() }?.let { if (!cookies.containsKey("nickname")) cookies["nickname"] = it }
     }
 
     private fun musicu(cookie: String?, module: String, method: String, param: JSONObject): JSONObject {

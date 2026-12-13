@@ -23,6 +23,13 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.drawable.Icon as AndroidIcon
+import androidx.compose.ui.draw.blur
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -64,6 +71,9 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sort
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Image
@@ -1318,6 +1328,19 @@ fun ZYMusicApp() {
                         is AppRoute.Playlist -> Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
                             PlaylistDetailScreen(
                                 playlist = route.playlist, engine = engine, cookie = cookie, qqCookie = qqCookie,
+                                favoriteTracks = favoriteTracks,
+                                onToggleFavoriteTrack = { track ->
+                                    val saved = track.toQueueItem().toSavedTrack()
+                                    val existing = favoriteTracks.firstOrNull { it.key() == saved.key() }
+                                    if (existing != null) {
+                                        favoriteTracks.remove(existing)
+                                        toast = "已取消收藏"
+                                    } else {
+                                        favoriteTracks.add(0, saved)
+                                        toast = "已加入红心音乐"
+                                    }
+                                    saveSavedTracks(prefs, "favorite_tracks", favoriteTracks)
+                                },
                                 onBack = { popRoute() }, onToast = { toast = it }
                             )
                         }
@@ -2141,13 +2164,15 @@ fun PlaylistDetailScreen(
     playlist: NeteasePlaylist,
     engine: PlayerEngine,
     qqCookie: String = "",
+    favoriteTracks: List<SavedTrack> = emptyList(),
+    onToggleFavoriteTrack: (NeteaseTrack) -> Unit = {},
     cookie: String,
     onBack: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val tracks = remember { mutableStateListOf<NeteaseTrack>() }
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(playlist.id) {
+    LaunchedEffect(playlist.source, playlist.id) {
         loading = true
         runCatching {
             val list = withContext(Dispatchers.IO) {
@@ -2159,81 +2184,184 @@ fun PlaylistDetailScreen(
         }.onFailure { onToast("获取歌曲失败：${it.message}") }
         loading = false
     }
-    Column(
-        modifier = Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(SoftBlue, Paper, Paper)))
-            .padding(horizontal = 18.dp)
-    ) {
-        Spacer(Modifier.height(10.dp))
-        IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) { Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp)) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = RoundedCornerShape(20.dp), shadowElevation = 10.dp) {
-                CoverImage(playlist.coverUrl, Modifier.size(122.dp))
-            }
-            Spacer(Modifier.width(16.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(playlist.name, fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    listOf(
-                        "${if (tracks.isNotEmpty()) tracks.size else playlist.trackCount} 首歌曲",
-                        if (playlist.playCount > 0) "播放 ${formatCount(playlist.playCount)}" else ""
-                    ).filter { it.isNotBlank() }.joinToString(" · "),
-                    color = Muted, fontSize = 13.sp
+    val sourceLabel = if (playlist.source == "qq") "QQ音乐" else "网易云"
+    val count = if (tracks.isNotEmpty()) tracks.size else playlist.trackCount
+    Box(modifier = Modifier.fillMaxSize().background(Paper)) {
+        Box(modifier = Modifier.fillMaxWidth().height(460.dp)) {
+            CoverImage(
+                playlist.coverUrl,
+                Modifier.fillMaxSize()
+                    .graphicsLayer(scaleX = 1.25f, scaleY = 1.25f)
+                    .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(28.dp) else Modifier)
+            )
+            Box(
+                modifier = Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(SoftBlue.copy(alpha = 0.25f), Paper.copy(alpha = 0.55f), Paper)
+                    )
                 )
-            }
+            )
         }
-        Spacer(Modifier.height(18.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(
-                onClick = {
-                    if (tracks.isNotEmpty()) {
-                        engine.shuffle = false
-                        engine.playQueue(tracks.map { it.toQueueItem() }, 0)
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.weight(1f).height(48.dp)
+        Column(modifier = Modifier.fillMaxSize()) {
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("播放全部", fontWeight = FontWeight.SemiBold)
-            }
-            Surface(
-                color = CardBg.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(24.dp),
-                shadowElevation = 3.dp,
-                modifier = Modifier.weight(1f).height(48.dp).clickable {
-                    if (tracks.isNotEmpty()) {
-                        engine.shuffle = true
-                        engine.repeatOne = false
-                        engine.playQueue(
-                            tracks.map { it.toQueueItem() },
-                            tracks.indices.random()
-                        )
-                    }
-                }
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                Surface(
+                    color = CardBg.copy(alpha = 0.92f), shape = RoundedCornerShape(14.dp),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.size(46.dp).clickable { onBack() }
                 ) {
-                    Icon(Icons.Filled.Shuffle, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("随机播放", color = Ink, fontWeight = FontWeight.SemiBold)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink, modifier = Modifier.size(24.dp))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    color = CardBg.copy(alpha = 0.92f), shape = RoundedCornerShape(14.dp),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.size(46.dp).clickable { onToast("该功能正在开发中") }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Ink, modifier = Modifier.size(24.dp))
+                    }
                 }
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        if (loading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = VinylOrange) }
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
-                itemsIndexed(tracks, key = { _, t -> t.source + t.id + t.qqMid }) { index, track ->
-                    TrackRow(track, engine.currentTitle == track.name && engine.playing) {
-                        engine.playQueue(tracks.map { it.toQueueItem() }, index)
+            Spacer(Modifier.height(150.dp))
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                Text(
+                    playlist.name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(VinylOrange))
+                    Spacer(Modifier.width(8.dp))
+                    Text("$sourceLabel  $count 首 · SELECTED SONGS", color = Muted, fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        color = CardBg, shape = RoundedCornerShape(28.dp), shadowElevation = 3.dp,
+                        modifier = Modifier.weight(1f).height(56.dp).clickable {
+                            if (tracks.isNotEmpty()) {
+                                engine.shuffle = false
+                                engine.playQueue(tracks.map { it.toQueueItem() }, 0)
+                            }
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("播放全部", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        }
+                    }
+                    Surface(
+                        color = CardBg, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp,
+                        modifier = Modifier.size(56.dp).clickable {
+                            if (tracks.isNotEmpty()) {
+                                engine.shuffle = true
+                                engine.repeatOne = false
+                                engine.playQueue(tracks.map { it.toQueueItem() }, tracks.indices.random())
+                            }
+                        }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = Ink, modifier = Modifier.size(24.dp))
+                        }
+                    }
+                    Surface(
+                        color = CardBg, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp,
+                        modifier = Modifier.size(56.dp).clickable { onToast("该功能正在开发中") }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.FavoriteBorder, contentDescription = "收藏歌单", tint = Ink, modifier = Modifier.size(24.dp))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Surface(
+                color = CardBg,
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                shadowElevation = 4.dp,
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            ) {
+                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+                    Spacer(Modifier.height(16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("歌曲", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("$count 首", color = Muted, fontSize = 13.sp)
+                        Spacer(Modifier.weight(1f))
+                        IconButton(onClick = { onToast("该功能正在开发中") }) {
+                            Icon(Icons.Outlined.SwapVert, contentDescription = "排序", tint = Muted)
+                        }
+                        IconButton(onClick = { onToast("该功能正在开发中") }) {
+                            Icon(Icons.Outlined.Sort, contentDescription = "列表", tint = Muted)
+                        }
+                        IconButton(onClick = { onToast("该功能正在开发中") }) {
+                            Icon(Icons.Outlined.Search, contentDescription = "搜索", tint = Muted)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (loading) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = VinylOrange)
+                        }
+                    } else if (tracks.isEmpty()) {
+                        EmptyText("这个歌单暂时没有拿到歌曲")
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 84.dp)) {
+                            itemsIndexed(tracks, key = { _, t -> t.source + t.id + t.qqMid }) { index, track ->
+                                val savedKey = track.toQueueItem().toSavedTrack().key()
+                                val isFav = favoriteTracks.any { it.key() == savedKey }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        engine.playQueue(tracks.map { it.toQueueItem() }, index)
+                                    }.padding(vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CoverImage(track.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            track.name,
+                                            color = if (engine.currentTitle == track.name && engine.playing) VinylOrange else Ink,
+                                            fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.size(5.dp).clip(CircleShape).background(VinylOrange))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                "$sourceLabel  " + listOf(track.artists, track.album)
+                                                    .filter { it.isNotBlank() }.joinToString(" / "),
+                                                color = Muted, fontSize = 12.sp,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = { onToggleFavoriteTrack(track) }) {
+                                        Icon(
+                                            if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                            contentDescription = if (isFav) "取消收藏" else "收藏",
+                                            tint = if (isFav) Color(0xFFE5484D) else Muted,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    IconButton(onClick = { onToast("该功能正在开发中") }) {
+                                        Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted, modifier = Modifier.size(22.dp))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3236,6 +3364,37 @@ private fun ImageAdjustDialog(
     }
 }
 
+private fun makeSquareIconBitmap(source: Bitmap, scale: Float, offsetX: Float, offsetY: Float): Bitmap {
+    val size = 512
+    val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    canvas.drawColor(android.graphics.Color.WHITE)
+    val baseScale = maxOf(size.toFloat() / source.width, size.toFloat() / source.height) * scale
+    val width = source.width * baseScale
+    val height = source.height * baseScale
+    val left = (size - width) / 2f + offsetX
+    val top = (size - height) / 2f + offsetY
+    canvas.drawBitmap(
+        source, null, RectF(left, top, left + width, top + height),
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    )
+    return out
+}
+
+private fun requestDesktopShortcut(context: Context, bitmap: Bitmap): Boolean {
+    if (Build.VERSION.SDK_INT < 26) return false
+    val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
+    if (!manager.isRequestPinShortcutSupported) return false
+    val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW)
+    val info = ShortcutInfo.Builder(context, "zymusic_custom_icon")
+        .setShortLabel("ZYMusic")
+        .setLongLabel("ZYMusic")
+        .setIcon(AndroidIcon.createWithBitmap(bitmap))
+        .setIntent(intent)
+        .build()
+    return manager.requestPinShortcut(info, null)
+}
+
 @Composable
 private fun BeautySettingsContent(
     themeColorName: String,
@@ -3245,6 +3404,7 @@ private fun BeautySettingsContent(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
     var splashEnabled by remember { mutableStateOf(prefs.getBoolean("splash_custom_enabled", false)) }
+    var hasCustomIcon by remember { mutableStateOf(File(context.filesDir, "icon_custom.png").exists()) }
     var pendingBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pendingBytes by remember { mutableStateOf<ByteArray?>(null) }
     var pendingKind by remember { mutableStateOf("") }
@@ -3268,14 +3428,22 @@ private fun BeautySettingsContent(
             onDismiss = { pendingBitmap = null; pendingBytes = null },
             onConfirm = { scale, offsetX, offsetY ->
                 runCatching {
-                    val fileName = if (pendingKind == "icon") "icon_custom.jpg" else "splash_custom.jpg"
-                    pendingBytes?.let { File(context.filesDir, fileName).writeBytes(it) }
                     if (pendingKind == "icon") {
+                        val square = makeSquareIconBitmap(bitmap, scale, offsetX, offsetY)
+                        File(context.filesDir, "icon_custom.png").outputStream().use { out ->
+                            square.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        }
                         prefs.edit().putFloat("icon_scale", scale)
                             .putFloat("icon_offset_x", offsetX)
                             .putFloat("icon_offset_y", offsetY).apply()
-                        onToast("图标已保存预览。安卓不允许任意图片直接当启动器图标，桌面图标暂不能这样替换")
+                        hasCustomIcon = true
+                        val ok = requestDesktopShortcut(context, square)
+                        onToast(
+                            if (ok) "已请求把自定义图标放到桌面，请在系统弹窗里确认。原应用图标本身改不了，这是安卓允许的最接近方案"
+                            else "图标已裁成方形保存，但这台手机的桌面不支持添加快捷方式，原应用图标本身也改不了"
+                        )
                     } else {
+                        pendingBytes?.let { File(context.filesDir, "splash_custom.jpg").writeBytes(it) }
                         prefs.edit().putBoolean("splash_custom_enabled", true)
                             .putFloat("splash_scale", scale)
                             .putFloat("splash_offset_x", offsetX)
@@ -3303,14 +3471,29 @@ private fun BeautySettingsContent(
                     onToast("已恢复默认开屏")
                 }
             }
-            SettingsEntryRow(Icons.Outlined.Apps, "自定义应用图标", "预览") {
+            SettingsEntryRow(Icons.Outlined.Apps, "自定义应用图标", if (hasCustomIcon) "已保存" else "选图") {
                 pendingKind = "icon"
                 picker.launch("image/*")
+            }
+            if (hasCustomIcon) {
+                SettingsEntryRow(Icons.Outlined.Apps, "设为桌面图标", "快捷方式") {
+                    val file = File(context.filesDir, "icon_custom.png")
+                    val bitmap = BitmapFactory.decodeFile(file.absolutePath)
+                    if (bitmap == null) {
+                        onToast("自定义图标文件读不出来，请重新选图")
+                    } else {
+                        val ok = requestDesktopShortcut(context, bitmap)
+                        onToast(
+                            if (ok) "已请求把自定义图标放到桌面，请在系统弹窗里确认"
+                            else "这台手机的桌面不支持添加快捷方式"
+                        )
+                    }
+                }
             }
         }
     }
     Spacer(Modifier.height(8.dp))
-    Text("说明：安卓系统不允许任意图片直接替换启动器图标，这里只能选图预览并保存；开屏图片可以真正生效。", color = Muted, fontSize = 12.sp)
+    Text("说明：安卓不允许任意图片直接替换原应用图标；选图确认后会裁成方形，并生成带自定义图标的桌面快捷方式，这是安卓允许的最接近方案。开屏图片可以真正生效。", color = Muted, fontSize = 12.sp)
     SectionTitle("主题色")
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Row(

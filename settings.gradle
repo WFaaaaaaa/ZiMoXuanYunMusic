@@ -23,7 +23,18 @@ gradle.buildFinished { result ->
         while (cause != null) {
             def cmsg = cause.toString().replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
             println "::error title=Gradle cause::${cmsg}"
+            cause.suppressed.each { sup ->
+                def smsg = sup.toString().replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
+                println "::error title=Gradle suppressed::${smsg}"
+            }
             cause = cause.cause
+        }
+        def sw = new StringWriter()
+        result.failure.printStackTrace(new PrintWriter(sw))
+        def trace = sw.toString()
+        trace.readLines().findAll { it.contains('.kt:') || it.contains('error:') || it.contains('e: ') }.take(30).each { line ->
+            def lmsg = line.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
+            println "::error title=Kotlin error::${lmsg}"
         }
     }
 }
