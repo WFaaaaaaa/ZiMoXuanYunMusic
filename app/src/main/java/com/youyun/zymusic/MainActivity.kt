@@ -275,6 +275,7 @@ import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeBreathingDo
 import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeLyricsView
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -984,7 +985,7 @@ class PlayerEngine {
     private suspend fun resolvePlayUrl(item: QueueItem, attempt: Int, onFailure: (String) -> Unit): String? {
         val platform = when {
             item.qqMid.isNotBlank() -> "qq"
-            item.source in listOf("kugou", "soda", "spotify") -> item.source
+            item.source in listOf("kugou", "soda") -> item.source
             else -> "netease"
         }
         val songId = if (platform == "qq") item.qqMid else item.neteaseId.toString()
@@ -992,12 +993,11 @@ class PlayerEngine {
         var builtinError = ""
         var pluginError = ""
         suspend fun official(): String? {
-            if (platform in listOf("kugou", "soda", "spotify")) {
+            if (platform in listOf("kugou", "soda")) {
                 val result = withContext(Dispatchers.IO) {
                     when (platform) {
                         "kugou" -> Platforms.kugouPlayUrl(item.extraId)
-                        "spotify" -> Platforms.spotifyPlayUrl(item.extraId)
-                        else -> null to "汽水音乐加密流解密未接通，暂不能播放"
+                        else -> Platforms.sodaPlayUrl(item.extraId)
                     }
                 }
                 if (result.first.isNullOrBlank()) { officialError = result.second; return null }
@@ -1673,6 +1673,8 @@ fun ZYMusicApp() {
     }
     var qqCookie by remember { mutableStateOf(prefs.getString("qq_cookie", "") ?: "") }
     var qqNickname by remember { mutableStateOf(prefs.getString("qq_nickname", "") ?: "") }
+    var kugouCookie by remember { mutableStateOf(prefs.getString("kugou_cookie", "") ?: "") }
+    var sodaCookie by remember { mutableStateOf(prefs.getString("soda_cookie", "") ?: "") }
     var musicSource by remember {
         mutableStateOf(
             prefs.getString("result_source", null) ?: run {
@@ -1686,6 +1688,16 @@ fun ZYMusicApp() {
         )
     }
     var playSource by remember { mutableStateOf(prefs.getString("play_source", "official") ?: "official") }
+    LaunchedEffect(kugouCookie, sodaCookie) {
+        Platforms.kugouCookie = kugouCookie
+        Platforms.sodaCookie = sodaCookie
+    }
+    LaunchedEffect(Unit) {
+        if (musicSource !in listOf("netease", "qq", "kugou", "soda", "both")) {
+            musicSource = "netease"
+            prefs.edit().putString("result_source", "netease").apply()
+        }
+    }
     var resumeAfterInterrupt by remember { mutableStateOf(prefs.getBoolean("resume_after_interrupt", true)) }
     var keepAlive by remember { mutableStateOf(prefs.getBoolean("keep_alive", false)) }
     var simultaneousPlay by remember { mutableStateOf(prefs.getBoolean("simultaneous_play", false)) }
@@ -1711,6 +1723,7 @@ fun ZYMusicApp() {
     }
     LaunchedEffect(monetEnabled, themeColorName, darkTheme) {
         if (monetEnabled && android.os.Build.VERSION.SDK_INT >= 31) {
+            applyAppTheme(darkTheme)
             val scheme = if (darkTheme) androidx.compose.material3.dynamicDarkColorScheme(context)
                 else androidx.compose.material3.dynamicLightColorScheme(context)
             VinylOrange = scheme.primary
@@ -1740,6 +1753,7 @@ fun ZYMusicApp() {
     }
     val myPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val qqPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
+    val kugouPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val collectedPlaylists = remember { mutableStateListOf<NeteasePlaylist>().apply { addAll(loadCollectedPlaylists(prefs)) } }
     val recommended = remember { mutableStateListOf<NeteasePlaylist>() }
     val recentTracks = remember { mutableStateListOf<SavedTrack>().apply { addAll(loadSavedTracks(prefs, "recent_tracks")) } }
@@ -1846,7 +1860,7 @@ fun ZYMusicApp() {
                 when (musicSource) {
                     "qq" -> QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 30)
                     "kugou" -> Platforms.kugouRecommended()
-                    "soda", "spotify" -> Platforms.spotifySearchPlaylists("热门")
+                    "soda" -> emptyList()
                     "both" -> {
                         val netease = Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 18)
                         val qq = QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 18)
@@ -1963,6 +1977,17 @@ fun ZYMusicApp() {
         loadRecommended()
         if (cookie.isNotBlank()) loadAccount()
         if (qqCookie.isNotBlank()) loadQqAccount()
+        if (kugouCookie.isNotBlank()) {
+            Platforms.kugouCookie = kugouCookie
+            scope.launch {
+                val list = withContext(Dispatchers.IO) { Platforms.kugouUserPlaylists() }
+                if (list.isNotEmpty()) {
+                    kugouPlaylists.clear()
+                    kugouPlaylists.addAll(list)
+                }
+            }
+        }
+        if (sodaCookie.isNotBlank()) Platforms.sodaCookie = sodaCookie
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -2122,7 +2147,7 @@ fun ZYMusicApp() {
                             }
                         )
                         1 -> PlaylistsScreen(
-                            playlists = myPlaylists + qqPlaylists,
+                            playlists = myPlaylists + qqPlaylists + kugouPlaylists,
                             collectedPlaylists = collectedPlaylists,
                             recommended = recommended,
                             favoriteTracks = favoriteTracks,
@@ -2138,7 +2163,7 @@ fun ZYMusicApp() {
                             profile = profile, loggedIn = cookie.isNotBlank(),
                             qqProfile = qqProfile, qqLoggedIn = qqCookie.isNotBlank(),
                             onGoSource = { push(AppRoute.Settings("source")) },
-                            playlistCount = myPlaylists.size + qqPlaylists.size,
+                            playlistCount = myPlaylists.size + qqPlaylists.size + kugouPlaylists.size,
                             favoriteCount = favoriteTracks.size,
                             onLoginSuccess = { newCookie ->
                                 cookie = newCookie
@@ -2483,6 +2508,40 @@ fun ZYMusicApp() {
                                 prefs.edit().remove("qq_cookie").remove("qq_nickname")
                                     .remove("qq_avatar").remove("qq_vip").apply()
                                 toast = "已退出 QQ 音乐登录"
+                            },
+                            kugouLoggedIn = kugouCookie.isNotBlank(),
+                            sodaLoggedIn = sodaCookie.isNotBlank(),
+                            onKugouLoginSuccess = { newCookie ->
+                                kugouCookie = newCookie
+                                Platforms.kugouCookie = newCookie
+                                prefs.edit().putString("kugou_cookie", newCookie).apply()
+                                toast = "酷狗登录成功"
+                                scope.launch {
+                                    val list = withContext(Dispatchers.IO) { Platforms.kugouUserPlaylists() }
+                                    if (list.isNotEmpty()) {
+                                        kugouPlaylists.clear()
+                                        kugouPlaylists.addAll(list)
+                                    }
+                                }
+                            },
+                            onKugouLogout = {
+                                kugouCookie = ""
+                                Platforms.kugouCookie = ""
+                                kugouPlaylists.clear()
+                                prefs.edit().remove("kugou_cookie").apply()
+                                toast = "已退出酷狗登录"
+                            },
+                            onSodaLoginSuccess = { newCookie ->
+                                sodaCookie = newCookie
+                                Platforms.sodaCookie = newCookie
+                                prefs.edit().putString("soda_cookie", newCookie).apply()
+                                toast = "汽水音乐登录成功"
+                            },
+                            onSodaLogout = {
+                                sodaCookie = ""
+                                Platforms.sodaCookie = ""
+                                prefs.edit().remove("soda_cookie").apply()
+                                toast = "已退出汽水音乐登录"
                             },
                             onNeteaseLoginSuccess = { newCookie ->
                                 cookie = newCookie
@@ -3490,7 +3549,6 @@ fun PlaylistDetailScreen(
                 when (playlist.source) {
                     "qq" -> QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
                     "kugou" -> withContext(Dispatchers.IO) { Platforms.kugouPlaylistTracks(playlist.id) }
-                    "spotify" -> withContext(Dispatchers.IO) { Platforms.spotifyPlaylistTracks(playlist.extraId) }
                     else -> Netease.fetchPlaylistTracks(playlist.id, cookie)
                 }
             }
@@ -3804,7 +3862,6 @@ fun SearchScreen(
                             "qq" -> QqMusic.searchSongs(word, qqCookie.ifBlank { null })
                             "kugou" -> Platforms.kugouSearch(word)
                             "soda" -> Platforms.sodaSearch(word)
-                            "spotify" -> Platforms.spotifySearch(word)
                             "both", "builtin" -> {
                                 val neteaseSongs = Netease.searchSongs(word, cookie.ifBlank { null })
                                 val qqSongs = QqMusic.searchSongs(word, qqCookie.ifBlank { null })
@@ -3827,7 +3884,6 @@ fun SearchScreen(
                         when (musicSource) {
                             "qq" -> QqMusic.searchPlaylists(word, qqCookie.ifBlank { null })
                             "kugou" -> Platforms.kugouSearchPlaylists(word)
-                            "spotify" -> Platforms.spotifySearchPlaylists(word)
                             "soda" -> emptyList()
                             "both", "builtin" -> Netease.searchPlaylists(word, cookie.ifBlank { null }) +
                                 QqMusic.searchPlaylists(word, qqCookie.ifBlank { null }) +
@@ -4666,6 +4722,12 @@ fun SettingsScreen(
     qqNickname: String = "",
     onQqLoginSuccess: (QqSession) -> Unit = {},
     onQqLogout: () -> Unit = {},
+    kugouLoggedIn: Boolean = false,
+    sodaLoggedIn: Boolean = false,
+    onKugouLoginSuccess: (String) -> Unit = {},
+    onKugouLogout: () -> Unit = {},
+    onSodaLoginSuccess: (String) -> Unit = {},
+    onSodaLogout: () -> Unit = {},
     onNeteaseLoginSuccess: (String) -> Unit = {},
     onToast: (String) -> Unit,
     onBack: () -> Unit
@@ -4984,6 +5046,12 @@ fun SettingsScreen(
                         qqNickname = qqNickname,
                         onQqLoginSuccess = onQqLoginSuccess,
                         onQqLogout = onQqLogout,
+                        kugouLoggedIn = kugouLoggedIn,
+                        sodaLoggedIn = sodaLoggedIn,
+                        onKugouLoginSuccess = onKugouLoginSuccess,
+                        onKugouLogout = onKugouLogout,
+                        onSodaLoginSuccess = onSodaLoginSuccess,
+                        onSodaLogout = onSodaLogout,
                         onNeteaseLoginSuccess = onNeteaseLoginSuccess,
                         onToast = onToast
                     )
@@ -6326,11 +6394,39 @@ private fun SourceSettingsContent(
     qqNickname: String,
     onQqLoginSuccess: (QqSession) -> Unit,
     onQqLogout: () -> Unit,
+    kugouLoggedIn: Boolean = false,
+    sodaLoggedIn: Boolean = false,
+    onKugouLoginSuccess: (String) -> Unit = {},
+    onKugouLogout: () -> Unit = {},
+    onSodaLoginSuccess: (String) -> Unit = {},
+    onSodaLogout: () -> Unit = {},
     onNeteaseLoginSuccess: (String) -> Unit,
     onToast: (String) -> Unit
 ) {
     var showNeteaseQr by remember { mutableStateOf(false) }
     var showQqQr by remember { mutableStateOf(false) }
+    var showKugouQr by remember { mutableStateOf(false) }
+    var showSodaWeb by remember { mutableStateOf(false) }
+    if (showKugouQr) {
+        KugouQrLoginDialog(
+            onDismiss = { showKugouQr = false },
+            onSuccess = { cookie ->
+                showKugouQr = false
+                onKugouLoginSuccess(cookie)
+            },
+            onToast = onToast
+        )
+    }
+    if (showSodaWeb) {
+        SodaWebLoginDialog(
+            onDismiss = { showSodaWeb = false },
+            onSuccess = { cookie ->
+                showSodaWeb = false
+                onSodaLoginSuccess(cookie)
+            },
+            onToast = onToast
+        )
+    }
     if (showNeteaseQr) {
         QrLoginDialog(
             onDismiss = { showNeteaseQr = false },
@@ -6364,14 +6460,17 @@ private fun SourceSettingsContent(
             if (qqLoggedIn) {
                 SettingsEntryRow(Icons.Outlined.Close, "退出 QQ 音乐登录", "") { onQqLogout() }
             }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "酷狗音乐", "未登录") {
-                onToast("酷狗扫码登录未接通，当前免登录搜索与免费歌曲播放")
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "酷狗音乐", if (kugouLoggedIn) "已登录" else "未登录") {
+                if (!kugouLoggedIn) showKugouQr = true
             }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "汽水音乐", "未登录") {
-                onToast("汽水音乐加密流解密未接通，暂不能播放")
+            if (kugouLoggedIn) {
+                SettingsEntryRow(Icons.Outlined.Close, "退出酷狗登录", "") { onKugouLogout() }
             }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "Spotify", "未登录") {
-                onToast("Spotify 登录需开发者 Client ID，完整播放受 Premium/DRM 限制，仅预览")
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "汽水音乐", if (sodaLoggedIn) "已登录" else "未登录") {
+                if (!sodaLoggedIn) showSodaWeb = true
+            }
+            if (sodaLoggedIn) {
+                SettingsEntryRow(Icons.Outlined.Close, "退出汽水音乐登录", "") { onSodaLogout() }
             }
         }
     }
@@ -6385,7 +6484,6 @@ private fun SourceSettingsContent(
                 Triple("qq", "QQ音乐", "搜索与推荐只返回 QQ 音乐的结果"),
                 Triple("kugou", "酷狗", "搜索与推荐只返回酷狗的结果"),
                 Triple("soda", "汽水音乐", "搜索返回汽水音乐的结果（播放加密流未接通）"),
-                Triple("spotify", "Spotify", "搜索与歌单返回 Spotify 的结果（完整播放受 Premium/DRM 限制）"),
                 Triple("both", "综合", "多平台合并返回，重复歌曲合并为一条")
             ).forEach { (value, label, description) ->
                 Row(
@@ -6500,6 +6598,154 @@ private fun QqQrLoginDialog(
                 Row {
                     TextButton(onClick = { round++ }) { Text("刷新二维码") }
                     TextButton(onClick = onDismiss) { Text("取消") }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun KugouQrLoginDialog(
+    onDismiss: () -> Unit,
+    onSuccess: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    var ticket by remember { mutableStateOf<Platforms.KugouQrTicket?>(null) }
+    var status by remember { mutableStateOf("正在获取二维码…") }
+    var round by remember { mutableIntStateOf(0) }
+    LaunchedEffect(round) {
+        ticket = null
+        status = "正在获取二维码…"
+        val created = runCatching { withContext(Dispatchers.IO) { Platforms.createKugouQr() } }
+            .getOrElse {
+                status = "获取二维码失败：${it.message}"
+                return@LaunchedEffect
+            }
+        ticket = created
+        status = "请用酷狗音乐扫码登录"
+        while (true) {
+            delay(2000)
+            when (val state = withContext(Dispatchers.IO) { Platforms.checkKugouQr(created) }) {
+                is Platforms.KugouQrState.Waiting -> status = "请用酷狗音乐扫码登录"
+                is Platforms.KugouQrState.Scanned -> status = "已扫码，请在手机上确认登录"
+                is Platforms.KugouQrState.Expired -> {
+                    status = "二维码已过期，正在刷新…"
+                    delay(1000)
+                    round++
+                    return@LaunchedEffect
+                }
+                is Platforms.KugouQrState.Success -> {
+                    onSuccess(state.cookie)
+                    return@LaunchedEffect
+                }
+                is Platforms.KugouQrState.Failed -> {
+                    status = state.message
+                    onToast(state.message)
+                    return@LaunchedEffect
+                }
+            }
+        }
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CardBg)) {
+            Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("酷狗扫码登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                Spacer(Modifier.height(16.dp))
+                Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+                    val image = ticket?.image
+                    if (image != null) {
+                        Image(bitmap = image.asImageBitmap(), contentDescription = "酷狗登录二维码", modifier = Modifier.fillMaxSize())
+                    } else {
+                        CircularProgressIndicator(color = VinylOrange)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(status, color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                Row {
+                    TextButton(onClick = { round++ }) { Text("刷新二维码") }
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SodaWebLoginDialog(
+    onDismiss: () -> Unit,
+    onSuccess: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    var status by remember { mutableStateOf("在网页里登录汽水音乐，登录成功后自动返回") }
+    fun collectCookie(): String {
+        val manager = android.webkit.CookieManager.getInstance()
+        val fields = linkedMapOf<String, String>()
+        listOf(
+            "https://www.qishui.com", "https://qishui.com", "https://api.qishui.com",
+            "https://www.douyin.com", "https://douyin.com"
+        ).forEach { origin ->
+            manager.getCookie(origin)?.split(';')?.forEach { part ->
+                val i = part.indexOf('=')
+                if (i > 0) fields[part.substring(0, i).trim()] = part.substring(i + 1).trim()
+            }
+        }
+        val hasSession = listOf("sessionid", "sessionid_ss", "sid_tt", "sid_guard")
+            .any { !fields[it].isNullOrBlank() }
+        return if (hasSession) fields.entries.joinToString("; ") { "${it.key}=${it.value}" } else ""
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2000)
+            val cookie = collectCookie()
+            if (cookie.isNotBlank()) {
+                onSuccess(cookie)
+                return@LaunchedEffect
+            }
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("汽水音乐登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                }
+                Text(status, color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(10.dp))
+                AndroidView(
+                    factory = { context ->
+                        android.webkit.WebView(context).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.userAgentString =
+                                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                            android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                            android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            webViewClient = android.webkit.WebViewClient()
+                            loadUrl("https://www.qishui.com/")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(520.dp).clip(RoundedCornerShape(16.dp))
+                )
+                Spacer(Modifier.height(10.dp))
+                Row {
+                    TextButton(onClick = {
+                        val cookie = collectCookie()
+                        if (cookie.isNotBlank()) onSuccess(cookie)
+                        else {
+                            status = "还没检测到登录状态，请先在网页里完成登录"
+                            onToast("还没检测到登录状态，请先在网页里完成登录")
+                        }
+                    }) { Text("已完成登录") }
                 }
             }
         }
