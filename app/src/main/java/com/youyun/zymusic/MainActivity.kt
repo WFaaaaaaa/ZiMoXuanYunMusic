@@ -7773,7 +7773,7 @@ private fun SourceSettingsContent(
         AlertDialog(
             onDismissRequest = { logoutTarget = null },
             title = { Text("退出登录", color = Ink) },
-            text = { Text("确定要退出$platformName账号吗？", color = Muted) },
+            text = { Text("确定要退出${platformName}账号吗？", color = Muted) },
             confirmButton = {
                 TextButton(onClick = { logoutTarget = null; action() }) {
                     Text("确认退出", color = Color(0xFFD64545))
