@@ -189,6 +189,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -4323,6 +4324,18 @@ fun NowPlayingScreen(
                                         )
                                     }
                                     val lyricsListState = rememberLazyListState()
+                                    val focusedLyricIndex by remember(lyrics) {
+                                        derivedStateOf {
+                                            lyrics.indexOfLast { it.timeMs <= engine.positionMs + 80 }
+                                                .coerceAtLeast(0)
+                                        }
+                                    }
+                                    LaunchedEffect(focusedLyricIndex, lyrics) {
+                                        lyricsListState.animateScrollToItem(
+                                            (focusedLyricIndex - 1).coerceAtLeast(0)
+                                        )
+                                        lyricsListState.scroll { delay(150) }
+                                    }
                                     KaraokeLyricsView(
                                         listState = lyricsListState,
                                         lyrics = syncedLyrics,
