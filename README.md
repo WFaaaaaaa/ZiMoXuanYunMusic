@@ -29,3 +29,4 @@ gradle :app:assembleDebug
 - 网易云登录走官方 EAPI 二维码登录流程（unikey + client/login），账号凭证只保存在本机。
 - 播放使用你本人账号的权益，VIP 歌曲需要账号本身有相应权益。
 - 本项目仅供学习交流，不是网易云音乐官方客户端。
+
