@@ -18,7 +18,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
@@ -171,6 +173,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -517,6 +520,19 @@ class PlayerEngine {
     var resumeAfterInterrupt: Boolean = true
     var simultaneousPlay: Boolean = false
     var keepAlive: Boolean = false
+    var pauseOnHeadsetDisconnect: Boolean = true
+    private var noisyReceiverRegistered = false
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
+                pauseOnHeadsetDisconnect && player?.isPlaying == true
+            ) {
+                pausedByInterrupt = false
+                runCatching { player?.pause() }
+                playing = false
+            }
+        }
+    }
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
     private var pausedByInterrupt = false
@@ -600,6 +616,15 @@ class PlayerEngine {
 
     fun attach(scope: kotlinx.coroutines.CoroutineScope) {
         this.scope = scope
+        if (!noisyReceiverRegistered) {
+            runCatching {
+                AppContextHolder.context.registerReceiver(
+                    noisyReceiver,
+                    IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+                )
+                noisyReceiverRegistered = true
+            }
+        }
         scope.launch {
             while (true) {
                 val p = player
@@ -1216,12 +1241,15 @@ fun ZYMusicApp() {
     var keepAlive by remember { mutableStateOf(prefs.getBoolean("keep_alive", false)) }
     var simultaneousPlay by remember { mutableStateOf(prefs.getBoolean("simultaneous_play", false)) }
     var autoplayOnOpen by remember { mutableStateOf(prefs.getBoolean("autoplay_on_open", false)) }
+    var pauseOnHeadsetDisconnect by remember { mutableStateOf(prefs.getBoolean("pause_on_headset_disconnect", true)) }
+    var flowBackground by remember { mutableStateOf(prefs.getBoolean("flow_background", true)) }
     var themeColorName by remember { mutableStateOf(prefs.getString("theme_color", "blue") ?: "blue") }
     LaunchedEffect(themeColorName) { VinylOrange = themeColorValue(themeColorName) }
-    LaunchedEffect(resumeAfterInterrupt, keepAlive, simultaneousPlay) {
+    LaunchedEffect(resumeAfterInterrupt, keepAlive, simultaneousPlay, pauseOnHeadsetDisconnect) {
         engine.resumeAfterInterrupt = resumeAfterInterrupt
         engine.keepAlive = keepAlive
         engine.simultaneousPlay = simultaneousPlay
+        engine.pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect
     }
     var profile by remember { mutableStateOf<NeteaseProfile?>(null) }
     var qqProfile by remember {
@@ -1666,12 +1694,19 @@ fun ZYMusicApp() {
                             keepAlive = keepAlive,
                             simultaneousPlay = simultaneousPlay,
                             autoplayOnOpen = autoplayOnOpen,
+                            pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect,
+                            flowBackground = flowBackground,
+                            onFlowBackgroundChange = { value ->
+                                flowBackground = value
+                                prefs.edit().putBoolean("flow_background", value).apply()
+                            },
                             onPlaybackSettingChange = { key, value ->
                                 when (key) {
                                     "resume" -> { resumeAfterInterrupt = value; prefs.edit().putBoolean("resume_after_interrupt", value).apply() }
                                     "keepAlive" -> { keepAlive = value; prefs.edit().putBoolean("keep_alive", value).apply() }
                                     "simultaneous" -> { simultaneousPlay = value; prefs.edit().putBoolean("simultaneous_play", value).apply() }
                                     "autoplay" -> { autoplayOnOpen = value; prefs.edit().putBoolean("autoplay_on_open", value).apply() }
+                                    "headset" -> { pauseOnHeadsetDisconnect = value; prefs.edit().putBoolean("pause_on_headset_disconnect", value).apply() }
                                 }
                             },
                             themeColorName = themeColorName,
@@ -1727,6 +1762,7 @@ fun ZYMusicApp() {
                         )
                         AppRoute.Player -> NowPlayingScreen(
                             active = isTop,
+                            flowBackground = flowBackground,
                             engine = engine,
                             qqCookie = qqCookie,
                             cookie = cookie,
@@ -3234,6 +3270,9 @@ fun SettingsScreen(
     keepAlive: Boolean = false,
     simultaneousPlay: Boolean = false,
     autoplayOnOpen: Boolean = false,
+    pauseOnHeadsetDisconnect: Boolean = true,
+    flowBackground: Boolean = true,
+    onFlowBackgroundChange: (Boolean) -> Unit = {},
     onPlaybackSettingChange: (String, Boolean) -> Unit = { _, _ -> },
     themeColorName: String = "blue",
     onThemeColorChange: (String) -> Unit = {},
@@ -3506,6 +3545,7 @@ fun SettingsScreen(
                         keepAlive = keepAlive,
                         simultaneousPlay = simultaneousPlay,
                         autoplayOnOpen = autoplayOnOpen,
+                        pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect,
                         onChange = onPlaybackSettingChange,
                         onToast = onToast
                     )
@@ -3514,6 +3554,8 @@ fun SettingsScreen(
                     BeautySettingsContent(
                         themeColorName = themeColorName,
                         onThemeColorChange = onThemeColorChange,
+                        flowBackground = flowBackground,
+                        onFlowBackgroundChange = onFlowBackgroundChange,
                         onToast = onToast
                     )
                 }
@@ -4301,11 +4343,23 @@ private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean,
 }
 
 @Composable
+private fun SettingsSwitchLine(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        IosSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
 private fun PlaybackSettingsContent(
     resumeAfterInterrupt: Boolean,
     keepAlive: Boolean,
     simultaneousPlay: Boolean,
     autoplayOnOpen: Boolean,
+    pauseOnHeadsetDisconnect: Boolean = true,
     onChange: (String, Boolean) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -4335,18 +4389,25 @@ private fun PlaybackSettingsContent(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     SectionTitle("播放设置")
-    Column {
-            SettingsSwitchRow("被打断后自动恢复", "来电等中断结束后自动继续播放", resumeAfterInterrupt) { onChange("resume", it) }
-            SettingsSwitchRow("后台保活", "播放时运行前台服务通知，降低被系统杀掉的概率", keepAlive) { value ->
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            SettingsSwitchLine("被打断后自动恢复", resumeAfterInterrupt) { onChange("resume", it) }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
+            SettingsSwitchLine("后台保活", keepAlive) { value ->
                 onChange("keepAlive", value)
                 if (value && Build.VERSION.SDK_INT >= 33) {
                     notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
-            SettingsSwitchRow("允许与其他应用同时播放", "开启后不抢占独占音频焦点", simultaneousPlay) { onChange("simultaneous", it) }
-            SettingsSwitchRow("打开应用自动播放", "启动后自动播放上次未播完的音乐", autoplayOnOpen) { onChange("autoplay", it) }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
+            SettingsSwitchLine("允许与其他应用同时播放", simultaneousPlay) { onChange("simultaneous", it) }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
+            SettingsSwitchLine("打开应用自动播放", autoplayOnOpen) { onChange("autoplay", it) }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
+            SettingsSwitchLine("耳机断连暂停音乐", pauseOnHeadsetDisconnect) { onChange("headset", it) }
+        }
     }
-    Spacer(Modifier.height(4.dp))
+    Spacer(Modifier.height(16.dp))
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(18.dp)) {
             Text("电池优化白名单", color = Ink, fontSize = 16.sp)
@@ -4440,6 +4501,8 @@ private fun ImageAdjustDialog(
 private fun BeautySettingsContent(
     themeColorName: String,
     onThemeColorChange: (String) -> Unit,
+    flowBackground: Boolean = true,
+    onFlowBackgroundChange: (Boolean) -> Unit = {},
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -4482,6 +4545,10 @@ private fun BeautySettingsContent(
         )
     }
     SectionTitle("美观")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        SettingsSwitchLine("播放界面背景流光", flowBackground) { onFlowBackgroundChange(it) }
+    }
+    Spacer(Modifier.height(16.dp))
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column {
             SettingsEntryRow(Icons.Outlined.Image, "自定义开屏图片", if (splashEnabled) "已启用" else "未启用") {
@@ -4910,6 +4977,7 @@ fun QrLoginDialog(onDismiss: () -> Unit, onSuccess: (String) -> Unit, onToast: (
 @Composable
 fun NowPlayingScreen(
     active: Boolean = true,
+    flowBackground: Boolean = true,
     engine: PlayerEngine,
     qqCookie: String = "",
     cookie: String,
@@ -4928,6 +4996,27 @@ fun NowPlayingScreen(
     val songId = engine.currentNeteaseId
     val qqMid = engine.currentQqMid
     val clipboard = LocalClipboardManager.current
+    val flow = flowBackground
+    val playerTitleColor = if (flow) Color.White else Ink
+    val playerSubColor = if (flow) Color.White.copy(alpha = 0.65f) else Muted
+    val playerIconColor = if (flow) Color.White else Ink
+    val playerCircleBg = if (flow) Color.Black.copy(alpha = 0.35f) else ChipBg
+    val context = LocalContext.current
+    DisposableEffect(flow, active) {
+        val activity = context as? android.app.Activity
+        if (activity != null && active) {
+            val controller = WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+            controller.isAppearanceLightStatusBars = if (flow) false else !IsDarkTheme
+            controller.isAppearanceLightNavigationBars = if (flow) false else !IsDarkTheme
+        }
+        onDispose {
+            if (activity != null) {
+                val controller = WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+                controller.isAppearanceLightStatusBars = !IsDarkTheme
+                controller.isAppearanceLightNavigationBars = !IsDarkTheme
+            }
+        }
+    }
 
     BackHandler(enabled = active && (showQueue || showLyrics)) {
         if (showQueue) showQueue = false else showLyrics = false
@@ -4972,10 +5061,10 @@ fun NowPlayingScreen(
     fun CircleAction(
         icon: androidx.compose.ui.graphics.vector.ImageVector,
         description: String,
-        tint: Color = Ink,
+        tint: Color = playerIconColor,
         onClick: () -> Unit
     ) {
-        Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(42.dp).clickable { onClick() }) {
+        Surface(color = playerCircleBg, shape = CircleShape, modifier = Modifier.size(42.dp).clickable { onClick() }) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(21.dp))
             }
@@ -4998,12 +5087,21 @@ fun NowPlayingScreen(
         label = "cover-pause-scale"
     )
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
+    Surface(modifier = Modifier.fillMaxSize(), color = if (flow) Color.Black else Paper) {
         Box(
             modifier = Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(ChipBg, Paper, CardBg))
+                if (flow) Brush.verticalGradient(listOf(Color(0xFF101216), Color(0xFF101216)))
+                else Brush.verticalGradient(listOf(ChipBg, Paper, CardBg))
             )
         ) {
+            if (flow) {
+                FlowCoverBackground(
+                    coverUrl = engine.currentCover,
+                    playing = engine.playing,
+                    active = active,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp)) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val largeCoverSize = maxWidth
@@ -5031,7 +5129,7 @@ fun NowPlayingScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     engine.currentTitle.ifBlank { "未在播放" },
-                                    color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                                    color = playerTitleColor, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.combinedClickable(
                                         onClick = {},
@@ -5040,14 +5138,14 @@ fun NowPlayingScreen(
                                 )
                                 Text(
                                     engine.currentArtist,
-                                    color = Muted, fontSize = 13.sp,
+                                    color = playerSubColor, fontSize = 13.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                             }
                             CircleAction(
                                 if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                 if (isFavorite) "取消收藏" else "收藏",
-                                tint = if (isFavorite) Color(0xFFE5484D) else Ink
+                                tint = if (isFavorite) Color(0xFFE5484D) else playerIconColor
                             ) { onToggleFavorite() }
                             Spacer(Modifier.width(8.dp))
                             MoreMenu()
@@ -5061,10 +5159,10 @@ fun NowPlayingScreen(
                         ) {
                             when {
                                 lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(color = VinylOrange)
+                                    CircularProgressIndicator(color = if (flow) Color.White else VinylOrange)
                                 }
                                 lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(if (songId == null && qqMid.isBlank()) "本地歌曲暂无歌词" else "暂无歌词", color = Muted, fontSize = 16.sp)
+                                    Text(if (songId == null && qqMid.isBlank()) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
                                 }
                                 else -> {
                                     val syncedLyrics = remember(lyrics.size, songId, qqMid) {
@@ -5124,7 +5222,7 @@ fun NowPlayingScreen(
                                             lineHeight = 36.sp,
                                             fontWeight = FontWeight.Bold
                                         ),
-                                        textColor = Ink,
+                                        textColor = playerTitleColor,
                                         blendMode = androidx.compose.ui.graphics.BlendMode.SrcOver,
                                         useBlurEffect = false
                                     )
@@ -5143,7 +5241,7 @@ fun NowPlayingScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     engine.currentTitle.ifBlank { "未在播放" },
-                                    color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 20.sp,
+                                    color = playerTitleColor, fontWeight = FontWeight.SemiBold, fontSize = 20.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.combinedClickable(
                                         onClick = {},
@@ -5153,14 +5251,14 @@ fun NowPlayingScreen(
                                 Spacer(Modifier.height(3.dp))
                                 Text(
                                     engine.currentArtist,
-                                    color = Muted, fontSize = 15.sp,
+                                    color = playerSubColor, fontSize = 15.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                             }
                             CircleAction(
                                 if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                 if (isFavorite) "取消收藏" else "收藏",
-                                tint = if (isFavorite) Color(0xFFE5484D) else Ink
+                                tint = if (isFavorite) Color(0xFFE5484D) else playerIconColor
                             ) { onToggleFavorite() }
                             Spacer(Modifier.width(8.dp))
                             MoreMenu()
@@ -5196,6 +5294,7 @@ fun NowPlayingScreen(
                     else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
                     else 0f
                 AppleMusicProgress(
+                    flow = flow,
                     progress = progress,
                     dragging = dragging,
                     onDrag = {
@@ -5208,20 +5307,20 @@ fun NowPlayingScreen(
                     }
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(formatClock(engine.positionMs), color = Muted, fontSize = 12.sp)
+                    Text(formatClock(engine.positionMs), color = playerSubColor, fontSize = 12.sp)
                     Spacer(Modifier.weight(1f))
                     Surface(
-                        color = ChipBg, shape = RoundedCornerShape(16.dp),
+                        color = if (flow) Color.White.copy(alpha = 0.18f) else ChipBg, shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.clickable { onOpenSettings() }
                     ) {
                         Text(
                             engine.qualityLabel.ifBlank { "音质" },
-                            color = Muted, fontSize = 12.sp,
+                            color = if (flow) Color.White.copy(alpha = 0.85f) else Muted, fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    Text(formatClock(engine.durationMs), color = Muted, fontSize = 12.sp)
+                    Text(formatClock(engine.durationMs), color = playerSubColor, fontSize = 12.sp)
                 }
                 Spacer(Modifier.height(22.dp))
                 Row(
@@ -5230,7 +5329,7 @@ fun NowPlayingScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     IconButton(onClick = { engine.previous() }, modifier = Modifier.size(64.dp)) {
-                        Icon(Icons.Filled.SkipPrevious, contentDescription = "上一首", tint = Ink, modifier = Modifier.size(52.dp))
+                        Icon(Icons.Filled.SkipPrevious, contentDescription = "上一首", tint = playerIconColor, modifier = Modifier.size(52.dp))
                     }
                     val playScale by animateFloatAsState(if (engine.playing) 1f else 0.94f, spring(), label = "play-scale")
                     IconButton(
@@ -5248,12 +5347,12 @@ fun NowPlayingScreen(
                             Icon(
                                 if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = if (playing) "暂停" else "播放",
-                                tint = Ink, modifier = Modifier.size(68.dp)
+                                tint = playerIconColor, modifier = Modifier.size(68.dp)
                             )
                         }
                     }
                     IconButton(onClick = { engine.next() }, modifier = Modifier.size(64.dp)) {
-                        Icon(Icons.Filled.SkipNext, contentDescription = "下一首", tint = Ink, modifier = Modifier.size(52.dp))
+                        Icon(Icons.Filled.SkipNext, contentDescription = "下一首", tint = playerIconColor, modifier = Modifier.size(52.dp))
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -5266,7 +5365,7 @@ fun NowPlayingScreen(
                         Icon(
                             if (showLyrics) Icons.Filled.Album else Icons.Filled.FormatQuote,
                             contentDescription = if (showLyrics) "查看封面" else "查看歌词",
-                            tint = Ink, modifier = Modifier.size(30.dp)
+                            tint = playerIconColor, modifier = Modifier.size(30.dp)
                         )
                     }
                     IconButton(onClick = { cyclePlayMode() }) {
@@ -5281,12 +5380,12 @@ fun NowPlayingScreen(
                                 engine.shuffle -> "随机播放"
                                 else -> "顺序播放"
                             },
-                            tint = if (engine.shuffle || engine.repeatOne) VinylOrange else Ink,
+                            tint = if (engine.shuffle || engine.repeatOne) VinylOrange else playerIconColor,
                             modifier = Modifier.size(30.dp)
                         )
                     }
                     IconButton(onClick = { showQueue = true }) {
-                        Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列", tint = Ink, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列", tint = playerIconColor, modifier = Modifier.size(30.dp))
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -5308,7 +5407,7 @@ fun NowPlayingScreen(
                                 onClick = { showQueue = false },
                                 modifier = Modifier.offset(x = (-7).dp)
                             ) {
-                                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
+                                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = playerIconColor, modifier = Modifier.size(30.dp))
                             }
                             Text("播放队列", color = Ink, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         }
@@ -5352,6 +5451,7 @@ fun NowPlayingScreen(
 
 @Composable
 private fun AppleMusicProgress(
+    flow: Boolean = false,
     progress: Float,
     dragging: Boolean,
     onDrag: (Float) -> Unit,
@@ -5390,13 +5490,13 @@ private fun AppleMusicProgress(
             modifier = Modifier.fillMaxWidth()
                 .height(trackHeight.dp)
                 .clip(RoundedCornerShape(4.dp))
-                .background(if (IsDarkTheme) Color(0xFF33415E) else Color(0xFFD7DEEA))
+                .background(if (flow) Color.White.copy(alpha = 0.25f) else if (IsDarkTheme) Color(0xFF33415E) else Color(0xFFD7DEEA))
         ) {
             Box(
                 modifier = Modifier.fillMaxWidth(progress.coerceIn(0f, 1f))
                     .height(trackHeight.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFF8A94B8))
+                    .background(if (flow) Color.White else Color(0xFF8A94B8))
             )
         }
     }
