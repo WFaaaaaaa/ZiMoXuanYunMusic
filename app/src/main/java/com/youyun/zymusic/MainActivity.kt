@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Delete
@@ -506,6 +507,7 @@ class PlayerEngine {
     var onNeedUrl: (suspend (Long) -> Pair<String, String>?)? = null
     var onNeedQqUrl: (suspend (String, String) -> QqPlayResult?)? = null
     var preferBuiltin: Boolean = false
+    var onNeedPluginUrl: (suspend (QueueItem) -> LxPlayResult?)? = null
     var resumeAfterInterrupt: Boolean = true
     var simultaneousPlay: Boolean = false
     var keepAlive: Boolean = false
@@ -718,6 +720,7 @@ class PlayerEngine {
         val songId = if (platform == "qq") item.qqMid else item.neteaseId.toString()
         var officialError = ""
         var builtinError = ""
+        var pluginError = ""
         suspend fun official(): String? {
             if (platform == "qq") {
                 val result = withContext(Dispatchers.IO) { onNeedQqUrl?.invoke(item.qqMid, item.qqMediaMid) }
@@ -751,13 +754,23 @@ class PlayerEngine {
             if (attempt == attemptId) qualityLabel = result.qualityLabel
             return url
         }
+        suspend fun plugin(): String? {
+            val result = onNeedPluginUrl?.invoke(item)
+            val pluginUrl = result?.url
+            if (pluginUrl.isNullOrBlank()) {
+                pluginError = result?.error.orEmpty()
+                return null
+            }
+            if (attempt == attemptId) qualityLabel = result.qualityLabel.ifBlank { "插件" }
+            return pluginUrl
+        }
         val url = if (preferBuiltin) {
-            builtin() ?: official()
+            builtin() ?: official() ?: plugin()
         } else {
-            official() ?: builtin()
+            official() ?: builtin() ?: plugin()
         }
         if (url == null) {
-            val parts = if (preferBuiltin) listOf(builtinError, officialError) else listOf(officialError, builtinError)
+            val parts = if (preferBuiltin) listOf(builtinError, officialError, pluginError) else listOf(officialError, builtinError, pluginError)
             onFailure("播放失败：" + parts.filter { it.isNotBlank() }.joinToString("；"))
         }
         return url
@@ -1366,6 +1379,23 @@ fun ZYMusicApp() {
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
         engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }) }
         engine.preferBuiltin = musicSource == "builtin"
+        engine.onNeedPluginUrl = { item ->
+            val platform = if (item.qqMid.isNotBlank()) "qq" else "netease"
+            val info = org.json.JSONObject()
+                .put("name", item.title)
+                .put("singer", item.artist)
+                .put("source", if (platform == "qq") "tx" else "wy")
+                .put("songmid", if (platform == "qq") item.qqMid else item.neteaseId?.toString().orEmpty())
+                .put("id", if (platform == "qq") item.qqMid else item.neteaseId?.toString().orEmpty())
+                .put("strMediaMid", item.qqMediaMid)
+                .put("albumName", item.album)
+                .put("album", item.album)
+                .put("img", item.coverUrl)
+                .put("pic", item.coverUrl)
+                .put("hash", "")
+                .put("interval", 0)
+            LxPluginEngine.fetchMusicUrl(context, platform, info)
+        }
         engine.resumeAfterInterrupt = resumeAfterInterrupt
         engine.keepAlive = keepAlive
         engine.simultaneousPlay = simultaneousPlay
@@ -1403,6 +1433,23 @@ fun ZYMusicApp() {
     }
     LaunchedEffect(musicSource) {
         engine.preferBuiltin = musicSource == "builtin"
+        engine.onNeedPluginUrl = { item ->
+            val platform = if (item.qqMid.isNotBlank()) "qq" else "netease"
+            val info = org.json.JSONObject()
+                .put("name", item.title)
+                .put("singer", item.artist)
+                .put("source", if (platform == "qq") "tx" else "wy")
+                .put("songmid", if (platform == "qq") item.qqMid else item.neteaseId?.toString().orEmpty())
+                .put("id", if (platform == "qq") item.qqMid else item.neteaseId?.toString().orEmpty())
+                .put("strMediaMid", item.qqMediaMid)
+                .put("albumName", item.album)
+                .put("album", item.album)
+                .put("img", item.coverUrl)
+                .put("pic", item.coverUrl)
+                .put("hash", "")
+                .put("interval", 0)
+            LxPluginEngine.fetchMusicUrl(context, platform, info)
+        }
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -3247,8 +3294,9 @@ fun SettingsScreen(
                         when (page) {
                             "appearance" -> "外观"
                             "quality" -> "音质"
-                            "effect" -> "音效"
+                            "effect" -> "均衡器"
                             "equalizer" -> "均衡器"
+                            "plugins" -> "插件"
                             "data" -> "数据与缓存"
                             "playback" -> "播放设置"
                             "beauty" -> "美观"
@@ -3267,11 +3315,11 @@ fun SettingsScreen(
                         Column {
                             SettingsEntryRow(Icons.Outlined.LightMode, "外观", when (themeMode) { "dark" -> "暗色"; "light" -> "浅色"; else -> "跟随系统" }) { settingsPage = "appearance" }
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "音质", Netease.qualityLevels.firstOrNull { it.first == quality }?.second ?: quality) { settingsPage = "quality" }
-                            SettingsEntryRow(Icons.Outlined.MusicNote, "音效", effects.firstOrNull { it.first == effect }?.second ?: effect) { settingsPage = "effect" }
-                            SettingsEntryRow(Icons.Outlined.GraphicEq, "均衡器", if (effect == "custom") "自定义" else "") { settingsPage = "equalizer" }
+                            SettingsEntryRow(Icons.Outlined.GraphicEq, "均衡器", effects.firstOrNull { it.first == effect }?.second ?: effect) { settingsPage = "equalizer" }
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
                             SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", when (musicSource) { "qq" -> "QQ音乐"; "both" -> "综合"; "builtin" -> "内置音源"; else -> "网易云" }) { settingsPage = "source" }
+                            SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { settingsPage = "plugins" }
                         }
                     }
                     Spacer(Modifier.height(24.dp))
@@ -3373,13 +3421,13 @@ fun SettingsScreen(
             }
             item {
                 if (page == "quality") Spacer(Modifier.height(8.dp))
-                if (page == "effect") {
+                if (page == "equalizer" || page == "effect") {
                 SectionTitle("播放音效")
                 Text("切换后立即作用到正在播放的歌曲", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
                 }
             }
-            if (page == "effect") itemsIndexed(effects.chunked(2)) { _, row ->
+            if (page == "equalizer" || page == "effect") itemsIndexed(effects.chunked(2)) { _, row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 12.dp)) {
                     row.forEach { (value, label, description) ->
                         val selected = effect == value
@@ -3413,7 +3461,7 @@ fun SettingsScreen(
                 }
             }
             item {
-                if (page == "effect") Spacer(Modifier.height(8.dp))
+                if (page == "equalizer" || page == "effect") Spacer(Modifier.height(8.dp))
                 if (page == "data") {
                 SectionTitle("数据与缓存")
                 Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
@@ -3454,6 +3502,9 @@ fun SettingsScreen(
                         onToast = onToast
                     )
                 }
+                if (page == "plugins") {
+                    PluginsSettingsContent(onToast = onToast)
+                }
                 if (page == "source") {
                     SourceSettingsContent(
                         musicSource = musicSource,
@@ -3470,6 +3521,166 @@ fun SettingsScreen(
                 Spacer(Modifier.height(24.dp))
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun PluginsSettingsContent(onToast: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var plugins by remember { mutableStateOf(LxPluginStore.list(context)) }
+    var link by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+
+    fun refresh() {
+        plugins = LxPluginStore.list(context)
+    }
+
+    fun importScript(script: String) {
+        scope.launch {
+            busy = true
+            val info = withContext(Dispatchers.IO) {
+                runCatching { LxPluginStore.import(context, script) }
+            }
+            info.onSuccess { imported ->
+                refresh()
+                onToast("已导入插件：${imported.name}，正在初始化")
+                val status = LxPluginEngine.checkPlugin(context, imported)
+                refresh()
+                onToast("${imported.name} $status")
+            }.onFailure {
+                onToast("导入失败：${it.message ?: "脚本无效"}")
+            }
+            busy = false
+        }
+    }
+
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val script = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.readText().orEmpty()
+                    }.getOrDefault("")
+                }
+                if (script.isBlank()) onToast("读取插件文件失败") else importScript(script)
+            }
+        }
+    }
+
+    SectionTitle("洛雪音源插件")
+    Text(
+        "导入洛雪（LX）音源插件后，官方和内置音源都拿不到播放地址时会自动用插件获取。插件脚本可以联网请求，请只导入你信任来源的脚本。",
+        color = Muted, fontSize = 12.sp
+    )
+    Spacer(Modifier.height(12.dp))
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Button(
+                onClick = { filePicker.launch("*/*") },
+                enabled = !busy,
+                colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (busy) "处理中…" else "从文件导入插件")
+            }
+            Spacer(Modifier.height(14.dp))
+            OutlinedTextField(
+                value = link,
+                onValueChange = { link = it },
+                label = { Text("插件链接") },
+                placeholder = { Text("https://…/latest.js") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    val url = link.trim()
+                    if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                        onToast("请输入 http 或 https 开头的插件链接")
+                    } else {
+                        scope.launch {
+                            busy = true
+                            val script = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                                    conn.connectTimeout = 15000
+                                    conn.readTimeout = 20000
+                                    conn.instanceFollowRedirects = true
+                                    conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+                                    val code = conn.responseCode
+                                    val text = if (code in 200..299) {
+                                        conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                                    } else ""
+                                    conn.disconnect()
+                                    text
+                                }.getOrDefault("")
+                            }
+                            busy = false
+                            if (script.isBlank()) onToast("下载插件失败，请检查链接") else importScript(script)
+                        }
+                    }
+                },
+                enabled = !busy,
+                colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("从链接导入")
+            }
+        }
+    }
+    Spacer(Modifier.height(20.dp))
+    SectionTitle("已导入插件")
+    if (plugins.isEmpty()) {
+        Text("还没有插件。可以从洛雪音源仓库复制脚本链接导入。", color = Muted, fontSize = 12.sp)
+    } else {
+        plugins.forEach { plugin ->
+            Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(plugin.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            val meta = listOf(plugin.version, plugin.author, plugin.sourcesLabel)
+                                .filter { it.isNotBlank() }.joinToString(" · ")
+                            if (meta.isNotBlank()) {
+                                Text(meta, color = Muted, fontSize = 12.sp)
+                            }
+                            if (plugin.description.isNotBlank()) {
+                                Text(plugin.description, color = Muted, fontSize = 12.sp, maxLines = 2)
+                            }
+                        }
+                        IosSwitch(checked = plugin.enabled) { enabled ->
+                            LxPluginStore.setEnabled(context, plugin.id, enabled)
+                            refresh()
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row {
+                        TextButton(onClick = {
+                            scope.launch {
+                                busy = true
+                                val status = LxPluginEngine.checkPlugin(context, plugin)
+                                refresh()
+                                onToast("${plugin.name} $status")
+                                busy = false
+                            }
+                        }) {
+                            Text("测试初始化", color = VinylOrange)
+                        }
+                        TextButton(onClick = {
+                            LxPluginStore.delete(context, plugin.id)
+                            refresh()
+                            onToast("已删除插件：${plugin.name}")
+                        }) {
+                            Text("删除", color = Color(0xFFE5484D))
+                        }
+                    }
+                }
+            }
         }
     }
 }
