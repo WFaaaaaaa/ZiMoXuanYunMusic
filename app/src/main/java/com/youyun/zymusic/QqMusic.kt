@@ -520,7 +520,7 @@ object QqMusic {
         return result
     }
 
-    fun fetchSongUrl(mid: String, mediaMid: String, cookie: String?): QqPlayResult {
+    fun fetchSongUrl(mid: String, mediaMid: String, cookie: String?, preferQuality: String = "qqflac"): QqPlayResult {
         if (mid.isBlank()) return QqPlayResult(null, "QQ 音乐缺少歌曲标识")
         val uin = normalizedUin(cookie)
         val key = musicKey(cookie)
@@ -534,12 +534,19 @@ object QqMusic {
         }
         val guid = (java.security.SecureRandom().nextLong().ushr(1) % 9000000000L + 1000000000L).toString()
         val fileMid = mediaMid.ifBlank { mid }
-        val candidates = listOf(
+        val allCandidates = listOf(
             Triple("F000$fileMid.flac", "QQ无损", "flac"),
             Triple("M800$fileMid.mp3", "QQ极高", "mp3"),
             Triple("M500$fileMid.mp3", "QQ标准", "mp3"),
             Triple("C400$fileMid.m4a", "QQ标准", "m4a")
         )
+        val startIndex = when (preferQuality) {
+            "qq320" -> 1
+            "qq128" -> 2
+            "qq96" -> 3
+            else -> 0
+        }
+        val candidates = allCandidates.drop(startIndex)
         val comm = JSONObject()
             .put("cv", 0)
             .put("ct", if (loggedIn) 19 else 24)

@@ -192,6 +192,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -1449,6 +1451,8 @@ fun ZYMusicApp() {
         }
     }
     var quality by remember { mutableStateOf(prefs.getString("netease_quality", "lossless") ?: "lossless") }
+    var qqQuality by remember { mutableStateOf(prefs.getString("qq_quality", "qqflac") ?: "qqflac") }
+    var pluginQuality by remember { mutableStateOf(prefs.getString("plugin_quality", "320k") ?: "320k") }
     var effect by remember { mutableStateOf(prefs.getString("audio_effect", "original") ?: "original") }
     var eqGains by remember {
         mutableStateOf(
@@ -1593,7 +1597,7 @@ fun ZYMusicApp() {
             recommendedLoading = false
         }
     }
-    LaunchedEffect(musicSource) { loadRecommended() }
+    LaunchedEffect(musicSource, pluginQuality) { loadRecommended() }
 
     fun currentSavedTrack(): SavedTrack? {
         if (engine.currentTitle.isBlank()) return null
@@ -1641,7 +1645,7 @@ fun ZYMusicApp() {
         engine.effectPreset = effect
         engine.customEqGains = eqGains
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
-        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }) }
+        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, qqQuality) }
         engine.preferBuiltin = musicSource == "builtin"
         engine.onNeedPluginUrl = { item ->
             val platform = if (item.qqMid.isNotBlank()) "qq" else "netease"
@@ -1657,7 +1661,7 @@ fun ZYMusicApp() {
                 .put("img", item.coverUrl)
                 .put("pic", item.coverUrl)
                 .put("interval", 0)
-            LxPluginEngine.fetchMusicUrl(context, platform, info)
+            LxPluginEngine.fetchMusicUrl(context, platform, info, pluginQuality)
         }
         engine.resumeAfterInterrupt = resumeAfterInterrupt
         engine.keepAlive = keepAlive
@@ -1691,8 +1695,8 @@ fun ZYMusicApp() {
     LaunchedEffect(cookie, quality) {
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
     }
-    LaunchedEffect(qqCookie) {
-        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }) }
+    LaunchedEffect(qqCookie, qqQuality) {
+        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, qqQuality) }
     }
     LaunchedEffect(musicSource) {
         engine.preferBuiltin = musicSource == "builtin"
@@ -1710,7 +1714,7 @@ fun ZYMusicApp() {
                 .put("img", item.coverUrl)
                 .put("pic", item.coverUrl)
                 .put("interval", 0)
-            LxPluginEngine.fetchMusicUrl(context, platform, info)
+            LxPluginEngine.fetchMusicUrl(context, platform, info, pluginQuality)
         }
     }
     LaunchedEffect(Unit) {
@@ -1883,7 +1887,21 @@ fun ZYMusicApp() {
                         cookie = cookie,
                         isFavorite = currentSavedTrack()?.let { track -> favoriteTracks.any { it.key() == track.key() } } == true,
                         onToggleFavorite = { toggleFavoriteCurrent() },
-                        onOpenSettings = { push(AppRoute.Settings("quality")) },
+                        quality = quality,
+                        qqQuality = qqQuality,
+                        pluginQuality = pluginQuality,
+                        onQualityChange = { q ->
+                            quality = q
+                            prefs.edit().putString("netease_quality", q).apply()
+                        },
+                        onQqQualityChange = { q ->
+                            qqQuality = q
+                            prefs.edit().putString("qq_quality", q).apply()
+                        },
+                        onPluginQualityChange = { q ->
+                            pluginQuality = q
+                            prefs.edit().putString("plugin_quality", q).apply()
+                        },
                         onToast = { toast = it },
                         onClose = { popRoute() }
                     )
@@ -2116,7 +2134,21 @@ fun ZYMusicApp() {
                             cookie = cookie,
                             isFavorite = currentSavedTrack()?.let { track -> favoriteTracks.any { it.key() == track.key() } } == true,
                             onToggleFavorite = { toggleFavoriteCurrent() },
-                            onOpenSettings = { push(AppRoute.Settings("quality")) },
+                            quality = quality,
+                        qqQuality = qqQuality,
+                        pluginQuality = pluginQuality,
+                        onQualityChange = { q ->
+                            quality = q
+                            prefs.edit().putString("netease_quality", q).apply()
+                        },
+                        onQqQualityChange = { q ->
+                            qqQuality = q
+                            prefs.edit().putString("qq_quality", q).apply()
+                        },
+                        onPluginQualityChange = { q ->
+                            pluginQuality = q
+                            prefs.edit().putString("plugin_quality", q).apply()
+                        },
                             onToast = { toast = it },
                             onClose = { popRoute() }
                         )
@@ -5343,12 +5375,18 @@ fun NowPlayingScreen(
     cookie: String,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
-    onOpenSettings: () -> Unit,
+    quality: String = "lossless",
+    qqQuality: String = "qqflac",
+    pluginQuality: String = "320k",
+    onQualityChange: (String) -> Unit = {},
+    onQqQualityChange: (String) -> Unit = {},
+    onPluginQualityChange: (String) -> Unit = {},
     onToast: (String) -> Unit,
     onClose: () -> Unit
 ) {
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
+    var showQualitySheet by rememberSaveable { mutableStateOf(false) }
     val lyrics = remember { mutableStateListOf<Netease.LyricLine>() }
     var lyricsLoading by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
@@ -5378,8 +5416,12 @@ fun NowPlayingScreen(
         }
     }
 
-    BackHandler(enabled = active && (showQueue || showLyrics)) {
-        if (showQueue) showQueue = false else showLyrics = false
+    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet)) {
+        when {
+            showQualitySheet -> showQualitySheet = false
+            showQueue -> showQueue = false
+            else -> showLyrics = false
+        }
     }
 
     LaunchedEffect(songId, qqMid) {
@@ -5695,7 +5737,7 @@ fun NowPlayingScreen(
                     Spacer(Modifier.weight(1f))
                     Surface(
                         color = if (flow) Color.White.copy(alpha = 0.18f) else ChipBg, shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.clickable { onOpenSettings() }
+                        modifier = Modifier.clickable { showQualitySheet = true }
                     ) {
                         Text(
                             engine.qualityLabel.ifBlank { "音质" },
@@ -5783,6 +5825,132 @@ fun NowPlayingScreen(
                 }
                 }
                 }
+
+            if (showQualitySheet) {
+                val isPlugin = engine.qualityLabel.startsWith("插件")
+                val isBuiltin = engine.qualityLabel.startsWith("内置音源")
+                val isQq = engine.currentQqMid.isNotBlank()
+                val isLocal = engine.currentNeteaseId == null && engine.currentQqMid.isBlank()
+                val pluginName = engine.qualityLabel.removePrefix("插件 · ").substringBeforeLast(" ").ifBlank { "插件" }
+                val sheetTitle = when {
+                    isPlugin -> "插件音质选择-$pluginName"
+                    isBuiltin -> "内置音质"
+                    isLocal -> "本地音质"
+                    isQq -> "QQ音乐音质选择"
+                    else -> "音质选择"
+                }
+                data class QualityOption(val badge: String, val label: String, val value: String, val selected: Boolean)
+                val options = when {
+                    isPlugin -> listOf(
+                        QualityOption("标", "标准音质", "128k", pluginQuality == "128k"),
+                        QualityOption("HQ", "高品音质", "320k", pluginQuality == "320k"),
+                        QualityOption("SQ", "无损音质", "flac", pluginQuality == "flac"),
+                        QualityOption("HR", "高解析度无损(Hi-Res)", "flac24bit", pluginQuality == "flac24bit")
+                    )
+                    isBuiltin -> listOf(
+                        QualityOption("内", "内置音源", "builtin", true)
+                    )
+                    isLocal -> listOf(
+                        QualityOption("本", "本地文件原始音质", "local", true)
+                    )
+                    isQq -> listOf(
+                        QualityOption("标", "标准音质", "qq96", qqQuality == "qq96"),
+                        QualityOption("HQ", "高品音质", "qq128", qqQuality == "qq128"),
+                        QualityOption("极", "极高音质", "qq320", qqQuality == "qq320"),
+                        QualityOption("SQ", "无损音质", "qqflac", qqQuality == "qqflac")
+                    )
+                    else -> listOf(
+                        QualityOption("标", "标准音质", "standard", quality == "standard"),
+                        QualityOption("HQ", "高品音质", "exhigh", quality == "exhigh"),
+                        QualityOption("SQ", "无损音质", "lossless", quality == "lossless"),
+                        QualityOption("HR", "高解析度无损(Hi-Res)", "hires", quality == "hires"),
+                        QualityOption("DB", "高清臻音", "jyeffect", quality == "jyeffect"),
+                        QualityOption("母", "超清母带", "jymaster", quality == "jymaster"),
+                        QualityOption("SK", "沉浸环绕声", "sky", quality == "sky")
+                    )
+                }
+                ModalBottomSheet(
+                    onDismissRequest = { showQualitySheet = false },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                    containerColor = Color(0xFF1B1B1D),
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    dragHandle = {
+                        Box(
+                            Modifier.padding(top = 14.dp, bottom = 6.dp)
+                                .size(width = 44.dp, height = 5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color.White.copy(alpha = 0.28f))
+                        )
+                    }
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                            .padding(bottom = playerNavPadding + 20.dp)
+                    ) {
+                        Text(sheetTitle, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            when {
+                                isBuiltin -> "当前播放：${engine.qualityLabel}，上限网易云 320kbps、QQ 128kbps"
+                                isLocal -> "本地文件按原始音质播放"
+                                isPlugin -> "当前播放：${engine.qualityLabel}，插件不支持所选档时自动降档"
+                                else -> "当前播放：${engine.qualityLabel.ifBlank { "未知" }}，拿不到所选音质时自动降档"
+                            },
+                            color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        options.forEach { option ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        showQualitySheet = false
+                                        if (!option.selected) {
+                                            when {
+                                                isPlugin -> onPluginQualityChange(option.value)
+                                                isQq && !isBuiltin -> onQqQualityChange(option.value)
+                                                !isBuiltin && !isLocal -> onQualityChange(option.value)
+                                            }
+                                            if (engine.playing && engine.index in engine.queue.indices && !isBuiltin && !isLocal) {
+                                                engine.playAt(engine.index, engine.positionMs)
+                                            }
+                                            onToast("已切换到${option.label}")
+                                        }
+                                    }
+                                    .padding(vertical = 12.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(56.dp).clip(CircleShape)
+                                        .background(if (option.selected) Color(0xFF5A1F1F) else Color(0xFF3A4548)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        option.badge,
+                                        color = if (option.selected) Color(0xFFE5484D) else Color(0xFF9FB3B8),
+                                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Spacer(Modifier.width(20.dp))
+                                Text(
+                                    option.label,
+                                    color = if (option.selected) Color.White else Color.White.copy(alpha = 0.88f),
+                                    fontSize = 17.sp,
+                                    fontWeight = if (option.selected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (option.selected) {
+                                    Icon(
+                                        Icons.Filled.CheckCircle, contentDescription = "当前音质",
+                                        tint = Color(0xFFE5484D), modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (queueBlend > 0.001f) {
                 Box(
                     modifier = Modifier.fillMaxSize()
