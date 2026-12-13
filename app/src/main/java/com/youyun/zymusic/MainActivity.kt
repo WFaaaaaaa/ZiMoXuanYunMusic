@@ -4412,7 +4412,7 @@ fun PlayStatsScreen(onBack: () -> Unit) {
                     EmptyText("还没有播放记录，听几首歌再来看看")
                     Spacer(Modifier.height(20.dp))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column {
                     listOf(
                         Triple(formatListenDuration(summary.totalSeconds), "总聆听", "${summary.totalPlays} 次播放"),
                         Triple(formatListenDuration(summary.todaySeconds), "今日", "${summary.todayPlays} 次播放"),
