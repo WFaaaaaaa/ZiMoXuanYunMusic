@@ -1446,7 +1446,12 @@ fun ZYMusicApp() {
         if (routeStack.lastOrNull()?.key != route.key) routeStack.add(route)
     }
 
+    var playerClosing by remember { mutableStateOf(false) }
     fun popRoute() {
+        if (routeStack.lastOrNull() is AppRoute.Player && !playerClosing) {
+            playerClosing = true
+            return
+        }
         if (routeStack.isNotEmpty()) routeStack.removeAt(routeStack.lastIndex)
     }
 
@@ -1761,16 +1766,55 @@ fun ZYMusicApp() {
 
         routeStack.forEachIndexed { routeIndex, route ->
             val isTop = routeIndex == routeStack.lastIndex
+            val playerExpansion = remember(route.key) { Animatable(if (route is AppRoute.Player) 0f else 1f) }
+            if (route is AppRoute.Player) {
+                LaunchedEffect(playerClosing) {
+                    if (playerClosing) {
+                        playerExpansion.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 300f, visibilityThreshold = 0.0005f))
+                        routeStack.remove(route)
+                        playerClosing = false
+                    } else {
+                        playerExpansion.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 300f, visibilityThreshold = 0.0005f))
+                    }
+                }
+            }
+            val expansion = playerExpansion.value
             Box(
                 modifier = Modifier.fillMaxSize()
                     .alpha(if (isTop) 1f else 0f)
+                    .then(
+                        if (route is AppRoute.Player) Modifier
+                            .graphicsLayer {
+                                val e = expansion.coerceIn(0f, 1f)
+                                scaleX = 0.94f + 0.06f * e
+                                scaleY = 0.94f + 0.06f * e
+                                translationY = (1f - e) * 140.dp.toPx()
+                                alpha = 0.55f + 0.45f * e
+                                shape = RoundedCornerShape(((1f - e) * 28f).dp)
+                                clip = true
+                            }
+                        else Modifier
+                    )
                     .background(if (route is AppRoute.Player && flowBackground) Color.Black else Paper)
                     .padding(
                         top = if (route is AppRoute.Playlist || route is AppRoute.Player) 0.dp else statusBarPadding,
                         bottom = if (route is AppRoute.Player) 0.dp else navBarPadding
                     )
             ) {
-                AnimatedRoute {
+                if (route is AppRoute.Player) {
+                    NowPlayingScreen(
+                        active = isTop,
+                        flowBackground = flowBackground,
+                        engine = engine,
+                        qqCookie = qqCookie,
+                        cookie = cookie,
+                        isFavorite = currentSavedTrack()?.let { track -> favoriteTracks.any { it.key() == track.key() } } == true,
+                        onToggleFavorite = { toggleFavoriteCurrent() },
+                        onOpenSettings = { push(AppRoute.Settings("quality")) },
+                        onToast = { toast = it },
+                        onClose = { popRoute() }
+                    )
+                } else AnimatedRoute {
                     when (route) {
                         is AppRoute.Playlist -> Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
                             PlaylistDetailScreen(
@@ -2245,18 +2289,18 @@ fun CapsulePlayer(engine: PlayerEngine, onOpen: () -> Unit) {
                     Text(engine.currentArtist, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = { engine.previous() }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.SkipPrevious, contentDescription = "上一首", tint = Ink, modifier = Modifier.size(22.dp))
+                    Icon(painterResource(R.drawable.ic_player_previous), contentDescription = "上一首", tint = Ink, modifier = Modifier.size(22.dp))
                 }
                 Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(30.dp).clickable { engine.toggle() }) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            if (engine.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (engine.playing) "暂停" else "播放", tint = Ink, modifier = Modifier.size(24.dp)
+                            painterResource(if (engine.playing) R.drawable.ic_player_pause else R.drawable.ic_player_play),
+                            contentDescription = if (engine.playing) "暂停" else "播放", tint = Ink, modifier = Modifier.size(20.dp)
                         )
                     }
                 }
                 IconButton(onClick = { engine.next() }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.SkipNext, contentDescription = "下一首", tint = Ink, modifier = Modifier.size(22.dp))
+                    Icon(painterResource(R.drawable.ic_player_next), contentDescription = "下一首", tint = Ink, modifier = Modifier.size(22.dp))
                 }
             }
             if (engine.durationMs > 0) {
@@ -5519,7 +5563,7 @@ fun NowPlayingScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     IconButton(onClick = { engine.previous() }, modifier = Modifier.size(64.dp)) {
-                        Icon(Icons.Filled.SkipPrevious, contentDescription = "上一首", tint = playerIconColor, modifier = Modifier.size(52.dp))
+                        Icon(painterResource(R.drawable.ic_player_previous), contentDescription = "上一首", tint = playerIconColor, modifier = Modifier.size(44.dp))
                     }
                     val playScale by animateFloatAsState(if (engine.playing) 1f else 0.94f, spring(), label = "play-scale")
                     IconButton(
@@ -5535,14 +5579,14 @@ fun NowPlayingScreen(
                             label = "play-pause-icon"
                         ) { playing ->
                             Icon(
-                                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                painterResource(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play),
                                 contentDescription = if (playing) "暂停" else "播放",
-                                tint = playerIconColor, modifier = Modifier.size(68.dp)
+                                tint = playerIconColor, modifier = Modifier.size(56.dp)
                             )
                         }
                     }
                     IconButton(onClick = { engine.next() }, modifier = Modifier.size(64.dp)) {
-                        Icon(Icons.Filled.SkipNext, contentDescription = "下一首", tint = playerIconColor, modifier = Modifier.size(52.dp))
+                        Icon(painterResource(R.drawable.ic_player_next), contentDescription = "下一首", tint = playerIconColor, modifier = Modifier.size(44.dp))
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -5684,7 +5728,6 @@ private fun AppleMusicProgress(
             val trackColor = if (flow) Color.White.copy(alpha = 0.25f)
                 else if (IsDarkTheme) Color(0xFF33415E) else Color(0xFFD7DEEA)
             val accent = if (flow) Color.White else VinylOrange
-            val glowColor = if (flow) Color(0xFFFFD9A0) else VinylOrange
             drawRoundRect(
                 color = trackColor,
                 topLeft = androidx.compose.ui.geometry.Offset(0f, cy - radius),
@@ -5693,58 +5736,11 @@ private fun AppleMusicProgress(
             )
             val fillWidth = (size.width * fraction).coerceAtLeast(0f)
             if (fillWidth > 0f) {
-                val glowLayers = listOf(
-                    (if (dragging) 13.dp else 10.dp).toPx() to 0.10f,
-                    (if (dragging) 9.dp else 7.dp).toPx() to 0.16f,
-                    (if (dragging) 6.dp else 4.5.dp).toPx() to 0.24f
-                )
-                glowLayers.forEach { (extra, alpha) ->
-                    val glowHeight = thickness + extra
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                glowColor.copy(alpha = alpha * 0.55f),
-                                glowColor.copy(alpha = alpha)
-                            ),
-                            startX = 0f,
-                            endX = fillWidth.coerceAtLeast(1f)
-                        ),
-                        topLeft = androidx.compose.ui.geometry.Offset(0f, cy - glowHeight / 2f),
-                        size = androidx.compose.ui.geometry.Size(fillWidth, glowHeight),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(glowHeight / 2f, glowHeight / 2f)
-                    )
-                }
                 drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        listOf(
-                            if (flow) Color.White.copy(alpha = 0.82f) else VinylOrange.copy(alpha = 0.75f),
-                            accent
-                        ),
-                        startX = 0f,
-                        endX = fillWidth.coerceAtLeast(1f)
-                    ),
+                    color = accent,
                     topLeft = androidx.compose.ui.geometry.Offset(0f, cy - radius),
                     size = androidx.compose.ui.geometry.Size(fillWidth, thickness),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius)
-                )
-                val haloRadius = (if (dragging) 15.dp else 11.dp).toPx()
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(
-                            glowColor.copy(alpha = if (dragging) 0.55f else 0.42f),
-                            glowColor.copy(alpha = 0.16f),
-                            Color.Transparent
-                        ),
-                        center = androidx.compose.ui.geometry.Offset(fillWidth, cy),
-                        radius = haloRadius
-                    ),
-                    radius = haloRadius,
-                    center = androidx.compose.ui.geometry.Offset(fillWidth, cy)
-                )
-                drawCircle(
-                    color = accent,
-                    radius = (if (dragging) 4.5.dp else 3.5.dp).toPx(),
-                    center = androidx.compose.ui.geometry.Offset(fillWidth, cy)
                 )
             }
         }
