@@ -226,6 +226,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -521,6 +522,56 @@ object ImageCache {
     fun clear(context: Context) {
         memory.evictAll()
         File(context.cacheDir, "image_cache").listFiles()?.forEach { it.delete() }
+    }
+}
+
+object StatusLyricsStore {
+    @Volatile var lines: List<Netease.LyricLine> = emptyList()
+    @Volatile var key: String = ""
+}
+
+object StatusBarLyricsOverlay {
+    private var textView: android.widget.TextView? = null
+    private var params: android.view.WindowManager.LayoutParams? = null
+
+    fun show(context: Context, text: String, colorArgb: Int, xDp: Float, yDp: Float, widthDp: Float) {
+        if (!AndroidSettings.canDrawOverlays(context)) return
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+        val density = context.resources.displayMetrics.density
+        val view = textView ?: android.widget.TextView(context.applicationContext).apply {
+            textSize = 13f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = android.view.Gravity.CENTER
+            setShadowLayer(4f, 0f, 1f, android.graphics.Color.argb(160, 0, 0, 0))
+            setPadding((8 * density).toInt(), (2 * density).toInt(), (8 * density).toInt(), (2 * density).toInt())
+        }.also { textView = it }
+        view.text = text
+        view.setTextColor(colorArgb)
+        val lp = params ?: android.view.WindowManager.LayoutParams(
+            (widthDp * density).toInt(),
+            android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+            android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            android.graphics.PixelFormat.TRANSLUCENT
+        ).also { params = it }
+        lp.width = (widthDp * density).toInt()
+        lp.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+        lp.x = (xDp * density).toInt()
+        lp.y = (yDp * density).toInt()
+        runCatching {
+            if (view.parent == null) wm.addView(view, lp) else wm.updateViewLayout(view, lp)
+        }
+    }
+
+    fun hide(context: Context) {
+        val view = textView ?: return
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+        runCatching { if (view.parent != null) wm.removeView(view) }
     }
 }
 
@@ -1502,6 +1553,12 @@ fun ZYMusicApp() {
     var pauseOnHeadsetDisconnect by remember { mutableStateOf(prefs.getBoolean("pause_on_headset_disconnect", true)) }
     var flowBackground by remember { mutableStateOf(prefs.getBoolean("flow_background", true)) }
     var capsuleTint by remember { mutableStateOf(prefs.getBoolean("capsule_tint", false)) }
+    var statusLyricsEnabled by remember { mutableStateOf(prefs.getBoolean("status_lyrics_enabled", false)) }
+    var statusLyricsColor by remember { mutableIntStateOf(prefs.getInt("status_lyrics_color", android.graphics.Color.WHITE)) }
+    var statusLyricsX by remember { mutableFloatStateOf(prefs.getFloat("status_lyrics_x", 70f)) }
+    var statusLyricsY by remember { mutableFloatStateOf(prefs.getFloat("status_lyrics_y", 2f)) }
+    var statusLyricsWidth by remember { mutableFloatStateOf(prefs.getFloat("status_lyrics_width", 220f)) }
+    var statusLyricsPreview by remember { mutableStateOf(false) }
     var themeColorName by remember { mutableStateOf(prefs.getString("theme_color", "blue") ?: "blue") }
     LaunchedEffect(themeColorName) { VinylOrange = themeColorValue(themeColorName) }
     LaunchedEffect(resumeAfterInterrupt, keepAlive, simultaneousPlay, pauseOnHeadsetDisconnect) {
@@ -1743,6 +1800,40 @@ fun ZYMusicApp() {
         loadRecommended()
         if (cookie.isNotBlank()) loadAccount()
         if (qqCookie.isNotBlank()) loadQqAccount()
+    }
+    LaunchedEffect(engine.currentNeteaseId, engine.currentQqMid, statusLyricsEnabled) {
+        if (!statusLyricsEnabled) return@LaunchedEffect
+        val key = (engine.currentNeteaseId?.toString() ?: "") + "|" + engine.currentQqMid
+        if (key == "|" || StatusLyricsStore.key == key) return@LaunchedEffect
+        StatusLyricsStore.key = key
+        StatusLyricsStore.lines = emptyList()
+        val list = withContext(Dispatchers.IO) {
+            if (engine.currentQqMid.isNotBlank()) QqMusic.fetchLyrics(engine.currentQqMid, qqCookie.ifBlank { null })
+            else engine.currentNeteaseId?.let { Netease.fetchLyrics(it, cookie.ifBlank { null }) } ?: emptyList()
+        }
+        if (StatusLyricsStore.key == key) StatusLyricsStore.lines = list
+    }
+    LaunchedEffect(statusLyricsEnabled, statusLyricsColor, statusLyricsX, statusLyricsY, statusLyricsWidth, statusLyricsPreview) {
+        val appContext = context.applicationContext
+        if (!statusLyricsEnabled) {
+            StatusBarLyricsOverlay.hide(appContext)
+            return@LaunchedEffect
+        }
+        while (true) {
+            val line = if (engine.playing) {
+                StatusLyricsStore.lines.lastOrNull { it.timeMs <= engine.positionMs + 80 }?.text.orEmpty()
+            } else ""
+            when {
+                line.isNotBlank() -> StatusBarLyricsOverlay.show(
+                    appContext, line, statusLyricsColor, statusLyricsX, statusLyricsY, statusLyricsWidth
+                )
+                statusLyricsPreview -> StatusBarLyricsOverlay.show(
+                    appContext, "状态栏歌词预览", statusLyricsColor, statusLyricsX, statusLyricsY, statusLyricsWidth
+                )
+                else -> StatusBarLyricsOverlay.hide(appContext)
+            }
+            delay(200)
+        }
     }
     LaunchedEffect(cookie, quality) {
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
@@ -2122,6 +2213,24 @@ fun ZYMusicApp() {
                                 capsuleTint = value
                                 prefs.edit().putBoolean("capsule_tint", value).apply()
                             },
+                            statusLyricsEnabled = statusLyricsEnabled,
+                            statusLyricsColor = statusLyricsColor,
+                            statusLyricsX = statusLyricsX,
+                            statusLyricsY = statusLyricsY,
+                            statusLyricsWidth = statusLyricsWidth,
+                            onStatusLyricsChange = { enabled, color, x, y, width ->
+                                statusLyricsEnabled = enabled
+                                statusLyricsColor = color
+                                statusLyricsX = x
+                                statusLyricsY = y
+                                statusLyricsWidth = width
+                                prefs.edit().putBoolean("status_lyrics_enabled", enabled)
+                                    .putInt("status_lyrics_color", color)
+                                    .putFloat("status_lyrics_x", x)
+                                    .putFloat("status_lyrics_y", y)
+                                    .putFloat("status_lyrics_width", width).apply()
+                            },
+                            onStatusLyricsPreview = { statusLyricsPreview = it },
                             onPlaybackSettingChange = { key, value ->
                                 when (key) {
                                     "resume" -> { resumeAfterInterrupt = value; prefs.edit().putBoolean("resume_after_interrupt", value).apply() }
@@ -3895,6 +4004,13 @@ fun SettingsScreen(
     onFlowBackgroundChange: (Boolean) -> Unit = {},
     capsuleTint: Boolean = false,
     onCapsuleTintChange: (Boolean) -> Unit = {},
+    statusLyricsEnabled: Boolean = false,
+    statusLyricsColor: Int = android.graphics.Color.WHITE,
+    statusLyricsX: Float = 70f,
+    statusLyricsY: Float = 2f,
+    statusLyricsWidth: Float = 220f,
+    onStatusLyricsChange: (Boolean, Int, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
+    onStatusLyricsPreview: (Boolean) -> Unit = {},
     onPlaybackSettingChange: (String, Boolean) -> Unit = { _, _ -> },
     themeColorName: String = "blue",
     onThemeColorChange: (String) -> Unit = {},
@@ -3971,6 +4087,7 @@ fun SettingsScreen(
                             "data" -> "数据与缓存"
                             "playback" -> "播放设置"
                             "beauty" -> "美观"
+                            "statuslyrics" -> "状态栏歌词"
                             "source" -> "音源"
                             else -> "设置"
                         },
@@ -3996,6 +4113,7 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "均衡器", effects.firstOrNull { it.first == effect }?.second ?: effect) { settingsPage = "equalizer" }
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
+                            SettingsEntryRow(Icons.Outlined.MusicNote, "状态栏歌词", if (statusLyricsEnabled) "已开启" else "已关闭") { settingsPage = "statuslyrics" }
                             SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + when (musicSource) { "qq" -> "QQ音乐"; "both" -> "综合"; else -> "网易云" } + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
                             SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { pluginRepoOpen = false; settingsPage = "plugins" }
                         }
@@ -4182,6 +4300,18 @@ fun SettingsScreen(
                         onFlowBackgroundChange = onFlowBackgroundChange,
                         capsuleTint = capsuleTint,
                         onCapsuleTintChange = onCapsuleTintChange,
+                        onToast = onToast
+                    )
+                }
+                if (page == "statuslyrics") {
+                    StatusLyricsSettingsContent(
+                        enabled = statusLyricsEnabled,
+                        colorArgb = statusLyricsColor,
+                        xDp = statusLyricsX,
+                        yDp = statusLyricsY,
+                        widthDp = statusLyricsWidth,
+                        onChange = onStatusLyricsChange,
+                        onPreview = onStatusLyricsPreview,
                         onToast = onToast
                     )
                 }
@@ -5227,6 +5357,151 @@ private fun BeautySettingsContent(
                     Text(label, color = if (themeColorName == name) Ink else Muted, fontSize = 12.sp)
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun StatusLyricsSettingsContent(
+    enabled: Boolean,
+    colorArgb: Int,
+    xDp: Float,
+    yDp: Float,
+    widthDp: Float,
+    onChange: (Boolean, Int, Float, Float, Float) -> Unit,
+    onPreview: (Boolean) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var hasPermission by remember { mutableStateOf(AndroidSettings.canDrawOverlays(context)) }
+    LaunchedEffect(Unit) {
+        hasPermission = AndroidSettings.canDrawOverlays(context)
+        onPreview(true)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onPreview(false) }
+    }
+    fun requestPermission() {
+        runCatching {
+            context.startActivity(
+                Intent(
+                    AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + context.packageName)
+                )
+            )
+        }.onFailure { onToast("打不开系统授权页，请在系统设置里给 ZYMusic 开启悬浮窗权限") }
+    }
+    SectionTitle("状态栏歌词")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            SettingsSwitchLine("显示状态栏歌词", enabled && hasPermission) { want ->
+                hasPermission = AndroidSettings.canDrawOverlays(context)
+                if (want && !hasPermission) {
+                    onToast("需要悬浮窗权限，授权后回来再打开开关")
+                    requestPermission()
+                } else {
+                    onChange(want, colorArgb, xDp, yDp, widthDp)
+                }
+            }
+            if (!hasPermission) {
+                SettingsEntryRow(Icons.Outlined.Info, "悬浮窗权限", "未授权，点击去授权") { requestPermission() }
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Text("开启后播放时会在状态栏区域悬浮显示当前歌词行，触摸不拦截、不影响状态栏图标点击；暂停或无歌词时自动隐藏。", color = Muted, fontSize = 12.sp)
+    SectionTitle("颜色")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                listOf(
+                    android.graphics.Color.WHITE to "白",
+                    android.graphics.Color.BLACK to "黑",
+                    android.graphics.Color.rgb(91, 141, 239) to "蓝",
+                    android.graphics.Color.rgb(255, 143, 163) to "粉",
+                    android.graphics.Color.rgb(255, 183, 77) to "橙",
+                    android.graphics.Color.rgb(102, 204, 153) to "绿",
+                    android.graphics.Color.rgb(186, 140, 255) to "紫"
+                ).forEach { (color, label) ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Surface(
+                            color = Color(color), shape = CircleShape,
+                            border = BorderStroke(1.dp, Muted.copy(alpha = 0.35f)),
+                            modifier = Modifier.size(38.dp).clickable {
+                                onChange(enabled, color, xDp, yDp, widthDp)
+                            }
+                        ) {
+                            if (colorArgb == color) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Filled.CheckCircle, contentDescription = "已选择",
+                                        tint = if (color == android.graphics.Color.WHITE) VinylOrange else Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text(label, color = Muted, fontSize = 11.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            val red = android.graphics.Color.red(colorArgb).toFloat()
+            val green = android.graphics.Color.green(colorArgb).toFloat()
+            val blue = android.graphics.Color.blue(colorArgb).toFloat()
+            listOf(
+                Triple("红", red) { v: Float ->
+                    onChange(enabled, android.graphics.Color.rgb(v.toInt(), green.toInt(), blue.toInt()), xDp, yDp, widthDp)
+                },
+                Triple("绿", green) { v: Float ->
+                    onChange(enabled, android.graphics.Color.rgb(red.toInt(), v.toInt(), blue.toInt()), xDp, yDp, widthDp)
+                },
+                Triple("蓝", blue) { v: Float ->
+                    onChange(enabled, android.graphics.Color.rgb(red.toInt(), green.toInt(), v.toInt()), xDp, yDp, widthDp)
+                }
+            ).forEach { (label, value, onValue) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, color = Ink, fontSize = 13.sp, modifier = Modifier.width(24.dp))
+                    Slider(
+                        value = value, onValueChange = onValue, valueRange = 0f..255f,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(value.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
+                }
+            }
+            Text("上方色板快速选色，也可以用红绿蓝滑杆自定义颜色，调整实时生效。", color = Muted, fontSize = 12.sp)
+        }
+    }
+    SectionTitle("位置与宽度")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("左右", color = Ink, fontSize = 13.sp, modifier = Modifier.width(40.dp))
+                Slider(
+                    value = xDp, onValueChange = { onChange(enabled, colorArgb, it, yDp, widthDp) },
+                    valueRange = 0f..260f, modifier = Modifier.weight(1f)
+                )
+                Text(xDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("上下", color = Ink, fontSize = 13.sp, modifier = Modifier.width(40.dp))
+                Slider(
+                    value = yDp, onValueChange = { onChange(enabled, colorArgb, xDp, it, widthDp) },
+                    valueRange = 0f..80f, modifier = Modifier.weight(1f)
+                )
+                Text(yDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("宽度", color = Ink, fontSize = 13.sp, modifier = Modifier.width(40.dp))
+                Slider(
+                    value = widthDp, onValueChange = { onChange(enabled, colorArgb, xDp, yDp, it) },
+                    valueRange = 100f..360f, modifier = Modifier.weight(1f)
+                )
+                Text(widthDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
+            }
+            Text("在本页开启开关后顶部会显示预览，拖动滑杆实时调整位置和宽度，避开状态栏图标。", color = Muted, fontSize = 12.sp)
         }
     }
 }
