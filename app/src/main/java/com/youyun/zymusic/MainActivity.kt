@@ -2443,7 +2443,7 @@ fun MineScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Text("ZYMusic v2.6.4", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("ZYMusic v2.6.5", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -2628,7 +2628,7 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(22.dp))
-                Text("ZYMusic v2.6.4", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                Text("ZYMusic v2.6.5", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -3022,7 +3022,7 @@ fun NowPlayingScreen(
                         }
 
                         Box(
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxSize()
                                 .padding(top = 82.dp)
                                 .offset(y = (26 * (1f - morph)).dp)
                                 .alpha(morph)
@@ -3035,10 +3035,47 @@ fun NowPlayingScreen(
                                     Text(if (songId == null) "本地歌曲暂无歌词" else "暂无歌词", color = Muted, fontSize = 16.sp)
                                 }
                                 else -> {
-                                    GlowLyricsView(
-                                        lyrics = lyrics,
-                                        positionMs = engine.positionMs + 80,
-                                        onSeek = { engine.seekTo(it) }
+                                    val syncedLyrics = remember(lyrics.size, songId) {
+                                        SyncedLyrics(
+                                            lines = lyrics.mapIndexed { index, line ->
+                                                val startMs = line.timeMs.toInt()
+                                                val endMs = (lyrics.getOrNull(index + 1)?.timeMs?.toInt()
+                                                    ?: (startMs + 4000)).coerceAtLeast(startMs + 300)
+                                                val chars = line.text.toList()
+                                                val step = if (chars.isEmpty()) 0 else (endMs - startMs) / chars.size
+                                                KaraokeLine(
+                                                    syllables = chars.mapIndexed { charIndex, char ->
+                                                        KaraokeSyllable(
+                                                            content = char.toString(),
+                                                            start = startMs + step * charIndex,
+                                                            end = if (charIndex == chars.lastIndex) endMs else startMs + step * (charIndex + 1)
+                                                        )
+                                                    },
+                                                    translation = line.translation.ifBlank { null },
+                                                    isAccompaniment = false,
+                                                    alignment = KaraokeAlignment.Unspecified,
+                                                    start = startMs,
+                                                    end = endMs
+                                                )
+                                            }
+                                        )
+                                    }
+                                    val lyricsListState = rememberLazyListState()
+                                    KaraokeLyricsView(
+                                        listState = lyricsListState,
+                                        lyrics = syncedLyrics,
+                                        currentPosition = { (engine.positionMs + 80).toInt() },
+                                        onLineClicked = { line -> engine.seekTo(line.start.toLong()) },
+                                        onLinePressed = { line -> engine.seekTo(line.start.toLong()) },
+                                        modifier = Modifier.fillMaxSize().padding(top = 90.dp, bottom = 40.dp),
+                                        normalLineTextStyle = androidx.compose.ui.text.TextStyle(
+                                            fontSize = 28.sp,
+                                            lineHeight = 36.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        textColor = Ink,
+                                        blendMode = androidx.compose.ui.graphics.BlendMode.SrcOver,
+                                        useBlurEffect = false
                                     )
                                 }
                             }
