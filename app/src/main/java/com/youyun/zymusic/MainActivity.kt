@@ -1511,12 +1511,14 @@ fun ZYMusicApp() {
     val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val topRouteForStatus = routeStack.lastOrNull()
-    LaunchedEffect(topRouteForStatus, darkTheme) {
+    LaunchedEffect(topRouteForStatus, darkTheme, flowBackground) {
         val activity = context as? android.app.Activity
         activity?.window?.let { window ->
             WindowInsetsControllerCompat(window, window.decorView).apply {
-                isAppearanceLightStatusBars = if (topRouteForStatus is AppRoute.Playlist) false else !darkTheme
-                isAppearanceLightNavigationBars = !darkTheme
+                val whiteIcons = topRouteForStatus is AppRoute.Playlist ||
+                    (topRouteForStatus is AppRoute.Player && flowBackground)
+                isAppearanceLightStatusBars = if (whiteIcons) false else !darkTheme
+                isAppearanceLightNavigationBars = if (whiteIcons) false else !darkTheme
             }
         }
     }
@@ -1591,10 +1593,10 @@ fun ZYMusicApp() {
             Box(
                 modifier = Modifier.fillMaxSize()
                     .alpha(if (isTop) 1f else 0f)
-                    .background(Paper)
+                    .background(if (route is AppRoute.Player && flowBackground) Color.Black else Paper)
                     .padding(
-                        top = if (route is AppRoute.Playlist) 0.dp else statusBarPadding,
-                        bottom = navBarPadding
+                        top = if (route is AppRoute.Playlist || route is AppRoute.Player) 0.dp else statusBarPadding,
+                        bottom = if (route is AppRoute.Player) 0.dp else navBarPadding
                     )
             ) {
                 AnimatedRoute {
@@ -5102,7 +5104,15 @@ fun NowPlayingScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp)) {
+            val playerStatusPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val playerNavPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            Column(
+                modifier = Modifier.fillMaxSize().padding(
+                    start = 24.dp, end = 24.dp,
+                    top = playerStatusPadding + 14.dp,
+                    bottom = playerNavPadding + 14.dp
+                )
+            ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val largeCoverSize = maxWidth
                     val coverTop = (maxHeight - 236.dp - largeCoverSize - 104.dp).coerceAtLeast(8.dp)

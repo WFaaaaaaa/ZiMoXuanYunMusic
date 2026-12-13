@@ -66,7 +66,7 @@ fun FlowCoverBackground(
                     )
                 }
             }
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
         } else {
             val lifecycleOwner = LocalLifecycleOwner.current
             var glView by remember { mutableStateOf<FlowGlView?>(null) }
@@ -207,6 +207,8 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
     private var flowTime = 0f
     private var lastFrameMs = 0L
     private var failed = false
+    @Volatile private var pendingBitmap: Bitmap? = null
+    @Volatile private var uploadedBitmap: Bitmap? = null
 
     private val vertices: FloatBuffer = ByteBuffer
         .allocateDirect(8 * 4)
@@ -220,6 +222,13 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
     fun isCrossfading(): Boolean = crossfading
 
     fun setBitmap(bitmap: Bitmap) {
+        if (failed) return
+        pendingBitmap = bitmap
+        if (program == 0) return
+        uploadBitmap(bitmap)
+    }
+
+    private fun uploadBitmap(bitmap: Bitmap) {
         if (failed || program == 0) return
         val scaled = if (bitmap.width > 256 || bitmap.height > 256) {
             val ratio = 256f / maxOf(bitmap.width, bitmap.height)
@@ -258,6 +267,7 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
             mixStartMs = System.currentTimeMillis()
             crossfading = true
         }
+        uploadedBitmap = bitmap
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -288,6 +298,8 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
         texCurrent = 0
         texPrev = 0
         crossfading = false
+        uploadedBitmap = null
+        pendingBitmap?.let { uploadBitmap(it) }
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -299,6 +311,8 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
     override fun onDrawFrame(gl: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         if (failed || program == 0) return
+        val pending = pendingBitmap
+        if (pending != null && pending !== uploadedBitmap) uploadBitmap(pending)
         val now = System.currentTimeMillis()
         if (playing && lastFrameMs > 0L) {
             flowTime += ((now - lastFrameMs).coerceIn(0L, 100L)) / 1000f
@@ -436,18 +450,19 @@ private class FlowRenderer(private val onFailed: () -> Unit) : GLSurfaceView.Ren
                 uv += warp * 0.13;
                 vec3 color;
                 if (uHasTex < 0.5) {
-                    color = mix(vec3(0.08, 0.09, 0.12), vec3(0.16, 0.18, 0.24), vUv.y);
+                    color = mix(vec3(0.14, 0.16, 0.22), vec3(0.24, 0.27, 0.36), vUv.y);
                 } else {
                     vec3 current = sampleBlur(uTexCurrent, uv);
                     vec3 previous = sampleBlur(uTexPrev, uv);
                     color = mix(previous, current, uMix);
                 }
                 float gray = dot(color, vec3(0.299, 0.587, 0.114));
-                color = mix(vec3(gray), color, 1.22);
-                color *= 0.58;
-                color = color * 0.94 + 0.025;
+                color = mix(vec3(gray), color, 1.30);
+                color = mix(color, sqrt(max(color, vec3(0.0))), 0.30);
+                color *= 0.62;
+                color = color * 0.96 + 0.030;
                 float vignette = smoothstep(1.25, 0.45, length(vUv - 0.5) * 1.6);
-                color *= mix(0.78, 1.0, vignette);
+                color *= mix(0.86, 1.0, vignette);
                 gl_FragColor = vec4(color, 1.0);
             }
         """
