@@ -18,7 +18,7 @@ android {
         applicationId 'com.youyun.zymusic'
         minSdk 29
         targetSdk 36
-        versionCode 54
+        versionCode 55
         versionName '1.0.0'
     }
 
@@ -102,8 +102,7 @@ dependencies {
     implementation 'androidx.compose.foundation:foundation:1.9.3'
     implementation 'androidx.compose.material3:material3:1.4.0'
     implementation 'androidx.compose.material:material-icons-extended:1.7.8'
-    implementation 'com.mocharealm.accompanist:lyrics-ui:1.0.14'
-    implementation 'com.mocharealm.accompanist:lyrics-core:0.4.2'
+    implementation project(':lyrics')
     implementation 'com.google.zxing:core:3.5.3'
     implementation 'androidx.media3:media3-exoplayer:1.7.1'
 }
@@ -113,8 +112,3 @@ configurations.all {
     exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
 }
 
-configurations.all {
-    resolutionStrategy.dependencySubstitution {
-        substitute module('com.mocharealm.gaze:glassy-core') using module('com.mocharealm.gaze:glassy-core:2.0.0')
-    }
-}

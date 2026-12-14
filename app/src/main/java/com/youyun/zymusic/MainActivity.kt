@@ -279,14 +279,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.mocharealm.accompanist.lyrics.core.model.SyncedLyrics
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeAlignment
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeSyllable
-import com.mocharealm.accompanist.lyrics.core.model.synced.SyncedLine
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeBreathingDotsDefaults
-import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeLyricsView
 import androidx.compose.ui.unit.sp
+import io.github.zennmn.lyrickt.LyricLine as KtLyricLine
+import io.github.zennmn.lyrickt.LyricSong
+import io.github.zennmn.lyrickt.LyricToken
+import io.github.zennmn.lyrickt.LyricTypography
+import io.github.zennmn.lyrickt.LyricVoice
+import io.github.zennmn.lyrickt.NativeLyricsView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -3268,80 +3267,91 @@ fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
     }
 }
 
-fun buildSyncedLyrics(lyrics: List<Netease.LyricLine>): SyncedLyrics {
-    return SyncedLyrics(
-        lines = lyrics.mapIndexed { index, line ->
-            val startMs = line.timeMs.toInt()
-            val nextStartMs = lyrics.getOrNull(index + 1)?.timeMs?.toInt()
-            val endMs = if (line.syllables.size >= 2) {
-                val lastEnd = line.syllables.maxOf { it.endMs }.toInt()
-                lastEnd.coerceAtLeast(startMs + 300)
-            } else {
-                val chars = line.text.count { !it.isWhitespace() }.coerceAtLeast(1)
-                val estimated = startMs + (chars * 260).coerceIn(1500, 4500)
-                val capped = if (nextStartMs != null) minOf(estimated, nextStartMs) else estimated
-                capped.coerceAtLeast(startMs + 300)
-            }
-            if (line.syllables.size >= 2) {
-                KaraokeLine(
-                    syllables = line.syllables.map { syllable ->
-                        KaraokeSyllable(
-                            content = syllable.text,
-                            start = syllable.startMs.toInt(),
-                            end = syllable.endMs.toInt().coerceAtLeast(syllable.startMs.toInt() + 1)
-                        )
-                    },
-                    translation = line.translation.ifBlank { null },
-                    isAccompaniment = false,
-                    alignment = KaraokeAlignment.Unspecified,
-                    start = startMs,
-                    end = endMs
-                )
-            } else {
-                SyncedLine(
-                    content = line.text,
-                    translation = line.translation.ifBlank { null },
-                    start = startMs,
-                    end = endMs
-                )
-            }
+fun buildLyricSong(lyrics: List<Netease.LyricLine>): LyricSong {
+    val creditPattern = Regex("^\\s*(作词|作曲|编曲|制作人|制作|混音|母带|录音|和声编写|词曲|词|曲|Producer|Composer|Lyricist|Arranger)\\s*[:：].*")
+    var creditCount = 0
+    while (creditCount < lyrics.size - 1 && creditCount < 8 && creditPattern.matches(lyrics[creditCount].text)) creditCount++
+    val credits = lyrics.take(creditCount).map { it.text.trim() }
+    val body = lyrics.drop(creditCount)
+    var hasTokens = false
+    val lines = body.mapIndexed { index, line ->
+        val startMs = line.timeMs
+        val nextStartMs = body.getOrNull(index + 1)?.timeMs
+        val endMs = if (line.syllables.size >= 2) {
+            line.syllables.maxOf { it.endMs }.coerceAtLeast(startMs + 300)
+        } else {
+            val chars = line.text.count { !it.isWhitespace() }.coerceAtLeast(1)
+            val estimated = startMs + (chars * 260).coerceIn(1500, 4500)
+            val capped = if (nextStartMs != null) minOf(estimated, nextStartMs) else estimated
+            capped.coerceAtLeast(startMs + 300)
         }
+        val tokens = if (line.syllables.size >= 2) {
+            hasTokens = true
+            line.syllables.map { syllable ->
+                LyricToken(
+                    begin = syllable.startMs,
+                    end = syllable.endMs.coerceAtLeast(syllable.startMs + 1),
+                    text = syllable.text.trimEnd(),
+                    spaceAfter = syllable.text.endsWith(" ")
+                )
+            }.filter { it.text.isNotEmpty() }
+        } else emptyList()
+        KtLyricLine(
+            begin = startMs,
+            end = endMs,
+            main = LyricVoice(
+                text = line.text,
+                tokens = tokens,
+                translation = line.translation
+            )
+        )
+    }
+    return LyricSong(
+        timing = if (hasTokens) "Word" else "Line",
+        duration = lines.lastOrNull()?.end ?: 0,
+        lines = lines,
+        credits = credits
     )
 }
 
-suspend fun scrollLyricsToAnchor(
-    listState: LazyListState,
-    targetIndex: Int,
-    anchorPx: Int,
-    holdMs: Long
+@Composable
+fun LyricKtLyricsView(
+    lyrics: List<Netease.LyricLine>,
+    songKey: String,
+    positionMs: Long,
+    playing: Boolean,
+    mainTextSizeSp: Float,
+    focusCenterPx: Float?,
+    onSeek: (Long) -> Unit
 ) {
-    var waitedMs = 0L
-    while (listState.isScrollInProgress && waitedMs < 120L) {
-        delay(16L)
-        waitedMs += 16L
-    }
-    if (listState.isScrollInProgress) return
-    val startedAt = System.currentTimeMillis()
-    if (targetIndex > 0) {
-        val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
-        if (item == null) {
-            listState.animateScrollToItem(targetIndex, -anchorPx)
-        } else {
-            val distancePx = item.offset - anchorPx
-            if (kotlin.math.abs(distancePx) > 1) {
-                listState.animateScrollBy(
-                    distancePx.toFloat(),
-                    tween(durationMillis = 480, easing = FastOutSlowInEasing)
+    val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs) { buildLyricSong(lyrics) }
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context ->
+            NativeLyricsView(context).apply {
+                setTypography(
+                    LyricTypography(
+                        mainTextSizeSp = mainTextSizeSp,
+                        translationTextSizeSp = 17f,
+                        leftContentInsetDp = 24f,
+                        rightContentInsetDp = 24f
+                    )
                 )
+                setFocusCenter(focusCenterPx)
+                showAnnotations(true, false)
+            }
+        },
+        update = { view ->
+            view.onSeek = onSeek
+            if (view.tag != songKey) {
+                view.tag = songKey
+                view.setFocusCenter(focusCenterPx)
+                view.setSong(song, positionMs, playing)
+            } else {
+                view.syncPlayback(positionMs, playing)
             }
         }
-    } else if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-        listState.animateScrollToItem(0)
-    }
-    val remainingHoldMs = holdMs - (System.currentTimeMillis() - startedAt)
-    if (remainingHoldMs > 0) {
-        listState.scroll { delay(remainingHoldMs) }
-    }
+    )
 }
 
 @Composable
@@ -9083,51 +9093,16 @@ fun NowPlayingScreen(
                     }
                     else -> {
                         val lyricSongKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|")
-                        val syncedLyrics = remember(lyricSongKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs) { buildSyncedLyrics(lyrics) }
-
-                        val lyricsListState = remember(lyricSongKey) { androidx.compose.foundation.lazy.LazyListState() }
-                        val focusedLyricIndex by remember(lyrics) {
-                            derivedStateOf {
-                                lyrics.indexOfLast { it.timeMs <= engine.positionMs + 80 }
-                                    .coerceAtLeast(0)
-                            }
-                        }
-                        val lyricsDensity = androidx.compose.ui.platform.LocalDensity.current
-                        val centerOffsetPx = with(lyricsDensity) {
-                            -((geom.usableHeight / 2 - 44.dp).toPx().toInt())
-                        }
-                        val scrollTargetIndex by remember(lyrics) {
-                            derivedStateOf {
-                                lyrics.indexOfLast { it.timeMs <= engine.positionMs + 450 }
-                                    .coerceAtLeast(0)
-                            }
-                        }
-                        LaunchedEffect(scrollTargetIndex, lyricSongKey, centerOffsetPx) {
-                            val holdMs = ((lyrics.getOrNull(scrollTargetIndex)?.timeMs ?: 0L) - engine.positionMs + 150)
-                                .coerceIn(0L, 700L)
-                            scrollLyricsToAnchor(
-                                lyricsListState,
-                                scrollTargetIndex,
-                                -centerOffsetPx,
-                                holdMs
-                            )
-                        }
-                        KaraokeLyricsView(
-                            listState = lyricsListState,
-                            lyrics = syncedLyrics,
-                            currentPosition = { (engine.positionMs + 80).toInt() },
-                            onLineClicked = { line -> engine.seekTo(line.start.toLong()) },
-                            onLinePressed = { line -> engine.seekTo(line.start.toLong()) },
-                            modifier = Modifier.fillMaxSize(),
-                            normalLineTextStyle = androidx.compose.ui.text.TextStyle(
-                                fontSize = 25.sp,
-                                lineHeight = 33.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            textColor = playerTitleColor,
-                            blendMode = androidx.compose.ui.graphics.BlendMode.SrcOver,
-                            useBlurEffect = false,
-                            breathingDotsDefaults = KaraokeBreathingDotsDefaults(breathingDotsColor = playerTitleColor)
+                        val lyricDensity = androidx.compose.ui.platform.LocalDensity.current
+                        val focusCenterPx = with(lyricDensity) { (geom.usableHeight / 2).toPx() }
+                        LyricKtLyricsView(
+                            lyrics = lyrics,
+                            songKey = lyricSongKey,
+                            positionMs = engine.positionMs + 80,
+                            playing = engine.playing,
+                            mainTextSizeSp = 25f,
+                            focusCenterPx = focusCenterPx,
+                            onSeek = { engine.seekTo(it) }
                         )
                     }
                 }
@@ -9455,49 +9430,14 @@ fun NowPlayingScreen(
                                 }
                                 else -> {
                                     val lyricSongKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|")
-                        val syncedLyrics = remember(lyricSongKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs) { buildSyncedLyrics(lyrics) }
-
-                                    val lyricsListState = remember(lyricSongKey) { androidx.compose.foundation.lazy.LazyListState() }
-                                    val focusedLyricIndex by remember(lyrics) {
-                                        derivedStateOf {
-                                            lyrics.indexOfLast { it.timeMs <= engine.positionMs + 80 }
-                                                .coerceAtLeast(0)
-                                        }
-                                    }
-                                    val lyricDensity = androidx.compose.ui.platform.LocalDensity.current
-                                    val scrollTargetIndex by remember(lyrics) {
-                                        derivedStateOf {
-                                            lyrics.indexOfLast { it.timeMs <= engine.positionMs + 450 }
-                                                .coerceAtLeast(0)
-                                        }
-                                    }
-                                    val anchorPx = with(lyricDensity) { 104.dp.toPx().toInt() }
-                                    LaunchedEffect(scrollTargetIndex, lyricSongKey, anchorPx) {
-                                        val holdMs = ((lyrics.getOrNull(scrollTargetIndex)?.timeMs ?: 0L) - engine.positionMs + 150)
-                                            .coerceIn(0L, 700L)
-                                        scrollLyricsToAnchor(
-                                            lyricsListState,
-                                            scrollTargetIndex,
-                                            anchorPx,
-                                            holdMs
-                                        )
-                                    }
-                                    KaraokeLyricsView(
-                                        listState = lyricsListState,
-                                        lyrics = syncedLyrics,
-                                        currentPosition = { (engine.positionMs + 80).toInt() },
-                                        onLineClicked = { line -> if (showLyrics) engine.seekTo(line.start.toLong()) },
-                                        onLinePressed = { line -> if (showLyrics) engine.seekTo(line.start.toLong()) },
-                                        modifier = Modifier.fillMaxSize(),
-                                        normalLineTextStyle = androidx.compose.ui.text.TextStyle(
-                                            fontSize = 28.sp,
-                                            lineHeight = 36.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        textColor = playerTitleColor,
-                                        blendMode = androidx.compose.ui.graphics.BlendMode.SrcOver,
-                                        useBlurEffect = false,
-                                        breathingDotsDefaults = KaraokeBreathingDotsDefaults(breathingDotsColor = playerTitleColor)
+                                    LyricKtLyricsView(
+                                        lyrics = lyrics,
+                                        songKey = lyricSongKey,
+                                        positionMs = engine.positionMs + 80,
+                                        playing = engine.playing,
+                                        mainTextSizeSp = 28f,
+                                        focusCenterPx = null,
+                                        onSeek = { if (showLyrics) engine.seekTo(it) }
                                     )
                                 }
                             }
