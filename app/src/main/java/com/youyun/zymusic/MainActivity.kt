@@ -5824,7 +5824,7 @@ object PlayStats {
         val raw = prefs.getString(KEY, "") ?: ""
         if (raw.isBlank()) return JSONObject()
         val root = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
-        if (!root.optBoolean("key_migrated_v2")) {
+        if (!root.optBoolean("key_migrated_v3")) {
             runCatching {
                 val songs = root.optJSONObject("songs")
                 if (songs != null) {
@@ -5843,7 +5843,7 @@ object PlayStats {
                             val k = iter2.next()
                             if (k == legacyKey) continue
                             val obj = songs.optJSONObject(k) ?: continue
-                            if (obj.optString("title") == title && obj.optInt("plays") > 0) { targetKey = k; break }
+                            if (obj.optString("title").trim() == title.trim() && !k.startsWith("l::")) { targetKey = k; break }
                         }
                         if (targetKey != null) {
                             val target = songs.optJSONObject(targetKey)
@@ -5856,7 +5856,7 @@ object PlayStats {
                     }
                 }
             }
-            root.put("key_migrated_v2", true)
+            root.put("key_migrated_v3", true)
             prefs.edit().putString(KEY, root.toString()).apply()
         }
         return root
@@ -6002,17 +6002,28 @@ object PlayStats {
             allDays.firstOrNull { it.date == date } ?: DayStat(date, 0, 0, emptyList())
         }
         val songsObj = root.optJSONObject("songs") ?: JSONObject()
-        val songs = mutableListOf<SongStat>()
+        val mergedSongs = linkedMapOf<String, SongStat>()
         val songKeys = songsObj.keys()
         while (songKeys.hasNext()) {
             val obj = songsObj.optJSONObject(songKeys.next()) ?: continue
-            songs.add(
+            val title = obj.optString("title").trim()
+            if (title.isBlank()) continue
+            val artist = obj.optString("artist").trim()
+            val mergeKey = title.lowercase() + "|" + artist.lowercase()
+            val existing = mergedSongs[mergeKey]
+            mergedSongs[mergeKey] = if (existing == null) {
+                SongStat(title, artist, obj.optString("cover"), obj.optInt("plays"), obj.optLong("sec"))
+            } else {
                 SongStat(
-                    obj.optString("title"), obj.optString("artist"), obj.optString("cover"),
-                    obj.optInt("plays"), obj.optLong("sec")
+                    existing.title,
+                    existing.artist.ifBlank { artist },
+                    existing.cover.ifBlank { obj.optString("cover") },
+                    existing.plays + obj.optInt("plays"),
+                    existing.seconds + obj.optLong("sec")
                 )
-            )
+            }
         }
+        val songs = mergedSongs.values.toList()
         val artistsObj = root.optJSONObject("artists") ?: JSONObject()
         val mergedArtists = linkedMapOf<String, ArtistStat>()
         val artistKeys = artistsObj.keys()
