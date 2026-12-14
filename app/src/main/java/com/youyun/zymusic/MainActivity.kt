@@ -9069,13 +9069,11 @@ fun NowPlayingScreen(
                             if (lyricsListState.isScrollInProgress) return@LaunchedEffect
                             if (scrollTargetIndex >= 1) {
                                 lyricsListState.animateScrollToItem(
-                                    scrollTargetIndex, centerOffsetPx,
-                                    androidx.compose.animation.core.tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                    scrollTargetIndex, centerOffsetPx
                                 )
                             } else {
                                 lyricsListState.animateScrollToItem(
-                                    0, 0,
-                                    androidx.compose.animation.core.tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                    0
                                 )
                             }
                             val holdMs = ((lyrics.getOrNull(scrollTargetIndex)?.timeMs ?: 0L) - engine.positionMs + 150)
@@ -9444,9 +9442,7 @@ fun NowPlayingScreen(
                                     LaunchedEffect(scrollTargetIndex, lyricSongKey) {
                                         if (lyricsListState.isScrollInProgress) return@LaunchedEffect
                                         lyricsListState.animateScrollToItem(
-                                            (scrollTargetIndex - 2).coerceAtLeast(0),
-                                            0,
-                                            androidx.compose.animation.core.tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                            (scrollTargetIndex - 2).coerceAtLeast(0)
                                         )
                                         val holdMs = ((lyrics.getOrNull(scrollTargetIndex)?.timeMs ?: 0L) - engine.positionMs + 150)
                                             .coerceIn(0L, 700L)
