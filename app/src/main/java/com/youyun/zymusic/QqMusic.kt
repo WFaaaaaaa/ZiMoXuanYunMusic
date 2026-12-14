@@ -545,6 +545,69 @@ object QqMusic {
         return result
     }
 
+    fun searchAlbums(keyword: String, cookie: String?): List<Netease.SearchAlbum> {
+        val root = runCatching {
+            musicu(cookie, "music.search.SearchCgiService", "DoSearchForQQMusicDesktop",
+                JSONObject().put("num_per_page", 24).put("page_num", 1).put("query", keyword).put("search_type", 2))
+        }.getOrNull() ?: return emptyList()
+        val list = root.optJSONObject("req")?.optJSONObject("data")?.optJSONObject("body")
+            ?.optJSONObject("album")?.optJSONArray("list") ?: return emptyList()
+        return (0 until list.length()).mapNotNull { i ->
+            val item = list.optJSONObject(i) ?: return@mapNotNull null
+            val mid = item.optString("mid").ifBlank { item.optString("albumMid") }.ifBlank { item.optString("albummid") }
+            val name = item.optString("name").ifBlank { item.optString("albumName") }.ifBlank { item.optString("albumname") }
+            if (name.isBlank()) return@mapNotNull null
+            val singers = item.optJSONArray("singer")
+            val artist = item.optString("singerName").ifBlank {
+                singers?.optJSONObject(0)?.optString("name").orEmpty()
+            }.ifBlank { item.optString("singername") }
+            Netease.SearchAlbum(
+                id = item.optLong("id", mid.hashCode().toLong()), name = name, artist = artist,
+                coverUrl = item.optString("pic").ifBlank { item.optString("cover") }
+                    .ifBlank { coverFromAlbumMid(mid) }.replace("http://", "https://"),
+                source = "qq", extraId = mid
+            )
+        }
+    }
+
+    fun searchArtists(keyword: String, cookie: String?): List<Netease.SearchArtist> {
+        val root = runCatching {
+            musicu(cookie, "music.search.SearchCgiService", "DoSearchForQQMusicDesktop",
+                JSONObject().put("num_per_page", 24).put("page_num", 1).put("query", keyword).put("search_type", 1))
+        }.getOrNull() ?: return emptyList()
+        val list = root.optJSONObject("req")?.optJSONObject("data")?.optJSONObject("body")
+            ?.optJSONObject("singer")?.optJSONArray("list") ?: return emptyList()
+        return (0 until list.length()).mapNotNull { i ->
+            val item = list.optJSONObject(i) ?: return@mapNotNull null
+            val mid = item.optString("mid").ifBlank { item.optString("singerMid") }.ifBlank { item.optString("singermid") }
+            val name = item.optString("name").ifBlank { item.optString("singerName") }.ifBlank { item.optString("singername") }
+            if (name.isBlank()) return@mapNotNull null
+            Netease.SearchArtist(
+                id = item.optLong("id", mid.hashCode().toLong()), name = name,
+                avatarUrl = item.optString("pic").ifBlank { item.optString("avatar") }.ifBlank { item.optString("cover") }
+                    .replace("http://", "https://"),
+                albumCount = item.optInt("albumNum", item.optInt("albumCount")),
+                musicCount = item.optInt("songNum", item.optInt("songCount")),
+                source = "qq", extraId = mid
+            )
+        }
+    }
+
+    fun fetchAlbumTracks(albumMid: String, albumName: String, cookie: String?): List<NeteaseTrack> {
+        if (albumMid.isNotBlank()) {
+            val url = "https://c.y.qq.com/v8/fcg-bin/fcg_v8_album_info_cp.fcg?albummid=$albumMid&format=json&g_tk=5381&platform=yqq.json&needNewCode=0"
+            val resp = runCatching { request(url, headers = mapOf("Referer" to "https://y.qq.com/")) }.getOrNull()
+            val data = resp?.let { runCatching { JSONObject(it.body) }.getOrNull() }?.optJSONObject("data")
+            val list = data?.optJSONArray("list")
+            if (list != null && list.length() > 0) {
+                return (0 until list.length()).mapNotNull { list.optJSONObject(it)?.let(::parseQqTrack) }
+                    .filter { it.qqMid.isNotBlank() }
+            }
+        }
+        return searchSongs(albumName, cookie).filter { it.album.contains(albumName, true) || albumName.contains(it.album, true) }
+            .ifEmpty { searchSongs(albumName, cookie) }
+    }
+
     fun fetchSongUrl(mid: String, mediaMid: String, cookie: String?, preferQuality: String = "qqflac"): QqPlayResult {
         if (mid.isBlank()) return QqPlayResult(null, "QQ 音乐缺少歌曲标识")
         val uin = normalizedUin(cookie)

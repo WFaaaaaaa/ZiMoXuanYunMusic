@@ -3,6 +3,8 @@ package com.youyun.zymusic
 import android.annotation.SuppressLint
 import android.content.Context
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -113,16 +115,19 @@ object SodaPassport {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15000
         conn.readTimeout = 15000
-        conn.instanceFollowRedirects = false
-        check(conn.responseCode == 200) { "汽水登录组件暂时不可用，请稍后重试" }
+        conn.instanceFollowRedirects = true
+        conn.setRequestProperty("User-Agent", UA)
+        conn.setRequestProperty("Referer", "https://www.qishui.com/")
+        check(conn.responseCode in 200..399) { "汽水登录组件暂时不可用，请稍后重试" }
         return conn.inputStream.use { it.readBytes() }
     }
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-    private suspend fun ensureReady(context: Context) = initMutex.withLock {
+    private suspend fun ensureReady(context: Context, onStage: (String) -> Unit = {}) = initMutex.withLock {
         if (ready && browserInfo.isNotBlank() && webView != null) return@withLock
         if (!::identity.isInitialized) identity = loadIdentity(context.applicationContext)
         if (scripts.isEmpty()) {
+            onStage("正在下载汽水登录组件…")
             scripts = withContext(Dispatchers.IO) {
                 mapOf(GLUE_PATH to fetchScript(GLUE_URL), BDMS_URL to fetchScript(BDMS_URL))
             }
@@ -165,6 +170,36 @@ object SodaPassport {
                             return WebResourceResponse("text/html", "UTF-8", html.byteInputStream())
                         }
 
+                        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                            super.onReceivedError(view, request, error)
+                            if (request?.isForMainFrame == true) {
+                                val waiter = pageWaiter
+                                if (waiter != null && request.url?.toString() == waiter.first) {
+                                    pageWaiter = null
+                                    waiter.second.completeExceptionally(IllegalStateException("汽水安全页面加载失败，请重试"))
+                                }
+                            }
+                        }
+
+                        override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+                            super.onReceivedHttpError(view, request, errorResponse)
+                            if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400) {
+                                val waiter = pageWaiter
+                                if (waiter != null && request.url?.toString() == waiter.first) {
+                                    pageWaiter = null
+                                    waiter.second.completeExceptionally(IllegalStateException("汽水安全页面加载失败，请重试"))
+                                }
+                            }
+                        }
+
+                        override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
+                            pageWaiter?.second?.completeExceptionally(IllegalStateException("汽水安全页面已崩溃，请重试"))
+                            pageWaiter = null
+                            ready = false
+                            webView = null
+                            return true
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
                             val waiter = pageWaiter
@@ -178,20 +213,36 @@ object SodaPassport {
                     val h = View.MeasureSpec.makeMeasureSpec(760, View.MeasureSpec.EXACTLY)
                     measure(w, h)
                     layout(0, 0, 980, 760)
+                    val activity = context as? android.app.Activity
+                    if (activity != null && parent == null) {
+                        val container = FrameLayout(activity).apply {
+                            alpha = 0f
+                            visibility = View.INVISIBLE
+                            isClickable = false
+                            isFocusable = false
+                        }
+                        container.addView(this, FrameLayout.LayoutParams(980, 760))
+                        activity.window.decorView.let { decor ->
+                            (decor as? ViewGroup)?.addView(container, FrameLayout.LayoutParams(1, 1))
+                        }
+                    }
                 }
             }
         }
+        onStage("正在初始化汽水安全环境…")
         loadPage(SEED_URL)
         evaluate(
             "localStorage.setItem('xmst', ${JSONObject.quote(identity.msToken)});" +
                 "localStorage.setItem('xmsty', ${JSONObject.quote(identity.msToken)});true;"
         )
+        onStage("正在加载汽水安全运行时…")
         loadPage(HOST_URL)
         withTimeout(20000) {
             while (evaluate("Boolean(window.__zySecurityReady && window.__zySecurityReady())") != "true") {
                 delay(100)
             }
         }
+        onStage("正在生成设备指纹…")
         val info = JSONObject(invokeBridge("__zyGetBrowserInfo"))
         browserInfo = info.optString("encrypted")
         check(browserInfo.isNotBlank()) { "汽水登录浏览器安全信息生成失败" }
@@ -303,7 +354,7 @@ window.__zySecurityReady = function () {
         val result = CompletableDeferred<String>()
         webView?.evaluateJavascript(script) { value -> result.complete(value ?: "null") }
             ?: error("汽水登录安全页面未初始化")
-        result.await()
+        withTimeout(8000) { result.await() }
     }
 
     private suspend fun invokeBridge(functionName: String, payload: JSONObject? = null): String {
@@ -354,9 +405,10 @@ window.__zySecurityReady = function () {
         pathname: String,
         trace: String,
         params: Map<String, String> = emptyMap(),
-        form: Map<String, String>? = null
+        form: Map<String, String>? = null,
+        onStage: (String) -> Unit = {}
     ): Response = requestMutex.withLock {
-        ensureReady(context)
+        ensureReady(context, onStage)
         val query = linkedMapOf(
             "passport_jssdk_version" to "2.4.13",
             "passport_jssdk_type" to "normal",
@@ -425,8 +477,10 @@ window.__zySecurityReady = function () {
         manager.flush()
     }
 
-    suspend fun createQr(context: Context): QrTicket {
-        ensureReady(context)
+    suspend fun createQr(context: Context, onStage: (String) -> Unit = {}): QrTicket {
+        onStage("正在准备汽水登录…")
+        ensureReady(context, onStage)
+        onStage("正在生成二维码…")
         val trace = UUID.randomUUID().toString().take(8)
         clearSessionCookies()
         withContext(Dispatchers.Main.immediate) {
@@ -439,7 +493,8 @@ window.__zySecurityReady = function () {
             context, "GET", "/passport/web/get_qrcode/", trace,
             params = linkedMapOf(
                 "next" to API_BASE, "need_logo" to "false", "need_short_url" to "false"
-            )
+            ),
+            onStage = onStage
         )
         val root = JSONObject(response.body)
         val data = root.optJSONObject("data") ?: root
@@ -462,6 +517,7 @@ window.__zySecurityReady = function () {
     }
 
     suspend fun checkQr(context: Context, ticket: QrTicket): QrState = runCatching {
+        if (requestMutex.isLocked) return@runCatching QrState.Waiting
         val response = request(
             context, "POST", "/passport/web/check_qrconnect/", ticket.trace,
             form = linkedMapOf(

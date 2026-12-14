@@ -188,6 +188,81 @@ object Platforms {
         }.filter { it.id > 0 }
     }.getOrDefault(emptyList())
 
+    fun kugouSearchAlbums(keyword: String): List<Netease.SearchAlbum> = runCatching {
+        val body = get("http://mobilecdn.kugou.com/api/v3/search/album?format=json&keyword=${enc(keyword)}&page=1&pagesize=24")
+        val info = JSONObject(body).optJSONObject("data")?.optJSONArray("info") ?: return emptyList()
+        (0 until info.length()).mapNotNull { i ->
+            val o = info.optJSONObject(i) ?: return@mapNotNull null
+            Netease.SearchAlbum(
+                id = o.optLong("albumid"), name = o.optString("albumname"),
+                artist = o.optString("singername"),
+                coverUrl = o.optString("imgurl").replace("{size}", "400").replace("http://", "https://"),
+                source = "kugou", extraId = o.optString("albumid")
+            )
+        }.filter { it.id > 0 && it.name.isNotBlank() }
+    }.getOrDefault(emptyList())
+
+    fun kugouSearchArtists(keyword: String): List<Netease.SearchArtist> = runCatching {
+        val body = get("http://mobilecdn.kugou.com/api/v3/search/singer?format=json&keyword=${enc(keyword)}&page=1&pagesize=24")
+        val data = JSONObject(body).optJSONArray("data") ?: return emptyList()
+        (0 until data.length()).mapNotNull { i ->
+            val o = data.optJSONObject(i) ?: return@mapNotNull null
+            Netease.SearchArtist(
+                id = o.optLong("singerid"), name = o.optString("singername"), avatarUrl = "",
+                albumCount = 0, musicCount = 0, source = "kugou", extraId = o.optString("singerid")
+            )
+        }.filter { it.id > 0 && it.name.isNotBlank() }
+    }.getOrDefault(emptyList())
+
+    private fun kugouInfoTracks(url: String): List<NeteaseTrack> = runCatching {
+        val info = JSONObject(get(url)).optJSONObject("data")?.optJSONArray("info") ?: return emptyList()
+        (0 until info.length()).mapNotNull { i ->
+            val o = info.optJSONObject(i) ?: return@mapNotNull null
+            val hash = o.optString("hash"); if (hash.isBlank()) return@mapNotNull null
+            val filename = o.optString("filename")
+            NeteaseTrack(
+                id = o.optLong("audio_id"),
+                name = o.optString("songname").ifBlank { filename.substringAfter(" - ", filename) },
+                artists = o.optString("singername").ifBlank { filename.substringBefore(" - ", "") },
+                album = o.optString("album_name"), coverUrl = "",
+                durationMs = o.optLong("duration") * 1000,
+                source = "kugou", extraId = hash + "|" + o.optString("album_id")
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    fun kugouAlbumTracks(albumId: String): List<NeteaseTrack> =
+        kugouInfoTracks("http://mobilecdn.kugou.com/api/v3/album/song?format=json&albumid=$albumId&page=1&pagesize=100")
+
+    fun kugouArtistTracks(singerId: String): List<NeteaseTrack> =
+        kugouInfoTracks("http://mobilecdn.kugou.com/api/v3/singer/song?format=json&singerid=$singerId&page=1&pagesize=50")
+
+    fun sodaSearchAlbums(keyword: String): List<Netease.SearchAlbum> {
+        val tracks = sodaSearch(keyword)
+        return tracks.filter { it.album.isNotBlank() }
+            .groupBy { it.album }
+            .map { (album, list) ->
+                Netease.SearchAlbum(
+                    id = album.hashCode().toLong(), name = album,
+                    artist = list.first().artists, coverUrl = list.first().coverUrl,
+                    source = "soda", extraId = album
+                )
+            }
+    }
+
+    fun sodaSearchArtists(keyword: String): List<Netease.SearchArtist> {
+        val tracks = sodaSearch(keyword)
+        return tracks.filter { it.artists.isNotBlank() }
+            .groupBy { it.artists }
+            .map { (artist, list) ->
+                Netease.SearchArtist(
+                    id = artist.hashCode().toLong(), name = artist,
+                    avatarUrl = list.first().coverUrl, albumCount = 0,
+                    musicCount = list.size, source = "soda", extraId = artist
+                )
+            }
+    }
+
     fun kugouRecommended(): List<NeteasePlaylist> = runCatching {
         val body = get("http://mobilecdn.kugou.com/api/v3/tag/playlist?format=json&plat=0&page=1&pagesize=30&tagid=0&sort=1")
         val info = JSONObject(body).optJSONObject("data")?.optJSONArray("info") ?: return emptyList()

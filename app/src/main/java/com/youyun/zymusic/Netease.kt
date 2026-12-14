@@ -437,8 +437,8 @@ object Netease {
         return plain
     }
 
-    data class SearchAlbum(val id: Long, val name: String, val artist: String, val coverUrl: String)
-    data class SearchArtist(val id: Long, val name: String, val avatarUrl: String, val albumCount: Int, val musicCount: Int)
+    data class SearchAlbum(val id: Long, val name: String, val artist: String, val coverUrl: String, val source: String = "netease", val extraId: String = "")
+    data class SearchArtist(val id: Long, val name: String, val avatarUrl: String, val albumCount: Int, val musicCount: Int, val source: String = "netease", val extraId: String = "")
 
     private fun parseTrack(item: JSONObject): NeteaseTrack {
         val artists = item.optJSONArray("ar") ?: item.optJSONArray("artists")
