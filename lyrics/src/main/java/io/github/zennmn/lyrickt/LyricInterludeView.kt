@@ -158,6 +158,7 @@ internal class LyricInterludeView(context: Context) : View(context) {
             fontPx = lyricFontPx,
             lyricInsetPx = insetPx,
             rightAligned = rightAligned,
+            density = resources.displayMetrics.density,
         )
         centers = geometry.centers
         centerY = geometry.centerY

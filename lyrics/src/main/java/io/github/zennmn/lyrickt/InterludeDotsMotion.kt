@@ -260,10 +260,11 @@ internal fun interludeDotsGeometry(
     fontPx: Float,
     lyricInsetPx: Float,
     rightAligned: Boolean,
+    density: Float = 1f,
 ): InterludeDotsGeometry {
-    val radius = fontPx * .15f
+    val radius = 8f * density
     val diameter = radius * 2f
-    val gap = fontPx * .18f
+    val gap = 8f * density
     val inset = lyricInsetPx.coerceIn(0f, (widthPx - diameter * DOT_COUNT - gap * (DOT_COUNT - 1)).coerceAtLeast(0f))
     val leftDot = if (rightAligned) widthPx - inset - diameter * DOT_COUNT - gap * (DOT_COUNT - 1) else inset
     val centers = FloatArray(DOT_COUNT.toInt()) { index ->

@@ -3278,7 +3278,9 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>): LyricSong {
         val startMs = line.timeMs
         val nextStartMs = body.getOrNull(index + 1)?.timeMs
         val endMs = if (line.syllables.size >= 2) {
-            line.syllables.maxOf { it.endMs }.coerceAtLeast(startMs + 300)
+            val rawEnd = line.syllables.maxOf { it.endMs }
+            val capped = if (nextStartMs != null) minOf(rawEnd, nextStartMs) else rawEnd
+            capped.coerceAtLeast(startMs + 300)
         } else {
             val chars = line.text.count { !it.isWhitespace() }.coerceAtLeast(1)
             val estimated = startMs + (chars * 260).coerceIn(1500, 4500)
@@ -3290,7 +3292,7 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>): LyricSong {
             line.syllables.map { syllable ->
                 LyricToken(
                     begin = syllable.startMs,
-                    end = syllable.endMs.coerceAtLeast(syllable.startMs + 1),
+                    end = (if (nextStartMs != null) minOf(syllable.endMs, nextStartMs) else syllable.endMs).coerceAtLeast(syllable.startMs + 1),
                     text = syllable.text.trimEnd(),
                     spaceAfter = syllable.text.endsWith(" ")
                 )
@@ -3334,7 +3336,7 @@ fun LyricKtLyricsView(
                         mainTextSizeSp = mainTextSizeSp,
                         translationTextSizeSp = 17f,
                         leftContentInsetDp = 24f,
-                        rightContentInsetDp = 24f
+                        rightContentInsetDp = 16f
                     )
                 )
                 setFocusCenter(focusCenterPx)
@@ -3343,12 +3345,20 @@ fun LyricKtLyricsView(
         },
         update = { view ->
             view.onSeek = onSeek
-            if (view.tag != songKey) {
-                view.tag = songKey
-                view.setFocusCenter(focusCenterPx)
-                view.setSong(song, positionMs, playing)
-            } else {
-                view.syncPlayback(positionMs, playing)
+            val contentKey = songKey + "|" + lyrics.size + "|" + (lyrics.firstOrNull()?.timeMs ?: 0) + "|" + (lyrics.lastOrNull()?.timeMs ?: 0) + "|" + lyrics.sumOf { it.text.length }
+            val previousTag = view.tag as? String
+            when {
+                previousTag == null || !previousTag.startsWith(songKey + "|") -> {
+                    view.tag = contentKey
+                    view.setFocusCenter(focusCenterPx)
+                    view.setSong(song, positionMs, playing)
+                }
+                previousTag != contentKey -> {
+                    view.tag = contentKey
+                    view.replaceSong(song)
+                    view.syncPlayback(positionMs, playing)
+                }
+                else -> view.syncPlayback(positionMs, playing)
             }
         }
     )
