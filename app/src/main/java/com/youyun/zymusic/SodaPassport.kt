@@ -214,7 +214,6 @@ object SodaPassport {
                     val h = View.MeasureSpec.makeMeasureSpec(760, View.MeasureSpec.EXACTLY)
                     measure(w, h)
                     layout(0, 0, 980, 760)
-                    }
                 }
             }
         }
