@@ -4537,6 +4537,12 @@ fun PlaylistDetailScreen(
         }
         if (cover.isNotBlank()) fetchedCover = cover
     }
+    val detailContext = LocalContext.current
+    val detailPrefs = remember { detailContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    val detailScope = rememberCoroutineScope()
+    var customCoverPath by remember(customName) {
+        mutableStateOf(if (customName != null) customPlaylistCoverPath(detailPrefs, customName) else "")
+    }
     val rawHeaderCover = if (customCoverPath.isNotBlank()) customCoverPath else if (playlist.liked) {
         tracks.firstOrNull()?.coverUrl?.takeIf { it.isNotBlank() } ?: fetchedCover.ifBlank { playlist.coverUrl }
     } else fetchedCover.ifBlank { playlist.coverUrl }
@@ -4561,9 +4567,6 @@ fun PlaylistDetailScreen(
             (offset / (headerPx * 0.72f)).coerceIn(0f, 1f)
         }
     }
-    val detailContext = LocalContext.current
-    val detailPrefs = remember { detailContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-    val detailScope = rememberCoroutineScope()
     var sortMode by remember { mutableStateOf("original") }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -4577,9 +4580,6 @@ fun PlaylistDetailScreen(
     var addToTracks by remember { mutableStateOf<List<NeteaseTrack>>(emptyList()) }
     var showAddToSheet by remember { mutableStateOf(false) }
     var showDetailMenu by remember { mutableStateOf(false) }
-    var customCoverPath by remember(customName) {
-        mutableStateOf(if (customName != null) customPlaylistCoverPath(detailPrefs, customName) else "")
-    }
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && customName != null) {
             detailScope.launch {
