@@ -102,6 +102,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
@@ -3305,6 +3307,41 @@ fun buildSyncedLyrics(lyrics: List<Netease.LyricLine>): SyncedLyrics {
             }
         }
     )
+}
+
+suspend fun scrollLyricsToAnchor(
+    listState: LazyListState,
+    targetIndex: Int,
+    anchorPx: Int,
+    holdMs: Long
+) {
+    var waitedMs = 0L
+    while (listState.isScrollInProgress && waitedMs < 120L) {
+        delay(16L)
+        waitedMs += 16L
+    }
+    if (listState.isScrollInProgress) return
+    val startedAt = System.currentTimeMillis()
+    if (targetIndex > 0) {
+        val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+        if (item == null) {
+            listState.animateScrollToItem(targetIndex, -anchorPx)
+        } else {
+            val distancePx = item.offset - anchorPx
+            if (kotlin.math.abs(distancePx) > 1) {
+                listState.animateScrollBy(
+                    distancePx.toFloat(),
+                    tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                )
+            }
+        }
+    } else if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+        listState.animateScrollToItem(0)
+    }
+    val remainingHoldMs = holdMs - (System.currentTimeMillis() - startedAt)
+    if (remainingHoldMs > 0) {
+        listState.scroll { delay(remainingHoldMs) }
+    }
 }
 
 @Composable
@@ -9066,19 +9103,14 @@ fun NowPlayingScreen(
                             }
                         }
                         LaunchedEffect(scrollTargetIndex, lyricSongKey, centerOffsetPx) {
-                            if (lyricsListState.isScrollInProgress) return@LaunchedEffect
-                            if (scrollTargetIndex >= 1) {
-                                lyricsListState.animateScrollToItem(
-                                    scrollTargetIndex, centerOffsetPx
-                                )
-                            } else {
-                                lyricsListState.animateScrollToItem(
-                                    0
-                                )
-                            }
                             val holdMs = ((lyrics.getOrNull(scrollTargetIndex)?.timeMs ?: 0L) - engine.positionMs + 150)
                                 .coerceIn(0L, 700L)
-                            if (holdMs > 0) lyricsListState.scroll { delay(holdMs) }
+                            scrollLyricsToAnchor(
+                                lyricsListState,
+                                scrollTargetIndex,
+                                -centerOffsetPx,
+                                holdMs
+                            )
                         }
                         KaraokeLyricsView(
                             listState = lyricsListState,
@@ -9439,14 +9471,16 @@ fun NowPlayingScreen(
                                                 .coerceAtLeast(0)
                                         }
                                     }
-                                    LaunchedEffect(scrollTargetIndex, lyricSongKey) {
-                                        if (lyricsListState.isScrollInProgress) return@LaunchedEffect
-                                        lyricsListState.animateScrollToItem(
-                                            (scrollTargetIndex - 2).coerceAtLeast(0)
-                                        )
+                                    val anchorPx = with(lyricDensity) { 104.dp.toPx().toInt() }
+                                    LaunchedEffect(scrollTargetIndex, lyricSongKey, anchorPx) {
                                         val holdMs = ((lyrics.getOrNull(scrollTargetIndex)?.timeMs ?: 0L) - engine.positionMs + 150)
                                             .coerceIn(0L, 700L)
-                                        if (holdMs > 0) lyricsListState.scroll { delay(holdMs) }
+                                        scrollLyricsToAnchor(
+                                            lyricsListState,
+                                            scrollTargetIndex,
+                                            anchorPx,
+                                            holdMs
+                                        )
                                     }
                                     KaraokeLyricsView(
                                         listState = lyricsListState,
