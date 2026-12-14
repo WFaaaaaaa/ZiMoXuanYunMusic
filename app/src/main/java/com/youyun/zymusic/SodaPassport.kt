@@ -3,8 +3,6 @@ package com.youyun.zymusic
 import android.annotation.SuppressLint
 import android.content.Context
 import android.view.View
-import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -13,6 +11,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -115,10 +114,8 @@ object SodaPassport {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15000
         conn.readTimeout = 15000
-        conn.instanceFollowRedirects = true
-        conn.setRequestProperty("User-Agent", UA)
-        conn.setRequestProperty("Referer", "https://www.qishui.com/")
-        check(conn.responseCode in 200..399) { "汽水登录组件暂时不可用，请稍后重试" }
+        conn.instanceFollowRedirects = false
+        check(conn.responseCode == 200) { "汽水登录组件暂时不可用，请稍后重试" }
         return conn.inputStream.use { it.readBytes() }
     }
 
@@ -129,7 +126,11 @@ object SodaPassport {
         if (scripts.isEmpty()) {
             onStage("正在下载汽水登录组件…")
             scripts = withContext(Dispatchers.IO) {
-                mapOf(GLUE_PATH to fetchScript(GLUE_URL), BDMS_URL to fetchScript(BDMS_URL))
+                kotlinx.coroutines.coroutineScope {
+                    val glue = async { GLUE_PATH to fetchScript(GLUE_URL) }
+                    val bdms = async { BDMS_URL to fetchScript(BDMS_URL) }
+                    mapOf(glue.await(), bdms.await())
+                }
             }
         }
         withContext(Dispatchers.Main.immediate) {
@@ -213,18 +214,6 @@ object SodaPassport {
                     val h = View.MeasureSpec.makeMeasureSpec(760, View.MeasureSpec.EXACTLY)
                     measure(w, h)
                     layout(0, 0, 980, 760)
-                    val activity = context as? android.app.Activity
-                    if (activity != null && parent == null) {
-                        val container = FrameLayout(activity).apply {
-                            alpha = 0f
-                            visibility = View.INVISIBLE
-                            isClickable = false
-                            isFocusable = false
-                        }
-                        container.addView(this, FrameLayout.LayoutParams(980, 760))
-                        activity.window.decorView.let { decor ->
-                            (decor as? ViewGroup)?.addView(container, FrameLayout.LayoutParams(1, 1))
-                        }
                     }
                 }
             }
@@ -238,7 +227,7 @@ object SodaPassport {
         onStage("正在加载汽水安全运行时…")
         loadPage(HOST_URL)
         withTimeout(20000) {
-            while (evaluate("Boolean(window.__zySecurityReady && window.__zySecurityReady())") != "true") {
+            while (runCatching { evaluate("Boolean(window.__zySecurityReady && window.__zySecurityReady())") }.getOrDefault("false") != "true") {
                 delay(100)
             }
         }
@@ -295,15 +284,31 @@ window.__zyBrowserInfo = async function () {
     outerHeight: window.outerHeight, outerWidth: window.outerWidth,
     stoargeStatus: await storageStatus(),
     webgl: webglInfo(),
-    notificationPermission: window.Notification ? Notification.permission : 'denied',
+    notificationPermission: window.Notification ? Notification.permission : 'none',
     userAgent: navigator.userAgent,
     platform: navigator.platform,
     language: navigator.language,
     request_host: 'resources',
     request_pathname: '/main.asar/main.html',
-    guleStart: navigation.startTime || 0,
-    guleDuration: navigation.duration || 0,
-    bit_protocol: 'false', bit_helper: false
+    performance: {
+      timeOrigin: performance.timeOrigin,
+      usedJSHeapSize: performance.memory ? performance.memory.usedJSHeapSize : 'unsupport',
+      navigationTiming: {
+        decodedBodySize: navigation.decodedBodySize,
+        entryType: navigation.entryType,
+        initiatorType: navigation.initiatorType,
+        name: navigation.name,
+        renderBlockingStatus: navigation.renderBlockingStatus,
+        serverTiming: (navigation.serverTiming || []).map(item => item.name).join(','),
+        guleStart: 'none',
+        guleDuration: 'none'
+      }
+    },
+    browser: {
+      t: String(Date.now()).split('').reverse().join(''),
+      bit_protocol: 'false',
+      bit_helper: false
+    }
   };
   return { encrypted: xor5Hex(JSON.stringify(info)) };
 };

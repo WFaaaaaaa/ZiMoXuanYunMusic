@@ -2588,7 +2588,7 @@ fun ZYMusicApp() {
                             onSearch = { push(AppRoute.Search(0)) },
                             onAlbums = { push(AppRoute.Search(2)) },
                             onLocal = { push(AppRoute.Local) },
-                            onFavorites = { push(AppRoute.Saved("我喜欢")) },
+                            onFavorites = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-1L, "喜欢的歌曲", favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), favoriteTracks.size, 0, source = "local", liked = true), kind = "favorites", subtitle = "本地歌单", collectable = false)) },
                             onPlaylist = { push(AppRoute.Playlist(it)) },
                             onMorePlaylists = { push(AppRoute.MorePlaylists) },
                             onRadar = {
@@ -2623,7 +2623,7 @@ fun ZYMusicApp() {
                                     )
                                 )
                             },
-                            onOpenFavorites = { push(AppRoute.Saved("我喜欢")) },
+                            onOpenFavorites = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-1L, "喜欢的歌曲", favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), favoriteTracks.size, 0, source = "local", liked = true), kind = "favorites", subtitle = "本地歌单", collectable = false)) },
                             onLogin = { tab = 3 },
                             onRefreshRecommended = { loadRecommended() },
                             onToast = { toast = it }
@@ -2650,7 +2650,7 @@ fun ZYMusicApp() {
                             },
                             onLocal = { push(AppRoute.Local) },
                             onRecent = { push(AppRoute.Saved("最近播放")) },
-                            onFavorites = { push(AppRoute.Saved("我喜欢")) },
+                            onFavorites = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-1L, "喜欢的歌曲", favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), favoriteTracks.size, 0, source = "local", liked = true), kind = "favorites", subtitle = "本地歌单", collectable = false)) },
                             onSettings = { push(AppRoute.Settings()) },
                             onPlaylists = { tab = 1 },
                             onStats = { push(AppRoute.Stats) },
@@ -2805,6 +2805,18 @@ fun ZYMusicApp() {
                             PlaylistDetailScreen(
                                 playlist = route.playlist, engine = engine, cookie = cookie, qqCookie = qqCookie,
                                 tracksLoader = when {
+                                    route.kind == "favorites" -> {
+                                        {
+                                            favoriteTracks.map {
+                                                NeteaseTrack(
+                                                    id = it.neteaseId ?: 0L, name = it.title, artists = it.artist,
+                                                    album = it.album, coverUrl = it.coverUrl, durationMs = 0L,
+                                                    source = it.source, qqMid = it.qqMid, qqMediaMid = it.qqMediaMid,
+                                                    extraId = it.extraId
+                                                )
+                                            }
+                                        }
+                                    }
                                     route.customName != null -> {
                                         {
                                             loadCustomPlaylistTracks(prefs, route.customName).map {
@@ -2834,9 +2846,11 @@ fun ZYMusicApp() {
                                         {
                                             withContext(Dispatchers.IO) {
                                                 when (route.playlist.source) {
-                                                    "qq" -> QqMusic.searchSongs(route.playlist.name, qqCookie.ifBlank { null })
-                                                        .filter { it.artists.contains(route.playlist.name, true) }
-                                                        .ifEmpty { QqMusic.searchSongs(route.playlist.name, qqCookie.ifBlank { null }) }
+                                                    "qq" -> runCatching {
+                                                        QqMusic.searchSongs(route.playlist.name, qqCookie.ifBlank { null })
+                                                            .filter { it.artists.contains(route.playlist.name, true) }
+                                                            .ifEmpty { QqMusic.searchSongs(route.playlist.name, qqCookie.ifBlank { null }) }
+                                                    }.getOrDefault(emptyList())
                                                     "kugou" -> Platforms.kugouArtistTracks(route.playlist.extraId.ifBlank { route.playlist.id.toString() })
                                                     "soda" -> Platforms.sodaSearch(route.playlist.name)
                                                     else -> Netease.fetchArtistTopSongs(route.playlist.id, cookie.ifBlank { null })
@@ -4234,9 +4248,24 @@ fun PlaylistsScreen(
                                     }
                                 }
                                 IconButton(onClick = {
-                                    engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
+                                    if (favoriteTracks.isEmpty()) onToast("还没有喜欢的歌曲")
+                                    else engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
                                 }) {
                                     Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
+                                }
+                                var favMenuOpen by remember { mutableStateOf(false) }
+                                Box {
+                                    IconButton(onClick = { favMenuOpen = true }) {
+                                        Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
+                                    }
+                                    DropdownMenu(expanded = favMenuOpen, onDismissRequest = { favMenuOpen = false }) {
+                                        DropdownMenuItem(text = { Text("打开歌单", color = Ink) }, onClick = { favMenuOpen = false; onOpenFavorites() })
+                                        DropdownMenuItem(text = { Text("播放全部", color = Ink) }, onClick = {
+                                            favMenuOpen = false
+                                            if (favoriteTracks.isEmpty()) onToast("还没有喜欢的歌曲")
+                                            else engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
+                                        })
+                                    }
                                 }
                             }
                         }
@@ -4526,8 +4555,8 @@ fun PlaylistDetailScreen(
         val cover = withContext(Dispatchers.IO) {
             runCatching {
                 when {
-                    coverKind == "album" -> Netease.fetchAlbumCover(playlist.id, cookie.ifBlank { null })
-                    coverKind == "artist" -> Netease.fetchArtistCover(playlist.id, cookie.ifBlank { null })
+                    coverKind == "album" && playlist.source == "netease" -> Netease.fetchAlbumCover(playlist.id, cookie.ifBlank { null })
+                    coverKind == "artist" && playlist.source == "netease" -> Netease.fetchArtistCover(playlist.id, cookie.ifBlank { null })
                     playlist.source == "qq" -> QqMusic.fetchPlaylistCover(playlist.id, qqCookie.ifBlank { null })
                     playlist.source == "kugou" -> Platforms.kugouPlaylistCover(playlist.id)
                     playlist.source == "netease" -> Netease.fetchPlaylistCover(playlist.id, cookie.ifBlank { null })
@@ -5558,7 +5587,7 @@ fun SearchScreen(
                                 if (songs.isEmpty()) {
                                     item { Text("没有找到相关歌曲", color = Muted, modifier = Modifier.padding(vertical = 12.dp)) }
                                 }
-                                itemsIndexed(if (tab == 0) songs.take(5) else songs, key = { _, t -> t.source + t.id + t.qqMid }) { _, track ->
+                                itemsIndexed(if (tab == 0) songs.take(5) else songs, key = { index, t -> index.toString() + "|" + t.source + t.id + t.qqMid + t.extraId }) { _, track ->
                                     TrackRow(track, engine.currentNeteaseId == track.id && engine.playing) {
                                         engine.playQueue(
                                             songs.map { it.toQueueItem() },
@@ -5592,7 +5621,7 @@ fun SearchScreen(
                                 if (artists.isEmpty()) {
                                     item { Text("没有找到相关歌手", color = Muted, modifier = Modifier.padding(vertical = 12.dp)) }
                                 }
-                                itemsIndexed(if (tab == 0) artists.take(5) else artists, key = { _, a -> a.id }) { _, artist ->
+                                itemsIndexed(if (tab == 0) artists.take(5) else artists, key = { index, a -> index.toString() + "|" + a.source + a.id + a.extraId + a.name }) { _, artist ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth().clickable { onArtist(artist) }.padding(vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -8700,7 +8729,22 @@ private fun formatBytes(bytes: Long): String = when {
 fun LocalMusicScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val songs = remember { mutableStateListOf<LocalSong>() }
+    val localPrefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    val songs = remember {
+        mutableStateListOf<LocalSong>().apply {
+            runCatching {
+                val raw = localPrefs.getString("local_songs_cache", "").orEmpty()
+                if (raw.isNotBlank()) {
+                    val arr = org.json.JSONArray(raw)
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        add(LocalSong(o.optLong("id"), o.optString("title"), o.optString("artist"),
+                            o.optString("album"), o.optLong("duration"), Uri.parse(o.optString("uri"))))
+                    }
+                }
+            }
+        }
+    }
     var loading by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
@@ -8719,6 +8763,16 @@ fun LocalMusicScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String)
             val result = withContext(Dispatchers.IO) { loadLocalSongs(context) }
             songs.clear()
             songs.addAll(result)
+            runCatching {
+                val arr = org.json.JSONArray()
+                result.forEach { song ->
+                    arr.put(org.json.JSONObject().put("id", song.id).put("title", song.title)
+                        .put("artist", song.artist).put("album", song.album)
+                        .put("duration", song.durationMs).put("uri", song.uri.toString()))
+                }
+                localPrefs.edit().putString("local_songs_cache", arr.toString())
+                    .putBoolean("local_songs_scanned", true).apply()
+            }
             loading = false
             onToast("扫描完成，共 ${result.size} 首本地歌曲")
         }
@@ -8736,7 +8790,7 @@ fun LocalMusicScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String)
             else Manifest.permission.READ_EXTERNAL_STORAGE
         )
     }
-    LaunchedEffect(Unit) { if (hasPermission) reload() }
+    LaunchedEffect(Unit) { if (hasPermission && !localPrefs.getBoolean("local_songs_scanned", false)) reload() }
     val filtered = if (query.isBlank()) songs else songs.filter {
         it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true)
     }
