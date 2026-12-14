@@ -427,6 +427,42 @@ object Platforms {
         return stream?.url to label
     }
 
+    fun sodaLyrics(extraId: String): List<Netease.LyricLine> = runCatching {
+        if (extraId.isBlank()) return emptyList()
+        val headers = mutableMapOf(
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+            "Referer" to "https://www.qishui.com/"
+        )
+        if (sodaCookie.isNotBlank()) headers["Cookie"] = sodaCookie
+        val body = get(
+            "https://api.qishui.com/luna/track?device_platform=web&track_id=${enc(extraId)}&aid=386088&media_type=track",
+            headers
+        )
+        val content = JSONObject(body).optJSONObject("lyric")?.optString("content").orEmpty()
+        if (content.isBlank()) return emptyList()
+        val lineRegex = Regex("""\[(\d+),(\d+)]""")
+        val sylRegex = Regex("""<(\d+),(\d+),\d+>([^<]*)""")
+        val lines = content.lines().mapNotNull { raw ->
+            val m = lineRegex.find(raw) ?: return@mapNotNull null
+            val start = m.groupValues[1].toLong()
+            val rest = raw.substring(m.range.last + 1)
+            val syllables = sylRegex.findAll(rest).mapNotNull { sm ->
+                val text = sm.groupValues[3]
+                if (text.isEmpty()) null else Netease.LyricSyllable(
+                    text = text,
+                    startMs = start + sm.groupValues[1].toLong(),
+                    endMs = start + sm.groupValues[1].toLong() + sm.groupValues[2].toLong()
+                )
+            }.toList()
+            val text = if (syllables.isNotEmpty()) syllables.joinToString("") { it.text }.trim()
+                else rest.replace(Regex("""<[^>]*>"""), "").trim()
+            if (text.isBlank()) null
+            else Netease.LyricLine(timeMs = start, text = text, syllables = syllables)
+        }.sortedBy { it.timeMs }
+        if (lines.isNotEmpty()) lines else parseLrc(content)
+    }.getOrDefault(emptyList())
+
     fun parseLrc(lrc: String): List<Netease.LyricLine> {
         val regex = Regex("""\[(\d+):(\d+)(?:\.(\d+))?]""")
         return lrc.lines().mapNotNull { line ->

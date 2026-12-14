@@ -2447,6 +2447,7 @@ fun ZYMusicApp() {
             when {
                 curItem?.source == "bilibili" -> Bilibili.lyrics(curItem.extraId)
                 curItem?.source == "kugou" -> Platforms.kugouLyrics(engine.currentTitle, engine.currentArtist, curItem.extraId, engine.durationMs)
+                curItem?.source == "soda" -> Platforms.sodaLyrics(curItem.extraId)
                 engine.currentQqMid.isNotBlank() -> QqMusic.fetchLyrics(engine.currentQqMid, qqCookie.ifBlank { null })
                 else -> engine.currentNeteaseId?.let { Netease.fetchLyrics(it, cookie.ifBlank { null }) } ?: emptyList()
             }
@@ -8835,12 +8836,13 @@ fun NowPlayingScreen(
     LaunchedEffect(songId, qqMid, currentQueueItem?.source, currentQueueItem?.extraId, engine.currentTitle) {
         lyrics.clear()
         val item = engine.queue.getOrNull(engine.index)
-        if (songId != null || qqMid.isNotBlank() || item?.source in listOf("bilibili", "kugou")) {
+        if (songId != null || qqMid.isNotBlank() || item?.source in listOf("bilibili", "kugou", "soda")) {
             lyricsLoading = true
             val list = withContext(Dispatchers.IO) {
                 when {
                     item?.source == "bilibili" -> Bilibili.lyrics(item.extraId)
                     item?.source == "kugou" -> Platforms.kugouLyrics(engine.currentTitle, engine.currentArtist, item.extraId, engine.durationMs)
+                    item?.source == "soda" -> Platforms.sodaLyrics(item.extraId)
                     qqMid.isNotBlank() -> QqMusic.fetchLyrics(qqMid, qqCookie.ifBlank { null })
                     else -> Netease.fetchLyrics(songId!!, cookie.ifBlank { null })
                 }
@@ -9040,12 +9042,13 @@ fun NowPlayingScreen(
                         CircularProgressIndicator(color = if (flow) Color.White else VinylOrange)
                     }
                     lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(if (songId == null && qqMid.isBlank() && currentQueueItem?.source !in listOf("bilibili", "kugou")) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
+                        Text(if (songId == null && qqMid.isBlank() && currentQueueItem?.source !in listOf("bilibili", "kugou", "soda")) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
                     }
                     else -> {
-                        val syncedLyrics = remember(lyrics.size, songId, qqMid) { buildSyncedLyrics(lyrics) }
+                        val lyricSongKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|")
+                        val syncedLyrics = remember(lyricSongKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs) { buildSyncedLyrics(lyrics) }
 
-                        val lyricsListState = rememberLazyListState()
+                        val lyricsListState = remember(lyricSongKey) { androidx.compose.foundation.lazy.LazyListState() }
                         val focusedLyricIndex by remember(lyrics) {
                             derivedStateOf {
                                 lyrics.indexOfLast { it.timeMs <= engine.positionMs + 80 }
@@ -9056,13 +9059,28 @@ fun NowPlayingScreen(
                         val centerOffsetPx = with(lyricsDensity) {
                             -((geom.usableHeight / 2 - 44.dp).toPx().toInt())
                         }
-                        LaunchedEffect(focusedLyricIndex, lyrics, centerOffsetPx) {
-                            if (focusedLyricIndex >= 1) {
-                                lyricsListState.animateScrollToItem(focusedLyricIndex, centerOffsetPx)
-                            } else {
-                                lyricsListState.animateScrollToItem(0)
+                        val scrollTargetIndex by remember(lyrics) {
+                            derivedStateOf {
+                                lyrics.indexOfLast { it.timeMs <= engine.positionMs + 450 }
+                                    .coerceAtLeast(0)
                             }
-                            lyricsListState.scroll { delay(150) }
+                        }
+                        LaunchedEffect(scrollTargetIndex, lyricSongKey, centerOffsetPx) {
+                            if (lyricsListState.isScrollInProgress) return@LaunchedEffect
+                            if (scrollTargetIndex >= 1) {
+                                lyricsListState.animateScrollToItem(
+                                    scrollTargetIndex, centerOffsetPx,
+                                    androidx.compose.animation.core.tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                )
+                            } else {
+                                lyricsListState.animateScrollToItem(
+                                    0, 0,
+                                    androidx.compose.animation.core.tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                )
+                            }
+                            val holdMs = ((lyrics.getOrNull(scrollTargetIndex)?.timeMs ?: 0L) - engine.positionMs + 150)
+                                .coerceIn(0L, 700L)
+                            if (holdMs > 0) lyricsListState.scroll { delay(holdMs) }
                         }
                         KaraokeLyricsView(
                             listState = lyricsListState,
@@ -9403,12 +9421,13 @@ fun NowPlayingScreen(
                                     CircularProgressIndicator(color = if (flow) Color.White else VinylOrange)
                                 }
                                 lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(if (songId == null && qqMid.isBlank() && currentQueueItem?.source !in listOf("bilibili", "kugou")) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
+                                    Text(if (songId == null && qqMid.isBlank() && currentQueueItem?.source !in listOf("bilibili", "kugou", "soda")) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
                                 }
                                 else -> {
-                                    val syncedLyrics = remember(lyrics.size, songId, qqMid) { buildSyncedLyrics(lyrics) }
+                                    val lyricSongKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|")
+                        val syncedLyrics = remember(lyricSongKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs) { buildSyncedLyrics(lyrics) }
 
-                                    val lyricsListState = rememberLazyListState()
+                                    val lyricsListState = remember(lyricSongKey) { androidx.compose.foundation.lazy.LazyListState() }
                                     val focusedLyricIndex by remember(lyrics) {
                                         derivedStateOf {
                                             lyrics.indexOfLast { it.timeMs <= engine.positionMs + 80 }
@@ -9416,13 +9435,22 @@ fun NowPlayingScreen(
                                         }
                                     }
                                     val lyricDensity = androidx.compose.ui.platform.LocalDensity.current
-                                    LaunchedEffect(focusedLyricIndex, lyrics) {
-                                        if (focusedLyricIndex >= 2) {
-                                            lyricsListState.animateScrollToItem(focusedLyricIndex - 2)
-                                        } else {
-                                            lyricsListState.animateScrollToItem(0)
+                                    val scrollTargetIndex by remember(lyrics) {
+                                        derivedStateOf {
+                                            lyrics.indexOfLast { it.timeMs <= engine.positionMs + 450 }
+                                                .coerceAtLeast(0)
                                         }
-                                        lyricsListState.scroll { delay(150) }
+                                    }
+                                    LaunchedEffect(scrollTargetIndex, lyricSongKey) {
+                                        if (lyricsListState.isScrollInProgress) return@LaunchedEffect
+                                        lyricsListState.animateScrollToItem(
+                                            (scrollTargetIndex - 2).coerceAtLeast(0),
+                                            0,
+                                            androidx.compose.animation.core.tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                        )
+                                        val holdMs = ((lyrics.getOrNull(scrollTargetIndex)?.timeMs ?: 0L) - engine.positionMs + 150)
+                                            .coerceIn(0L, 700L)
+                                        if (holdMs > 0) lyricsListState.scroll { delay(holdMs) }
                                     }
                                     KaraokeLyricsView(
                                         listState = lyricsListState,
