@@ -8807,6 +8807,65 @@ fun LocalMusicScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String)
                 }
             }
             Spacer(Modifier.height(14.dp))
+            Surface(color = CardBg, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("随机歌曲", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 2.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Text(remember(songs.size) { songs.randomOrNull()?.title } ?: "还没有本地歌曲", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 24.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Text(if (songs.isNotEmpty()) "${songs.size} 首 · 本地音乐" else "点右上角刷新扫描", color = Muted, fontSize = 12.sp)
+                        }
+                        Box(modifier = Modifier.width(142.dp).height(124.dp)) {
+                            Box(
+                                modifier = Modifier.size(106.dp).offset(x = 40.dp, y = 6.dp).clip(CircleShape)
+                                    .background(Brush.radialGradient(listOf(Color(0xFFF7F9FA), Color(0xFFC7D0DA), Color(0xFFEDF1F4), Color(0xFFAEBCC9), Color(0xFFE4EAF0))))
+                            ) {
+                                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val center = androidx.compose.ui.geometry.Offset(size.width / 2, size.height / 2)
+                                    listOf(0.92f, 0.78f, 0.64f, 0.50f).forEach { fraction ->
+                                        drawCircle(color = Color.White.copy(alpha = 0.35f), radius = size.minDimension / 2 * fraction, center = center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4f))
+                                    }
+                                    drawCircle(Color(0xFFD8DEE5), radius = size.minDimension * 0.13f, center = center)
+                                    drawCircle(Color.White, radius = size.minDimension * 0.045f, center = center)
+                                }
+                            }
+                            Box(Modifier.size(94.dp).offset(x = 13.dp, y = 0.dp).clip(RoundedCornerShape(10.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(36.dp))
+                            }
+                            Box(Modifier.size(98.dp).offset(x = 0.dp, y = 13.dp).shadow(8.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(40.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
+                    Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Row(
+                            modifier = Modifier.weight(1f).clickable {
+                                if (songs.isEmpty()) onToast("还没有本地歌曲，点右上角刷新扫描")
+                                else engine.playQueue(songs.map { QueueItem(it.title, it.artist, localUri = it.uri, album = it.album) }, 0)
+                            }.padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Ink, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("播放全部", color = Ink, fontSize = 14.sp)
+                        }
+                        Box(Modifier.width(1.dp).height(28.dp).background(OutlineSoft.copy(alpha = 0.6f)).align(Alignment.CenterVertically))
+                        Row(
+                            modifier = Modifier.weight(1f).clickable { scan() }.padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = Ink, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("扫描本地音乐", color = Ink, fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
             Surface(color = CardBg, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
