@@ -5629,8 +5629,7 @@ fun PlaylistDetailScreen(
                 onDismissRequest = { showSortSheet = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                tonalElevation = 0.dp,
-                shadowElevation = 24.dp
+                tonalElevation = 0.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -5670,8 +5669,7 @@ fun PlaylistDetailScreen(
                 onDismissRequest = { showOpsSheet = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                tonalElevation = 0.dp,
-                shadowElevation = 24.dp
+                tonalElevation = 0.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -5755,8 +5753,7 @@ fun PlaylistDetailScreen(
                 onDismissRequest = { showAddToSheet = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                tonalElevation = 0.dp,
-                shadowElevation = 24.dp
+                tonalElevation = 0.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Text("添加到歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
