@@ -2696,8 +2696,8 @@ fun ZYMusicApp() {
                     push(AppRoute.Player)
                 },
                 modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 0.dp)
-                    .padding(bottom = navBarPadding + 12.dp)
+                    .padding(horizontal = 20.dp, vertical = 0.dp)
+                    .padding(bottom = navBarPadding + 10.dp)
                     .zIndex(15f)
             )
         }
@@ -2724,9 +2724,11 @@ fun ZYMusicApp() {
             ) {
               if (route is AppRoute.Player) {
                 val e = expansion.coerceIn(0f, 1f)
-                val miniHeight = 40.dp
-                val miniWidth = maxWidth - 16.dp
-                val miniY = maxHeight - navBarPadding - playerCapsuleBottom - miniHeight
+                val miniHeight = if (floatingBottomBar) 44.dp else 40.dp
+                val miniWidth = if (floatingBottomBar) 44.dp else maxWidth - 16.dp
+                val miniX = if (floatingBottomBar) (maxWidth - 44.dp) / 2 else 8.dp
+                val miniY = if (floatingBottomBar) maxHeight - navBarPadding - 60.dp
+                    else maxHeight - navBarPadding - playerCapsuleBottom - miniHeight
                 val settledFullScreen = e >= 0.999f && !playerClosing
                 val restingCorner by animateDpAsState(
                     targetValue = if (settledFullScreen) 0.dp else 28.dp,
@@ -2734,7 +2736,7 @@ fun ZYMusicApp() {
                     label = "player-resting-corner"
                 )
                 val radius = if (settledFullScreen) restingCorner
-                    else (24f * (1f - e) + 28f * e).dp
+                    else if (floatingBottomBar) (22f * (1f - e) + 28f * e).dp else (24f * (1f - e) + 28f * e).dp
                 val surfaceWidth = miniWidth * (1f - e) + maxWidth * e
                 val surfaceHeight = miniHeight * (1f - e) + maxHeight * e
                 val surfaceShape = RoundedCornerShape(radius)
@@ -2742,7 +2744,7 @@ fun ZYMusicApp() {
                 val screenHeight = maxHeight
                 Box(
                     modifier = Modifier
-                        .offset(x = 8.dp * (1f - e), y = miniY * (1f - e))
+                        .offset(x = miniX * (1f - e), y = miniY * (1f - e))
                         .size(surfaceWidth, surfaceHeight)
                         .background(
                             Brush.horizontalGradient(listOf(ChipBg, CardBg, CardBg)),
@@ -3201,7 +3203,7 @@ fun ZYMusicApp() {
             animationSpec = tween(360),
             label = "capsule-bottom"
         )
-        if (!showSplash && !UiState.multiSelectActive && topRoute !is AppRoute.Settings && (topRoute !is AppRoute.Player || playerGestureActive)) {
+        if (!floatingBottomBar && !showSplash && !UiState.multiSelectActive && topRoute !is AppRoute.Settings && (topRoute !is AppRoute.Player || playerGestureActive)) {
             AnimatedVisibility(
                 visible = engine.currentTitle.isNotBlank(),
                 enter = if (suppressCapsuleEnter) androidx.compose.animation.EnterTransition.None
@@ -3248,7 +3250,7 @@ fun ZYMusicApp() {
             enter = slideInVertically(tween(240)) { it } + fadeIn(tween(200)),
             exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = if (routeStack.isEmpty() && engine.currentTitle.isNotBlank()) (if (floatingBottomBar) 196.dp else 172.dp) else if (floatingBottomBar && routeStack.isEmpty()) 100.dp else 84.dp)
+                .padding(bottom = if (floatingBottomBar && routeStack.isEmpty()) 82.dp else if (routeStack.isEmpty() && engine.currentTitle.isNotBlank()) 172.dp else 84.dp)
         ) {
             Surface(color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(18.dp), shadowElevation = 8.dp) {
                 Text(
@@ -3374,14 +3376,14 @@ fun FloatingBottomNav(
     onVinylClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(36.dp)
+    val shape = RoundedCornerShape(28.dp)
     val selectedColor = Color(0xFFFF1F3D)
     val unselectedColor = if (IsDarkTheme) Color(0xFFB9C0D4) else Color(0xFF8A8A8A)
     var barOffset by remember { mutableStateOf(Offset.Zero) }
     Box(
-        modifier = modifier.fillMaxWidth().height(72.dp)
+        modifier = modifier.fillMaxWidth().height(56.dp)
             .onGloballyPositioned { barOffset = it.positionInRoot() }
-            .shadow(18.dp, shape, clip = false)
+            .shadow(12.dp, shape, clip = false)
             .clip(shape)
     ) {
         if (Build.VERSION.SDK_INT >= 31) {
@@ -3400,7 +3402,7 @@ fun FloatingBottomNav(
             ))
         }
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val leftItems = listOf(
@@ -3420,7 +3422,7 @@ fun FloatingBottomNav(
                         if (tab == index) filledIcon else outlineIcon,
                         contentDescription = null,
                         tint = if (tab == index) selectedColor else unselectedColor,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
@@ -3433,38 +3435,16 @@ fun FloatingBottomNav(
                     label = "vinyl-angle"
                 )
                 Box(
-                    modifier = Modifier.size(58.dp).clickable { onVinylClick() },
+                    modifier = Modifier.size(48.dp).clickable { onVinylClick() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier.size(56.dp)
+                    CoverImage(
+                        coverUrl,
+                        Modifier.size(44.dp)
                             .graphicsLayer(rotationZ = if (playing) rotation else 0f)
                             .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(
-                                        Color(0xFF2B2B30), Color(0xFF101013),
-                                        Color(0xFF232328), Color(0xFF0B0B0D)
-                                    )
-                                )
-                            )
-                            .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier.size(42.dp).clip(CircleShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
-                        )
-                        CoverImage(
-                            coverUrl,
-                            Modifier.size(30.dp).clip(CircleShape)
-                                .border(2.dp, selectedColor, CircleShape)
-                        )
-                        Box(
-                            modifier = Modifier.size(7.dp).clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.92f))
-                        )
-                    }
+                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                    )
                 }
             }
             rightItems.forEach { (outlineIcon, filledIcon, index) ->
@@ -3476,7 +3456,7 @@ fun FloatingBottomNav(
                         if (tab == index) filledIcon else outlineIcon,
                         contentDescription = null,
                         tint = if (tab == index) selectedColor else unselectedColor,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
