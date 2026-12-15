@@ -2682,7 +2682,8 @@ fun ZYMusicApp() {
             if (!floatingBottomBar) BottomNav(tab) { tab = it }
         }
 
-        if (floatingBottomBar && routeStack.isEmpty() && !showSplash) {
+        val playerOnlyRoute = routeStack.size == 1 && routeStack.first() is AppRoute.Player
+        if (floatingBottomBar && !showSplash && (routeStack.isEmpty() || playerOnlyRoute)) {
             FloatingBottomNav(
                 tab = tab,
                 coverUrl = engine.currentCover,
@@ -2698,7 +2699,7 @@ fun ZYMusicApp() {
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(horizontal = 20.dp, vertical = 0.dp)
                     .padding(bottom = navBarPadding + 10.dp)
-                    .zIndex(15f)
+                    .zIndex(if (playerOnlyRoute) 5f else 15f)
             )
         }
 
