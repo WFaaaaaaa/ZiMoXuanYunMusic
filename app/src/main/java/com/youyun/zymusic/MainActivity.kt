@@ -3404,12 +3404,12 @@ fun FloatingBottomNav(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val leftItems = listOf(
-                Triple(Icons.Outlined.Home, Icons.Filled.Home, 0),
-                Triple(Icons.Outlined.QueueMusic, Icons.Filled.QueueMusic, 1)
+                Triple(Icons.Outlined.Home, Icons.Outlined.Home, 0),
+                Triple(Icons.Outlined.LibraryMusic, Icons.Outlined.LibraryMusic, 1)
             )
             val rightItems = listOf(
-                Triple(Icons.Outlined.LibraryMusic, Icons.Filled.LibraryMusic, 2),
-                Triple(Icons.Outlined.Person, Icons.Filled.Person, 3)
+                Triple(Icons.Outlined.Folder, Icons.Outlined.Folder, 2),
+                Triple(Icons.Outlined.Person, Icons.Outlined.Person, 3)
             )
             leftItems.forEach { (outlineIcon, filledIcon, index) ->
                 Box(
