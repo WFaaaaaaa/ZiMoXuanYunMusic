@@ -78,6 +78,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Person
@@ -99,6 +100,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -108,6 +110,16 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.graphics.layer.rememberGraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -2108,6 +2120,7 @@ fun ZYMusicApp() {
     var pauseOnHeadsetDisconnect by remember { mutableStateOf(prefs.getBoolean("pause_on_headset_disconnect", true)) }
     var flowBackground by remember { mutableStateOf(prefs.getBoolean("flow_background", true)) }
     var capsuleTint by remember { mutableStateOf(prefs.getBoolean("capsule_tint", false)) }
+    var floatingBottomBar by remember { mutableStateOf(prefs.getBoolean("floating_bottom_bar", false)) }
     var statusLyricsEnabled by remember { mutableStateOf(prefs.getBoolean("status_lyrics_enabled", false)) }
     var statusLyricsColor by remember { mutableIntStateOf(prefs.getInt("status_lyrics_color", android.graphics.Color.WHITE)) }
     var statusLyricsX by remember { mutableFloatStateOf(prefs.getFloat("status_lyrics_x", 70f)) }
@@ -2571,8 +2584,14 @@ fun ZYMusicApp() {
             }
         }
     }
+    val floatingBackdropLayer = rememberGraphicsLayer()
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
-        Column(modifier = Modifier.fillMaxSize().padding(top = statusBarPadding, bottom = navBarPadding)) {
+        Column(modifier = Modifier.fillMaxSize()
+            .then(if (floatingBottomBar) Modifier.drawWithContent {
+                floatingBackdropLayer.record { this@drawWithContent.drawContent() }
+                drawLayer(floatingBackdropLayer)
+            } else Modifier)
+            .padding(top = statusBarPadding, bottom = if (floatingBottomBar) 0.dp else navBarPadding)) {
             Box(modifier = Modifier.weight(1f)) {
                 AnimatedContent(
                     targetState = tab,
@@ -2660,7 +2679,27 @@ fun ZYMusicApp() {
                     }
                 }
             }
-            BottomNav(tab) { tab = it }
+            if (!floatingBottomBar) BottomNav(tab) { tab = it }
+        }
+
+        if (floatingBottomBar && routeStack.isEmpty() && !showSplash) {
+            FloatingBottomNav(
+                tab = tab,
+                coverUrl = engine.currentCover,
+                hasSong = engine.currentTitle.isNotBlank(),
+                playing = engine.playing,
+                backdropLayer = floatingBackdropLayer,
+                onSelect = { tab = it },
+                onVinylClick = {
+                    playerCapsuleBottom = 92.dp
+                    suppressCapsuleEnter = false
+                    push(AppRoute.Player)
+                },
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 0.dp)
+                    .padding(bottom = navBarPadding + 12.dp)
+                    .zIndex(15f)
+            )
         }
 
         routeStack.forEachIndexed { routeIndex, route ->
@@ -2959,6 +2998,11 @@ fun ZYMusicApp() {
                                 capsuleTint = value
                                 prefs.edit().putBoolean("capsule_tint", value).apply()
                             },
+                            floatingBottomBar = floatingBottomBar,
+                            onFloatingBottomBarChange = { value ->
+                                floatingBottomBar = value
+                                prefs.edit().putBoolean("floating_bottom_bar", value).apply()
+                            },
                             statusLyricsEnabled = statusLyricsEnabled,
                             statusLyricsColor = statusLyricsColor,
                             statusLyricsX = statusLyricsX,
@@ -3153,7 +3197,7 @@ fun ZYMusicApp() {
         }
         val topRoute = routeStack.lastOrNull()
         val capsuleBottom by androidx.compose.animation.core.animateDpAsState(
-            targetValue = (if (routeStack.any { it is AppRoute.Player }) playerCapsuleBottom else if (routeStack.isEmpty()) 62.dp else 16.dp) + navBarPadding,
+            targetValue = (if (routeStack.any { it is AppRoute.Player }) playerCapsuleBottom else if (routeStack.isEmpty()) (if (floatingBottomBar) 92.dp else 62.dp) else 16.dp) + navBarPadding,
             animationSpec = tween(360),
             label = "capsule-bottom"
         )
@@ -3172,13 +3216,13 @@ fun ZYMusicApp() {
                     engine = engine,
                     tintEnabled = capsuleTint,
                     onOpen = {
-                        playerCapsuleBottom = if (routeStack.isEmpty()) 62.dp else 16.dp
+                        playerCapsuleBottom = if (routeStack.isEmpty()) (if (floatingBottomBar) 92.dp else 62.dp) else 16.dp
                         suppressCapsuleEnter = false
                         push(AppRoute.Player)
                     },
                     onExpandDrag = { fraction ->
                         if (routeStack.none { it is AppRoute.Player }) {
-                            playerCapsuleBottom = if (routeStack.isEmpty()) 62.dp else 16.dp
+                            playerCapsuleBottom = if (routeStack.isEmpty()) (if (floatingBottomBar) 92.dp else 62.dp) else 16.dp
                             suppressCapsuleEnter = false
                             playerGestureActive = true
                             push(AppRoute.Player)
@@ -3204,7 +3248,7 @@ fun ZYMusicApp() {
             enter = slideInVertically(tween(240)) { it } + fadeIn(tween(200)),
             exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = if (routeStack.isEmpty() && engine.currentTitle.isNotBlank()) 172.dp else 84.dp)
+                .padding(bottom = if (routeStack.isEmpty() && engine.currentTitle.isNotBlank()) (if (floatingBottomBar) 196.dp else 172.dp) else if (floatingBottomBar && routeStack.isEmpty()) 100.dp else 84.dp)
         ) {
             Surface(color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(18.dp), shadowElevation = 8.dp) {
                 Text(
@@ -3311,6 +3355,128 @@ fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
                         icon, contentDescription = label,
                         tint = if (tab == index) VinylOrange else Muted,
                         modifier = Modifier.size(26.dp).graphicsLayer(scaleX = iconScale, scaleY = iconScale)
+                    )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun FloatingBottomNav(
+    tab: Int,
+    coverUrl: String,
+    hasSong: Boolean,
+    playing: Boolean,
+    backdropLayer: androidx.compose.ui.graphics.layer.GraphicsLayer,
+    onSelect: (Int) -> Unit,
+    onVinylClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(36.dp)
+    val selectedColor = Color(0xFFFF1F3D)
+    val unselectedColor = if (IsDarkTheme) Color(0xFFB9C0D4) else Color(0xFF8A8A8A)
+    var barOffset by remember { mutableStateOf(Offset.Zero) }
+    Box(
+        modifier = modifier.fillMaxWidth().height(72.dp)
+            .onGloballyPositioned { barOffset = it.positionInRoot() }
+            .shadow(18.dp, shape, clip = false)
+            .clip(shape)
+    ) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            Canvas(modifier = Modifier.fillMaxSize().blur(24.dp)) {
+                drawContext.canvas.save()
+                drawContext.canvas.translate(-barOffset.x, -barOffset.y)
+                drawLayer(backdropLayer)
+                drawContext.canvas.restore()
+            }
+            Box(modifier = Modifier.fillMaxSize().background(
+                (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.72f)
+            ))
+        } else {
+            Box(modifier = Modifier.fillMaxSize().background(
+                (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.88f)
+            ))
+        }
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val leftItems = listOf(
+                Triple(Icons.Outlined.Home, Icons.Filled.Home, 0),
+                Triple(Icons.Outlined.QueueMusic, Icons.Filled.QueueMusic, 1)
+            )
+            val rightItems = listOf(
+                Triple(Icons.Outlined.LibraryMusic, Icons.Filled.LibraryMusic, 2),
+                Triple(Icons.Outlined.Person, Icons.Filled.Person, 3)
+            )
+            leftItems.forEach { (outlineIcon, filledIcon, index) ->
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxSize().clickable { onSelect(index) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (tab == index) filledIcon else outlineIcon,
+                        contentDescription = null,
+                        tint = if (tab == index) selectedColor else unselectedColor,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+            if (hasSong) {
+                val transition = rememberInfiniteTransition(label = "vinyl-rotation")
+                val rotation by transition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(tween(12000, easing = LinearEasing), RepeatMode.Restart),
+                    label = "vinyl-angle"
+                )
+                Box(
+                    modifier = Modifier.size(58.dp).clickable { onVinylClick() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier.size(56.dp)
+                            .graphicsLayer(rotationZ = if (playing) rotation else 0f)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(
+                                        Color(0xFF2B2B30), Color(0xFF101013),
+                                        Color(0xFF232328), Color(0xFF0B0B0D)
+                                    )
+                                )
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier.size(42.dp).clip(CircleShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+                        )
+                        CoverImage(
+                            coverUrl,
+                            Modifier.size(30.dp).clip(CircleShape)
+                                .border(2.dp, selectedColor, CircleShape)
+                        )
+                        Box(
+                            modifier = Modifier.size(7.dp).clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.92f))
+                        )
+                    }
+                }
+            }
+            rightItems.forEach { (outlineIcon, filledIcon, index) ->
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxSize().clickable { onSelect(index) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (tab == index) filledIcon else outlineIcon,
+                        contentDescription = null,
+                        tint = if (tab == index) selectedColor else unselectedColor,
+                        modifier = Modifier.size(28.dp)
                     )
                 }
             }
@@ -6463,6 +6629,8 @@ fun SettingsScreen(
     onFlowBackgroundChange: (Boolean) -> Unit = {},
     capsuleTint: Boolean = false,
     onCapsuleTintChange: (Boolean) -> Unit = {},
+    floatingBottomBar: Boolean = false,
+    onFloatingBottomBarChange: (Boolean) -> Unit = {},
     statusLyricsEnabled: Boolean = false,
     statusLyricsColor: Int = android.graphics.Color.WHITE,
     statusLyricsX: Float = 70f,
@@ -6651,6 +6819,10 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+                Spacer(Modifier.height(16.dp))
+                Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                    SettingsSwitchLine("悬浮底部栏", floatingBottomBar) { onFloatingBottomBarChange(it) }
                 }
                 }
                 if (page == "quality") {
