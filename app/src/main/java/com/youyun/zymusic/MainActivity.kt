@@ -1087,6 +1087,49 @@ class PlayerEngine {
     var dataSaver: Boolean = false
     var dataReminderSignal by mutableIntStateOf(0)
     private var dataReminded = false
+    private var networkCallbackRegistered = false
+    private var wasMobileData = false
+    private val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) { checkMobileDataSwitch() }
+        override fun onLost(network: android.net.Network) { checkMobileDataSwitch() }
+        override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) { checkMobileDataSwitch() }
+    }
+    private fun checkMobileDataSwitch() {
+        val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return
+        val mobile = isMobileDataNetwork(ctx)
+        if (!mobile) {
+            wasMobileData = false
+            dataReminded = false
+            return
+        }
+        val switched = !wasMobileData
+        wasMobileData = true
+        val item = queue.getOrNull(index)
+        val isPlayingNow = playing || runCatching { player?.isPlaying == true }.getOrDefault(false)
+        if (switched && isPlayingNow && item != null && item.localUri == null) {
+            remindMobileData(ctx)
+        }
+    }
+    private fun remindMobileData(ctx: Context) {
+        if (!dataReminder || dataReminded) return
+        dataReminded = true
+        dataReminderSignal++
+        runCatching {
+            val manager = ctx.getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= 26) {
+                manager.createNotificationChannel(
+                    android.app.NotificationChannel("data_reminder", "数据播放提醒", NotificationManager.IMPORTANCE_DEFAULT)
+                )
+            }
+            val notification = android.app.Notification.Builder(ctx, "data_reminder")
+                .setSmallIcon(R.drawable.app_icon)
+                .setContentTitle("正在使用移动数据播放")
+                .setContentText("当前未连接 Wi-Fi，播放音乐会消耗移动数据流量")
+                .setAutoCancel(true)
+                .build()
+            manager.notify(2001, notification)
+        }
+    }
     private var noisyReceiverRegistered = false
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -1197,6 +1240,15 @@ class PlayerEngine {
                     PlaybackService.ACTION_PREV -> previous()
                     PlaybackService.ACTION_SEEK -> { seekTo(seekPos); updateMediaService() }
                 }
+            }
+        }
+        if (!networkCallbackRegistered) {
+            runCatching {
+                val ctx = AppContextHolder.context
+                wasMobileData = isMobileDataNetwork(ctx)
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+                cm.registerDefaultNetworkCallback(networkCallback)
+                networkCallbackRegistered = true
             }
         }
         if (!noisyReceiverRegistered) {
@@ -1319,24 +1371,10 @@ class PlayerEngine {
         runCatching {
             val ctx = AppContextHolder.context
             if (item.localUri == null && isMobileDataNetwork(ctx)) {
-                if (dataReminder && !dataReminded) {
-                    dataReminded = true
-                    dataReminderSignal++
-                    val manager = ctx.getSystemService(NotificationManager::class.java)
-                    if (Build.VERSION.SDK_INT >= 26) {
-                        manager.createNotificationChannel(
-                            android.app.NotificationChannel("data_reminder", "数据播放提醒", NotificationManager.IMPORTANCE_DEFAULT)
-                        )
-                    }
-                    val notification = android.app.Notification.Builder(ctx, "data_reminder")
-                        .setSmallIcon(R.drawable.app_icon)
-                        .setContentTitle("正在使用移动数据播放")
-                        .setContentText("当前未连接 Wi-Fi，播放音乐会消耗移动数据流量")
-                        .setAutoCancel(true)
-                        .build()
-                    manager.notify(2001, notification)
-                }
+                wasMobileData = true
+                remindMobileData(ctx)
             } else if (!isMobileDataNetwork(ctx)) {
+                wasMobileData = false
                 dataReminded = false
             }
         }
@@ -8154,44 +8192,43 @@ private fun BeautySettingsContent(
         )
     }
     SectionTitle("美观")
-    var themeCardExpanded by remember { mutableStateOf(false) }
+    var themeMenuOpen by remember { mutableStateOf(false) }
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable { themeCardExpanded = !themeCardExpanded }
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("明暗切换", color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                Text(
-                    when (themeMode) { "dark" -> "暗色"; "light" -> "亮色"; else -> "跟随系统" },
-                    color = Muted, fontSize = 13.sp
-                )
-                Spacer(Modifier.width(4.dp))
-                Icon(
-                    if (themeCardExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                    contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp)
-                )
-            }
-            if (themeCardExpanded) {
-                listOf(
-                    Triple("system", "跟随系统", Icons.Filled.PhoneAndroid),
-                    Triple("light", "亮色", Icons.Filled.LightMode),
-                    Triple("dark", "暗色", Icons.Filled.DarkMode)
-                ).forEach { (value, label, icon) ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            onThemeModeChange(value)
-                            themeCardExpanded = false
-                        }.padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(icon, contentDescription = null, tint = if (themeMode == value) VinylOrange else Muted, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text(label, color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                        if (themeMode == value) {
-                            Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(20.dp))
-                        }
+            Box {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { themeMenuOpen = true }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("明暗切换", color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text(
+                        when (themeMode) { "dark" -> "暗色"; "light" -> "亮色"; else -> "跟随系统" },
+                        color = Muted, fontSize = 13.sp
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp)
+                    )
+                }
+                DropdownMenu(expanded = themeMenuOpen, onDismissRequest = { themeMenuOpen = false }) {
+                    listOf(
+                        Triple("system", "跟随系统", Icons.Filled.PhoneAndroid),
+                        Triple("light", "亮色", Icons.Filled.LightMode),
+                        Triple("dark", "暗色", Icons.Filled.DarkMode)
+                    ).forEach { (value, label, icon) ->
+                        DropdownMenuItem(
+                            text = { Text(label, color = Ink) },
+                            leadingIcon = { Icon(icon, contentDescription = null, tint = if (themeMode == value) VinylOrange else Ink) },
+                            trailingIcon = if (themeMode == value) {
+                                { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(20.dp)) }
+                            } else null,
+                            onClick = {
+                                themeMenuOpen = false
+                                onThemeModeChange(value)
+                            }
+                        )
                     }
                 }
             }
@@ -10051,10 +10088,18 @@ fun NowPlayingScreen(
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val isLandscape = maxWidth > maxHeight
-                    if (isLandscape && showLyrics) {
-                        LandscapeLyricsLayout()
-                    } else if (isLandscape) {
-                        LandscapePlayerLayout()
+                    if (isLandscape) {
+                        AnimatedContent(
+                            targetState = showLyrics,
+                            transitionSpec = {
+                                (fadeIn(tween(320)) + slideInHorizontally(tween(360)) { if (targetState) it / 6 else -it / 6 } + scaleIn(tween(360), initialScale = 0.97f)) togetherWith
+                                    (fadeOut(tween(240)) + slideOutHorizontally(tween(300)) { if (targetState) -it / 8 else it / 8 } + scaleOut(tween(300), targetScale = 0.98f))
+                            },
+                            label = "landscape-lyrics-switch",
+                            modifier = Modifier.fillMaxSize()
+                        ) { lyricsMode ->
+                            if (lyricsMode) LandscapeLyricsLayout() else LandscapePlayerLayout()
+                        }
                     } else {
                     val largeCoverSize = minOf(maxWidth, (maxHeight - 360.dp).coerceAtLeast(180.dp))
                     val coverTop = (maxHeight - 236.dp - largeCoverSize - 104.dp).coerceAtLeast(8.dp)
