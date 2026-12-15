@@ -2556,10 +2556,10 @@ fun ZYMusicApp() {
         }
     }
     LaunchedEffect(cookie, quality) {
-        engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
+        engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, if (engine.dataSaver && isMobileDataNetwork(context)) "standard" else quality) }
     }
     LaunchedEffect(qqCookie, qqQuality) {
-        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, qqQuality) }
+        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, if (engine.dataSaver && isMobileDataNetwork(context)) "qq96" else qqQuality) }
     }
     LaunchedEffect(playSource) {
         engine.playSource = playSource
