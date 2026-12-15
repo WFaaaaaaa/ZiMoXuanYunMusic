@@ -4901,7 +4901,7 @@ fun PlaylistDetailScreen(
                     if (savedPath.isNotBlank()) {
                         val oldPath = customCoverPath
                         customCoverPath = savedPath
-                        saveCustomPlaylistCover(detailPrefs, customName, savedPath)
+                        saveCustomPlaylistCover(detailPrefs, customName.orEmpty(), savedPath)
                         if (oldPath.isNotBlank() && oldPath != savedPath) {
                             withContext(Dispatchers.IO) { runCatching { File(oldPath).delete() } }
                         }
