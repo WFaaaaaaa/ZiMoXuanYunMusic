@@ -245,10 +245,10 @@ object SodaPassport {
                 state = runCatching {
                     evaluate("JSON.stringify({ready:Boolean(window.__zySecurityReady&&window.__zySecurityReady()),glue:typeof window._SdkGlueInit,bdms:typeof window.bdms,map:window._sdkGlueVersionMap?String(window._sdkGlueVersionMap.bdmsVersion||''):''})")
                 }.getOrDefault("")
-                if (state.contains("\"ready\":true")) break
+                if (state.replace("\\\"", "\"").contains("\"ready\":true")) break
                 delay(100)
             }
-            check(state.contains("\"ready\":true")) {
+            check(state.replace("\\\"", "\"").contains("\"ready\":true")) {
                 "汽水安全运行时未就绪（$state），请刷新二维码重试"
             }
         } catch (e: Exception) {
