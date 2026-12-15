@@ -170,7 +170,7 @@ object SodaPassport {
                             view: WebView?, request: WebResourceRequest?
                         ): WebResourceResponse? {
                             val url = request?.url?.toString().orEmpty()
-                            val path = url.substringBefore('?')
+                            val path = url.substringBefore('?').replace(Regex("(?<!:)//+"), "/")
                             if (path == GLUE_PATH || path == BDMS_URL) {
                                 val bytes = scripts[path]
                                     ?: return WebResourceResponse("application/javascript", "UTF-8", null)
@@ -266,7 +266,7 @@ object SodaPassport {
 <!doctype html>
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<script src="$AUTH_PATH/sdk-glue.js"></script>
+<script src="${AUTH_PATH}sdk-glue.js"></script>
 <script>
 window._SdkGlueInit({ self: { aid: 386088, pageId: 24554 }, bdms: { aid: 386088, paths: ['/passport'] } });
 function xor5Hex(value) {
