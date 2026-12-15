@@ -2696,6 +2696,16 @@ fun ZYMusicApp() {
                     suppressCapsuleEnter = false
                     push(AppRoute.Player)
                 },
+                onCoverExpandDrag = { fraction ->
+                    if (routeStack.none { it is AppRoute.Player }) {
+                        playerCapsuleBottom = 92.dp
+                        suppressCapsuleEnter = false
+                        playerGestureActive = true
+                        push(AppRoute.Player)
+                    }
+                    scope.launch { playerExpansion.snapTo(fraction.coerceIn(0f, 1f)) }
+                },
+                onCoverExpandRelease = { velocityY -> releasePlayerExpansion(velocityY, opening = true) },
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(horizontal = 20.dp, vertical = 0.dp)
                     .padding(bottom = navBarPadding + 10.dp)
@@ -3386,6 +3396,8 @@ fun FloatingBottomNav(
     backdropLayer: androidx.compose.ui.graphics.layer.GraphicsLayer,
     onSelect: (Int) -> Unit,
     onVinylClick: () -> Unit,
+    onCoverExpandDrag: (Float) -> Unit = {},
+    onCoverExpandRelease: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(28.dp)
@@ -3446,8 +3458,29 @@ fun FloatingBottomNav(
                     animationSpec = infiniteRepeatable(tween(12000, easing = LinearEasing), RepeatMode.Restart),
                     label = "vinyl-angle"
                 )
+                val coverDensity = androidx.compose.ui.platform.LocalDensity.current
+                val coverScreenHeightPx = with(coverDensity) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
                 Box(
-                    modifier = Modifier.size(48.dp).clickable { onVinylClick() },
+                    modifier = Modifier.size(48.dp).clickable { onVinylClick() }
+                        .pointerInput(coverScreenHeightPx) {
+                            var totalY = 0f
+                            var velocityY = 0f
+                            var lastTime = 0L
+                            detectVerticalDragGestures(
+                                onDragStart = { totalY = 0f; velocityY = 0f; lastTime = System.nanoTime() },
+                                onDragEnd = { onCoverExpandRelease(velocityY) },
+                                onDragCancel = { onCoverExpandRelease(0f) },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    totalY += dragAmount
+                                    val now = System.nanoTime()
+                                    val dt = (now - lastTime) / 1e9f
+                                    if (dt > 0.001f) velocityY = velocityY * 0.6f + (dragAmount / dt) * 0.4f
+                                    lastTime = now
+                                    onCoverExpandDrag((-totalY / (coverScreenHeightPx * 0.72f)).coerceIn(0f, 1f))
+                                }
+                            )
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     CoverImage(
