@@ -420,6 +420,7 @@ data class SavedTrack(
 
 private fun NeteaseTrack.toQueueItem(): QueueItem = QueueItem(
     title = name, artist = artists,
+    localUri = localUri.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
     neteaseId = if (source == "netease") id else null,
     coverUrl = coverUrl, album = album,
     qqMid = qqMid, qqMediaMid = qqMediaMid,
@@ -1008,6 +1009,13 @@ object StatusBarLyricsOverlay {
     }
 }
 
+fun isMobileDataNetwork(context: Context): Boolean = runCatching {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) &&
+        !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+}.getOrDefault(false)
+
 class PlayerEngine {
     private var player: ExoPlayer? = null
     var queue: List<QueueItem> = emptyList()
@@ -1075,6 +1083,10 @@ class PlayerEngine {
     var simultaneousPlay: Boolean = false
     var keepAlive: Boolean = false
     var pauseOnHeadsetDisconnect: Boolean = true
+    var dataReminder: Boolean = true
+    var dataSaver: Boolean = false
+    var dataReminderSignal by mutableIntStateOf(0)
+    private var dataReminded = false
     private var noisyReceiverRegistered = false
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -1304,6 +1316,30 @@ class PlayerEngine {
     fun playAt(i: Int, resumePositionMs: Long = 0L) {
         if (i !in queue.indices) return
         val item = queue[i]
+        runCatching {
+            val ctx = AppContextHolder.context
+            if (item.localUri == null && isMobileDataNetwork(ctx)) {
+                if (dataReminder && !dataReminded) {
+                    dataReminded = true
+                    dataReminderSignal++
+                    val manager = ctx.getSystemService(NotificationManager::class.java)
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        manager.createNotificationChannel(
+                            android.app.NotificationChannel("data_reminder", "数据播放提醒", NotificationManager.IMPORTANCE_DEFAULT)
+                        )
+                    }
+                    val notification = android.app.Notification.Builder(ctx, "data_reminder")
+                        .setSmallIcon(R.drawable.app_icon)
+                        .setContentTitle("正在使用移动数据播放")
+                        .setContentText("当前未连接 Wi-Fi，播放音乐会消耗移动数据流量")
+                        .setAutoCancel(true)
+                        .build()
+                    manager.notify(2001, notification)
+                }
+            } else if (!isMobileDataNetwork(ctx)) {
+                dataReminded = false
+            }
+        }
         val attempt = beginAttempt()
         scope?.launch {
             var failureMessage: String? = null
@@ -2008,7 +2044,7 @@ private sealed class AppRoute(val key: String) {
         val collectable: Boolean = true,
         val customName: String? = null
     ) : AppRoute("playlist-$kind-${playlist.source}-${playlist.id}-${customName ?: ""}")
-    object Local : AppRoute("local")
+    data class Local(val forceScan: Boolean = false) : AppRoute("local")
     object MorePlaylists : AppRoute("more-playlists")
     data class Saved(val title: String) : AppRoute("saved-$title")
     data class Settings(val page: String = "main") : AppRoute("settings-$page-${System.nanoTime()}")
@@ -2118,6 +2154,16 @@ fun ZYMusicApp() {
     var simultaneousPlay by remember { mutableStateOf(prefs.getBoolean("simultaneous_play", false)) }
     var autoplayOnOpen by remember { mutableStateOf(prefs.getBoolean("autoplay_on_open", false)) }
     var pauseOnHeadsetDisconnect by remember { mutableStateOf(prefs.getBoolean("pause_on_headset_disconnect", true)) }
+    var dataReminder by remember { mutableStateOf(prefs.getBoolean("data_reminder", true)) }
+    var dataSaver by remember { mutableStateOf(prefs.getBoolean("data_saver", false)) }
+    var showDataReminderDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(engine.dataReminderSignal) {
+        if (engine.dataReminderSignal > 0) showDataReminderDialog = true
+    }
+    LaunchedEffect(dataReminder, dataSaver) {
+        engine.dataReminder = dataReminder
+        engine.dataSaver = dataSaver
+    }
     var flowBackground by remember { mutableStateOf(prefs.getBoolean("flow_background", true)) }
     var capsuleTint by remember { mutableStateOf(prefs.getBoolean("capsule_tint", false)) }
     var floatingBottomBar by remember { mutableStateOf(prefs.getBoolean("floating_bottom_bar", false)) }
@@ -2373,8 +2419,8 @@ fun ZYMusicApp() {
         engine.onError = { toast = it }
         engine.effectPreset = effect
         engine.customEqGains = eqGains
-        engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, quality) }
-        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, qqQuality) }
+        engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, if (engine.dataSaver && isMobileDataNetwork(context)) "standard" else quality) }
+        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, if (engine.dataSaver && isMobileDataNetwork(context)) "qq96" else qqQuality) }
         engine.playSource = playSource
         engine.onNeedPluginUrl = { item ->
             val platform = if (item.qqMid.isNotBlank()) "qq" else "netease"
@@ -2390,7 +2436,7 @@ fun ZYMusicApp() {
                 .put("img", item.coverUrl)
                 .put("pic", item.coverUrl)
                 .put("interval", 0)
-            LxPluginEngine.fetchMusicUrl(context, platform, info, pluginQuality)
+            LxPluginEngine.fetchMusicUrl(context, platform, info, if (engine.dataSaver && isMobileDataNetwork(context)) "128k" else pluginQuality)
         }
         engine.resumeAfterInterrupt = resumeAfterInterrupt
         engine.keepAlive = keepAlive
@@ -2531,7 +2577,7 @@ fun ZYMusicApp() {
                 .put("img", item.coverUrl)
                 .put("pic", item.coverUrl)
                 .put("interval", 0)
-            LxPluginEngine.fetchMusicUrl(context, platform, info, pluginQuality)
+            LxPluginEngine.fetchMusicUrl(context, platform, info, if (engine.dataSaver && isMobileDataNetwork(context)) "128k" else pluginQuality)
         }
     }
     LaunchedEffect(Unit) {
@@ -2606,7 +2652,7 @@ fun ZYMusicApp() {
                             engine = engine, recommended = recommended,
                             onSearch = { push(AppRoute.Search(0)) },
                             onAlbums = { push(AppRoute.Search(2)) },
-                            onLocal = { push(AppRoute.Local) },
+                            onLocal = { push(AppRoute.Local()) },
                             onFavorites = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-1L, "喜欢的歌曲", favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), favoriteTracks.size, 0, source = "local", liked = true), kind = "favorites", subtitle = "本地歌单", collectable = false)) },
                             onPlaylist = { push(AppRoute.Playlist(it)) },
                             onMorePlaylists = { push(AppRoute.MorePlaylists) },
@@ -2667,7 +2713,8 @@ fun ZYMusicApp() {
                                 prefs.edit().putString("netease_cookie", "").apply()
                                 toast = "已退出网易云登录"
                             },
-                            onLocal = { push(AppRoute.Local) },
+                            onLocal = { push(AppRoute.Local()) },
+                            onScan = { push(AppRoute.Local(forceScan = true)) },
                             onRecent = { push(AppRoute.Saved("最近播放")) },
                             onFavorites = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-1L, "喜欢的歌曲", favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), favoriteTracks.size, 0, source = "local", liked = true), kind = "favorites", subtitle = "本地歌单", collectable = false)) },
                             onSettings = { push(AppRoute.Settings()) },
@@ -2875,7 +2922,7 @@ fun ZYMusicApp() {
                                                     id = it.neteaseId ?: 0L, name = it.title, artists = it.artist,
                                                     album = it.album, coverUrl = it.coverUrl, durationMs = 0L,
                                                     source = it.source, qqMid = it.qqMid, qqMediaMid = it.qqMediaMid,
-                                                    extraId = it.extraId
+                                                    extraId = it.extraId, localUri = it.localUri
                                                 )
                                             }
                                         }
@@ -2887,7 +2934,7 @@ fun ZYMusicApp() {
                                                     id = it.neteaseId ?: 0L, name = it.title, artists = it.artist,
                                                     album = it.album, coverUrl = it.coverUrl, durationMs = 0L,
                                                     source = it.source, qqMid = it.qqMid, qqMediaMid = it.qqMediaMid,
-                                                    extraId = it.extraId
+                                                    extraId = it.extraId, localUri = it.localUri
                                                 )
                                             }
                                         }
@@ -2935,8 +2982,8 @@ fun ZYMusicApp() {
                                 onBack = { popRoute() }, onToast = { toast = it }
                             )
                         }
-                        AppRoute.Local -> Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
-                            LocalMusicScreen(engine, onBack = { popRoute() }) { toast = it }
+                        is AppRoute.Local -> Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
+                            LocalMusicScreen(engine, forceScan = route.forceScan, onBack = { popRoute() }) { toast = it }
                         }
                         AppRoute.MorePlaylists -> MorePlaylistsScreen(
                             playlists = recommended,
@@ -3012,6 +3059,8 @@ fun ZYMusicApp() {
                             simultaneousPlay = simultaneousPlay,
                             autoplayOnOpen = autoplayOnOpen,
                             pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect,
+                            dataReminder = dataReminder,
+                            dataSaver = dataSaver,
                             flowBackground = flowBackground,
                             onFlowBackgroundChange = { value ->
                                 flowBackground = value
@@ -3055,6 +3104,8 @@ fun ZYMusicApp() {
                                     "simultaneous" -> { simultaneousPlay = value; prefs.edit().putBoolean("simultaneous_play", value).apply() }
                                     "autoplay" -> { autoplayOnOpen = value; prefs.edit().putBoolean("autoplay_on_open", value).apply() }
                                     "headset" -> { pauseOnHeadsetDisconnect = value; prefs.edit().putBoolean("pause_on_headset_disconnect", value).apply() }
+                                    "dataReminder" -> { dataReminder = value; prefs.edit().putBoolean("data_reminder", value).apply() }
+                                    "dataSaver" -> { dataSaver = value; prefs.edit().putBoolean("data_saver", value).apply() }
                                 }
                             },
                             themeColorName = themeColorName,
@@ -3267,6 +3318,16 @@ fun ZYMusicApp() {
             SplashScreen()
         }
 
+        if (showDataReminderDialog) {
+            AlertDialog(
+                onDismissRequest = { showDataReminderDialog = false },
+                title = { Text("正在使用移动数据播放") },
+                text = { Text("当前未连接 Wi-Fi，播放音乐会消耗移动数据流量。可在设置-播放设置里开启「数据播放自动省流」。") },
+                confirmButton = {
+                    TextButton(onClick = { showDataReminderDialog = false }) { Text("知道了") }
+                }
+            )
+        }
         AnimatedVisibility(
             visible = toast.isNotBlank(),
             enter = slideInVertically(tween(240)) { it } + fadeIn(tween(200)),
@@ -4800,25 +4861,55 @@ fun PlaylistDetailScreen(
     var addToTracks by remember { mutableStateOf<List<NeteaseTrack>>(emptyList()) }
     var showAddToSheet by remember { mutableStateOf(false) }
     var showDetailMenu by remember { mutableStateOf(false) }
+    var pendingCoverBitmap by remember { mutableStateOf<Bitmap?>(null) }
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && customName != null) {
             detailScope.launch {
-                val savedPath = withContext(Dispatchers.IO) {
+                val bitmap = withContext(Dispatchers.IO) {
                     runCatching {
                         val bytes = detailContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                            ?: return@runCatching ""
-                        val file = File(detailContext.filesDir, "custom_cover_" + customName.hashCode().toString() + ".jpg")
-                        file.writeBytes(bytes)
-                        file.absolutePath
-                    }.getOrDefault("")
+                            ?: return@runCatching null
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        var sample = 1
+                        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                    }.getOrNull()
                 }
-                if (savedPath.isNotBlank()) {
-                    customCoverPath = savedPath
-                    saveCustomPlaylistCover(detailPrefs, customName, savedPath)
-                    onToast("已设置自定义封面")
-                } else onToast("封面读取失败，换张图片试试")
+                if (bitmap != null) pendingCoverBitmap = bitmap
+                else onToast("封面读取失败，换张图片试试")
             }
         }
+    }
+    pendingCoverBitmap?.let { bitmap ->
+        CoverCropDialog(
+            bitmap = bitmap,
+            onDismiss = { pendingCoverBitmap = null },
+            onConfirm = { cropped ->
+                detailScope.launch {
+                    val savedPath = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val file = File(
+                                detailContext.filesDir,
+                                "custom_cover_" + customName.hashCode().toString() + "_" + System.currentTimeMillis() + ".jpg"
+                            )
+                            file.outputStream().use { cropped.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                            file.absolutePath
+                        }.getOrDefault("")
+                    }
+                    pendingCoverBitmap = null
+                    if (savedPath.isNotBlank()) {
+                        val oldPath = customCoverPath
+                        customCoverPath = savedPath
+                        saveCustomPlaylistCover(detailPrefs, customName, savedPath)
+                        if (oldPath.isNotBlank() && oldPath != savedPath) {
+                            withContext(Dispatchers.IO) { runCatching { File(oldPath).delete() } }
+                        }
+                        onToast("已设置自定义封面")
+                    } else onToast("封面保存失败，换张图片试试")
+                }
+            }
+        )
     }
     var showImportMusic by remember { mutableStateOf(false) }
     var importingMusic by remember { mutableStateOf(false) }
@@ -5145,7 +5236,10 @@ fun PlaylistDetailScreen(
                                 }
                             }
                         } else {
-                            IconButton(onClick = { onToggleFavoriteTrack(track) }) {
+                            IconButton(onClick = {
+                                onToggleFavoriteTrack(track)
+                                if (playlist.liked && isFav) tracks.remove(track)
+                            }) {
                                 Icon(
                                     if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                     contentDescription = if (isFav) "取消收藏" else "收藏",
@@ -5865,6 +5959,7 @@ fun MineScreen(
     onLoginSuccess: (String) -> Unit,
     onLogout: () -> Unit,
     onLocal: () -> Unit,
+    onScan: () -> Unit = onLocal,
     onRecent: () -> Unit,
     onFavorites: () -> Unit,
     onSettings: () -> Unit,
@@ -5996,7 +6091,7 @@ fun MineScreen(
             SectionTitle("音乐库管理")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 listOf(
-                    Triple(Icons.Filled.Search, "扫描音乐", onLocal),
+                    Triple(Icons.Filled.Search, "扫描音乐", onScan),
                     Triple(Icons.Filled.Folder, "本地音乐", onLocal),
                     Triple(Icons.Filled.History, "最近播放", onRecent)
                 ).forEach { (icon, label, action) ->
@@ -6650,6 +6745,8 @@ fun SettingsScreen(
     simultaneousPlay: Boolean = false,
     autoplayOnOpen: Boolean = false,
     pauseOnHeadsetDisconnect: Boolean = true,
+    dataReminder: Boolean = true,
+    dataSaver: Boolean = false,
     flowBackground: Boolean = true,
     onFlowBackgroundChange: (Boolean) -> Unit = {},
     capsuleTint: Boolean = false,
@@ -6772,7 +6869,6 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                         Column {
-                            SettingsEntryRow(Icons.Outlined.LightMode, "外观", when (themeMode) { "dark" -> "暗色"; "light" -> "浅色"; else -> "跟随系统" }) { settingsPage = "appearance" }
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "音质", Netease.qualityLevels.firstOrNull { it.first == quality }?.second ?: quality) { settingsPage = "quality" }
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "均衡器", effects.firstOrNull { it.first == effect }?.second ?: effect) { settingsPage = "equalizer" }
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
@@ -6962,12 +7058,18 @@ fun SettingsScreen(
                         simultaneousPlay = simultaneousPlay,
                         autoplayOnOpen = autoplayOnOpen,
                         pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect,
+                        dataReminder = dataReminder,
+                        dataSaver = dataSaver,
                         onChange = onPlaybackSettingChange,
                         onToast = onToast
                     )
                 }
                 if (page == "beauty") {
                     BeautySettingsContent(
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange,
+                        floatingBottomBar = floatingBottomBar,
+                        onFloatingBottomBarChange = onFloatingBottomBarChange,
                         themeColorName = themeColorName,
                         monetEnabled = monetEnabled,
                         onMonetChange = onMonetChange,
@@ -7790,6 +7892,8 @@ private fun PlaybackSettingsContent(
     simultaneousPlay: Boolean,
     autoplayOnOpen: Boolean,
     pauseOnHeadsetDisconnect: Boolean = true,
+    dataReminder: Boolean = true,
+    dataSaver: Boolean = false,
     onChange: (String, Boolean) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -7835,6 +7939,10 @@ private fun PlaybackSettingsContent(
             SettingsSwitchLine("打开应用自动播放", autoplayOnOpen) { onChange("autoplay", it) }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
             SettingsSwitchLine("耳机断连暂停音乐", pauseOnHeadsetDisconnect) { onChange("headset", it) }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
+            SettingsSwitchLine("数据播放提醒", dataReminder) { onChange("dataReminder", it) }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
+            SettingsSwitchLine("数据播放自动省流", dataSaver) { onChange("dataSaver", it) }
         }
     }
     Spacer(Modifier.height(16.dp))
@@ -7871,6 +7979,69 @@ private fun PlaybackSettingsContent(
                 colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
                 shape = RoundedCornerShape(24.dp)
             ) { Text("申请加入白名单") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverCropDialog(
+    bitmap: Bitmap,
+    onDismiss: () -> Unit,
+    onConfirm: (Bitmap) -> Unit
+) {
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var boxSizePx by remember { mutableStateOf(0f) }
+    Dialog(onDismissRequest = onDismiss) {
+        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CardBg)) {
+            Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("裁剪封面", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Ink)
+                Spacer(Modifier.height(6.dp))
+                Text("拖动移动、双指缩放，框内为封面范围", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp))
+                        .background(Paper)
+                        .onSizeChanged { boxSizePx = it.width.toFloat() }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                scale = (scale * zoom).coerceIn(1f, 5f)
+                                offset += pan
+                            }
+                        }
+                ) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().graphicsLayer(
+                            scaleX = scale, scaleY = scale,
+                            translationX = offset.x, translationY = offset.y
+                        )
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Row {
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                    Spacer(Modifier.width(12.dp))
+                    Button(
+                        onClick = {
+                            val box = if (boxSizePx > 0f) boxSizePx else 1f
+                            val baseScale = maxOf(box / bitmap.width, box / bitmap.height)
+                            val effective = baseScale * scale
+                            val left = (box - bitmap.width * effective) / 2f + offset.x
+                            val top = (box - bitmap.height * effective) / 2f + offset.y
+                            val sizeInBitmap = (box / effective).toInt().coerceIn(1, minOf(bitmap.width, bitmap.height))
+                            val x = (-left / effective).toInt().coerceIn(0, bitmap.width - sizeInBitmap)
+                            val y = (-top / effective).toInt().coerceIn(0, bitmap.height - sizeInBitmap)
+                            val cropped = Bitmap.createBitmap(bitmap, x, y, sizeInBitmap, sizeInBitmap)
+                            onConfirm(Bitmap.createScaledBitmap(cropped, 800, 800, true))
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
+                        shape = RoundedCornerShape(24.dp)
+                    ) { Text("确认使用") }
+                }
             }
         }
     }
@@ -7929,6 +8100,10 @@ private fun ImageAdjustDialog(
 
 @Composable
 private fun BeautySettingsContent(
+    themeMode: String = "system",
+    onThemeModeChange: (String) -> Unit = {},
+    floatingBottomBar: Boolean = false,
+    onFloatingBottomBarChange: (Boolean) -> Unit = {},
     themeColorName: String,
     monetEnabled: Boolean = false,
     onMonetChange: (Boolean) -> Unit = {},
@@ -7979,8 +8154,48 @@ private fun BeautySettingsContent(
         )
     }
     SectionTitle("美观")
+    var themeCardExpanded by remember { mutableStateOf(false) }
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { themeCardExpanded = !themeCardExpanded }
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("明暗切换", color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text(
+                    when (themeMode) { "dark" -> "暗色"; "light" -> "亮色"; else -> "跟随系统" },
+                    color = Muted, fontSize = 13.sp
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    if (themeCardExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp)
+                )
+            }
+            if (themeCardExpanded) {
+                listOf(
+                    Triple("system", "跟随系统", Icons.Filled.PhoneAndroid),
+                    Triple("light", "亮色", Icons.Filled.LightMode),
+                    Triple("dark", "暗色", Icons.Filled.DarkMode)
+                ).forEach { (value, label, icon) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            onThemeModeChange(value)
+                            themeCardExpanded = false
+                        }.padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(icon, contentDescription = null, tint = if (themeMode == value) VinylOrange else Muted, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(label, color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        if (themeMode == value) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+            }
+            SettingsSwitchLine("悬浮底部栏", floatingBottomBar) { onFloatingBottomBarChange(it) }
             SettingsSwitchLine("播放界面背景流光", flowBackground) { onFlowBackgroundChange(it) }
             SettingsSwitchLine("音乐胶囊背景取色", capsuleTint) { onCapsuleTintChange(it) }
             SettingsSwitchLine("莫奈取色", monetEnabled) { enabled ->
@@ -8923,7 +9138,7 @@ private fun formatBytes(bytes: Long): String = when {
 }
 
 @Composable
-fun LocalMusicScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -> Unit) {
+fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: () -> Unit, onToast: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val localPrefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
@@ -8987,7 +9202,7 @@ fun LocalMusicScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String)
             else Manifest.permission.READ_EXTERNAL_STORAGE
         )
     }
-    LaunchedEffect(Unit) { if (hasPermission && !localPrefs.getBoolean("local_songs_scanned", false)) reload() }
+    LaunchedEffect(Unit) { if (forceScan) scan() else if (hasPermission && !localPrefs.getBoolean("local_songs_scanned", false)) reload() }
     val filtered = if (query.isBlank()) songs else songs.filter {
         it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true)
     }
@@ -9525,7 +9740,7 @@ fun NowPlayingScreen(
                     modifier = Modifier.fillMaxWidth().height((20.dp * clScale.coerceAtLeast(0.84f)).coerceAtLeast(18.dp)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(formatClock(engine.positionMs), color = playerSubColor, fontSize = 11.sp)
+                    Text(formatClock(if (dragging) (dragFraction * engine.durationMs).toLong() else engine.positionMs), color = playerSubColor, fontSize = 11.sp)
                     Spacer(Modifier.weight(1f))
                     Text(formatClock(engine.durationMs), color = playerSubColor, fontSize = 11.sp)
                 }
@@ -9677,7 +9892,7 @@ fun NowPlayingScreen(
                         .height((26.dp * scale.coerceAtLeast(0.88f)).coerceAtLeast(24.dp)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(formatClock(engine.positionMs), color = playerSubColor, fontSize = 12.sp)
+                    Text(formatClock(if (dragging) (dragFraction * engine.durationMs).toLong() else engine.positionMs), color = playerSubColor, fontSize = 12.sp)
                     Spacer(Modifier.weight(1f))
                     Surface(
                         color = if (flow) Color.White.copy(alpha = 0.18f) else ChipBg, shape = RoundedCornerShape(16.dp),
@@ -10018,7 +10233,7 @@ fun NowPlayingScreen(
                     }
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(formatClock(engine.positionMs), color = playerSubColor, fontSize = 12.sp)
+                    Text(formatClock(if (dragging) (dragFraction * engine.durationMs).toLong() else engine.positionMs), color = playerSubColor, fontSize = 12.sp)
                     Spacer(Modifier.weight(1f))
                     Surface(
                         color = if (flow) Color.White.copy(alpha = 0.18f) else ChipBg, shape = RoundedCornerShape(16.dp),

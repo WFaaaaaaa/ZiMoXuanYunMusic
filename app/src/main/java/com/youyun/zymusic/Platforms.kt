@@ -168,7 +168,9 @@ object Platforms {
             NeteaseTrack(
                 id = o.optLong("audio_id"), name = o.optString("songname"),
                 artists = o.optString("singername"), album = o.optString("album_name"),
-                coverUrl = "", durationMs = o.optLong("duration") * 1000,
+                coverUrl = o.optJSONObject("trans_param")?.optString("union_cover").orEmpty()
+                    .ifBlank { o.optString("imgurl") }.replace("{size}", "400").replace("http://", "https://"),
+                durationMs = o.optLong("duration") * 1000,
                 source = "kugou", extraId = hash + "|" + o.optString("album_id")
             )
         }
@@ -203,15 +205,34 @@ object Platforms {
     }.getOrDefault(emptyList())
 
     fun kugouSearchArtists(keyword: String): List<Netease.SearchArtist> = runCatching {
-        val body = get("http://mobilecdn.kugou.com/api/v3/search/singer?format=json&keyword=${enc(keyword)}&page=1&pagesize=24")
+        val body = get("http://mobilecdn.kugou.com/api/v3/search/singer?format=json&keyword=${enc(keyword)}&page=1&pagesize=12")
         val data = JSONObject(body).optJSONArray("data") ?: return emptyList()
-        (0 until data.length()).mapNotNull { i ->
+        val base = (0 until data.length()).mapNotNull { i ->
             val o = data.optJSONObject(i) ?: return@mapNotNull null
-            Netease.SearchArtist(
-                id = o.optLong("singerid"), name = o.optString("singername"), avatarUrl = "",
-                albumCount = 0, musicCount = 0, source = "kugou", extraId = o.optString("singerid")
-            )
-        }.filter { it.id > 0 && it.name.isNotBlank() }
+            val id = o.optLong("singerid"); val name = o.optString("singername")
+            if (id <= 0 || name.isBlank()) null else id to name
+        }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        try {
+            base.map { (id, name) ->
+                pool.submit<Netease.SearchArtist> {
+                    val info = runCatching {
+                        JSONObject(get("http://mobilecdn.kugou.com/api/v3/singer/info?format=json&singerid=$id"))
+                            .optJSONObject("data")
+                    }.getOrNull()
+                    Netease.SearchArtist(
+                        id = id, name = name,
+                        avatarUrl = info?.optString("imgurl").orEmpty()
+                            .replace("{size}", "400").replace("http://", "https://"),
+                        albumCount = info?.optInt("albumcount") ?: 0,
+                        musicCount = info?.optInt("songcount") ?: 0,
+                        source = "kugou", extraId = id.toString()
+                    )
+                }
+            }.map { it.get() }
+        } finally {
+            pool.shutdown()
+        }
     }.getOrDefault(emptyList())
 
     private fun kugouInfoTracks(url: String): List<NeteaseTrack> = runCatching {
@@ -224,7 +245,9 @@ object Platforms {
                 id = o.optLong("audio_id"),
                 name = o.optString("songname").ifBlank { filename.substringAfter(" - ", filename) },
                 artists = o.optString("singername").ifBlank { filename.substringBefore(" - ", "") },
-                album = o.optString("album_name"), coverUrl = "",
+                album = o.optString("album_name"),
+                coverUrl = o.optJSONObject("trans_param")?.optString("union_cover").orEmpty()
+                    .ifBlank { o.optString("imgurl") }.replace("{size}", "400").replace("http://", "https://"),
                 durationMs = o.optLong("duration") * 1000,
                 source = "kugou", extraId = hash + "|" + o.optString("album_id")
             )
@@ -296,7 +319,9 @@ object Platforms {
                 id = o.optLong("audio_id"),
                 name = filename.substringAfter(" - ", filename),
                 artists = filename.substringBefore(" - ", ""),
-                album = o.optString("album_name"), coverUrl = "",
+                album = o.optString("album_name"),
+                coverUrl = o.optJSONObject("trans_param")?.optString("union_cover").orEmpty()
+                    .ifBlank { o.optString("imgurl") }.replace("{size}", "400").replace("http://", "https://"),
                 durationMs = o.optLong("duration") * 1000,
                 source = "kugou", extraId = hash + "|" + o.optString("album_id")
             )

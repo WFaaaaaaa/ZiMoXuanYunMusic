@@ -554,7 +554,7 @@ object QqMusic {
             ?.optJSONObject("album")?.optJSONArray("list") ?: return emptyList()
         return (0 until list.length()).mapNotNull { i ->
             val item = list.optJSONObject(i) ?: return@mapNotNull null
-            val mid = item.optString("mid").ifBlank { item.optString("albumMid") }.ifBlank { item.optString("albummid") }
+            val mid = item.optString("albumMID").ifBlank { item.optString("mid") }.ifBlank { item.optString("albumMid") }.ifBlank { item.optString("albummid") }
             val name = item.optString("name").ifBlank { item.optString("albumName") }.ifBlank { item.optString("albumname") }
             if (name.isBlank()) return@mapNotNull null
             val singers = item.optJSONArray("singer")
@@ -563,7 +563,7 @@ object QqMusic {
             }.ifBlank { item.optString("singername") }
             Netease.SearchAlbum(
                 id = item.optLong("id", mid.hashCode().toLong()), name = name, artist = artist,
-                coverUrl = item.optString("pic").ifBlank { item.optString("cover") }
+                coverUrl = item.optString("albumPic").ifBlank { item.optString("pic") }.ifBlank { item.optString("cover") }
                     .ifBlank { coverFromAlbumMid(mid) }.replace("http://", "https://"),
                 source = "qq", extraId = mid
             )
@@ -579,12 +579,13 @@ object QqMusic {
             ?.optJSONObject("singer")?.optJSONArray("list") ?: return emptyList()
         return (0 until list.length()).mapNotNull { i ->
             val item = list.optJSONObject(i) ?: return@mapNotNull null
-            val mid = item.optString("mid").ifBlank { item.optString("singerMid") }.ifBlank { item.optString("singermid") }
+            val mid = item.optString("singerMID").ifBlank { item.optString("mid") }.ifBlank { item.optString("singerMid") }.ifBlank { item.optString("singermid") }
             val name = item.optString("name").ifBlank { item.optString("singerName") }.ifBlank { item.optString("singername") }
             if (name.isBlank()) return@mapNotNull null
             Netease.SearchArtist(
                 id = item.optLong("id", mid.hashCode().toLong()), name = name,
-                avatarUrl = item.optString("pic").ifBlank { item.optString("avatar") }.ifBlank { item.optString("cover") }
+                avatarUrl = item.optString("singerPic").ifBlank { item.optString("pic") }.ifBlank { item.optString("avatar") }.ifBlank { item.optString("cover") }
+                    .ifBlank { if (mid.isBlank()) "" else "https://y.gtimg.cn/music/photo_new/T001R300x300M000$mid.jpg" }
                     .replace("http://", "https://"),
                 albumCount = item.optInt("albumNum", item.optInt("albumCount")),
                 musicCount = item.optInt("songNum", item.optInt("songCount")),
