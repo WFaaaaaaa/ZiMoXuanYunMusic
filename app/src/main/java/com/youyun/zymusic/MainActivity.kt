@@ -227,6 +227,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -524,6 +525,53 @@ private fun ZyAlertDialog(
 private fun ZyDialogBodyText(text: String) {
     Text(text, color = Muted, fontSize = 14.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
 }
+
+@Composable
+private fun ZyDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = if (IsDarkTheme) Color(0xFF22304F) else Color(0xFFF1F6FF),
+        tonalElevation = 0.dp,
+        shadowElevation = 20.dp,
+        border = BorderStroke(1.dp, OutlineSoft.copy(alpha = if (IsDarkTheme) 0.55f else 0.8f))
+    ) {
+        Spacer(Modifier.height(6.dp))
+        content()
+        Spacer(Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun ZyDropdownMenuItem(
+    text: @Composable () -> Unit,
+    onClick: () -> Unit,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null
+) {
+    DropdownMenuItem(
+        text = text,
+        onClick = onClick,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        modifier = Modifier
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (IsDarkTheme) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.62f)),
+        colors = MenuDefaults.itemColors(
+            textColor = Ink,
+            leadingIconColor = Ink,
+            trailingIconColor = VinylOrange
+        ),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+    )
+}
+
 
 data class LocalSong(
     val id: Long,
@@ -4493,9 +4541,9 @@ fun PlaylistsScreen(
                             Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
                         }
                     }
-                    DropdownMenu(expanded = filterMenuOpen, onDismissRequest = { filterMenuOpen = false }) {
+                    ZyDropdownMenu(expanded = filterMenuOpen, onDismissRequest = { filterMenuOpen = false }) {
                         listOf("all" to "全部平台", "netease" to "网易云", "qq" to "QQ音乐", "kugou" to "酷狗", "soda" to "汽水音乐", "local" to "本地歌单").forEach { (value, label) ->
-                            DropdownMenuItem(
+                            ZyDropdownMenuItem(
                                 text = { Text(label, color = Ink) },
                                 trailingIcon = {
                                     if (platformFilter == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp))
@@ -4621,9 +4669,9 @@ fun PlaylistsScreen(
                                     IconButton(onClick = { sortMenuOpen = true }) {
                                         Icon(Icons.Outlined.Sort, contentDescription = "排序", tint = Muted)
                                     }
-                                    DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                                    ZyDropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
                                         listOf("default" to "默认顺序", "name" to "按名称排序", "count" to "按歌曲数排序").forEach { (value, label) ->
-                                            DropdownMenuItem(
+                                            ZyDropdownMenuItem(
                                                 text = { Text(label, color = Ink) },
                                                 trailingIcon = {
                                                     if (sortMode == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp))
@@ -4717,9 +4765,9 @@ fun PlaylistsScreen(
                                     IconButton(onClick = { favMenuOpen = true }) {
                                         Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
                                     }
-                                    DropdownMenu(expanded = favMenuOpen, onDismissRequest = { favMenuOpen = false }) {
-                                        DropdownMenuItem(text = { Text("打开歌单", color = Ink) }, onClick = { favMenuOpen = false; onOpenFavorites() })
-                                        DropdownMenuItem(text = { Text("播放全部", color = Ink) }, onClick = {
+                                    ZyDropdownMenu(expanded = favMenuOpen, onDismissRequest = { favMenuOpen = false }) {
+                                        ZyDropdownMenuItem(text = { Text("打开歌单", color = Ink) }, onClick = { favMenuOpen = false; onOpenFavorites() })
+                                        ZyDropdownMenuItem(text = { Text("播放全部", color = Ink) }, onClick = {
                                             favMenuOpen = false
                                             if (favoriteTracks.isEmpty()) onToast("还没有喜欢的歌曲")
                                             else engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
@@ -4760,9 +4808,9 @@ fun PlaylistsScreen(
                                 IconButton(onClick = { menuOpen = true }) {
                                     Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
                                 }
-                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                    DropdownMenuItem(text = { Text("打开歌单", color = Ink) }, onClick = { menuOpen = false; onOpenCustom(name) })
-                                    DropdownMenuItem(text = { Text("删除歌单", color = Color(0xFFD64545)) }, onClick = {
+                                ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    ZyDropdownMenuItem(text = { Text("打开歌单", color = Ink) }, onClick = { menuOpen = false; onOpenCustom(name) })
+                                    ZyDropdownMenuItem(text = { Text("删除歌单", color = Color(0xFFD64545)) }, onClick = {
                                         menuOpen = false
                                         val names = loadCustomPlaylistNames(prefs)
                                         names.remove(name)
@@ -4801,10 +4849,10 @@ fun PlaylistsScreen(
                                 IconButton(onClick = { menuOpen = true }) {
                                     Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
                                 }
-                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                    DropdownMenuItem(text = { Text("打开歌单", color = Ink) }, onClick = { menuOpen = false; onPlaylist(playlist) })
-                                    DropdownMenuItem(text = { Text("播放全部", color = Ink) }, onClick = { menuOpen = false; playPlaylist(playlist) })
-                                    DropdownMenuItem(text = { Text("换一个随机歌单", color = Ink) }, onClick = { menuOpen = false; randomSeed++ })
+                                ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    ZyDropdownMenuItem(text = { Text("打开歌单", color = Ink) }, onClick = { menuOpen = false; onPlaylist(playlist) })
+                                    ZyDropdownMenuItem(text = { Text("播放全部", color = Ink) }, onClick = { menuOpen = false; playPlaylist(playlist) })
+                                    ZyDropdownMenuItem(text = { Text("换一个随机歌单", color = Ink) }, onClick = { menuOpen = false; randomSeed++ })
                                 }
                             }
                         }
@@ -5490,8 +5538,8 @@ fun PlaylistDetailScreen(
                             tint = lerp(Color.White, Ink, topBarFraction), modifier = Modifier.size(26.dp)
                         )
                     }
-                    DropdownMenu(expanded = showDetailMenu, onDismissRequest = { showDetailMenu = false }) {
-                        DropdownMenuItem(
+                    ZyDropdownMenu(expanded = showDetailMenu, onDismissRequest = { showDetailMenu = false }) {
+                        ZyDropdownMenuItem(
                             text = { Text("刷新歌单", color = Ink) },
                             leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Ink) },
                             onClick = {
@@ -5500,7 +5548,7 @@ fun PlaylistDetailScreen(
                             }
                         )
                         if (customName != null) {
-                            DropdownMenuItem(
+                            ZyDropdownMenuItem(
                                 text = { Text("自定义封面", color = Ink) },
                                 leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, tint = Ink) },
                                 onClick = {
@@ -5509,7 +5557,7 @@ fun PlaylistDetailScreen(
                                 }
                             )
                         }
-                        DropdownMenuItem(
+                        ZyDropdownMenuItem(
                             text = { Text("导入音乐", color = Ink) },
                             leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Ink) },
                             onClick = {
@@ -8436,13 +8484,13 @@ private fun BeautySettingsContent(
                         contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp)
                     )
                 }
-                DropdownMenu(expanded = themeMenuOpen, onDismissRequest = { themeMenuOpen = false }) {
+                ZyDropdownMenu(expanded = themeMenuOpen, onDismissRequest = { themeMenuOpen = false }) {
                     listOf(
                         Triple("system", "跟随系统", Icons.Filled.PhoneAndroid),
                         Triple("light", "亮色", Icons.Filled.LightMode),
                         Triple("dark", "暗色", Icons.Filled.DarkMode)
                     ).forEach { (value, label, icon) ->
-                        DropdownMenuItem(
+                        ZyDropdownMenuItem(
                             text = { Text(label, color = Ink) },
                             leadingIcon = { Icon(icon, contentDescription = null, tint = if (themeMode == value) VinylOrange else Ink) },
                             trailingIcon = if (themeMode == value) {
@@ -8528,6 +8576,7 @@ private fun BeautySettingsContent(
 private fun DebugSettingsContent() {
     var dialogKind by remember { mutableStateOf<String?>(null) }
     var inputText by remember { mutableStateOf("") }
+    var menuOpen by remember { mutableStateOf(false) }
     SectionTitle("弹窗测试")
     Text("点击按钮显示不同弹窗，用于测试新弹窗样式。", color = Muted, fontSize = 12.sp)
     Spacer(Modifier.height(14.dp))
@@ -8539,6 +8588,26 @@ private fun DebugSettingsContent() {
             ZyDialogButton("输入弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "input" }
             ZyDialogButton("列表选择弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "list" }
             ZyDialogButton("加载弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "loading" }
+            Box {
+                ZyDialogButton("下拉菜单", primary = false, modifier = Modifier.fillMaxWidth()) { menuOpen = true }
+                ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    ZyDropdownMenuItem(
+                        text = { Text("刷新歌单", color = Ink) },
+                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Ink) },
+                        onClick = { menuOpen = false }
+                    )
+                    ZyDropdownMenuItem(
+                        text = { Text("导入音乐", color = Ink) },
+                        leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Ink) },
+                        trailingIcon = { Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp)) },
+                        onClick = { menuOpen = false }
+                    )
+                    ZyDropdownMenuItem(
+                        text = { Text("删除歌单", color = Color(0xFFD64545)) },
+                        onClick = { menuOpen = false }
+                    )
+                }
+            }
         }
     }
     when (dialogKind) {
