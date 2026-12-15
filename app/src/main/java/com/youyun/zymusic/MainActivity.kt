@@ -220,7 +220,6 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -301,6 +300,8 @@ import io.github.zennmn.lyrickt.LyricTypography
 import io.github.zennmn.lyrickt.LyricVoice
 import io.github.zennmn.lyrickt.NativeLyricsView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -362,6 +363,166 @@ private fun applyAppTheme(dark: Boolean) {
         OnChip = Color(0xFF1B2340)
         OutlineSoft = Color(0xFFD7DEEA)
     }
+}
+
+@Composable
+private fun ZyDialog(
+    onDismissRequest: () -> Unit,
+    properties: DialogProperties = DialogProperties(),
+    content: @Composable () -> Unit
+) {
+    Dialog(onDismissRequest = onDismissRequest, properties = properties) {
+        var visible by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { visible = true }
+        AnimatedVisibility(
+            visible = visible,
+            enter = scaleIn(
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+                initialScale = 0.84f,
+                transformOrigin = TransformOrigin(0.5f, 0.62f)
+            ) + fadeIn(tween(180)) + slideInVertically(
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
+            ) { it / 10 },
+            exit = scaleOut(tween(160), targetScale = 0.9f) + fadeOut(tween(140))
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ZyDialogSurface(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(32.dp)
+    Surface(
+        color = Color.Transparent,
+        shape = shape,
+        shadowElevation = 28.dp,
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            if (IsDarkTheme) Color(0xFF22304F) else Color(0xFFFFFFFF),
+                            if (IsDarkTheme) CardBg else Color(0xFFF1F6FF)
+                        )
+                    )
+                )
+                .border(1.dp, OutlineSoft.copy(alpha = if (IsDarkTheme) 0.55f else 0.8f), shape)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(88.dp)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(VinylOrange.copy(alpha = if (IsDarkTheme) 0.20f else 0.14f), Color.Transparent)
+                        )
+                    )
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ZyDialogIcon(icon: ImageVector, tint: Color = VinylOrange) {
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .clip(CircleShape)
+            .background(Brush.linearGradient(listOf(ChipBg, SoftBlue))),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(27.dp))
+    }
+}
+
+@Composable
+private fun ZyDialogButton(
+    text: String,
+    primary: Boolean,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    onClick: () -> Unit
+) {
+    val bg = when {
+        !enabled -> ChipBg
+        danger -> Color(0xFFE5484D)
+        primary -> VinylOrange
+        else -> ChipBg
+    }
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(999.dp),
+        shadowElevation = if (primary && enabled) 6.dp else 0.dp,
+        modifier = modifier.height(50.dp).clickable(enabled = enabled) { onClick() }
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+            Text(
+                text,
+                color = if (primary && enabled) Color.White else if (enabled) Ink else Muted,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ZyAlertDialog(
+    icon: ImageVector,
+    title: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismissRequest: () -> Unit,
+    dismissText: String? = null,
+    confirmEnabled: Boolean = true,
+    danger: Boolean = false,
+    iconTint: Color = VinylOrange,
+    body: @Composable () -> Unit
+) {
+    ZyDialog(onDismissRequest = onDismissRequest) {
+        ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                ZyDialogIcon(icon, iconTint)
+                Spacer(Modifier.height(16.dp))
+                Text(title, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(10.dp))
+                body()
+                Spacer(Modifier.height(24.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (dismissText != null) {
+                        ZyDialogButton(dismissText, primary = false, modifier = Modifier.weight(1f), enabled = confirmEnabled) {
+                            onDismissRequest()
+                        }
+                    }
+                    ZyDialogButton(
+                        confirmText,
+                        primary = true,
+                        modifier = Modifier.weight(1f),
+                        enabled = confirmEnabled,
+                        danger = danger
+                    ) { onConfirm() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZyDialogBodyText(text: String) {
+    Text(text, color = Muted, fontSize = 14.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
 }
 
 data class LocalSong(
@@ -3372,14 +3533,15 @@ fun ZYMusicApp() {
         }
 
         if (showDataReminderDialog) {
-            AlertDialog(
-                onDismissRequest = { showDataReminderDialog = false },
-                title = { Text("正在使用移动数据播放") },
-                text = { Text("当前未连接 Wi-Fi，播放音乐会消耗移动数据流量。可在设置-播放设置里开启「数据播放自动省流」。") },
-                confirmButton = {
-                    TextButton(onClick = { showDataReminderDialog = false }) { Text("知道了") }
-                }
-            )
+            ZyAlertDialog(
+                icon = Icons.Outlined.Speed,
+                title = "正在使用移动数据播放",
+                confirmText = "知道了",
+                onConfirm = { showDataReminderDialog = false },
+                onDismissRequest = { showDataReminderDialog = false }
+            ) {
+                ZyDialogBodyText("当前未连接 Wi-Fi，播放音乐会消耗移动数据流量。可在设置-播放设置里开启「数据播放自动省流」。")
+            }
         }
         AnimatedVisibility(
             visible = toast.isNotBlank(),
@@ -4208,18 +4370,13 @@ fun PlaylistsScreen(
 
     if (showNewDialog) {
         var name by remember { mutableStateOf("") }
-        AlertDialog(
+        ZyAlertDialog(
+            icon = Icons.Outlined.LibraryMusic,
+            title = "新建歌单",
+            confirmText = "创建",
+            dismissText = "取消",
             onDismissRequest = { showNewDialog = false },
-            title = { Text("新建歌单", color = Ink) },
-            text = {
-                OutlinedTextField(
-                    value = name, onValueChange = { name = it },
-                    placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
-                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
+            onConfirm = {
                     val trimmed = name.trim()
                     if (trimmed.isBlank()) {
                         onToast("先输入歌单名称")
@@ -4231,32 +4388,24 @@ fun PlaylistsScreen(
                         showNewDialog = false
                         onToast("已新建歌单「$trimmed」")
                     }
-                }) { Text("创建", color = VinylOrange) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNewDialog = false }) { Text("取消", color = Muted) }
-            },
-            containerColor = CardBg
-        )
+            }
+        ) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it },
+                    placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
+                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                )
+        }
     }
     if (showImportDialog) {
         var link by remember { mutableStateOf("") }
-        AlertDialog(
+        ZyAlertDialog(
+            icon = Icons.Filled.Download,
+            title = "导入歌单",
+            confirmText = "导入",
+            dismissText = "取消",
             onDismissRequest = { showImportDialog = false },
-            title = { Text("导入歌单", color = Ink) },
-            text = {
-                Column {
-                    Text("粘贴网易云 / QQ 音乐歌单链接、单曲链接，或哔哩哔哩分享链接", color = Muted, fontSize = 13.sp)
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = link, onValueChange = { link = it },
-                        placeholder = { Text("歌单链接或 ID", style = searchFieldTextStyle(16.sp)) }, singleLine = false,
-                        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
+            onConfirm = {
                     val text = link.trim()
                     val qqSongMid = Regex("""(?:songDetail/|songmid=)([A-Za-z0-9]{10,})""").find(text)
                         ?.groupValues?.get(1)
@@ -4303,13 +4452,18 @@ fun PlaylistsScreen(
                             }
                         }
                     }
-                }) { Text("导入", color = VinylOrange) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImportDialog = false }) { Text("取消", color = Muted) }
-            },
-            containerColor = CardBg
-        )
+            }
+        ) {
+                Column {
+                    Text("粘贴网易云 / QQ 音乐歌单链接、单曲链接，或哔哩哔哩分享链接", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = link, onValueChange = { link = it },
+                        placeholder = { Text("歌单链接或 ID", style = searchFieldTextStyle(16.sp)) }, singleLine = false,
+                        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                    )
+                }
+        }
     }
 
     LazyColumn(
@@ -5441,10 +5595,15 @@ fun PlaylistDetailScreen(
         }
         if (showImportMusic) {
             var importLink by remember { mutableStateOf("") }
-            AlertDialog(
+            ZyAlertDialog(
+                icon = Icons.Filled.Download,
+                title = "导入音乐",
+                confirmText = "导入",
+                dismissText = "取消",
+                confirmEnabled = !importingMusic,
                 onDismissRequest = { if (!importingMusic) showImportMusic = false },
-                title = { Text("导入音乐", color = Ink) },
-                text = {
+                onConfirm = { doImportMusic(importLink) }
+            ) {
                     Column {
                         Text(
                             "粘贴网易云 / QQ 音乐 / 哔哩哔哩分享链接，单曲、歌单、B站视频都可以",
@@ -5463,24 +5622,15 @@ fun PlaylistDetailScreen(
                             Text("正在解析链接…", color = Muted, fontSize = 13.sp)
                         }
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { doImportMusic(importLink) }, enabled = !importingMusic) {
-                        Text("导入", color = VinylOrange)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showImportMusic = false }, enabled = !importingMusic) {
-                        Text("取消", color = Muted)
-                    }
-                },
-                containerColor = CardBg
-            )
+            }
         }
         if (showSortSheet) {
             ModalBottomSheet(
                 onDismissRequest = { showSortSheet = false },
-                containerColor = CardBg
+                containerColor = CardBg,
+                shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                tonalElevation = 0.dp,
+                shadowElevation = 24.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -5518,7 +5668,10 @@ fun PlaylistDetailScreen(
         if (showOpsSheet && opsTracks.isNotEmpty()) {
             ModalBottomSheet(
                 onDismissRequest = { showOpsSheet = false },
-                containerColor = CardBg
+                containerColor = CardBg,
+                shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                tonalElevation = 0.dp,
+                shadowElevation = 24.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -5600,7 +5753,10 @@ fun PlaylistDetailScreen(
             var names by remember { mutableStateOf(loadCustomPlaylistNames(detailPrefs)) }
             ModalBottomSheet(
                 onDismissRequest = { showAddToSheet = false },
-                containerColor = CardBg
+                containerColor = CardBg,
+                shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                tonalElevation = 0.dp,
+                shadowElevation = 24.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Text("添加到歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -6847,6 +7003,8 @@ fun SettingsScreen(
     var settingsPage by rememberSaveable { mutableStateOf(initialPage) }
     var pluginAddSignal by remember { mutableIntStateOf(0) }
     var pluginRepoOpen by remember { mutableStateOf(false) }
+    val debugPrefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    var debugUnlocked by remember { mutableStateOf(debugPrefs.getBoolean("debug_unlocked", false)) }
     BackHandler(enabled = active && (settingsPage != "main" || pluginRepoOpen)) {
         if (pluginRepoOpen) pluginRepoOpen = false else if (settingsPage == "thanks") settingsPage = "about" else settingsPage = "main"
     }
@@ -6913,6 +7071,7 @@ fun SettingsScreen(
                             "about" -> "关于"
                             "thanks" -> "特别鸣谢"
                             "source" -> "音源"
+                            "debug" -> "DebugGing"
                             else -> "设置"
                         },
                         fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink,
@@ -6951,11 +7110,25 @@ fun SettingsScreen(
                     Text("关于", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
                     Spacer(Modifier.height(10.dp))
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                        SettingsEntryRow(Icons.Outlined.Info, "关于 ZYMusic", "1.0.0") { settingsPage = "about" }
+                        Column {
+                            SettingsEntryRow(Icons.Outlined.Info, "关于 ZYMusic", "1.0.0") { settingsPage = "about" }
+                            if (debugUnlocked) {
+                                SettingsEntryRow(Icons.Outlined.Extension, "DebugGing", "调试") { settingsPage = "debug" }
+                            }
+                        }
                     }
                 }
                 if (page == "about") {
-                    AboutSettingsContent { settingsPage = "thanks" }
+                    AboutSettingsContent(
+                        onSpecialThanks = { settingsPage = "thanks" },
+                        onDebugUnlocked = {
+                            debugPrefs.edit().putBoolean("debug_unlocked", true).apply()
+                            debugUnlocked = true
+                        }
+                    )
+                }
+                if (page == "debug") {
+                    DebugSettingsContent()
                 }
                 if (page == "thanks") {
                     SpecialThanksContent()
@@ -7600,9 +7773,8 @@ private fun PluginsSettingsContent(
     platformPlugin?.let { shown ->
         val plugin = plugins.firstOrNull { it.id == shown.id } ?: shown
         val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
-        Dialog(onDismissRequest = { platformPlugin = null }) {
-            Surface(
-                color = CardBg, shape = RoundedCornerShape(24.dp),
+        ZyDialog(onDismissRequest = { platformPlugin = null }) {
+            ZyDialogSurface(
                 modifier = Modifier.fillMaxWidth().heightIn(max = maxDialogHeight)
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
@@ -7685,9 +7857,8 @@ private fun PluginsSettingsContent(
 
     speedPlugin?.let { plugin ->
         val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
-        Dialog(onDismissRequest = { speedPlugin = null }) {
-            Surface(
-                color = CardBg, shape = RoundedCornerShape(24.dp),
+        ZyDialog(onDismissRequest = { speedPlugin = null }) {
+            ZyDialogSurface(
                 modifier = Modifier.fillMaxWidth().heightIn(max = maxDialogHeight)
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
@@ -7827,8 +7998,8 @@ private fun PluginsSettingsContent(
     }
 
     if (showAddSheet) {
-        Dialog(onDismissRequest = { showAddSheet = false }) {
-            Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+        ZyDialog(onDismissRequest = { showAddSheet = false }) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("添加音源", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
@@ -8097,8 +8268,8 @@ private fun CoverCropDialog(
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var boxSizePx by remember { mutableStateOf(0f) }
-    Dialog(onDismissRequest = onDismiss) {
-        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CardBg)) {
+    ZyDialog(onDismissRequest = onDismiss) {
+        ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("裁剪封面", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Ink)
                 Spacer(Modifier.height(6.dp))
@@ -8126,11 +8297,9 @@ private fun CoverCropDialog(
                     )
                 }
                 Spacer(Modifier.height(14.dp))
-                Row {
-                    TextButton(onClick = onDismiss) { Text("取消") }
-                    Spacer(Modifier.width(12.dp))
-                    Button(
-                        onClick = {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ZyDialogButton("取消", primary = false, modifier = Modifier.weight(1f)) { onDismiss() }
+                    ZyDialogButton("确认使用", primary = true, modifier = Modifier.weight(1f)) {
                             val box = if (boxSizePx > 0f) boxSizePx else 1f
                             val baseScale = maxOf(box / bitmap.width, box / bitmap.height)
                             val effective = baseScale * scale
@@ -8141,10 +8310,7 @@ private fun CoverCropDialog(
                             val y = (-top / effective).toInt().coerceIn(0, bitmap.height - sizeInBitmap)
                             val cropped = Bitmap.createBitmap(bitmap, x, y, sizeInBitmap, sizeInBitmap)
                             onConfirm(Bitmap.createScaledBitmap(cropped, 800, 800, true))
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
-                        shape = RoundedCornerShape(24.dp)
-                    ) { Text("确认使用") }
+                    }
                 }
             }
         }
@@ -8160,8 +8326,8 @@ private fun ImageAdjustDialog(
 ) {
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-    Dialog(onDismissRequest = onDismiss) {
-        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CardBg)) {
+    ZyDialog(onDismissRequest = onDismiss) {
+        ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Ink)
                 Spacer(Modifier.height(6.dp))
@@ -8188,14 +8354,9 @@ private fun ImageAdjustDialog(
                     )
                 }
                 Spacer(Modifier.height(14.dp))
-                Row {
-                    TextButton(onClick = onDismiss) { Text("取消") }
-                    Spacer(Modifier.width(12.dp))
-                    Button(
-                        onClick = { onConfirm(scale, offset.x, offset.y) },
-                        colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
-                        shape = RoundedCornerShape(24.dp)
-                    ) { Text("确认使用") }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ZyDialogButton("取消", primary = false, modifier = Modifier.weight(1f)) { onDismiss() }
+                    ZyDialogButton("确认使用", primary = true, modifier = Modifier.weight(1f)) { onConfirm(scale, offset.x, offset.y) }
                 }
             }
         }
@@ -8365,8 +8526,130 @@ private fun BeautySettingsContent(
 
 
 
+
 @Composable
-private fun AboutSettingsContent(onSpecialThanks: () -> Unit) {
+private fun DebugSettingsContent() {
+    var dialogKind by remember { mutableStateOf<String?>(null) }
+    var inputText by remember { mutableStateOf("") }
+    SectionTitle("弹窗测试")
+    Text("点击按钮显示不同弹窗，用于测试新弹窗样式。", color = Muted, fontSize = 12.sp)
+    Spacer(Modifier.height(14.dp))
+    Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ZyDialogButton("单按钮提示弹窗", primary = true, modifier = Modifier.fillMaxWidth()) { dialogKind = "single" }
+            ZyDialogButton("双按钮确认弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "double" }
+            ZyDialogButton("危险操作弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "danger" }
+            ZyDialogButton("输入弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "input" }
+            ZyDialogButton("列表选择弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "list" }
+            ZyDialogButton("加载弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "loading" }
+        }
+    }
+    when (dialogKind) {
+        "single" -> ZyAlertDialog(
+            icon = Icons.Outlined.Info,
+            title = "单按钮提示",
+            confirmText = "知道了",
+            onConfirm = { dialogKind = null },
+            onDismissRequest = { dialogKind = null }
+        ) {
+            ZyDialogBodyText("这是单按钮弹窗，图标圆底、标题和正文分层，按钮为实心胶囊。")
+        }
+        "double" -> ZyAlertDialog(
+            icon = Icons.Outlined.LibraryMusic,
+            title = "双按钮确认",
+            confirmText = "确定",
+            dismissText = "取消",
+            onConfirm = { dialogKind = null },
+            onDismissRequest = { dialogKind = null }
+        ) {
+            ZyDialogBodyText("这是双按钮弹窗，左边淡色按钮，右边实心按钮。")
+        }
+        "danger" -> ZyAlertDialog(
+            icon = Icons.Outlined.Delete,
+            title = "危险操作",
+            confirmText = "确认删除",
+            dismissText = "取消",
+            danger = true,
+            iconTint = Color(0xFFE5484D),
+            onConfirm = { dialogKind = null },
+            onDismissRequest = { dialogKind = null }
+        ) {
+            ZyDialogBodyText("这是危险操作弹窗，确认按钮为红色。")
+        }
+        "input" -> ZyAlertDialog(
+            icon = Icons.Outlined.Search,
+            title = "输入测试",
+            confirmText = "确定",
+            dismissText = "取消",
+            onConfirm = { dialogKind = null },
+            onDismissRequest = { dialogKind = null }
+        ) {
+            OutlinedTextField(
+                value = inputText,
+                onValueChange = { inputText = it },
+                placeholder = { Text("输入内容", style = searchFieldTextStyle(16.sp)) },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        "list" -> ZyDialog(onDismissRequest = { dialogKind = null }) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 26.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ZyDialogIcon(Icons.Outlined.GraphicEq)
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("列表选择", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(3.dp))
+                            Text("点任意一项关闭", color = Muted, fontSize = 13.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    listOf("无损音质", "极高音质", "标准音质").forEachIndexed { index, label ->
+                        Surface(
+                            color = if (index == 0) ChipBg else Color.Transparent,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.fillMaxWidth().clickable { dialogKind = null }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 15.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(label, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                                if (index == 0) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        if (index < 2) Spacer(Modifier.height(6.dp))
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    ZyDialogButton("取消", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = null }
+                }
+            }
+        }
+        "loading" -> ZyDialog(onDismissRequest = { dialogKind = null }) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 30.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CircularProgressIndicator(color = VinylOrange, strokeWidth = 3.dp, modifier = Modifier.size(42.dp))
+                    Spacer(Modifier.height(18.dp))
+                    Text("正在加载", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    ZyDialogBodyText("这是加载弹窗，点弹窗外或返回关闭。")
+                    Spacer(Modifier.height(22.dp))
+                    ZyDialogButton("关闭", primary = true, modifier = Modifier.fillMaxWidth()) { dialogKind = null }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: () -> Unit = {}) {
+    var iconTapCount by remember { mutableIntStateOf(0) }
+    var lastIconTapAt by remember { mutableLongStateOf(0L) }
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -8374,7 +8657,15 @@ private fun AboutSettingsContent(onSpecialThanks: () -> Unit) {
         Image(
             painter = painterResource(id = R.drawable.app_icon),
             contentDescription = "ZYMusic 图标",
-            modifier = Modifier.size(92.dp).clip(RoundedCornerShape(24.dp))
+            modifier = Modifier.size(92.dp).clip(RoundedCornerShape(24.dp)).clickable {
+                val now = System.currentTimeMillis()
+                iconTapCount = if (now - lastIconTapAt > 2000L) 1 else iconTapCount + 1
+                lastIconTapAt = now
+                if (iconTapCount >= 20) {
+                    iconTapCount = 0
+                    onDebugUnlocked()
+                }
+            }
         )
         Spacer(Modifier.height(16.dp))
         Text("ZYMusic", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
@@ -8579,8 +8870,8 @@ private fun SpecialThanksContent() {
         }
     }
     selected?.let { person ->
-        Dialog(onDismissRequest = { selected = null }) {
-            Surface(color = Color.White, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
+        ZyDialog(onDismissRequest = { selected = null }) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -8592,10 +8883,10 @@ private fun SpecialThanksContent() {
                         CoverImage(person.avatarUrl, Modifier.fillMaxSize())
                     }
                     Spacer(Modifier.height(16.dp))
-                    Text(person.name, color = Color.Black, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text(person.name, color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                     if (!person.github.isNullOrBlank()) {
                         Spacer(Modifier.height(4.dp))
-                        Text(person.github, color = Color(0xFF8A94B8), fontSize = 14.sp)
+                        Text(person.github, color = Muted, fontSize = 14.sp)
                     }
                     Spacer(Modifier.height(20.dp))
                     Surface(color = ChipBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -8606,18 +8897,13 @@ private fun SpecialThanksContent() {
                             Text(person.roleLabel, color = VinylOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(5.dp))
                             Text(
-                                person.role, color = Color.Black, fontSize = 15.sp,
+                                person.role, color = Ink, fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center
                             )
                         }
                     }
                     Spacer(Modifier.height(22.dp))
-                    Button(
-                        onClick = { selected = null },
-                        colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.fillMaxWidth().height(46.dp)
-                    ) { Text("关闭", color = Color.White, fontSize = 15.sp) }
+                    ZyDialogButton("关闭", primary = true, modifier = Modifier.fillMaxWidth()) { selected = null }
                 }
             }
         }
@@ -8852,20 +9138,18 @@ private fun SourceSettingsContent(
     var showSodaWeb by remember { mutableStateOf(false) }
     var logoutTarget by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     logoutTarget?.let { (platformName, action) ->
-        AlertDialog(
+        ZyAlertDialog(
+            icon = Icons.Outlined.Person,
+            title = "退出登录",
+            confirmText = "确认退出",
+            dismissText = "取消",
+            danger = true,
+            iconTint = Color(0xFFE5484D),
             onDismissRequest = { logoutTarget = null },
-            title = { Text("退出登录", color = Ink) },
-            text = { Text("确定要退出${platformName}账号吗？", color = Muted) },
-            confirmButton = {
-                TextButton(onClick = { logoutTarget = null; action() }) {
-                    Text("确认退出", color = Color(0xFFD64545))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { logoutTarget = null }) { Text("取消", color = Muted) }
-            },
-            containerColor = CardBg
-        )
+            onConfirm = { logoutTarget = null; action() }
+        ) {
+            ZyDialogBodyText("确定要退出${platformName}账号吗？")
+        }
     }
     if (showKugouQr) {
         KugouQrLoginDialog(
@@ -9030,8 +9314,8 @@ private fun QqQrLoginDialog(
             }
         }
     }
-    Dialog(onDismissRequest = onDismiss) {
-        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CardBg)) {
+    ZyDialog(onDismissRequest = onDismiss) {
+        ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("QQ 音乐扫码登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
                 Spacer(Modifier.height(16.dp))
@@ -9046,9 +9330,9 @@ private fun QqQrLoginDialog(
                 Spacer(Modifier.height(16.dp))
                 Text(status, color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
-                Row {
-                    TextButton(onClick = { round++ }) { Text("刷新二维码") }
-                    TextButton(onClick = onDismiss) { Text("取消") }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ZyDialogButton("取消", primary = false, modifier = Modifier.weight(1f)) { onDismiss() }
+                    ZyDialogButton("刷新二维码", primary = true, modifier = Modifier.weight(1f)) { round++ }
                 }
             }
         }
@@ -9098,8 +9382,8 @@ private fun KugouQrLoginDialog(
             }
         }
     }
-    Dialog(onDismissRequest = onDismiss) {
-        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CardBg)) {
+    ZyDialog(onDismissRequest = onDismiss) {
+        ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("酷狗扫码登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
                 Spacer(Modifier.height(16.dp))
@@ -9114,9 +9398,9 @@ private fun KugouQrLoginDialog(
                 Spacer(Modifier.height(16.dp))
                 Text(status, color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
-                Row {
-                    TextButton(onClick = { round++ }) { Text("刷新二维码") }
-                    TextButton(onClick = onDismiss) { Text("取消") }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ZyDialogButton("取消", primary = false, modifier = Modifier.weight(1f)) { onDismiss() }
+                    ZyDialogButton("刷新二维码", primary = true, modifier = Modifier.weight(1f)) { round++ }
                 }
             }
         }
@@ -9169,22 +9453,18 @@ private fun SodaWebLoginDialog(
         }
         status = "二维码已过期，请刷新"
     }
-    Dialog(
+    ZyDialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = CardBg),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-        ) {
+        ZyDialogSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Column(
                 modifier = Modifier.padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("汽水音乐登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) { Text("取消") }
+                    ZyDialogButton("取消", primary = false) { onDismiss() }
                 }
                 Spacer(Modifier.height(16.dp))
                 Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
@@ -9198,7 +9478,7 @@ private fun SodaWebLoginDialog(
                 Spacer(Modifier.height(16.dp))
                 Text(status, color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
-                TextButton(onClick = { round++ }) { Text("刷新二维码") }
+                ZyDialogButton("刷新二维码", primary = true, modifier = Modifier.fillMaxWidth()) { round++ }
             }
         }
     }
@@ -9585,8 +9865,8 @@ fun QrLoginDialog(onDismiss: () -> Unit, onSuccess: (String) -> Unit, onToast: (
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CardBg)) {
+    ZyDialog(onDismissRequest = onDismiss) {
+        ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -9607,9 +9887,9 @@ fun QrLoginDialog(onDismiss: () -> Unit, onSuccess: (String) -> Unit, onToast: (
                 Spacer(Modifier.height(16.dp))
                 Text(status, color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
-                Row {
-                    TextButton(onClick = { round++ }) { Text("刷新二维码") }
-                    TextButton(onClick = onDismiss) { Text("取消") }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ZyDialogButton("取消", primary = false, modifier = Modifier.weight(1f)) { onDismiss() }
+                    ZyDialogButton("刷新二维码", primary = true, modifier = Modifier.weight(1f)) { round++ }
                 }
             }
         }
@@ -10500,12 +10780,8 @@ fun NowPlayingScreen(
                         QualityOption("SK", "沉浸环绕声", "sky", quality == "sky")
                     )
                 }
-                Dialog(onDismissRequest = { showQualitySheet = false }) {
-                    Card(
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = CardBg),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
-                    ) {
+                ZyDialog(onDismissRequest = { showQualitySheet = false }) {
+                    ZyDialogSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                         Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
