@@ -110,13 +110,24 @@ object SodaPassport {
         )
     }
 
-    private fun fetchScript(url: String): ByteArray {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15000
-        conn.readTimeout = 15000
-        conn.instanceFollowRedirects = false
-        check(conn.responseCode == 200) { "汽水登录组件暂时不可用，请稍后重试" }
-        return conn.inputStream.use { it.readBytes() }
+    private fun fetchScript(url: String, size: Int, sha256: String): ByteArray {
+        var last: Exception? = null
+        repeat(2) {
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = 15000
+                conn.readTimeout = 15000
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("Accept-Encoding", "identity")
+                check(conn.responseCode == 200) { "汽水登录组件暂时不可用，请稍后重试" }
+                val bytes = conn.inputStream.use { it.readBytes() }
+                val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it) }
+                check(bytes.size == size && digest == sha256) { "汽水登录组件校验失败，请重试" }
+                return bytes
+            } catch (e: Exception) { last = e }
+        }
+        throw last ?: IllegalStateException("汽水登录组件暂时不可用，请稍后重试")
     }
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -127,8 +138,8 @@ object SodaPassport {
             onStage("正在下载汽水登录组件…")
             scripts = withContext(Dispatchers.IO) {
                 kotlinx.coroutines.coroutineScope {
-                    val glue = async { GLUE_PATH to fetchScript(GLUE_URL) }
-                    val bdms = async { BDMS_URL to fetchScript(BDMS_URL) }
+                    val glue = async { GLUE_PATH to fetchScript(GLUE_URL, 94515, "42f03c3d8f25c3b4f8c499b456999377b1a9d7c5238a0a95d252d6a64ae91b13") }
+                    val bdms = async { BDMS_URL to fetchScript(BDMS_URL, 238184, "dd918a8d2028d68b47407e205eae01d9d674daa51013bc6c5efc0573e4b0a8e0") }
                     mapOf(glue.await(), bdms.await())
                 }
             }
@@ -160,8 +171,10 @@ object SodaPassport {
                         ): WebResourceResponse? {
                             val url = request?.url?.toString().orEmpty()
                             val path = url.substringBefore('?')
-                            scripts[path]?.let {
-                                return WebResourceResponse("application/javascript", "UTF-8", it.inputStream())
+                            if (path == GLUE_PATH || path == BDMS_URL) {
+                                val bytes = scripts[path]
+                                    ?: return WebResourceResponse("application/javascript", "UTF-8", null)
+                                return WebResourceResponse("application/javascript", "UTF-8", bytes.inputStream())
                             }
                             val html = when (url) {
                                 SEED_URL -> "<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>"
@@ -224,11 +237,23 @@ object SodaPassport {
                 "localStorage.setItem('xmsty', ${JSONObject.quote(identity.msToken)});true;"
         )
         onStage("正在加载汽水安全运行时…")
-        loadPage(HOST_URL)
-        withTimeout(20000) {
-            while (runCatching { evaluate("Boolean(window.__zySecurityReady && window.__zySecurityReady())") }.getOrDefault("false") != "true") {
+        try {
+            loadPage(HOST_URL)
+            val deadline = System.currentTimeMillis() + 20000
+            var state = ""
+            while (System.currentTimeMillis() < deadline) {
+                state = runCatching {
+                    evaluate("JSON.stringify({ready:Boolean(window.__zySecurityReady&&window.__zySecurityReady()),glue:typeof window._SdkGlueInit,bdms:typeof window.bdms,map:window._sdkGlueVersionMap?String(window._sdkGlueVersionMap.bdmsVersion||''):''})")
+                }.getOrDefault("")
+                if (state.contains("\"ready\":true")) break
                 delay(100)
             }
+            check(state.contains("\"ready\":true")) {
+                "汽水安全运行时未就绪（$state），请刷新二维码重试"
+            }
+        } catch (e: Exception) {
+            destroyWebView()
+            throw e
         }
         onStage("正在生成设备指纹…")
         val info = JSONObject(invokeBridge("__zyGetBrowserInfo"))
@@ -284,9 +309,6 @@ window.__zyBrowserInfo = async function () {
     stoargeStatus: await storageStatus(),
     webgl: webglInfo(),
     notificationPermission: window.Notification ? Notification.permission : 'none',
-    userAgent: navigator.userAgent,
-    platform: navigator.platform,
-    language: navigator.language,
     request_host: 'resources',
     request_pathname: '/main.asar/main.html',
     performance: {
@@ -354,11 +376,28 @@ window.__zySecurityReady = function () {
         withTimeout(20000) { waiter.await() }
     }
 
-    private suspend fun evaluate(script: String): String = withContext(Dispatchers.Main.immediate) {
+    private suspend fun evaluate(script: String): String {
         val result = CompletableDeferred<String>()
-        webView?.evaluateJavascript(script) { value -> result.complete(value ?: "null") }
-            ?: error("汽水登录安全页面未初始化")
-        withTimeout(8000) { result.await() }
+        withContext(Dispatchers.Main.immediate) {
+            webView?.evaluateJavascript(script) { value -> result.complete(value ?: "null") }
+                ?: error("汽水登录安全页面未初始化")
+        }
+        return withTimeout(8000) { result.await() }
+    }
+
+    private suspend fun destroyWebView() = withContext(Dispatchers.Main.immediate) {
+        val current = webView ?: return@withContext
+        webView = null
+        ready = false
+        browserInfo = ""
+        pageWaiter?.second?.cancel()
+        pageWaiter = null
+        runCatching {
+            current.stopLoading()
+            current.removeJavascriptInterface("ZyQishuiBridge")
+            current.onPause()
+            current.destroy()
+        }
     }
 
     private suspend fun invokeBridge(functionName: String, payload: JSONObject? = null): String {
