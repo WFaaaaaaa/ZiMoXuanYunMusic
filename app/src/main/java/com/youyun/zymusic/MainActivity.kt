@@ -702,7 +702,7 @@ object DownloadManager {
         task.status = "获取地址"
         val url = when {
             track.source == "qq" || track.qqMid.isNotBlank() ->
-                runCatching { QqMusic.fetchSongUrl(track.qqMid, track.qqMediaMid, qqCookie.ifBlank { null }, "320k").url }.getOrNull()
+                runCatching { QqMusic.fetchSongUrl(track.qqMid, track.qqMediaMid, qqCookie.ifBlank { null }, "qq320").url }.getOrNull()
             track.source == "bilibili" ->
                 runCatching { Bilibili.playUrl(track.extraId).first }.getOrNull()
             track.source == "netease" && track.id > 0 ->
@@ -3069,6 +3069,11 @@ fun ZYMusicApp() {
                             onQualityChange = { q ->
                                 quality = q
                                 prefs.edit().putString("netease_quality", q).apply()
+                            },
+                            qqQuality = qqQuality,
+                            onQqQualityChange = { q ->
+                                qqQuality = q
+                                prefs.edit().putString("qq_quality", q).apply()
                             },
                             onEffectChange = { value ->
                                 effect = value
@@ -6773,6 +6778,8 @@ fun SettingsScreen(
     quality: String,
     effect: String,
     onQualityChange: (String) -> Unit,
+    qqQuality: String = "qqflac",
+    onQqQualityChange: (String) -> Unit = {},
     onEffectChange: (String) -> Unit,
     eqGains: List<Int> = listOf(0, 0, 0, 0, 0),
     onEqChange: (List<Int>) -> Unit = {},
@@ -6841,6 +6848,14 @@ fun SettingsScreen(
         "lossless" to "无损音质，推荐",
         "exhigh" to "极高音质，省流量",
         "standard" to "标准音质，最省流量"
+    )
+    val qqQualityLevels = listOf(
+        Triple("qqmaster", "臻品母带", "需 SVIP/臻品权益，文件最大"),
+        Triple("qqhires", "Hi-Res", "高解析度，需会员权益"),
+        Triple("qqflac", "无损音质", "会员无损，推荐"),
+        Triple("qq320", "极高音质", "320k，省流量"),
+        Triple("qq128", "高品音质", "128k"),
+        Triple("qq96", "标准音质", "96k，最省流量")
     )
     val effects = listOf(
         Triple("original", "原声", "不做任何均衡处理"),
@@ -6985,7 +7000,7 @@ fun SettingsScreen(
                 }
                 }
                 if (page == "quality") {
-                SectionTitle("播放音质")
+                SectionTitle("网易云音质")
                 Text("拿不到所选音质时会自动降档，播放页会显示实际音质", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
                 }
@@ -7017,6 +7032,47 @@ fun SettingsScreen(
                                 Spacer(Modifier.height(10.dp))
                                 Text(label, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Text(qualityDescriptions[level].orEmpty(), color = Muted, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+            item {
+                if (page == "quality") {
+                    Spacer(Modifier.height(8.dp))
+                    SectionTitle("QQ音乐音质")
+                    Text("臻品母带/Hi-Res 需 SVIP 等权益，拿不到自动逐档降级", color = Muted, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
+            if (page == "quality") itemsIndexed(qqQualityLevels.chunked(2)) { _, row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 12.dp)) {
+                    row.forEach { (level, label, description) ->
+                        val selected = qqQuality == level
+                        Surface(
+                            color = if (selected) SoftBlue else CardBg,
+                            shape = RoundedCornerShape(18.dp),
+                            shadowElevation = if (selected) 0.dp else 1.dp,
+                            modifier = Modifier.weight(1f).heightIn(min = 92.dp).clickable { onQqQualityChange(level) }
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Filled.GraphicEq, contentDescription = null,
+                                        tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Icon(
+                                        if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                        contentDescription = if (selected) "已选择" else null,
+                                        tint = if (selected) VinylOrange else Muted,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Text(label, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(description, color = Muted, fontSize = 11.sp)
                             }
                         }
                     }
@@ -10420,7 +10476,9 @@ fun NowPlayingScreen(
                         QualityOption("标", "标准音质", "qq96", qqQuality == "qq96"),
                         QualityOption("HQ", "高品音质", "qq128", qqQuality == "qq128"),
                         QualityOption("极", "极高音质", "qq320", qqQuality == "qq320"),
-                        QualityOption("SQ", "无损音质", "qqflac", qqQuality == "qqflac")
+                        QualityOption("SQ", "无损音质", "qqflac", qqQuality == "qqflac"),
+                        QualityOption("HR", "Hi-Res", "qqhires", qqQuality == "qqhires"),
+                        QualityOption("母", "臻品母带", "qqmaster", qqQuality == "qqmaster")
                     )
                     else -> listOf(
                         QualityOption("标", "标准音质", "standard", quality == "standard"),

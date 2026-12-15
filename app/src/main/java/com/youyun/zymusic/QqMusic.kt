@@ -624,16 +624,20 @@ object QqMusic {
         val guid = (java.security.SecureRandom().nextLong().ushr(1) % 9000000000L + 1000000000L).toString()
         val fileMid = mediaMid.ifBlank { mid }
         val allCandidates = listOf(
+            Triple("AI00$fileMid.flac", "QQ臻品母带", "flac"),
+            Triple("RS01$fileMid.flac", "QQ Hi-Res", "flac"),
             Triple("F000$fileMid.flac", "QQ无损", "flac"),
             Triple("M800$fileMid.mp3", "QQ极高", "mp3"),
             Triple("M500$fileMid.mp3", "QQ标准", "mp3"),
             Triple("C400$fileMid.m4a", "QQ标准", "m4a")
         )
         val startIndex = when (preferQuality) {
-            "qq320" -> 1
-            "qq128" -> 2
-            "qq96" -> 3
-            else -> 0
+            "qqmaster" -> 0
+            "qqhires" -> 1
+            "qq320" -> 3
+            "qq128" -> 4
+            "qq96" -> 5
+            else -> 2
         }
         val candidates = allCandidates.drop(startIndex)
         val comm = JSONObject()
