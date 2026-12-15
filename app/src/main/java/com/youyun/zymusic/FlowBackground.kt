@@ -34,24 +34,27 @@ internal data class FlowPalette(
 )
 
 private val DefaultPalette = FlowPalette(
-    base = Color(0xFF141824),
-    orb0 = Color(0xFF5B8DEF),
-    orb1 = Color(0xFF8E6FD8),
-    orb2 = Color(0xFFD86FA8)
+    base = Color(0xFF1A1D24),
+    orb0 = Color(0xFF6B7280),
+    orb1 = Color(0xFF565D6B),
+    orb2 = Color(0xFF7A808C)
 )
 
 @Composable
 internal fun rememberCoverPalette(coverUrl: String): FlowPalette {
     val context = LocalContext.current
-    var palette by remember { mutableStateOf(DefaultPalette) }
+    var palette by remember(coverUrl) { mutableStateOf(DefaultPalette) }
     LaunchedEffect(coverUrl) {
+        palette = DefaultPalette
         if (coverUrl.isBlank()) return@LaunchedEffect
         val bmp = ImageCache.cached(coverUrl)
             ?: withContext(Dispatchers.IO) { ImageCache.load(context.applicationContext, coverUrl) }
-        if (bmp != null) {
-            val extracted = withContext(Dispatchers.Default) { extractPalette(bmp) }
-            if (extracted != null) palette = extracted
+        if (bmp == null) {
+            palette = DefaultPalette
+            return@LaunchedEffect
         }
+        val extracted = withContext(Dispatchers.Default) { extractPalette(bmp) }
+        palette = extracted ?: DefaultPalette
     }
     return palette
 }
@@ -134,9 +137,9 @@ private fun extractPalette(bitmap: Bitmap): FlowPalette? {
             totalB += b
             count++
             android.graphics.Color.RGBToHSV(r, g, b, hsv)
-            if (hsv[1] < 0.18f || hsv[2] < 0.12f) continue
-            val bucket = (hsv[0] / 30f).toInt() % 12
-            val weight = hsv[1] * (0.4f + hsv[2])
+            if (hsv[2] < 0.05f) continue
+            val bucket = (hsv[0] / 10f).toInt() % 36
+            val weight = (0.12f + hsv[1]) * (0.35f + hsv[2])
             val entry = buckets.getOrPut(bucket) { floatArrayOf(0f, 0f, 0f, 0f) }
             entry[0] += weight
             entry[1] += r * weight
@@ -161,18 +164,18 @@ private fun extractPalette(bitmap: Bitmap): FlowPalette? {
             (entry[3] / entry[0] / 255f).coerceIn(0f, 1f)
         )
         val hue = hueOf(color)
-        if (picked.all { hueDistance(hueOf(it), hue) > 35f }) {
-            picked.add(tone(color, 0.52f))
+        if (picked.all { hueDistance(hueOf(it), hue) > 18f }) {
+            picked.add(preserveTone(color))
         }
         @Suppress("UNUSED_EXPRESSION")
         bucket
     }
     while (picked.size < 3) {
         val seed = if (picked.isEmpty()) avg else picked[0]
-        picked.add(tone(shiftHue(seed, 40f * picked.size), 0.50f))
+        picked.add(variantTone(seed, picked.size))
     }
     return FlowPalette(
-        base = tone(avg, 0.10f),
+        base = baseTone(avg),
         orb0 = picked[0],
         orb1 = picked[1],
         orb2 = picked[2]
@@ -192,22 +195,31 @@ private fun hueDistance(a: Float, b: Float): Float {
     return if (d > 180f) 360f - d else d
 }
 
-private fun shiftHue(color: Color, degrees: Float): Color {
+private fun hsvOf(color: Color): FloatArray {
     val hsv = FloatArray(3)
     android.graphics.Color.RGBToHSV(
         (color.red * 255).toInt(), (color.green * 255).toInt(), (color.blue * 255).toInt(), hsv
     )
-    hsv[0] = (hsv[0] + degrees) % 360f
-    if (hsv[1] < 0.35f) hsv[1] = 0.45f
+    return hsv
+}
+
+private fun preserveTone(color: Color): Color {
+    val hsv = hsvOf(color)
+    hsv[1] = hsv[1].coerceAtMost(0.92f)
+    hsv[2] = 0.34f + hsv[2].coerceIn(0f, 1f) * 0.42f
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
-private fun tone(color: Color, lightness: Float): Color {
-    val hsv = FloatArray(3)
-    android.graphics.Color.RGBToHSV(
-        (color.red * 255).toInt(), (color.green * 255).toInt(), (color.blue * 255).toInt(), hsv
-    )
-    if (hsv[1] < 0.25f) hsv[1] = 0.35f
-    hsv[2] = lightness.coerceIn(0.05f, 0.85f)
+private fun variantTone(color: Color, index: Int): Color {
+    val hsv = hsvOf(color)
+    hsv[2] = (hsv[2] * if (index == 1) 0.78f else 1.18f).coerceIn(0.22f, 0.80f)
+    hsv[1] = (hsv[1] * if (index == 1) 0.85f else 1.05f).coerceAtMost(0.92f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+private fun baseTone(color: Color): Color {
+    val hsv = hsvOf(color)
+    hsv[2] = (hsv[2] * 0.32f).coerceIn(0.06f, 0.24f)
+    hsv[1] = (hsv[1] * 0.85f).coerceAtMost(0.85f)
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
