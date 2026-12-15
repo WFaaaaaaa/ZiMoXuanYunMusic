@@ -2986,15 +2986,18 @@ fun ZYMusicApp() {
             if (!floatingBottomBar) BottomNav(tab) { tab = it }
         }
 
-        val playerOnlyRoute = routeStack.size == 1 && routeStack.first() is AppRoute.Player
-        if (floatingBottomBar && !showSplash && (routeStack.isEmpty() || playerOnlyRoute)) {
+        val playerInStack = routeStack.any { it is AppRoute.Player }
+        if (floatingBottomBar && !showSplash && !UiState.multiSelectActive && topRouteForStatus !is AppRoute.Settings) {
             FloatingBottomNav(
                 tab = tab,
                 coverUrl = engine.currentCover,
                 hasSong = engine.currentTitle.isNotBlank(),
                 playing = engine.playing,
                 backdropLayer = floatingBackdropLayer,
-                onSelect = { tab = it },
+                onSelect = {
+                    tab = it
+                    if (!playerInStack) routeStack.clear()
+                },
                 onVinylClick = {
                     playerCapsuleBottom = 92.dp
                     suppressCapsuleEnter = false
@@ -3013,7 +3016,7 @@ fun ZYMusicApp() {
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(horizontal = 20.dp, vertical = 0.dp)
                     .padding(bottom = navBarPadding + 10.dp)
-                    .zIndex(if (playerOnlyRoute) 5f else 15f)
+                    .zIndex(if (playerInStack) 5f else 15f)
             )
         }
 
@@ -3036,6 +3039,10 @@ fun ZYMusicApp() {
                 modifier = Modifier.fillMaxSize()
                     .alpha(if (isTop || (routeStack.lastOrNull() is AppRoute.Player && routeIndex == routeStack.lastIndex - 1)) 1f else 0f)
                     .zIndex(if (route is AppRoute.Player) 10f else 0f)
+                    .then(if (floatingBottomBar && route !is AppRoute.Player && isTop) Modifier.drawWithContent {
+                        floatingBackdropLayer.record { this@drawWithContent.drawContent() }
+                        drawLayer(floatingBackdropLayer)
+                    } else Modifier)
             ) {
               if (route is AppRoute.Player) {
                 val e = expansion.coerceIn(0f, 1f)
@@ -3596,7 +3603,7 @@ fun ZYMusicApp() {
             enter = slideInVertically(tween(240)) { it } + fadeIn(tween(200)),
             exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = if (floatingBottomBar && routeStack.isEmpty()) 82.dp else if (routeStack.isEmpty() && engine.currentTitle.isNotBlank()) 172.dp else 84.dp)
+                .padding(bottom = if (floatingBottomBar) 82.dp else if (routeStack.isEmpty() && engine.currentTitle.isNotBlank()) 172.dp else 84.dp)
         ) {
             Surface(color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(18.dp), shadowElevation = 8.dp) {
                 Text(
