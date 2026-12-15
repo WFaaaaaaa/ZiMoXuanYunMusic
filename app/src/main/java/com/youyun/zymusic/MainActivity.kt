@@ -400,7 +400,7 @@ private fun ZyDialogSurface(
     Surface(
         color = Color.Transparent,
         shape = shape,
-        shadowElevation = 28.dp,
+        shadowElevation = 0.dp,
         modifier = modifier
     ) {
         Box(
@@ -535,11 +535,10 @@ private fun ZyDropdownMenu(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        shape = RoundedCornerShape(24.dp),
-        containerColor = if (IsDarkTheme) Color(0xFF22304F) else Color(0xFFF1F6FF),
+        shape = RoundedCornerShape(22.dp),
+        containerColor = if (IsDarkTheme) Color(0xFF1E2A44) else Color(0xFFFFFFFF),
         tonalElevation = 0.dp,
-        shadowElevation = 20.dp,
-        border = BorderStroke(1.dp, OutlineSoft.copy(alpha = if (IsDarkTheme) 0.55f else 0.8f))
+        shadowElevation = 0.dp
     ) {
         Spacer(Modifier.height(6.dp))
         content()
@@ -562,7 +561,7 @@ private fun ZyDropdownMenuItem(
         modifier = Modifier
             .padding(horizontal = 8.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (IsDarkTheme) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.62f)),
+            .background(if (IsDarkTheme) Color.White.copy(alpha = 0.05f) else Color(0xFFF1F6FF).copy(alpha = 0.72f)),
         colors = MenuDefaults.itemColors(
             textColor = Ink,
             leadingIconColor = Ink,
