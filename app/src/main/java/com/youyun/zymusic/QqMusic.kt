@@ -628,7 +628,7 @@ object QqMusic {
             Triple("RS01$fileMid.flac", "QQ Hi-Res", "flac"),
             Triple("F000$fileMid.flac", "QQ无损", "flac"),
             Triple("M800$fileMid.mp3", "QQ极高", "mp3"),
-            Triple("M500$fileMid.mp3", "QQ标准", "mp3"),
+            Triple("M500$fileMid.mp3", "QQ高品", "mp3"),
             Triple("C400$fileMid.m4a", "QQ标准", "m4a")
         )
         val startIndex = when (preferQuality) {

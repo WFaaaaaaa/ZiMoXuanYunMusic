@@ -1110,6 +1110,14 @@ class PlayerEngine {
             remindMobileData(ctx)
         }
     }
+    private fun checkResumeMobileData() {
+        val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return
+        val item = queue.getOrNull(index)
+        if (item != null && item.localUri == null && isMobileDataNetwork(ctx)) {
+            wasMobileData = true
+            remindMobileData(ctx)
+        }
+    }
     private fun remindMobileData(ctx: Context) {
         if (!dataReminder || dataReminded) return
         dataReminded = true
@@ -1178,6 +1186,7 @@ class PlayerEngine {
                 if (pausedByInterrupt && resumeAfterInterrupt) {
                     pausedByInterrupt = false
                     runCatching {
+                        checkResumeMobileData()
                         player?.play()
                         playing = true
                         started = true
@@ -1663,6 +1672,7 @@ class PlayerEngine {
         } else {
             runCatching {
                 requestFocus()
+                checkResumeMobileData()
                 p.play()
                 started = true
                 pendingError = null
