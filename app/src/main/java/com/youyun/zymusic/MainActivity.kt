@@ -2201,7 +2201,7 @@ fun ZYMusicApp() {
     var suppressCapsuleEnter by remember { mutableStateOf(false) }
     val playerExpansion = remember { Animatable(0f) }
     var playerGestureActive by remember { mutableStateOf(false) }
-    val playerSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 300f, visibilityThreshold = 0.0005f)
+    val playerSpring = spring<Float>(dampingRatio = if (floatingBottomBar) 1f else 0.88f, stiffness = 300f, visibilityThreshold = 0.0005f)
     fun closePlayerAnimated() {
         if (routeStack.lastOrNull() is AppRoute.Player && !playerClosing) playerClosing = true
     }
@@ -2796,7 +2796,18 @@ fun ZYMusicApp() {
                     )
                     }
                     val miniAlpha = (1f - e / 0.34f).coerceIn(0f, 1f)
-                    if (miniAlpha > 0f) {
+                    if (floatingBottomBar && miniAlpha > 0f) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = miniAlpha },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CoverImage(
+                                engine.currentCover,
+                                Modifier.size(44.dp).clip(CircleShape)
+                                    .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                            )
+                        }
+                    } else if (miniAlpha > 0f) {
                         Column(
                             modifier = Modifier.fillMaxWidth().height(miniHeight)
                                 .graphicsLayer { alpha = miniAlpha }
