@@ -287,7 +287,7 @@ object Platforms {
     }
 
     fun kugouRecommended(): List<NeteasePlaylist> = runCatching {
-        val body = get("http://mobilecdn.kugou.com/api/v3/tag/playlist?format=json&plat=0&page=1&pagesize=30&tagid=0&sort=1")
+        val body = get("http://mobilecdn.kugou.com/api/v3/search/special?format=json&keyword=" + enc("热门") + "&page=1&pagesize=30")
         val info = JSONObject(body).optJSONObject("data")?.optJSONArray("info") ?: return emptyList()
         (0 until info.length()).mapNotNull { i ->
             val o = info.optJSONObject(i) ?: return@mapNotNull null

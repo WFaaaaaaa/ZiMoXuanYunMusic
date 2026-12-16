@@ -74,6 +74,8 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Home
@@ -161,6 +163,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -530,19 +533,22 @@ private fun ZyDialogBodyText(text: String) {
 private fun ZyDropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
+    offset: androidx.compose.ui.unit.DpOffset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
 ) {
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        shape = RoundedCornerShape(22.dp),
+        offset = offset,
+        shape = RoundedCornerShape(18.dp),
         containerColor = Color.White,
         tonalElevation = 0.dp,
-        shadowElevation = 12.dp
+        shadowElevation = 12.dp,
+        modifier = Modifier.widthIn(min = 148.dp, max = 224.dp)
     ) {
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(3.dp))
         content()
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(3.dp))
     }
 }
 
@@ -558,13 +564,13 @@ private fun ZyDropdownMenuItem(
         onClick = onClick,
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
-        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+        modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.dp).heightIn(min = 40.dp),
         colors = MenuDefaults.itemColors(
             textColor = Color.Black,
             leadingIconColor = Color.Black,
             trailingIconColor = VinylOrange
         ),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 2.dp)
     )
 }
 
@@ -575,7 +581,9 @@ data class LocalSong(
     val artist: String,
     val album: String,
     val durationMs: Long,
-    val uri: Uri
+    val uri: Uri,
+    val folder: String = "",
+    val dateAdded: Long = 0L
 )
 
 data class QueueItem(
@@ -752,6 +760,48 @@ private fun customPlaylistCoverPath(prefs: android.content.SharedPreferences, na
 private fun saveCustomPlaylistCover(prefs: android.content.SharedPreferences, name: String, path: String) {
     prefs.edit().putString("custom_playlist_cover_" + name.hashCode().toString(), path).apply()
     UiState.playlistVersion++
+}
+
+private fun loadPrefStringSet(prefs: android.content.SharedPreferences, key: String): MutableSet<String> =
+    runCatching {
+        val arr = JSONArray(prefs.getString(key, "") ?: "")
+        MutableList(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }.toMutableSet()
+    }.getOrDefault(mutableSetOf())
+
+private fun savePrefStringSet(prefs: android.content.SharedPreferences, key: String, values: Set<String>) {
+    val arr = JSONArray()
+    values.forEach { arr.put(it) }
+    prefs.edit().putString(key, arr.toString()).apply()
+    UiState.playlistVersion++
+}
+
+private fun loadPrefStringMap(prefs: android.content.SharedPreferences, key: String): MutableMap<String, String> =
+    runCatching {
+        val obj = JSONObject(prefs.getString(key, "") ?: "")
+        val map = mutableMapOf<String, String>()
+        obj.keys().forEach { map[it] = obj.optString(it) }
+        map
+    }.getOrDefault(mutableMapOf())
+
+private fun savePrefStringMap(prefs: android.content.SharedPreferences, key: String, values: Map<String, String>) {
+    val obj = JSONObject()
+    values.forEach { (k, v) -> obj.put(k, v) }
+    prefs.edit().putString(key, obj.toString()).apply()
+    UiState.playlistVersion++
+}
+
+private fun renameCustomPlaylist(prefs: android.content.SharedPreferences, oldName: String, newName: String): Boolean {
+    val names = loadCustomPlaylistNames(prefs)
+    if (newName in names) return false
+    val index = names.indexOf(oldName)
+    if (index < 0) return false
+    names[index] = newName
+    saveSavedTracks(prefs, customPlaylistKey(newName), loadCustomPlaylistTracks(prefs, oldName))
+    val cover = customPlaylistCoverPath(prefs, oldName)
+    if (cover.isNotBlank()) saveCustomPlaylistCover(prefs, newName, cover)
+    prefs.edit().remove(customPlaylistKey(oldName)).remove("custom_playlist_cover_" + oldName.hashCode().toString()).apply()
+    saveCustomPlaylistNames(prefs, names)
+    return true
 }
 
 private fun loadCustomPlaylistTracks(prefs: android.content.SharedPreferences, name: String): MutableList<SavedTrack> =
@@ -1024,8 +1074,16 @@ object ImageCache {
 
     fun cached(url: String): Bitmap? = memory.get(url)
 
-    fun load(context: Context, url: String, large: Boolean = false): Bitmap? = runCatching {
-        loadInternal(context, url, large)
+    fun load(context: Context, url: String, large: Boolean = false, noCache: Boolean = false): Bitmap? = runCatching {
+        if (noCache) {
+            val bust = url + (if (url.contains("?")) "&" else "?") + "_t=" + System.currentTimeMillis()
+            val conn = java.net.URL(bust).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 10000
+            conn.readTimeout = 10000
+            conn.useCaches = false
+            conn.setRequestProperty("Cache-Control", "no-cache")
+            conn.inputStream.use { decodeSampled(it.readBytes(), large) }
+        } else loadInternal(context, url, large)
     }.getOrNull()
 
     private fun loadInternal(context: Context, url: String, large: Boolean = false): Bitmap? {
@@ -1290,6 +1348,7 @@ class PlayerEngine {
     var pauseOnHeadsetDisconnect: Boolean = true
     var dataReminder: Boolean = true
     var dataSaver: Boolean = false
+    var manualQualityOverride: Boolean = false
     var dataReminderSignal by mutableIntStateOf(0)
     private var dataReminded = false
     private var networkCallbackRegistered = false
@@ -1305,6 +1364,7 @@ class PlayerEngine {
         if (!mobile) {
             wasMobileData = false
             dataReminded = false
+            manualQualityOverride = false
             return
         }
         val switched = !wasMobileData
@@ -2178,7 +2238,9 @@ private fun loadLocalSongs(context: Context): List<LocalSong> {
         MediaStore.Audio.Media.TITLE,
         MediaStore.Audio.Media.ARTIST,
         MediaStore.Audio.Media.ALBUM,
-        MediaStore.Audio.Media.DURATION
+        MediaStore.Audio.Media.DURATION,
+        MediaStore.Audio.Media.RELATIVE_PATH,
+        MediaStore.Audio.Media.DATE_ADDED
     )
     val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} > 10000"
     context.contentResolver.query(
@@ -2190,6 +2252,8 @@ private fun loadLocalSongs(context: Context): List<LocalSong> {
         val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
         val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
         val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+        val folderCol = cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+        val dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
         while (cursor.moveToNext()) {
             val id = cursor.getLong(idCol)
             songs.add(
@@ -2199,7 +2263,9 @@ private fun loadLocalSongs(context: Context): List<LocalSong> {
                     artist = cursor.getString(artistCol)?.takeIf { it != "<unknown>" } ?: "未知歌手",
                     album = cursor.getString(albumCol) ?: "",
                     durationMs = cursor.getLong(durationCol),
-                    uri = ContentUris.withAppendedId(collection, id)
+                    uri = ContentUris.withAppendedId(collection, id),
+                    folder = if (folderCol >= 0) cursor.getString(folderCol)?.trim('/')?.substringAfterLast('/') ?: "" else "",
+                    dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
                 )
             )
         }
@@ -2416,6 +2482,7 @@ fun ZYMusicApp() {
     LaunchedEffect(dataReminder, dataSaver) {
         engine.dataReminder = dataReminder
         engine.dataSaver = dataSaver
+        engine.manualQualityOverride = false
     }
     var flowBackground by remember { mutableStateOf(prefs.getBoolean("flow_background", true)) }
     var capsuleTint by remember { mutableStateOf(prefs.getBoolean("capsule_tint", false)) }
@@ -2672,8 +2739,8 @@ fun ZYMusicApp() {
         engine.onError = { toast = it }
         engine.effectPreset = effect
         engine.customEqGains = eqGains
-        engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, if (engine.dataSaver && isMobileDataNetwork(context)) "standard" else quality) }
-        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, if (engine.dataSaver && isMobileDataNetwork(context)) "qq96" else qqQuality) }
+        engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "standard" else quality) }
+        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "qq96" else qqQuality) }
         engine.playSource = playSource
         engine.onNeedPluginUrl = { item ->
             val platform = if (item.qqMid.isNotBlank()) "qq" else "netease"
@@ -2689,7 +2756,7 @@ fun ZYMusicApp() {
                 .put("img", item.coverUrl)
                 .put("pic", item.coverUrl)
                 .put("interval", 0)
-            LxPluginEngine.fetchMusicUrl(context, platform, info, if (engine.dataSaver && isMobileDataNetwork(context)) "128k" else pluginQuality)
+            LxPluginEngine.fetchMusicUrl(context, platform, info, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "128k" else pluginQuality)
         }
         engine.resumeAfterInterrupt = resumeAfterInterrupt
         engine.keepAlive = keepAlive
@@ -2809,10 +2876,10 @@ fun ZYMusicApp() {
         }
     }
     LaunchedEffect(cookie, quality) {
-        engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, if (engine.dataSaver && isMobileDataNetwork(context)) "standard" else quality) }
+        engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "standard" else quality) }
     }
     LaunchedEffect(qqCookie, qqQuality) {
-        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, if (engine.dataSaver && isMobileDataNetwork(context)) "qq96" else qqQuality) }
+        engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "qq96" else qqQuality) }
     }
     LaunchedEffect(playSource) {
         engine.playSource = playSource
@@ -2830,7 +2897,7 @@ fun ZYMusicApp() {
                 .put("img", item.coverUrl)
                 .put("pic", item.coverUrl)
                 .put("interval", 0)
-            LxPluginEngine.fetchMusicUrl(context, platform, info, if (engine.dataSaver && isMobileDataNetwork(context)) "128k" else pluginQuality)
+            LxPluginEngine.fetchMusicUrl(context, platform, info, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "128k" else pluginQuality)
         }
     }
     LaunchedEffect(Unit) {
@@ -3094,14 +3161,20 @@ fun ZYMusicApp() {
                         onQualityChange = { q ->
                             quality = q
                             prefs.edit().putString("netease_quality", q).apply()
+                            engine.manualQualityOverride = true
+                            if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                         },
                         onQqQualityChange = { q ->
                             qqQuality = q
                             prefs.edit().putString("qq_quality", q).apply()
+                            engine.manualQualityOverride = true
+                            if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                         },
                         onPluginQualityChange = { q ->
                             pluginQuality = q
                             prefs.edit().putString("plugin_quality", q).apply()
+                            engine.manualQualityOverride = true
+                            if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                         },
                         onToast = { toast = it },
                         onClose = { popRoute() },
@@ -3291,11 +3364,15 @@ fun ZYMusicApp() {
                             onQualityChange = { q ->
                                 quality = q
                                 prefs.edit().putString("netease_quality", q).apply()
+                                engine.manualQualityOverride = true
+                                if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                             },
                             qqQuality = qqQuality,
                             onQqQualityChange = { q ->
                                 qqQuality = q
                                 prefs.edit().putString("qq_quality", q).apply()
+                                engine.manualQualityOverride = true
+                                if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                             },
                             onEffectChange = { value ->
                                 effect = value
@@ -3511,14 +3588,20 @@ fun ZYMusicApp() {
                         onQualityChange = { q ->
                             quality = q
                             prefs.edit().putString("netease_quality", q).apply()
+                            engine.manualQualityOverride = true
+                            if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                         },
                         onQqQualityChange = { q ->
                             qqQuality = q
                             prefs.edit().putString("qq_quality", q).apply()
+                            engine.manualQualityOverride = true
+                            if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                         },
                         onPluginQualityChange = { q ->
                             pluginQuality = q
                             prefs.edit().putString("plugin_quality", q).apply()
+                            engine.manualQualityOverride = true
+                            if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                         },
                             onToast = { toast = it },
                             onClose = { popRoute() }
@@ -3849,16 +3932,16 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>): LyricSong {
         val endMs = if (line.syllables.size >= 2) {
             val rawEnd = line.syllables.maxOf { it.endMs }
             val capped = if (nextStartMs != null) minOf(rawEnd, nextStartMs) else rawEnd
-            capped.coerceAtLeast(startMs + 300)
+            (if (nextStartMs != null) minOf(capped, nextStartMs) else capped).coerceAtLeast(startMs + 1)
         } else {
             val chars = line.text.count { !it.isWhitespace() }.coerceAtLeast(1)
             val estimated = startMs + (chars * 260).coerceIn(1500, 4500)
             val capped = if (nextStartMs != null) minOf(estimated, nextStartMs) else estimated
-            capped.coerceAtLeast(startMs + 300)
+            (if (nextStartMs != null) minOf(capped, nextStartMs) else capped).coerceAtLeast(startMs + 1)
         }
         val tokens = if (line.syllables.size >= 2) {
             hasTokens = true
-            line.syllables.map { syllable ->
+            line.syllables.filter { nextStartMs == null || it.startMs < nextStartMs }.map { syllable ->
                 LyricToken(
                     begin = syllable.startMs,
                     end = (if (nextStartMs != null) minOf(syllable.endMs, nextStartMs) else syllable.endMs).coerceAtLeast(syllable.startMs + 1),
@@ -4385,17 +4468,64 @@ fun PlaylistsScreen(
     var showNewDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var customNames by remember { mutableStateOf(loadCustomPlaylistNames(prefs)) }
+    var pinnedKeys by remember { mutableStateOf(loadPrefStringSet(prefs, "pinned_playlists")) }
+    var hiddenKeys by remember { mutableStateOf(loadPrefStringSet(prefs, "hidden_playlists")) }
+    var nameOverrides by remember { mutableStateOf(loadPrefStringMap(prefs, "playlist_name_overrides")) }
+    var coverOverrides by remember { mutableStateOf(loadPrefStringMap(prefs, "playlist_cover_overrides")) }
+    var opsKind by remember { mutableStateOf("") }
+    var opsPlaylist by remember { mutableStateOf<NeteasePlaylist?>(null) }
+    var opsCustomName by remember { mutableStateOf<String?>(null) }
+    var renameTarget by remember { mutableStateOf(false) }
+    var pendingOpsCover by remember { mutableStateOf<Bitmap?>(null) }
+    fun opsKey(): String = when (opsKind) {
+        "fav" -> "fav"
+        "custom" -> "custom:" + opsCustomName.orEmpty()
+        else -> (opsPlaylist?.source ?: "") + ":" + (opsPlaylist?.id ?: 0L)
+    }
+    fun opsTitle(): String = when (opsKind) {
+        "fav" -> nameOverrides["fav"] ?: "喜欢的歌曲"
+        "custom" -> opsCustomName.orEmpty()
+        else -> opsPlaylist?.let { nameOverrides[it.source + ":" + it.id] ?: it.name }.orEmpty()
+    }
+    fun opsCover(): String = when (opsKind) {
+        "fav" -> coverOverrides["fav"] ?: favoriteTracks.firstOrNull()?.coverUrl.orEmpty()
+        "custom" -> opsCustomName?.let { customPlaylistCoverPath(prefs, it).ifBlank { loadCustomPlaylistTracks(prefs, it).firstOrNull()?.coverUrl.orEmpty() } }.orEmpty()
+        else -> opsPlaylist?.let { coverOverrides[it.source + ":" + it.id] ?: it.coverUrl }.orEmpty()
+    }
+    val opsCoverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val bitmap = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: return@runCatching null
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        var sample = 1
+                        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                    }.getOrNull()
+                }
+                if (bitmap != null) pendingOpsCover = bitmap else onToast("封面读取失败，换张图片试试")
+            }
+        }
+    }
     val playlistVersion = UiState.playlistVersion
     LaunchedEffect(playlistVersion) { customNames = loadCustomPlaylistNames(prefs) }
     val allPlaylists = (playlists + collectedPlaylists)
         .distinctBy { it.source + ":" + it.id }
-    val filteredOwn = allPlaylists.filter { platformFilter == "all" || it.source == platformFilter }
-    val sortedOwn = when (sortMode) {
-        "name" -> filteredOwn.sortedBy { it.name.lowercase() }
+    val filteredOwn = allPlaylists.filter {
+        (platformFilter == "all" || it.source == platformFilter) && (it.source + ":" + it.id) !in hiddenKeys
+    }
+    val sortedOwnBase = when (sortMode) {
+        "name" -> filteredOwn.sortedBy { (nameOverrides[it.source + ":" + it.id] ?: it.name).lowercase() }
         "count" -> filteredOwn.sortedByDescending { it.trackCount }
         else -> filteredOwn
     }
-    val customVisible = if (platformFilter == "all" || platformFilter == "local") customNames else emptyList()
+    val sortedOwn = sortedOwnBase.sortedByDescending { (it.source + ":" + it.id) in pinnedKeys }
+    val customVisible = (if (platformFilter == "all" || platformFilter == "local") customNames else emptyList())
+        .filter { "custom:$it" !in hiddenKeys }
+        .sortedByDescending { "custom:$it" in pinnedKeys }
     val showFavorites = (platformFilter == "all" || platformFilter == "local") && favoriteTracks.isNotEmpty()
     val totalCount = sortedOwn.size + customVisible.size + if (showFavorites) 1 else 0
     val randomPlaylist = remember(sortedOwn, randomSeed) {
@@ -4419,6 +4549,170 @@ fun PlaylistsScreen(
         }
     }
 
+    if (opsKind.isNotBlank()) {
+        ModalBottomSheet(
+            onDismissRequest = { opsKind = "" },
+            containerColor = CardBg,
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            tonalElevation = 0.dp
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CoverImage(opsCover(), Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(opsTitle(), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            when (opsKind) {
+                                "fav" -> "本地歌单 · ${favoriteTracks.size} 首"
+                                "custom" -> "本地歌单 · ${opsCustomName?.let { loadCustomPlaylistTracks(prefs, it).size } ?: 0} 首"
+                                else -> "${platformLabel(opsPlaylist?.source ?: "")} · ${opsPlaylist?.trackCount ?: 0} 首"
+                            },
+                            color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text("歌单操作", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                val pinned = opsKey() in pinnedKeys
+                listOf(
+                    Triple(Icons.Filled.PlayArrow, "播放") {
+                        when (opsKind) {
+                            "fav" -> if (favoriteTracks.isEmpty()) onToast("还没有喜欢的歌曲") else engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
+                            "custom" -> {
+                                val list = opsCustomName?.let { loadCustomPlaylistTracks(prefs, it) }.orEmpty()
+                                if (list.isEmpty()) onToast("这个歌单还没有歌曲") else engine.playQueue(list.map { it.toQueueItem() }, 0)
+                            }
+                            else -> opsPlaylist?.let { playPlaylist(it) }
+                        }
+                        opsKind = ""
+                    },
+                    Triple(Icons.Filled.PushPin, if (pinned) "取消置顶" else "置顶歌单") {
+                        val key = opsKey()
+                        pinnedKeys = if (pinned) pinnedKeys - key else pinnedKeys + key
+                        savePrefStringSet(prefs, "pinned_playlists", pinnedKeys)
+                        onToast(if (pinned) "已取消置顶" else "已置顶歌单")
+                        opsKind = ""
+                    },
+                    Triple(Icons.Filled.Image, "修改封面") {
+                        opsCoverPicker.launch("image/*")
+                    },
+                    Triple(Icons.Filled.Edit, "重命名") {
+                        renameTarget = true
+                    }
+                ).forEach { (icon, label, action) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { action() }.padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(23.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Text(label, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    }
+                }
+                if (opsKind != "fav") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            when (opsKind) {
+                                "custom" -> {
+                                    val name = opsCustomName.orEmpty()
+                                    val names = loadCustomPlaylistNames(prefs)
+                                    names.remove(name)
+                                    saveCustomPlaylistNames(prefs, names)
+                                    customNames = names
+                                    onToast("已删除歌单「$name」")
+                                }
+                                else -> {
+                                    hiddenKeys = hiddenKeys + opsKey()
+                                    savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                                    onToast("已删除歌单「${opsTitle()}」")
+                                }
+                            }
+                            opsKind = ""
+                        }.padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(23.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Text("删除", color = Color(0xFFE5484D), fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+    if (renameTarget) {
+        var newName by remember(opsKind, opsCustomName, opsPlaylist?.id) { mutableStateOf(opsTitle()) }
+        ZyAlertDialog(
+            icon = Icons.Filled.Edit,
+            title = "重命名歌单",
+            confirmText = "保存",
+            dismissText = "取消",
+            onDismissRequest = { renameTarget = false },
+            onConfirm = {
+                val trimmed = newName.trim()
+                when {
+                    trimmed.isBlank() -> onToast("先输入歌单名称")
+                    opsKind == "custom" -> {
+                        val old = opsCustomName.orEmpty()
+                        if (trimmed == old) renameTarget = false
+                        else if (renameCustomPlaylist(prefs, old, trimmed)) {
+                            if ("custom:$old" in pinnedKeys) {
+                                pinnedKeys = pinnedKeys - "custom:$old" + "custom:$trimmed"
+                                savePrefStringSet(prefs, "pinned_playlists", pinnedKeys)
+                            }
+                            customNames = loadCustomPlaylistNames(prefs)
+                            opsCustomName = trimmed
+                            renameTarget = false
+                            onToast("已重命名为「$trimmed」")
+                        } else onToast("已经有这个歌单了")
+                    }
+                    else -> {
+                        nameOverrides = nameOverrides + (opsKey() to trimmed)
+                        savePrefStringMap(prefs, "playlist_name_overrides", nameOverrides)
+                        renameTarget = false
+                        onToast("已重命名为「$trimmed」")
+                    }
+                }
+            }
+        ) {
+            OutlinedTextField(
+                value = newName, onValueChange = { newName = it },
+                placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
+                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+    pendingOpsCover?.let { bitmap ->
+        CoverCropDialog(
+            bitmap = bitmap,
+            onDismiss = { pendingOpsCover = null },
+            onConfirm = { cropped ->
+                scope.launch {
+                    val savedPath = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val file = File(context.filesDir, "playlist_cover_" + opsKey().hashCode().toString() + "_" + System.currentTimeMillis() + ".jpg")
+                            file.outputStream().use { cropped.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                            file.absolutePath
+                        }.getOrDefault("")
+                    }
+                    pendingOpsCover = null
+                    if (savedPath.isNotBlank()) {
+                        if (opsKind == "custom") {
+                            saveCustomPlaylistCover(prefs, opsCustomName.orEmpty(), savedPath)
+                            customNames = loadCustomPlaylistNames(prefs)
+                        } else {
+                            coverOverrides = coverOverrides + (opsKey() to savedPath)
+                            savePrefStringMap(prefs, "playlist_cover_overrides", coverOverrides)
+                        }
+                        onToast("已修改封面")
+                    } else onToast("封面保存失败，换张图片试试")
+                }
+            }
+        )
+    }
     if (showNewDialog) {
         var name by remember { mutableStateOf("") }
         ZyAlertDialog(
@@ -4547,8 +4841,8 @@ fun PlaylistsScreen(
                     ZyDropdownMenu(expanded = filterMenuOpen, onDismissRequest = { filterMenuOpen = false }) {
                         listOf(Triple("all", "全部平台", Icons.Filled.LibraryMusic), Triple("netease", "网易云", Icons.Filled.MusicNote), Triple("qq", "QQ音乐", Icons.Filled.Album), Triple("kugou", "酷狗", Icons.Filled.GraphicEq), Triple("soda", "汽水音乐", Icons.Filled.Lyrics), Triple("local", "本地歌单", Icons.Filled.Folder)).forEach { (value, label, icon) ->
                             ZyDropdownMenuItem(
-                                text = { Text(label, color = Color.Black) },
-                                leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) },
+                                text = { Text(label, color = Color.Black, fontSize = 14.sp) },
+                                leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
                                 trailingIcon = {
                                     if (platformFilter == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp))
                                 },
@@ -4676,8 +4970,8 @@ fun PlaylistsScreen(
                                     ZyDropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
                                         listOf(Triple("default", "默认顺序", Icons.Outlined.Sort), Triple("name", "按名称排序", Icons.Outlined.SwapVert), Triple("count", "按歌曲数排序", Icons.Filled.BarChart)).forEach { (value, label, icon) ->
                                             ZyDropdownMenuItem(
-                                                text = { Text(label, color = Color.Black) },
-                                                leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) },
+                                                text = { Text(label, color = Color.Black, fontSize = 14.sp) },
+                                                leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
                                                 trailingIcon = {
                                                     if (sortMode == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp))
                                                 },
@@ -4748,10 +5042,10 @@ fun PlaylistsScreen(
                                     .padding(horizontal = 18.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                CoverImage(favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                                CoverImage(coverOverrides["fav"] ?: favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
                                 Spacer(Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("喜欢的歌曲", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(nameOverrides["fav"] ?: "喜欢的歌曲", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Spacer(Modifier.height(4.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Box(Modifier.size(5.dp).clip(CircleShape).background(VinylOrange))
@@ -4765,19 +5059,8 @@ fun PlaylistsScreen(
                                 }) {
                                     Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
                                 }
-                                var favMenuOpen by remember { mutableStateOf(false) }
-                                Box {
-                                    IconButton(onClick = { favMenuOpen = true }) {
-                                        Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
-                                    }
-                                    ZyDropdownMenu(expanded = favMenuOpen, onDismissRequest = { favMenuOpen = false }) {
-                                        ZyDropdownMenuItem(text = { Text("打开歌单", color = Color.Black) }, leadingIcon = { Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) }, onClick = { favMenuOpen = false; onOpenFavorites() })
-                                        ZyDropdownMenuItem(text = { Text("播放全部", color = Color.Black) }, leadingIcon = { Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) }, onClick = {
-                                            favMenuOpen = false
-                                            if (favoriteTracks.isEmpty()) onToast("还没有喜欢的歌曲")
-                                            else engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
-                                        })
-                                    }
+                                IconButton(onClick = { opsKind = "fav"; opsPlaylist = null; opsCustomName = null }) {
+                                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
                                 }
                             }
                         }
@@ -4785,7 +5068,6 @@ fun PlaylistsScreen(
                 }
                 itemsIndexed(visibleCustom, key = { _, name -> "custom|$name" }) { _, name ->
                     val tracks = remember(name, customNames, playlistVersion) { loadCustomPlaylistTracks(prefs, name) }
-                    var menuOpen by remember { mutableStateOf(false) }
                     Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable { onOpenCustom(name) }
@@ -4809,37 +5091,23 @@ fun PlaylistsScreen(
                             }) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
                             }
-                            Box {
-                                IconButton(onClick = { menuOpen = true }) {
-                                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
-                                }
-                                ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                    ZyDropdownMenuItem(text = { Text("打开歌单", color = Color.Black) }, leadingIcon = { Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) }, onClick = { menuOpen = false; onOpenCustom(name) })
-                                    ZyDropdownMenuItem(text = { Text("删除歌单", color = Color.Black) }, leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) }, onClick = {
-                                        menuOpen = false
-                                        val names = loadCustomPlaylistNames(prefs)
-                                        names.remove(name)
-                                        saveCustomPlaylistNames(prefs, names)
-                                        customNames = names
-                                        onToast("已删除歌单「$name」")
-                                    })
-                                }
+                            IconButton(onClick = { opsKind = "custom"; opsCustomName = name; opsPlaylist = null }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
                             }
                         }
                     }
                 }
                 itemsIndexed(visibleOwn, key = { index, playlist -> index.toString() + "|" + playlist.source + playlist.id }) { _, playlist ->
-                    var menuOpen by remember { mutableStateOf(false) }
                     Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable { onPlaylist(playlist) }
                                 .padding(horizontal = 18.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CoverImage(playlist.coverUrl, Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                            CoverImage(coverOverrides[playlist.source + ":" + playlist.id] ?: playlist.coverUrl, Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(playlist.name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(nameOverrides[playlist.source + ":" + playlist.id] ?: playlist.name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(4.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.size(5.dp).clip(CircleShape).background(VinylOrange))
@@ -4850,15 +5118,8 @@ fun PlaylistsScreen(
                             IconButton(onClick = { playPlaylist(playlist) }) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
                             }
-                            Box {
-                                IconButton(onClick = { menuOpen = true }) {
-                                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
-                                }
-                                ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                    ZyDropdownMenuItem(text = { Text("打开歌单", color = Color.Black) }, leadingIcon = { Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) }, onClick = { menuOpen = false; onPlaylist(playlist) })
-                                    ZyDropdownMenuItem(text = { Text("播放全部", color = Color.Black) }, leadingIcon = { Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) }, onClick = { menuOpen = false; playPlaylist(playlist) })
-                                    ZyDropdownMenuItem(text = { Text("换一个随机歌单", color = Color.Black) }, leadingIcon = { Icon(Icons.Filled.Shuffle, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) }, onClick = { menuOpen = false; randomSeed++ })
-                                }
+                            IconButton(onClick = { opsKind = "own"; opsPlaylist = playlist; opsCustomName = null }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
                             }
                         }
                     }
@@ -5545,8 +5806,8 @@ fun PlaylistDetailScreen(
                     }
                     ZyDropdownMenu(expanded = showDetailMenu, onDismissRequest = { showDetailMenu = false }) {
                         ZyDropdownMenuItem(
-                            text = { Text("刷新歌单", color = Color.Black) },
-                            leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) },
+                            text = { Text("刷新歌单", color = Color.Black, fontSize = 14.sp) },
+                            leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
                             onClick = {
                                 showDetailMenu = false
                                 refreshSeed++
@@ -5554,8 +5815,8 @@ fun PlaylistDetailScreen(
                         )
                         if (customName != null) {
                             ZyDropdownMenuItem(
-                                text = { Text("自定义封面", color = Color.Black) },
-                                leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) },
+                                text = { Text("自定义封面", color = Color.Black, fontSize = 14.sp) },
+                                leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showDetailMenu = false
                                     coverPicker.launch("image/*")
@@ -5563,8 +5824,8 @@ fun PlaylistDetailScreen(
                             )
                         }
                         ZyDropdownMenuItem(
-                            text = { Text("导入音乐", color = Color.Black) },
-                            leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) },
+                            text = { Text("导入音乐", color = Color.Black, fontSize = 14.sp) },
+                            leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
                             onClick = {
                                 showDetailMenu = false
                                 showImportMusic = true
@@ -5793,6 +6054,36 @@ fun PlaylistDetailScreen(
                             if (label == "添加到歌单") {
                                 Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                             }
+                        }
+                    }
+                    if (customName != null || playlist.liked) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                val removing = opsTracks
+                                if (customName != null) {
+                                    val keys = removing.map { it.toQueueItem().toSavedTrack().key() }.toSet()
+                                    val remaining = loadCustomPlaylistTracks(detailPrefs, customName)
+                                        .filter { it.key() !in keys }
+                                    saveSavedTracks(detailPrefs, customPlaylistKey(customName), remaining)
+                                    UiState.playlistVersion++
+                                } else {
+                                    removing.forEach { track ->
+                                        if (favoriteTracks.any { it.key() == track.toQueueItem().toSavedTrack().key() }) {
+                                            onToggleFavoriteTrack(track)
+                                        }
+                                    }
+                                }
+                                tracks.removeAll(removing)
+                                selectedIndices.clear()
+                                if (multiSelect) multiSelect = false
+                                onToast("已移除 ${removing.size} 首")
+                                showOpsSheet = false
+                            }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(23.dp))
+                            Spacer(Modifier.width(16.dp))
+                            Text("从歌单移除", color = Color(0xFFE5484D), fontSize = 16.sp, modifier = Modifier.weight(1f))
                         }
                     }
                     Spacer(Modifier.height(18.dp))
@@ -8489,6 +8780,7 @@ private fun BeautySettingsContent(
                         contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp)
                     )
                 }
+                Box(modifier = Modifier.align(Alignment.TopEnd)) {
                 ZyDropdownMenu(expanded = themeMenuOpen, onDismissRequest = { themeMenuOpen = false }) {
                     listOf(
                         Triple("system", "跟随系统", Icons.Filled.PhoneAndroid),
@@ -8496,8 +8788,8 @@ private fun BeautySettingsContent(
                         Triple("dark", "暗色", Icons.Filled.DarkMode)
                     ).forEach { (value, label, icon) ->
                         ZyDropdownMenuItem(
-                            text = { Text(label, color = Color.Black) },
-                            leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) },
+                            text = { Text(label, color = Color.Black, fontSize = 14.sp) },
+                            leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
                             trailingIcon = if (themeMode == value) {
                                 { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(20.dp)) }
                             } else null,
@@ -8507,6 +8799,7 @@ private fun BeautySettingsContent(
                             }
                         )
                     }
+                }
                 }
             }
             SettingsSwitchLine("悬浮底部栏", floatingBottomBar) { onFloatingBottomBarChange(it) }
@@ -8597,19 +8890,19 @@ private fun DebugSettingsContent() {
                 ZyDialogButton("下拉菜单", primary = false, modifier = Modifier.fillMaxWidth()) { menuOpen = true }
                 ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     ZyDropdownMenuItem(
-                        text = { Text("刷新歌单", color = Color.Black) },
-                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) },
+                        text = { Text("刷新歌单", color = Color.Black, fontSize = 14.sp) },
+                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
                         onClick = { menuOpen = false }
                     )
                     ZyDropdownMenuItem(
-                        text = { Text("导入音乐", color = Color.Black) },
-                        leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) },
+                        text = { Text("导入音乐", color = Color.Black, fontSize = 14.sp) },
+                        leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
                         trailingIcon = { Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp)) },
                         onClick = { menuOpen = false }
                     )
                     ZyDropdownMenuItem(
-                        text = { Text("删除歌单", color = Color.Black) },
-                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) },
+                        text = { Text("删除歌单", color = Color.Black, fontSize = 14.sp) },
+                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
                         onClick = { menuOpen = false }
                     )
                 }
@@ -8927,7 +9220,7 @@ private fun SpecialThanksContent() {
                     .background(ChipBg)
                     .border(3.dp, CardBg, CircleShape)
             ) {
-                CoverImage(person.avatarUrl, Modifier.fillMaxSize())
+                CoverImage(person.avatarUrl, Modifier.fillMaxSize(), noCache = true)
             }
         }
         Surface(
@@ -8952,7 +9245,7 @@ private fun SpecialThanksContent() {
                         Modifier.size(92.dp).clip(CircleShape).background(ChipBg)
                             .border(3.dp, ChipBg, CircleShape)
                     ) {
-                        CoverImage(person.avatarUrl, Modifier.fillMaxSize())
+                        CoverImage(person.avatarUrl, Modifier.fillMaxSize(), noCache = true)
                     }
                     Spacer(Modifier.height(16.dp))
                     Text(person.name, color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
@@ -9606,7 +9899,8 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                     for (i in 0 until arr.length()) {
                         val o = arr.optJSONObject(i) ?: continue
                         add(LocalSong(o.optLong("id"), o.optString("title"), o.optString("artist"),
-                            o.optString("album"), o.optLong("duration"), Uri.parse(o.optString("uri"))))
+                            o.optString("album"), o.optLong("duration"), Uri.parse(o.optString("uri")),
+                            o.optString("folder"), o.optLong("dateAdded")))
                     }
                 }
             }
@@ -9615,6 +9909,9 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     var loading by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
+    var localTab by remember { mutableStateOf("songs") }
+    var localSort by remember { mutableStateOf("default") }
+    var localSortMenuOpen by remember { mutableStateOf(false) }
     var hasPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -9635,7 +9932,8 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                 result.forEach { song ->
                     arr.put(org.json.JSONObject().put("id", song.id).put("title", song.title)
                         .put("artist", song.artist).put("album", song.album)
-                        .put("duration", song.durationMs).put("uri", song.uri.toString()))
+                        .put("duration", song.durationMs).put("uri", song.uri.toString())
+                        .put("folder", song.folder).put("dateAdded", song.dateAdded))
                 }
                 localPrefs.edit().putString("local_songs_cache", arr.toString())
                     .putBoolean("local_songs_scanned", true).apply()
@@ -9658,8 +9956,19 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
         )
     }
     LaunchedEffect(Unit) { if (forceScan) scan() else if (hasPermission && !localPrefs.getBoolean("local_songs_scanned", false)) reload() }
-    val filtered = if (query.isBlank()) songs else songs.filter {
-        it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true)
+    val filteredBase = if (query.isBlank()) songs.toList() else songs.filter {
+        it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true) || it.folder.contains(query, true)
+    }
+    val filtered = when (localSort) {
+        "name" -> filteredBase.sortedBy { it.title.lowercase() }
+        "recent" -> filteredBase.sortedByDescending { it.dateAdded }
+        else -> filteredBase
+    }
+    val localGroups: List<Pair<String, List<LocalSong>>> = when (localTab) {
+        "albums" -> filtered.groupBy { it.album.ifBlank { "未知专辑" } }.entries.sortedBy { it.key.lowercase() }.map { it.key to it.value }
+        "artists" -> filtered.groupBy { it.artist.ifBlank { "未知歌手" } }.entries.sortedBy { it.key.lowercase() }.map { it.key to it.value }
+        "folders" -> filtered.groupBy { it.folder.ifBlank { "根目录" } }.entries.sortedBy { it.key.lowercase() }.map { it.key to it.value }
+        else -> emptyList()
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
@@ -9733,13 +10042,58 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                 }
             }
             Spacer(Modifier.height(14.dp))
+            Surface(color = CardBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.padding(5.dp)) {
+                    listOf("songs" to "歌曲", "albums" to "专辑", "artists" to "歌手", "folders" to "文件夹").forEach { (value, label) ->
+                        val selected = localTab == value
+                        Surface(
+                            color = if (selected) VinylOrange else Color.Transparent,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.weight(1f).clickable { localTab = value }
+                        ) {
+                            Text(
+                                label,
+                                color = if (selected) OnPrimary else Muted,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
             Surface(color = CardBg, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("全部歌曲", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            when (localTab) { "albums" -> "全部专辑"; "artists" -> "全部歌手"; "folders" -> "全部文件夹"; else -> "全部歌曲" },
+                            color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold
+                        )
                         Spacer(Modifier.width(10.dp))
-                        Text("${filtered.size} 首", color = Muted, fontSize = 13.sp)
+                        Text(
+                            if (localTab == "songs") "${filtered.size} 首" else "${localGroups.size} 个 · ${filtered.size} 首",
+                            color = Muted, fontSize = 13.sp
+                        )
                         Spacer(Modifier.weight(1f))
+                        Box {
+                            IconButton(onClick = { localSortMenuOpen = true }) {
+                                Icon(Icons.Outlined.Sort, contentDescription = "排序", tint = Muted)
+                            }
+                            ZyDropdownMenu(expanded = localSortMenuOpen, onDismissRequest = { localSortMenuOpen = false }) {
+                                listOf(Triple("default", "默认顺序", Icons.Outlined.Sort), Triple("name", "按名称排序", Icons.Outlined.SwapVert), Triple("recent", "最近添加", Icons.Filled.Refresh)).forEach { (value, label, icon) ->
+                                    ZyDropdownMenuItem(
+                                        text = { Text(label, color = Color.Black, fontSize = 14.sp) },
+                                        leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
+                                        trailingIcon = {
+                                            if (localSort == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = { localSort = value; localSortMenuOpen = false }
+                                    )
+                                }
+                            }
+                        }
                         IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" }) {
                             Icon(Icons.Outlined.Search, contentDescription = "搜索本地音乐", tint = Muted)
                         }
@@ -9777,7 +10131,36 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                 }
             }
         }
-        itemsIndexed(filtered, key = { _, song -> song.id }) { index, song ->
+        if (localTab != "songs") {
+            itemsIndexed(localGroups, key = { _, group -> localTab + "|" + group.first }) { _, group ->
+                Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            engine.playQueue(group.second.map { QueueItem(it.title, it.artist, localUri = it.uri, album = it.album) }, 0)
+                        }.padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+                            Icon(
+                                when (localTab) { "albums" -> Icons.Filled.Album; "artists" -> Icons.Filled.Person; else -> Icons.Filled.Folder },
+                                contentDescription = null, tint = VinylOrange
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(group.first, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(5.dp).clip(CircleShape).background(VinylOrange))
+                                Spacer(Modifier.width(6.dp))
+                                Text("本地 · ${group.second.size} 首", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
+                    }
+                }
+            }
+        } else itemsIndexed(filtered, key = { _, song -> song.id }) { index, song ->
             Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable {
@@ -9875,12 +10258,12 @@ private fun landscapeGeom(
 }
 
 @Composable
-fun CoverImage(url: String, modifier: Modifier = Modifier, large: Boolean = false) {
+fun CoverImage(url: String, modifier: Modifier = Modifier, large: Boolean = false, noCache: Boolean = false) {
     val context = LocalContext.current
-    var bitmap by remember(url, large) { mutableStateOf(if (large) null else ImageCache.cached(url)) }
-    LaunchedEffect(url, large) {
+    var bitmap by remember(url, large, noCache) { mutableStateOf(if (large || noCache) null else ImageCache.cached(url)) }
+    LaunchedEffect(url, large, noCache) {
         if (url.isNotBlank() && bitmap == null) {
-            bitmap = withContext(Dispatchers.IO) { ImageCache.load(context.applicationContext, url, large) }
+            bitmap = withContext(Dispatchers.IO) { ImageCache.load(context.applicationContext, url, large, noCache) }
         }
     }
     val bmp = bitmap
