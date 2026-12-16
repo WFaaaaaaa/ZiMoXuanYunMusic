@@ -1028,7 +1028,7 @@ object DownloadManager {
             BuiltinSource.fetchSongUrl(
                 track.source,
                 if (track.source == "qq") track.qqMid else track.id.toString(),
-                track.name, track.artists
+                track.name, track.artists, track.album, 320
             ).url
         }.getOrNull()
         if (finalUrl.isNullOrBlank()) {
@@ -1346,6 +1346,12 @@ fun isMobileDataNetwork(context: Context): Boolean = runCatching {
         !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
 }.getOrDefault(false)
 
+fun isWifiNetwork(context: Context): Boolean = runCatching {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+}.getOrDefault(false)
+
 class PlayerEngine {
     private var player: ExoPlayer? = null
     var queue: List<QueueItem> = emptyList()
@@ -1418,6 +1424,11 @@ class PlayerEngine {
     private var pendingBiliUrl: String? = null
     private var attemptId = 0
     private var attemptStartedAt = 0L
+    private var attemptItem: QueueItem? = null
+    private var attemptResumeMs = 0L
+    private var attemptBuiltin: BuiltinPlayResult? = null
+    private val attemptTried = mutableSetOf<String>()
+    private var fallbackInProgress = false
     private var pendingError: String? = null
     private var failureReported = false
     var positionMs by mutableLongStateOf(0L)
@@ -1425,6 +1436,12 @@ class PlayerEngine {
     var onNeedUrl: (suspend (Long) -> Pair<String, String>?)? = null
     var onNeedQqUrl: (suspend (String, String) -> QqPlayResult?)? = null
     var playSource: String = "official"
+        set(value) {
+            if (field != value) {
+                field = value
+                BuiltinSource.clearCaches()
+            }
+        }
     var onNeedPluginUrl: (suspend (QueueItem) -> LxPlayResult?)? = null
     var resumeAfterInterrupt: Boolean = true
     var simultaneousPlay: Boolean = false
@@ -1692,36 +1709,124 @@ class PlayerEngine {
         started = false
     }
 
-    private fun beginAttempt(): Int {
+    private fun beginAttempt(item: QueueItem? = null, resumePositionMs: Long = 0L): Int {
         attemptId++
         val attempt = attemptId
-        attemptStartedAt = System.currentTimeMillis()
+        attemptStartedAt = 0L
+        attemptItem = item
+        attemptResumeMs = resumePositionMs
+        attemptBuiltin = null
+        attemptTried.clear()
+        fallbackInProgress = false
         pendingError = null
         failureReported = false
         started = false
+        return attempt
+    }
+
+    private fun armPlaybackTimeout(attempt: Int) {
+        attemptStartedAt = System.currentTimeMillis()
         scope?.launch {
             delay(5000)
             if (attempt == attemptId && !started && !failureReported) {
                 val actuallyPlaying = runCatching { player?.isPlaying == true }.getOrDefault(false)
-                if (!actuallyPlaying) {
-                    failureReported = true
-                    playing = false
-                    onError?.invoke(pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
-                }
+                if (!actuallyPlaying) handlePlaybackFailure(attempt)
             }
         }
-        return attempt
+    }
+
+    private fun gdBr(): Int {
+        val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return 320
+        if (dataSaver && !manualQualityOverride && isMobileDataNetwork(ctx)) return 128
+        val prefs = ctx.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+        val neteaseQ = prefs.getString("netease_quality", "lossless") ?: "lossless"
+        val qqQ = prefs.getString("qq_quality", "qqflac") ?: "qqflac"
+        val lossless = neteaseQ in listOf("lossless", "hires", "jyeffect", "jymaster", "sky") ||
+            qqQ in listOf("qqflac", "qqhires", "qqmaster")
+        return if (lossless && isWifiNetwork(ctx)) 740 else 320
+    }
+
+    private fun platformAndId(item: QueueItem): Pair<String, String> {
+        val platform = when {
+            item.qqMid.isNotBlank() -> "qq"
+            item.source in listOf("kugou", "kuwo", "soda", "bilibili") -> item.source
+            else -> "netease"
+        }
+        val songId = when { platform == "qq" -> item.qqMid; platform == "netease" -> item.neteaseId.toString(); else -> item.extraId }
+        return platform to songId
+    }
+
+    private fun handlePlaybackFailure(attempt: Int) {
+        if (attempt != attemptId || started || failureReported || fallbackInProgress) return
+        val item = attemptItem
+        if (item == null || item.localUri != null) {
+            failureReported = true
+            playing = false
+            onError?.invoke(pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
+            return
+        }
+        fallbackInProgress = true
+        scope?.launch {
+            val (platform, songId) = platformAndId(item)
+            var next: BuiltinPlayResult? = null
+            val current = attemptBuiltin
+            if (current?.kind == "gd" && current.br > 128) {
+                val lower = if (current.br > 320) 320 else 128
+                next = withContext(Dispatchers.IO) {
+                    BuiltinSource.fetchGd(platform, songId, item.title, item.artist, item.album, lower)
+                }
+                if (next?.url.isNullOrBlank()) next = null
+            }
+            if (next == null && current == null && "builtin" !in attemptTried) {
+                attemptTried.add("builtin")
+                val builtinResult = withContext(Dispatchers.IO) {
+                    BuiltinSource.fetchSongUrl(platform, songId, item.title, item.artist, item.album, gdBr())
+                }
+                if (!builtinResult.url.isNullOrBlank()) {
+                    next = builtinResult
+                    if (builtinResult.kind == "backup") attemptTried.add("backup")
+                    if (builtinResult.rateLimited && builtinResult.error.isNotBlank()) {
+                        onError?.invoke(builtinResult.error + "，已切换备用音源")
+                    }
+                }
+            }
+            if (next == null && "backup" !in attemptTried) {
+                attemptTried.add("backup")
+                val backup = withContext(Dispatchers.IO) { BuiltinSource.fetchBackup(platform, songId) }
+                if (!backup.url.isNullOrBlank()) next = backup
+            }
+            if (attempt != attemptId) return@launch
+            if (next != null) {
+                attemptBuiltin = next
+                qualityLabel = next.qualityLabel
+                fallbackInProgress = false
+                started = false
+                withContext(Dispatchers.Main) {
+                    if (attempt == attemptId) startPlayer(next.url!!, attempt, attemptResumeMs)
+                }
+                return@launch
+            }
+            var failureMessage: String? = null
+            val url = resolvePlayUrl(item, attempt, excludeBuiltin = true) { failureMessage = it }
+            if (attempt != attemptId) return@launch
+            fallbackInProgress = false
+            if (url != null) {
+                started = false
+                withContext(Dispatchers.Main) {
+                    if (attempt == attemptId) startPlayer(url, attempt, attemptResumeMs)
+                }
+            } else {
+                failureReported = true
+                playing = false
+                onError?.invoke(failureMessage ?: pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
+            }
+        }
     }
 
     private fun recordPendingError(attempt: Int, message: String) {
         if (attempt != attemptId || started) return
         pendingError = message
-        val elapsed = System.currentTimeMillis() - attemptStartedAt
-        if (elapsed >= 5000 && !failureReported) {
-            failureReported = true
-            playing = false
-            onError?.invoke(message)
-        }
+        if (attemptStartedAt > 0) handlePlaybackFailure(attempt)
     }
 
     fun playAt(i: Int, resumePositionMs: Long = 0L) {
@@ -1737,7 +1842,7 @@ class PlayerEngine {
                 dataReminded = false
             }
         }
-        val attempt = beginAttempt()
+        val attempt = beginAttempt(item, resumePositionMs)
         scope?.launch {
             var failureMessage: String? = null
             val source: Any? = when {
@@ -1776,7 +1881,7 @@ class PlayerEngine {
     }
 
 
-    private suspend fun resolvePlayUrl(item: QueueItem, attempt: Int, onFailure: (String) -> Unit): String? {
+    private suspend fun resolvePlayUrl(item: QueueItem, attempt: Int, excludeBuiltin: Boolean = false, onFailure: (String) -> Unit): String? {
         pendingSoda = null
         pendingBiliUrl = null
         val platform = when {
@@ -1789,6 +1894,8 @@ class PlayerEngine {
         var builtinError = ""
         var pluginError = ""
         suspend fun official(): String? {
+            if ("official" in attemptTried) return null
+            attemptTried.add("official")
             if (platform == "bilibili") {
                 val result = withContext(Dispatchers.IO) { Bilibili.playUrl(item.extraId) }
                 if (result.first.isNullOrBlank()) { officialError = result.second; return null }
@@ -1840,18 +1947,27 @@ class PlayerEngine {
             return url
         }
         suspend fun builtin(): String? {
+            if (excludeBuiltin || "builtin" in attemptTried) return null
+            attemptTried.add("builtin")
             val result = withContext(Dispatchers.IO) {
-                BuiltinSource.fetchSongUrl(platform, songId, item.title, item.artist)
+                BuiltinSource.fetchSongUrl(platform, songId, item.title, item.artist, item.album, gdBr())
             }
             val url = result.url
             if (url.isNullOrBlank()) {
                 builtinError = result.error.ifBlank { "内置音源拿不到播放地址" }
                 return null
             }
-            if (attempt == attemptId) qualityLabel = result.qualityLabel
+            if (attempt == attemptId) {
+                qualityLabel = result.qualityLabel
+                attemptBuiltin = result
+                if (result.kind == "backup") attemptTried.add("backup")
+                if (result.rateLimited && result.error.isNotBlank()) onError?.invoke(result.error + "，已切换备用音源")
+            }
             return url
         }
         suspend fun plugin(): String? {
+            if ("plugin" in attemptTried) return null
+            attemptTried.add("plugin")
             val result = onNeedPluginUrl?.invoke(item)
             val pluginUrl = result?.url
             if (pluginUrl.isNullOrBlank()) {
@@ -1962,6 +2078,7 @@ class PlayerEngine {
             }
             mp.prepare()
             mp.playWhenReady = true
+            armPlaybackTimeout(attempt)
         }.onFailure {
             recordPendingError(attempt, "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
         }
@@ -10361,7 +10478,7 @@ private fun KuwoWebLoginDialog(
     onSuccess: (String) -> Unit,
     onToast: (String) -> Unit
 ) {
-    var status by remember { mutableStateOf("请在下方页面登录酷我音乐，登录成功后会自动保存") }
+    var status by remember { mutableStateOf("已打开酷我电脑版页面并自动点登录，请在弹窗里完成登录，成功后自动保存") }
     var captured by remember { mutableStateOf(false) }
     ZyDialog(
         onDismissRequest = onDismiss,
@@ -10386,13 +10503,30 @@ private fun KuwoWebLoginDialog(
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 settings.userAgentString =
-                                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                settings.setSupportZoom(true)
+                                settings.builtInZoomControls = true
+                                settings.displayZoomControls = false
                                 val cookieManager = android.webkit.CookieManager.getInstance()
                                 cookieManager.setAcceptCookie(true)
                                 cookieManager.setAcceptThirdPartyCookies(this, true)
                                 webViewClient = object : android.webkit.WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: android.webkit.WebView?,
+                                        request: android.webkit.WebResourceRequest?
+                                    ): Boolean {
+                                        val u = request?.url?.toString().orEmpty()
+                                        if (u.contains(".apk", true) || u.contains("download", true) && u.contains("kuwo", true)) return true
+                                        return false
+                                    }
                                     override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
                                         super.onPageFinished(view, url)
+                                        view?.evaluateJavascript(
+                                            "(function(){var els=document.querySelectorAll('a,button,span,div');for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();if(t==='登录'||t==='立即登录'){els[i].click();return 'clicked';}}return 'notfound';})()",
+                                            null
+                                        )
                                         if (captured) return
                                         val urls = listOf(
                                             "https://www.kuwo.cn", "https://m.kuwo.cn",
@@ -10608,14 +10742,21 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     }
 
     var completingCover by remember { mutableStateOf(false) }
+    var coverDone by remember { mutableIntStateOf(0) }
+    var coverTotal by remember { mutableIntStateOf(0) }
+    var coverCurrent by remember { mutableStateOf("") }
     fun smartCompleteCover(targets: List<LocalSong>) {
         if (targets.isEmpty() || completingCover) return
         completingCover = true
-        onToast("正在智能补全 ${targets.size} 首的封面…")
+        coverDone = 0
+        coverTotal = targets.size
+        coverCurrent = targets.first().title
         scope.launch {
             var success = 0
-            val updated = withContext(Dispatchers.IO) {
-                targets.map { song ->
+            val updated = mutableListOf<LocalSong>()
+            for (song in targets) {
+                coverCurrent = song.title
+                val result = withContext(Dispatchers.IO) {
                     runCatching {
                         fun norm(v: String) = v.lowercase()
                             .replace(Regex("[\\s\\-_/·・,，.。!！?？'\"“”‘’()（）\\[\\]【】]"), "")
@@ -10653,6 +10794,8 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                         }
                     }.getOrDefault(song)
                 }
+                updated.add(result)
+                coverDone++
             }
             updated.forEach { newSong ->
                 val idx = songs.indexOfFirst { it.id == newSong.id }
@@ -10670,6 +10813,29 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                 if (success > 0) "智能补全完成，成功 $success 首，未匹配 ${targets.size - success} 首"
                 else "没有匹配到可补全的封面，换个歌名歌手再试试"
             )
+        }
+    }
+    if (completingCover) {
+        ZyDialog(onDismissRequest = {}) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                Column(modifier = Modifier.padding(22.dp)) {
+                    Text("智能补全封面", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "正在匹配：$coverCurrent",
+                        color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    LinearProgressIndicator(
+                        progress = { if (coverTotal == 0) 0f else coverDone.toFloat() / coverTotal },
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                        color = VinylOrange,
+                        trackColor = ChipBg
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text("$coverDone / $coverTotal", color = Muted, fontSize = 13.sp)
+                }
+            }
         }
     }
     val selectedSongs = songs.filter { it.id in selectedIds }
