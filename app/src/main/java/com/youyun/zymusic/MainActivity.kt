@@ -3392,7 +3392,7 @@ fun ZYMusicApp() {
                                                 when (route.playlist.source) {
                                                     "qq" -> QqMusic.fetchAlbumTracks(route.playlist.extraId, route.playlist.name, qqCookie.ifBlank { null })
                                                     "kugou" -> Platforms.kugouAlbumTracks(route.playlist.extraId.ifBlank { route.playlist.id.toString() })
-                                                    "kuwo" -> Platforms.kuwoAlbumTracks(route.playlist.name, route.playlist.extraId)
+                                                    "kuwo" -> Platforms.kuwoAlbumTracks(route.playlist.name, "")
                                                     "soda" -> Platforms.sodaSearch(route.playlist.name).filter { it.album == route.playlist.name }
                                                         .ifEmpty { Platforms.sodaSearch(route.playlist.name) }
                                                     else -> Netease.fetchAlbumTracks(route.playlist.id, cookie.ifBlank { null })
@@ -8238,7 +8238,7 @@ fun SettingsScreen(
 
 private fun httpGetText(url: String, accept: String = "*/*"): Pair<String, String> {
     return try {
-        val conn = java.net.URL(finalUrl).openConnection() as java.net.HttpURLConnection
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
         conn.connectTimeout = 12000
         conn.readTimeout = 15000
         conn.instanceFollowRedirects = true
@@ -10904,100 +10904,6 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                     )
                 }
             }
-    }
-
-    if (showHiddenSheet) {
-        val hiddenPlaylists = allPlaylists.filter { (it.source + ":" + it.id) in hiddenKeys }
-        val hiddenCustom = customNames.filter { "custom:$it" in hiddenKeys }
-        ModalBottomSheet(
-            onDismissRequest = { showHiddenSheet = false },
-            containerColor = CardBg,
-            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-            tonalElevation = 0.dp
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("已隐藏的歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (hiddenKeys.isNotEmpty()) {
-                        Text("全部恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                hiddenKeys = emptySet()
-                                savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
-                                showHiddenSheet = false
-                                onToast("已恢复全部隐藏歌单")
-                            }.padding(vertical = 6.dp))
-                    }
-                    IconButton(onClick = { showHiddenSheet = false }) {
-                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text("平台歌单删除只是从这里隐藏，恢复后会重新显示", color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
-                Spacer(Modifier.height(6.dp))
-                if (hiddenPlaylists.isEmpty() && hiddenCustom.isEmpty()) {
-                    Text("没有已隐藏的歌单", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
-                }
-                hiddenCustom.forEach { name ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CoverImage(customPlaylistCoverPath(prefs, name), Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("本地歌单", color = Muted, fontSize = 12.sp)
-                        }
-                        Text("恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                hiddenKeys = hiddenKeys - "custom:$name"
-                                savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
-                                onToast("已恢复「$name」")
-                            }.padding(8.dp))
-                    }
-                }
-                hiddenPlaylists.forEach { playlist ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CoverImage(playlist.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(nameOverrides[playlist.source + ":" + playlist.id] ?: playlist.name,
-                                color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${platformLabel(playlist.source)} · ${playlist.trackCount} 首", color = Muted, fontSize = 12.sp)
-                        }
-                        Text("恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                hiddenKeys = hiddenKeys - (playlist.source + ":" + playlist.id)
-                                savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
-                                onToast("已恢复「${playlist.name}」")
-                            }.padding(8.dp))
-                    }
-                }
-                val unknownHidden = hiddenKeys.filter { key ->
-                    !key.startsWith("custom:") && hiddenPlaylists.none { it.source + ":" + it.id == key }
-                }
-                if (unknownHidden.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            hiddenKeys = hiddenKeys - unknownHidden.toSet()
-                            savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
-                            onToast("已清理 ${unknownHidden.size} 条失效隐藏记录")
-                        }.padding(vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.Delete, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(18.dp))
-                        Text("清理失效隐藏记录（${unknownHidden.size} 条）", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    }
-                }
-                Spacer(Modifier.height(18.dp))
-            }
-        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
