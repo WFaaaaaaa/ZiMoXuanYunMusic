@@ -101,7 +101,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Album
-import androidx.compose.material.icons.outlined.Person as OutlinedPerson
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.BarChart
@@ -6150,7 +6149,7 @@ fun PlaylistDetailScreen(
                         Triple("original", "歌单原顺序", Icons.Outlined.LibraryMusic),
                         Triple("name", "按歌曲名排序", Icons.Outlined.GraphicEq),
                         Triple("album", "按专辑名排序", Icons.Outlined.Album),
-                        Triple("artist", "按歌手名排序", Icons.OutlinedPerson)
+                        Triple("artist", "按歌手名排序", Icons.Outlined.Person)
                     ).forEach { (value, label, icon) ->
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable {
