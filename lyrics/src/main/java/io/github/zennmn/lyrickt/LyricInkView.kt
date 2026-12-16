@@ -886,12 +886,15 @@ internal class LyricInkView(
         staticLineHeight: Boolean = false,
     ): StaticLayout {
         val direction = TextDirectionHeuristics.ANYRTL_LTR
-        fun alignment(start: Int, end: Int): Layout.Alignment =
-            if (rightAligned != null && direction.isRtl(text, start, end - start) != rightAligned)
-                Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL
+        fun alignment(start: Int, end: Int): Layout.Alignment = when {
+            typography.centerAligned -> Layout.Alignment.ALIGN_CENTER
+            rightAligned != null && direction.isRtl(text, start, end - start) != rightAligned ->
+                Layout.Alignment.ALIGN_OPPOSITE
+            else -> Layout.Alignment.ALIGN_NORMAL
+        }
 
         // Android restarts bidi at each inserted newline. Keep duet rows on their assigned side.
-        val layoutText = if (rightAligned != null && '\n' in text) {
+        val layoutText = if ((rightAligned != null || typography.centerAligned) && '\n' in text) {
             SpannableStringBuilder(text).apply {
                 var start = 0
                 while (start < length) {
@@ -1289,7 +1292,7 @@ internal class LyricInkView(
             val row = Array(end - start) { columns[start + it] }
             val levels = ByteArray(row.size) { bidi.getLevelAt(row[it].offset).toByte() }
             Bidi.reorderVisually(levels, 0, row, 0, row.size)
-            var left = x + if (rightAligned) available - rowWidth else 0f
+            var left = x + when { typography.centerAligned -> (available - rowWidth) / 2f; rightAligned -> available - rowWidth; else -> 0f }
             val rubyHeight = row.maxOf { it.ruby?.height ?: 0 }
             val mainTop = y + rubyHeight
             val mainBaseline = row.maxOf { it.main.getLineBaseline(0) }

@@ -338,7 +338,8 @@ object Netease {
         val timeMs: Long,
         val text: String,
         val translation: String = "",
-        val syllables: List<LyricSyllable> = emptyList()
+        val syllables: List<LyricSyllable> = emptyList(),
+        val pronunciation: String = ""
     )
 
     fun parseLrcLines(lrc: String): List<LyricLine> {
@@ -400,36 +401,61 @@ object Netease {
         }
     }
 
+
+    private fun mergePronunciation(lines: List<LyricLine>, romaLrc: String): List<LyricLine> {
+        if (romaLrc.isBlank() || lines.isEmpty()) return lines
+        val roma = parseLrcLines(romaLrc).filter { it.text.isNotBlank() }
+        if (roma.isEmpty()) return lines
+        return lines.map { line ->
+            if (line.pronunciation.isNotBlank()) line
+            else {
+                val match = roma.minByOrNull { kotlin.math.abs(it.timeMs - line.timeMs) }
+                if (match != null && kotlin.math.abs(match.timeMs - line.timeMs) <= 800) {
+                    line.copy(pronunciation = match.text)
+                } else line
+            }
+        }
+    }
+
     fun fetchLyrics(songId: Long, cookie: String?): List<LyricLine> {
         val json = runCatching {
-            getJson("https://music.163.com/api/song/lyric?id=$songId&lv=-1&kv=-1&tv=-1", cookie)
+            getJson("https://music.163.com/api/song/lyric?id=$songId&lv=-1&kv=-1&tv=-1&rv=-1", cookie)
         }.getOrNull()
         val lrc = json?.optJSONObject("lrc")?.optString("lyric").orEmpty()
-        val plain = mergeTranslation(
-            parseLrcLines(lrc),
-            json?.optJSONObject("tlyric")?.optString("lyric").orEmpty()
+        val plain = mergePronunciation(
+            mergeTranslation(
+                parseLrcLines(lrc),
+                json?.optJSONObject("tlyric")?.optString("lyric").orEmpty()
+            ),
+            json?.optJSONObject("romalrc")?.optString("lyric").orEmpty()
         )
         val wordLines = runCatching {
             val payload = JSONObject()
                 .put("id", songId)
                 .put("cp", false)
-                .put("tv", 0).put("lv", 0).put("rv", 0).put("kv", 0)
-                .put("yv", 0).put("ytv", 0).put("yrv", 0)
+                .put("tv", 0).put("lv", 0).put("rv", -1).put("kv", 0)
+                .put("yv", 0).put("ytv", 0).put("yrv", -1)
             val result = eapiPost("/api/song/lyric/v1", payload, cookie)
             val root = JSONObject(result.body.ifBlank { "{}" })
             val yrc = root.optJSONObject("yrc")?.optString("lyric").orEmpty()
             val parsed = parseYrcLines(yrc)
             val translated = root.optJSONObject("ytlrc")?.optString("lyric").orEmpty()
                 .ifBlank { root.optJSONObject("tlyric")?.optString("lyric").orEmpty() }
-            mergeTranslation(parsed, translated)
+            val roma = root.optJSONObject("yromalrc")?.optString("lyric").orEmpty()
+                .ifBlank { root.optJSONObject("romalrc")?.optString("lyric").orEmpty() }
+                .ifBlank { json?.optJSONObject("romalrc")?.optString("lyric").orEmpty() }
+            mergePronunciation(mergeTranslation(parsed, translated), roma)
         }.getOrDefault(emptyList())
         if (wordLines.size >= 3 && wordLines.count { it.syllables.size >= 2 } * 2 >= wordLines.size) {
             return wordLines.map { line ->
-                if (line.translation.isNotBlank()) line
+                if (line.translation.isNotBlank() && line.pronunciation.isNotBlank()) line
                 else {
                     val match = plain.minByOrNull { kotlin.math.abs(it.timeMs - line.timeMs) }
                     if (match != null && kotlin.math.abs(match.timeMs - line.timeMs) <= 600) {
-                        line.copy(translation = match.translation)
+                        line.copy(
+                            translation = match.translation,
+                            pronunciation = line.pronunciation.ifBlank { match.pronunciation }
+                        )
                     } else line
                 }
             }

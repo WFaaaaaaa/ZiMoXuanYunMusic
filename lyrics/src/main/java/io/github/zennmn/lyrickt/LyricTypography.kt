@@ -39,6 +39,7 @@ public data class LyricTypography(
     val textSizeOffsetSp: Float = 0f,
     val lineSpacingOffsetDp: Float = 0f,
     val pronunciationAsPrimary: Boolean = false,
+    val centerAligned: Boolean = false,
 ) {
     init {
         require(listOfNotNull(mainTextSizeSp, backgroundTextSizeSp, translationTextSizeSp,

@@ -16,11 +16,13 @@ object Platforms {
         conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
         headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
         return conn.inputStream.bufferedReader().use { it.readText() }
+            .replace("<!--KG_TAG_RES_START-->", "").replace("<!--KG_TAG_RES_END-->", "").trim()
     }
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     @Volatile var kugouCookie: String = ""
     @Volatile var sodaCookie: String = ""
+    @Volatile var kuwoCookie: String = ""
 
     private fun md5Hex(value: String): String =
         MessageDigest.getInstance("MD5").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -371,6 +373,182 @@ object Platforms {
         val lrc = String(android.util.Base64.decode(content, android.util.Base64.DEFAULT), Charsets.UTF_8)
         parseLrc(lrc)
     }.getOrDefault(emptyList())
+
+
+    // ---------- 酷我 ----------
+    private fun kuwoField(chunk: String, key: String): String {
+        val m = Regex("'" + key + "':'((?:[^'\\]|\\.)*)'").find(chunk)
+            ?: Regex("\"" + key + "\":\"((?:[^\"\\]|\\.)*)\"").find(chunk)
+            ?: return ""
+        return m.groupValues[1]
+            .replace("&nbsp;", " ").replace("&amp;", "&").replace("\\/", "/")
+            .replace(Regex("&#(\\d+);")) { it.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: "" }
+            .trim()
+    }
+
+    private fun kuwoChunks(body: String, listKey: String): List<String> {
+        val start = body.indexOf("'$listKey':[")
+        if (start < 0) return emptyList()
+        return body.substring(start).split("},{")
+            .map { it.trim().trim('[', ']', '{', '}') }
+            .filter { it.contains("':'") }
+    }
+
+    private fun kuwoSearchRaw(keyword: String, ft: String, rn: Int = 30): String = runCatching {
+        get(
+            "https://search.kuwo.cn/r.s?all=${enc(keyword)}&ft=$ft&itemset=web_2013&client=kt&pn=0&rn=$rn" +
+                "&rformat=json&encoding=utf8&vermerge=1&mobi=1&vipver=MUSIC_9.0.5.0_W1",
+            if (kuwoCookie.isNotBlank()) mapOf("Cookie" to kuwoCookie) else emptyMap()
+        )
+    }.getOrDefault("")
+
+    private fun kuwoTrackFromChunk(chunk: String): NeteaseTrack? {
+        val rid = kuwoField(chunk, "DC_TARGETID").ifBlank { kuwoField(chunk, "MUSICRID").substringAfter("_") }
+        val name = kuwoField(chunk, "SONGNAME").ifBlank { kuwoField(chunk, "NAME") }
+        if (rid.isBlank() || rid == "0" || name.isBlank()) return null
+        val pic = kuwoField(chunk, "hts_MVPIC").ifBlank { kuwoField(chunk, "MVPIC") }
+            .ifBlank { kuwoField(chunk, "PICPATH").let { if (it.isBlank()) "" else "https://img1.kuwo.cn/star/albumcover/$it" } }
+        return NeteaseTrack(
+            id = rid.toLongOrNull() ?: 0L, name = name,
+            artists = kuwoField(chunk, "ARTIST").ifBlank { "未知歌手" },
+            album = kuwoField(chunk, "ALBUM"),
+            coverUrl = pic.replace("http://", "https://"),
+            durationMs = (kuwoField(chunk, "DURATION").toLongOrNull() ?: 0L) * 1000,
+            source = "kuwo", extraId = rid
+        )
+    }
+
+    fun kuwoSearch(keyword: String): List<NeteaseTrack> =
+        kuwoChunks(kuwoSearchRaw(keyword, "music"), "abslist").mapNotNull { kuwoTrackFromChunk(it) }.distinctBy { it.extraId }
+
+    fun kuwoSearchPlaylists(keyword: String): List<NeteasePlaylist> =
+        kuwoChunks(kuwoSearchRaw(keyword, "playlist", 24), "abslist").mapNotNull { chunk ->
+            val id = kuwoField(chunk, "playlistid").toLongOrNull() ?: return@mapNotNull null
+            val name = kuwoField(chunk, "name")
+            if (name.isBlank()) return@mapNotNull null
+            NeteasePlaylist(id, name,
+                kuwoField(chunk, "hts_pic").ifBlank { kuwoField(chunk, "pic") }.replace("http://", "https://"),
+                kuwoField(chunk, "songnum").toIntOrNull() ?: 0,
+                kuwoField(chunk, "playcnt").toLongOrNull() ?: 0L, source = "kuwo")
+        }.distinctBy { it.id }
+
+    fun kuwoSearchAlbums(keyword: String): List<Netease.SearchAlbum> =
+        kuwoChunks(kuwoSearchRaw(keyword, "album", 24), "albumlist").mapNotNull { chunk ->
+            val id = kuwoField(chunk, "albumid").toLongOrNull() ?: return@mapNotNull null
+            val name = kuwoField(chunk, "name")
+            if (name.isBlank()) return@mapNotNull null
+            Netease.SearchAlbum(id, name, kuwoField(chunk, "artist"),
+                kuwoField(chunk, "hts_img").ifBlank { kuwoField(chunk, "img") }.replace("http://", "https://"),
+                source = "kuwo", extraId = id.toString())
+        }.distinctBy { it.id }
+
+    fun kuwoSearchArtists(keyword: String): List<Netease.SearchArtist> =
+        kuwoChunks(kuwoSearchRaw(keyword, "artist", 24), "abslist").mapNotNull { chunk ->
+            val id = kuwoField(chunk, "ARTISTID").toLongOrNull() ?: return@mapNotNull null
+            val name = kuwoField(chunk, "ARTIST")
+            if (name.isBlank()) return@mapNotNull null
+            val picPath = kuwoField(chunk, "PICPATH")
+            Netease.SearchArtist(id, name,
+                if (picPath.isBlank()) "" else "https://img1.kuwo.cn/star/starheads/$picPath",
+                kuwoField(chunk, "ALBUMNUM").toIntOrNull() ?: 0,
+                kuwoField(chunk, "SONGNUM").toIntOrNull() ?: 0,
+                source = "kuwo", extraId = id.toString())
+        }.distinctBy { it.id }
+
+    fun kuwoRecommended(): List<NeteasePlaylist> = runCatching {
+        val body = get(
+            "https://wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList?loginUid=0&loginSid=0&appUid=76039576&pn=1&rn=30&order=hot",
+            if (kuwoCookie.isNotBlank()) mapOf("Cookie" to kuwoCookie) else emptyMap()
+        )
+        val arr = JSONObject(body).optJSONObject("data")?.optJSONArray("data") ?: return emptyList()
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optString("id").toLongOrNull() ?: return@mapNotNull null
+            NeteasePlaylist(id, o.optString("name"), o.optString("img").replace("http://", "https://"),
+                o.optString("total").toIntOrNull() ?: 0,
+                o.optString("listencnt").toLongOrNull() ?: 0L, source = "kuwo")
+        }.filter { it.name.isNotBlank() }
+    }.getOrDefault(emptyList())
+
+    fun kuwoPlaylistTracks(id: Long): List<NeteaseTrack> = runCatching {
+        val body = get(
+            "https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=$id&pn=0&rn=200&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1",
+            if (kuwoCookie.isNotBlank()) mapOf("Cookie" to kuwoCookie) else emptyMap()
+        )
+        val arr = JSONObject(body).optJSONArray("musiclist") ?: return emptyList()
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val rid = o.optString("id").ifBlank { o.optString("musicrid").substringAfter("_") }
+            val name = o.optString("name")
+            if (rid.isBlank() || name.isBlank()) return@mapNotNull null
+            NeteaseTrack(rid.toLongOrNull() ?: 0L, name,
+                o.optString("artist").ifBlank { "未知歌手" }, o.optString("album"),
+                o.optString("albumpic").replace("http://", "https://"),
+                (o.optString("duration").toLongOrNull() ?: 0L) * 1000,
+                source = "kuwo", extraId = rid)
+        }
+    }.getOrDefault(emptyList())
+
+    fun kuwoAlbumTracks(albumName: String, artist: String): List<NeteaseTrack> {
+        val list = kuwoSearch(listOf(albumName, artist).filter { it.isNotBlank() }.joinToString(" "))
+        return list.filter { it.album.contains(albumName, true) || albumName.contains(it.album, true) }.ifEmpty { list }
+    }
+
+    fun kuwoArtistTracks(artistName: String): List<NeteaseTrack> =
+        kuwoSearch(artistName).filter { it.artists.contains(artistName, true) }.ifEmpty { kuwoSearch(artistName) }
+
+    fun kuwoPlayUrl(extraId: String): Pair<String?, String> {
+        val rid = extraId.substringBefore("|").trim()
+        if (rid.isBlank()) return null to "酷我缺少歌曲 ID"
+        for (format in listOf("mp3", "aac|mp3")) {
+            val url = runCatching {
+                get("http://antiserver.kuwo.cn/anti.s?format=$format&rid=MUSIC_$rid&type=convert_url&response=url",
+                    if (kuwoCookie.isNotBlank()) mapOf("Cookie" to kuwoCookie) else emptyMap()).trim()
+            }.getOrDefault("")
+            if (url.startsWith("http")) return url to "酷我"
+        }
+        return null to if (kuwoCookie.isBlank()) "酷我拿不到播放地址，请在设置-音源登录酷我后重试"
+        else "酷我拿不到播放地址（可能需会员或版权受限）"
+    }
+
+    fun kuwoLyrics(extraId: String, title: String, artist: String): List<Netease.LyricLine> {
+        val rid = extraId.substringBefore("|").trim()
+        val direct = runCatching {
+            val body = get("https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=$rid&httpsStatus=1")
+            val arr = JSONObject(body.substring(body.indexOf('{'))).optJSONObject("data")?.optJSONArray("lrclist")
+                ?: return@runCatching emptyList()
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val text = o.optString("lineLyric").trim()
+                val sec = o.optString("time").toDoubleOrNull() ?: return@mapNotNull null
+                if (text.isBlank()) null else Netease.LyricLine((sec * 1000).toLong(), text)
+            }.sortedBy { it.timeMs }
+        }.getOrDefault(emptyList())
+        return direct.ifEmpty { BuiltinSource.fetchLyrics(title, artist) }
+    }
+
+    fun kuwoUserPlaylists(): List<NeteasePlaylist> {
+        if (kuwoCookie.isBlank()) return emptyList()
+        val fields = cookieFields(kuwoCookie)
+        val uid = listOf("uid", "userid", "userId", "loginUid", "kw_uid")
+            .firstNotNullOfOrNull { fields[it]?.takeIf { v -> v.isNotBlank() && v != "0" } }
+            ?: Regex("(?:uid|userid)[^0-9]{0,4}(\\d{4,})").find(kuwoCookie)?.groupValues?.get(1)
+            ?: return emptyList()
+        val list = runCatching {
+            kuwoChunks(
+                get("https://search.kuwo.cn/r.s?all=$uid&ft=playlist&itemset=web_2013&client=kt&pn=0&rn=50&rformat=json&encoding=utf8",
+                    mapOf("Cookie" to kuwoCookie)), "abslist"
+            ).mapNotNull { chunk ->
+                if (kuwoField(chunk, "uid") != uid && kuwoField(chunk, "userid") != uid) return@mapNotNull null
+                val id = kuwoField(chunk, "playlistid").toLongOrNull() ?: return@mapNotNull null
+                NeteasePlaylist(id, kuwoField(chunk, "name"),
+                    kuwoField(chunk, "hts_pic").ifBlank { kuwoField(chunk, "pic") },
+                    kuwoField(chunk, "songnum").toIntOrNull() ?: 0,
+                    kuwoField(chunk, "playcnt").toLongOrNull() ?: 0L, source = "kuwo")
+            }
+        }.getOrDefault(emptyList())
+        return list
+    }
 
     // ---------- 汽水音乐（搜索 + 加密流播放） ----------
     fun sodaSearch(keyword: String): List<NeteaseTrack> {
