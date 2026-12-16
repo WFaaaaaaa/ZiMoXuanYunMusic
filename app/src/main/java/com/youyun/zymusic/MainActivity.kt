@@ -97,6 +97,12 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.PlaylistAdd
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.Person as OutlinedPerson
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Person
@@ -1327,7 +1333,6 @@ class PlayerEngine {
         when {
             queue.isEmpty() -> {
                 index = -1
-                finishFadeInstant()
                 runCatching { player?.pause() }
                 playing = false
                 currentTitle = ""
@@ -1368,10 +1373,6 @@ class PlayerEngine {
     var pauseOnHeadsetDisconnect: Boolean = true
     var dataReminder: Boolean = true
     var dataSaver: Boolean = false
-    var crossfadeEnabled: Boolean = false
-    private var fadingPlayer: ExoPlayer? = null
-    private var fadeJob: kotlinx.coroutines.Job? = null
-    private var preCrossfadeAttempt: Int = -1
     private var startedAttempt: Int = -1
     var manualQualityOverride: Boolean = false
     var dataReminderSignal by mutableIntStateOf(0)
@@ -1435,7 +1436,6 @@ class PlayerEngine {
                 pauseOnHeadsetDisconnect && player?.isPlaying == true
             ) {
                 pausedByInterrupt = false
-                finishFadeInstant()
                 runCatching { player?.pause() }
                 playing = false
                 updateMediaService()
@@ -1453,7 +1453,6 @@ class PlayerEngine {
                     if (resumeAfterInterrupt && change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                         pausedByInterrupt = true
                     }
-                    finishFadeInstant()
                     runCatching { player?.pause() }
                     playing = false
                 }
@@ -1462,13 +1461,12 @@ class PlayerEngine {
                 if (resumeAfterInterrupt) {
                     if (player?.isPlaying == true) {
                         pausedByInterrupt = true
-                        finishFadeInstant()
                         runCatching { player?.pause() }
                         playing = false
                     }
                 } else {
                     ducked = true
-                    finishFadeInstant()
+                    runCatching { player?.volume = 0.2f }
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
@@ -1486,35 +1484,6 @@ class PlayerEngine {
                     }
                 }
             }
-        }
-    }
-
-    private fun finishFadeInstant() {
-        fadeJob?.cancel()
-        fadeJob = null
-        runCatching { fadingPlayer?.release() }
-        fadingPlayer = null
-        runCatching { player?.volume = if (ducked) 0.2f else 1f }
-    }
-
-    private fun startCrossfade(old: ExoPlayer, current: ExoPlayer) {
-        fadeJob?.cancel()
-        val target = if (ducked) 0.2f else 1f
-        val oldStart = runCatching { old.volume }.getOrDefault(1f).coerceIn(0f, 1f)
-        fadeJob = scope?.launch(Dispatchers.Main) {
-            val steps = 50
-            for (step in 1..steps) {
-                delay(50)
-                if (player !== current || fadingPlayer !== old) return@launch
-                val t = step.toFloat() / steps
-                val angle = t * Math.PI / 2
-                runCatching { current.volume = (kotlin.math.sin(angle) * target).toFloat() }
-                runCatching { old.volume = (kotlin.math.cos(angle) * oldStart).toFloat() }
-            }
-            runCatching { old.release() }
-            if (fadingPlayer === old) fadingPlayer = null
-            runCatching { current.volume = target }
-            fadeJob = null
         }
     }
 
@@ -1599,13 +1568,6 @@ class PlayerEngine {
                         positionMs = p.currentPosition
                         durationMs = p.duration.coerceAtLeast(0)
                         playing = p.isPlaying
-                        if (crossfadeEnabled && p.isPlaying && durationMs > 10_000 &&
-                            durationMs - positionMs in 1..3_200 && preCrossfadeAttempt != attemptId &&
-                            (repeatOne || queue.size > 1)
-                        ) {
-                            preCrossfadeAttempt = attemptId
-                            if (repeatOne) playAt(index) else next()
-                        }
                     }
                 }
                 delay(50)
@@ -1857,17 +1819,7 @@ class PlayerEngine {
         if (attempt != attemptId) return
         runCatching {
             val oldPlayer = player
-            val doFade = crossfadeEnabled && oldPlayer != null &&
-                runCatching { oldPlayer.isPlaying }.getOrDefault(false) && resumePositionMs <= 0
-            fadeJob?.cancel()
-            fadeJob = null
-            runCatching { fadingPlayer?.takeIf { it !== oldPlayer }?.release() }
-            fadingPlayer = null
-            if (doFade) {
-                fadingPlayer = oldPlayer
-            } else {
-                runCatching { oldPlayer?.release() }
-            }
+            runCatching { oldPlayer?.release() }
             val ctx = AppContextHolder.context
             val sodaStream = pendingSoda?.takeIf { it.encrypted && it.url == source.toString() }
             val renderersFactory = DefaultRenderersFactory(ctx)
@@ -1894,7 +1846,7 @@ class PlayerEngine {
                 )
                 .build()
             player = mp
-            if (doFade) runCatching { mp.volume = 0f }
+            runCatching { mp.volume = if (ducked) 0.2f else 1f }
             var preparedHandled = false
             mp.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
@@ -1912,9 +1864,6 @@ class PlayerEngine {
                         startedAttempt = attempt
                         pendingError = null
                         playing = true
-                        if (doFade && oldPlayer != null && fadingPlayer === oldPlayer) {
-                            startCrossfade(oldPlayer, mp)
-                        }
                         updateMediaService()
                     } else if (state == Player.STATE_ENDED) {
                         if (repeatOne) playAt(index) else next()
@@ -2012,7 +1961,6 @@ class PlayerEngine {
         }
         if (p.isPlaying) {
             pausedByInterrupt = false
-            finishFadeInstant()
             p.pause()
             playing = false
             updateMediaService()
@@ -2048,7 +1996,6 @@ class PlayerEngine {
     }
 
     fun seekTo(ms: Long) {
-        finishFadeInstant()
         val target = ms.coerceAtLeast(0)
         runCatching { player?.seekTo(target) }
         positionMs = target
@@ -2063,10 +2010,6 @@ class PlayerEngine {
         runCatching { bassBoost?.release() }
         equalizer = null
         bassBoost = null
-        fadeJob?.cancel()
-        fadeJob = null
-        runCatching { fadingPlayer?.release() }
-        fadingPlayer = null
         player?.release()
         player = null
     }
@@ -2563,15 +2506,13 @@ fun ZYMusicApp() {
     var pauseOnHeadsetDisconnect by remember { mutableStateOf(prefs.getBoolean("pause_on_headset_disconnect", true)) }
     var dataReminder by remember { mutableStateOf(prefs.getBoolean("data_reminder", true)) }
     var dataSaver by remember { mutableStateOf(prefs.getBoolean("data_saver", false)) }
-    var crossfade by remember { mutableStateOf(prefs.getBoolean("crossfade", false)) }
     var showDataReminderDialog by remember { mutableStateOf(false) }
     LaunchedEffect(engine.dataReminderSignal) {
         if (engine.dataReminderSignal > 0) showDataReminderDialog = true
     }
-    LaunchedEffect(dataReminder, dataSaver, crossfade) {
+    LaunchedEffect(dataReminder, dataSaver) {
         engine.dataReminder = dataReminder
         engine.dataSaver = dataSaver
-        engine.crossfadeEnabled = crossfade
         engine.manualQualityOverride = false
     }
     var flowBackground by remember { mutableStateOf(prefs.getBoolean("flow_background", true)) }
@@ -3514,7 +3455,6 @@ fun ZYMusicApp() {
                             pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect,
                             dataReminder = dataReminder,
                             dataSaver = dataSaver,
-                            crossfade = crossfade,
                             flowBackground = flowBackground,
                             onFlowBackgroundChange = { value ->
                                 flowBackground = value
@@ -3560,7 +3500,6 @@ fun ZYMusicApp() {
                                     "headset" -> { pauseOnHeadsetDisconnect = value; prefs.edit().putBoolean("pause_on_headset_disconnect", value).apply() }
                                     "dataReminder" -> { dataReminder = value; prefs.edit().putBoolean("data_reminder", value).apply() }
                                     "dataSaver" -> { dataSaver = value; prefs.edit().putBoolean("data_saver", value).apply() }
-                                    "crossfade" -> { crossfade = value; prefs.edit().putBoolean("crossfade", value).apply() }
                                 }
                             },
                             themeColorName = themeColorName,
@@ -4677,10 +4616,10 @@ fun PlaylistsScreen(
         ) {
             Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CoverImage(opsCover(), Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                    CoverImage(opsCover(), Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(opsTitle(), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(opsTitle(), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(3.dp))
                         Text(
                             when (opsKind) {
@@ -4691,13 +4630,16 @@ fun PlaylistsScreen(
                             color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
+                    IconButton(onClick = { opsKind = "" }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
+                    }
                 }
-                Spacer(Modifier.height(16.dp))
-                Text("歌单操作", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
                 Spacer(Modifier.height(6.dp))
                 val pinned = opsKey() in pinnedKeys
                 listOf(
-                    Triple(Icons.Filled.PlayArrow, "播放") {
+                    Triple(Icons.Outlined.PlayArrow, "播放") {
                         when (opsKind) {
                             "fav" -> if (favoriteTracks.isEmpty()) onToast("还没有喜欢的歌曲") else engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
                             "custom" -> {
@@ -4708,26 +4650,26 @@ fun PlaylistsScreen(
                         }
                         opsKind = ""
                     },
-                    Triple(Icons.Filled.PushPin, if (pinned) "取消置顶" else "置顶歌单") {
+                    Triple(Icons.Outlined.PushPin, if (pinned) "取消置顶" else "置顶歌单") {
                         val key = opsKey()
                         pinnedKeys = if (pinned) pinnedKeys - key else pinnedKeys + key
                         savePrefStringSet(prefs, "pinned_playlists", pinnedKeys)
                         onToast(if (pinned) "已取消置顶" else "已置顶歌单")
                         opsKind = ""
                     },
-                    Triple(Icons.Filled.Image, "修改封面") {
+                    Triple(Icons.Outlined.Image, "修改封面") {
                         opsCoverPicker.launch("image/*")
                     },
-                    Triple(Icons.Filled.Edit, "重命名") {
+                    Triple(Icons.Outlined.Edit, "重命名") {
                         renameTarget = true
                     }
                 ).forEach { (icon, label, action) ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable { action() }.padding(vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().clickable { action() }.padding(vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(23.dp))
-                        Spacer(Modifier.width(16.dp))
+                        Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(18.dp))
                         Text(label, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
                     }
                 }
@@ -4750,11 +4692,11 @@ fun PlaylistsScreen(
                                 }
                             }
                             opsKind = ""
-                        }.padding(vertical = 10.dp),
+                        }.padding(vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(23.dp))
-                        Spacer(Modifier.width(16.dp))
+                        Icon(Icons.Outlined.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(18.dp))
                         Text("删除", color = Color(0xFFE5484D), fontSize = 16.sp, modifier = Modifier.weight(1f))
                     }
                 }
@@ -4765,7 +4707,7 @@ fun PlaylistsScreen(
     if (renameTarget) {
         var newName by remember(opsKind, opsCustomName, opsPlaylist?.id) { mutableStateOf(opsTitle()) }
         ZyAlertDialog(
-            icon = Icons.Filled.Edit,
+            icon = Icons.Outlined.Edit,
             title = "重命名歌单",
             confirmText = "保存",
             dismissText = "取消",
@@ -5190,7 +5132,7 @@ fun PlaylistsScreen(
                                         if (favoriteTracks.isEmpty()) onToast("还没有喜欢的歌曲")
                                         else engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
                                     }) {
-                                        Icon(Icons.Filled.ChevronRight, contentDescription = "打开", tint = Muted)
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
                                     }
                                     IconButton(onClick = { opsKind = "fav"; opsPlaylist = null; opsCustomName = null }) {
                                         Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
@@ -6198,17 +6140,17 @@ fun PlaylistDetailScreen(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                        Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
                         Spacer(Modifier.width(14.dp))
                         Text("排序方式", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.height(14.dp))
                     HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
                     listOf(
-                        Triple("original", "歌单原顺序", Icons.Filled.LibraryMusic),
-                        Triple("name", "按歌曲名排序", Icons.Filled.GraphicEq),
-                        Triple("album", "按专辑名排序", Icons.Filled.Album),
-                        Triple("artist", "按歌手名排序", Icons.Filled.Person)
+                        Triple("original", "歌单原顺序", Icons.Outlined.LibraryMusic),
+                        Triple("name", "按歌曲名排序", Icons.Outlined.GraphicEq),
+                        Triple("album", "按专辑名排序", Icons.Outlined.Album),
+                        Triple("artist", "按歌手名排序", Icons.OutlinedPerson)
                     ).forEach { (value, label, icon) ->
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable {
@@ -6238,12 +6180,12 @@ fun PlaylistDetailScreen(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CoverImage(opsTracks.first().coverUrl, Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                        CoverImage(opsTracks.first().coverUrl, Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 if (opsTracks.size == 1) opsTracks.first().name else "已选 ${opsTracks.size} 首",
-                                color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                                color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             Spacer(Modifier.height(3.dp))
@@ -6257,9 +6199,12 @@ fun PlaylistDetailScreen(
                                 color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
+                        IconButton(onClick = { showOpsSheet = false }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
+                        }
                     }
-                    Spacer(Modifier.height(16.dp))
-                    Text(if (opsTracks.size == 1) "歌曲操作" else "批量操作", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
                     Spacer(Modifier.height(6.dp))
                     listOf(
                         Triple(Icons.Filled.SkipNextIcon, "下一首播放") {
@@ -6296,11 +6241,11 @@ fun PlaylistDetailScreen(
                         }
                     ).forEach { (icon, label, action) ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().clickable { action() }.padding(vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth().clickable { action() }.padding(vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(23.dp))
-                            Spacer(Modifier.width(16.dp))
+                            Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(18.dp))
                             Text(label, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
                             if (label == "添加到歌单") {
                                 Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
@@ -6329,11 +6274,11 @@ fun PlaylistDetailScreen(
                                 if (multiSelect) multiSelect = false
                                 onToast("已移除 ${removing.size} 首")
                                 showOpsSheet = false
-                            }.padding(vertical = 10.dp),
+                            }.padding(vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(23.dp))
-                            Spacer(Modifier.width(16.dp))
+                            Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(18.dp))
                             Text("从歌单移除", color = Color(0xFFE5484D), fontSize = 16.sp, modifier = Modifier.weight(1f))
                         }
                     }
@@ -6343,6 +6288,7 @@ fun PlaylistDetailScreen(
         }
         if (showAddToSheet && addToTracks.isNotEmpty()) {
             var newName by remember { mutableStateOf("") }
+        var showCreateDialog by remember { mutableStateOf(false) }
             var names by remember { mutableStateOf(loadCustomPlaylistNames(detailPrefs)) }
             ModalBottomSheet(
                 onDismissRequest = { showAddToSheet = false },
@@ -6351,12 +6297,15 @@ fun PlaylistDetailScreen(
                 tonalElevation = 0.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
-                    Text("添加到歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("添加到歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text("创建歌单", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { showCreateDialog = true }.padding(vertical = 6.dp))
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text("已选 ${addToTracks.size} 首", color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(14.dp))
                     if (names.isEmpty()) {
-                        Text("还没有本地歌单，在下面新建一个", color = Muted, fontSize = 14.sp)
+                        Text("还没有本地歌单，点右上角创建歌单", color = Muted, fontSize = 14.sp)
                         Spacer(Modifier.height(10.dp))
                     }
                     names.forEach { name ->
@@ -6388,40 +6337,43 @@ fun PlaylistDetailScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = newName, onValueChange = { newName = it },
-                            placeholder = { Text("新建歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
-                            shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Button(
-                            onClick = {
-                                val trimmed = newName.trim()
-                                if (trimmed.isBlank()) {
-                                    onToast("先输入歌单名称")
-                                } else {
-                                    val added = addTracksToCustomPlaylist(
-                                        detailPrefs, trimmed,
-                                        addToTracks.map { it.toQueueItem().toSavedTrack() }
-                                    )
-                                    names = loadCustomPlaylistNames(detailPrefs)
-                                    onToast("已添加 $added 首到「$trimmed」")
-                                    showAddToSheet = false
-                                    if (multiSelect) {
-                                        multiSelect = false
-                                        selectedIndices.clear()
-                                    }
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = VinylOrange, contentColor = OnPrimary),
-                            shape = RoundedCornerShape(16.dp)
-                        ) { Text("创建") }
-                    }
                     Spacer(Modifier.height(24.dp))
                 }
             }
+                if (showCreateDialog) {
+                    ZyAlertDialog(
+                        icon = Icons.Outlined.LibraryMusic,
+                        title = "创建歌单",
+                        confirmText = "创建",
+                        dismissText = "取消",
+                        onDismissRequest = { showCreateDialog = false },
+                        onConfirm = {
+                        val trimmed = newName.trim()
+                        if (trimmed.isBlank()) {
+                            onToast("先输入歌单名称")
+                        } else {
+                            val added = addTracksToCustomPlaylist(
+                                detailPrefs, trimmed,
+                                addToTracks.map { it.toQueueItem().toSavedTrack() }
+                            )
+                            names = loadCustomPlaylistNames(detailPrefs)
+                            showCreateDialog = false
+                            onToast("已添加 $added 首到「$trimmed」")
+                            showAddToSheet = false
+                            if (multiSelect) {
+                                multiSelect = false
+                                selectedIndices.clear()
+                            }
+                        }
+                        }
+                    ) {
+                        OutlinedTextField(
+                            value = newName, onValueChange = { newName = it },
+                            placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
+                            shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
         }
     }
 }
@@ -7557,7 +7509,6 @@ fun SettingsScreen(
     pauseOnHeadsetDisconnect: Boolean = true,
     dataReminder: Boolean = true,
     dataSaver: Boolean = false,
-    crossfade: Boolean = false,
     flowBackground: Boolean = true,
     onFlowBackgroundChange: (Boolean) -> Unit = {},
     capsuleTint: Boolean = false,
@@ -7937,7 +7888,6 @@ fun SettingsScreen(
                         pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect,
                         dataReminder = dataReminder,
                         dataSaver = dataSaver,
-                        crossfade = crossfade,
                         onChange = onPlaybackSettingChange,
                         onToast = onToast
                     )
@@ -8770,7 +8720,6 @@ private fun PlaybackSettingsContent(
     pauseOnHeadsetDisconnect: Boolean = true,
     dataReminder: Boolean = true,
     dataSaver: Boolean = false,
-    crossfade: Boolean = false,
     onChange: (String, Boolean) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -8820,8 +8769,6 @@ private fun PlaybackSettingsContent(
             SettingsSwitchLine("数据播放提醒", dataReminder) { onChange("dataReminder", it) }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
             SettingsSwitchLine("数据播放自动省流", dataSaver) { onChange("dataSaver", it) }
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
-            SettingsSwitchLine("音乐淡入淡出", crossfade) { onChange("crossfade", it) }
         }
     }
     Spacer(Modifier.height(16.dp))
@@ -10264,21 +10211,21 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     val selectedSongs = songs.filter { it.id in selectedIds }
     if (showLocalOps && selectedSongs.isNotEmpty()) {
         ModalBottomSheet(
-            onDismissRequest = { showLocalOps = false },
+            onDismissRequest = { showLocalOps = false; if (!multiSelect) selectedIds.clear() },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
             tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange)
+                    Box(Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = VinylOrange)
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             if (selectedSongs.size == 1) selectedSongs.first().title else "已选 ${selectedSongs.size} 首",
-                            color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.height(3.dp))
@@ -10292,10 +10239,38 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                             color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
+                    IconButton(onClick = { showLocalOps = false; if (!multiSelect) selectedIds.clear() }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
+                    }
                 }
-                Spacer(Modifier.height(16.dp))
-                Text(if (selectedSongs.size == 1) "歌曲操作" else "批量操作", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
                 Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        engine.enqueueEnd(selectedSongs.map { QueueItem(it.title, it.artist, localUri = it.uri, album = it.album) })
+                        onToast("已加入播放队列 ${selectedSongs.size} 首")
+                        showLocalOps = false
+                        if (!multiSelect) selectedIds.clear()
+                    }.padding(vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.QueueMusic, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(18.dp))
+                    Text("加入播放队列", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        showLocalOps = false
+                        showMoveSheet = true
+                    }.padding(vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(18.dp))
+                    Text("移入歌单", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable {
                         val removing = selectedSongs
@@ -10307,47 +10282,23 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                         showLocalOps = false
                         exitMulti()
                         onToast("已移除 ${removing.size} 首，文件还在手机里")
-                    }.padding(vertical = 10.dp),
+                    }.padding(vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Close, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(23.dp))
-                    Spacer(Modifier.width(16.dp))
+                    Icon(Icons.Outlined.Close, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(18.dp))
                     Text("移除所选音乐", color = Color(0xFFE5484D), fontSize = 16.sp, modifier = Modifier.weight(1f))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        engine.enqueueEnd(selectedSongs.map { QueueItem(it.title, it.artist, localUri = it.uri, album = it.album) })
-                        onToast("已加入播放队列 ${selectedSongs.size} 首")
-                        showLocalOps = false
-                    }.padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.QueueMusic, contentDescription = null, tint = Ink, modifier = Modifier.size(23.dp))
-                    Spacer(Modifier.width(16.dp))
-                    Text("加入播放队列", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable {
                         showLocalOps = false
                         confirmDeleteFiles = true
-                    }.padding(vertical = 10.dp),
+                    }.padding(vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(23.dp))
-                    Spacer(Modifier.width(16.dp))
+                    Icon(Icons.Outlined.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(18.dp))
                     Text("删除音乐文件", color = Color(0xFFE5484D), fontSize = 16.sp, modifier = Modifier.weight(1f))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        showLocalOps = false
-                        showMoveSheet = true
-                    }.padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Ink, modifier = Modifier.size(23.dp))
-                    Spacer(Modifier.width(16.dp))
-                    Text("移入歌单", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                 }
                 Spacer(Modifier.height(18.dp))
             }
@@ -10355,12 +10306,12 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     }
     if (confirmDeleteFiles && selectedSongs.isNotEmpty()) {
         ZyAlertDialog(
-            icon = Icons.Filled.Delete,
+            icon = Icons.Outlined.Delete,
             title = "删除音乐文件",
             confirmText = "删除",
             dismissText = "取消",
             danger = true,
-            onDismissRequest = { confirmDeleteFiles = false },
+            onDismissRequest = { confirmDeleteFiles = false; if (!multiSelect) selectedIds.clear() },
             onConfirm = {
                 val deleting = selectedSongs
                 confirmDeleteFiles = false
@@ -10391,20 +10342,24 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     }
     if (showMoveSheet && selectedSongs.isNotEmpty()) {
         var newName by remember { mutableStateOf("") }
+        var showCreateDialog by remember { mutableStateOf(false) }
         var names by remember { mutableStateOf(loadCustomPlaylistNames(localPrefs)) }
         ModalBottomSheet(
-            onDismissRequest = { showMoveSheet = false },
+            onDismissRequest = { showMoveSheet = false; if (!multiSelect) selectedIds.clear() },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
             tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
-                Text("移入歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("移入歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("创建歌单", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { showCreateDialog = true }.padding(vertical = 6.dp))
+                }
                 Spacer(Modifier.height(6.dp))
                 Text("已选 ${selectedSongs.size} 首", color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(14.dp))
                 if (names.isEmpty()) {
-                    Text("还没有本地歌单，在下面新建一个", color = Muted, fontSize = 14.sp)
+                    Text("还没有本地歌单，点右上角创建歌单", color = Muted, fontSize = 14.sp)
                     Spacer(Modifier.height(10.dp))
                 }
                 names.forEach { name ->
@@ -10435,39 +10390,42 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = newName, onValueChange = { newName = it },
-                        placeholder = { Text("新建歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
-                        shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Button(
-                        onClick = {
-                            val trimmed = newName.trim()
-                            if (trimmed.isBlank()) {
-                                onToast("先输入歌单名称")
-                            } else {
-                                val added = addTracksToCustomPlaylist(
-                                    localPrefs, trimmed,
-                                    selectedSongs.map {
-                                        SavedTrack(it.title, it.artist, localUri = it.uri.toString(), album = it.album, source = "local")
-                                    }
-                                )
-                                names = loadCustomPlaylistNames(localPrefs)
-                                onToast("已移入 $added 首到「$trimmed」")
-                                showMoveSheet = false
-                                exitMulti()
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = VinylOrange, contentColor = OnPrimary),
-                        shape = RoundedCornerShape(16.dp)
-                    ) { Text("创建") }
-                }
                 Spacer(Modifier.height(24.dp))
             }
         }
+            if (showCreateDialog) {
+                ZyAlertDialog(
+                    icon = Icons.Outlined.LibraryMusic,
+                    title = "创建歌单",
+                    confirmText = "创建",
+                    dismissText = "取消",
+                    onDismissRequest = { showCreateDialog = false },
+                    onConfirm = {
+                    val trimmed = newName.trim()
+                    if (trimmed.isBlank()) {
+                        onToast("先输入歌单名称")
+                    } else {
+                        val added = addTracksToCustomPlaylist(
+                            localPrefs, trimmed,
+                            selectedSongs.map {
+                                SavedTrack(it.title, it.artist, localUri = it.uri.toString(), album = it.album, source = "local")
+                            }
+                        )
+                        names = loadCustomPlaylistNames(localPrefs)
+                        showCreateDialog = false
+                        onToast("已移入 $added 首到「$trimmed」")
+                        showMoveSheet = false
+                        exitMulti()
+                    }
+                    }
+                ) {
+                    OutlinedTextField(
+                        value = newName, onValueChange = { newName = it },
+                        placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
+                        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
     }
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
@@ -10684,7 +10642,18 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                                 Text("本地 · ${group.second.size} 首", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
+                        IconButton(onClick = {
+                            engine.playQueue(group.second.map { QueueItem(it.title, it.artist, localUri = it.uri, album = it.album) }, 0)
+                        }) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
+                        }
+                        IconButton(onClick = {
+                            selectedIds.clear()
+                            selectedIds.addAll(group.second.map { it.id })
+                            showLocalOps = true
+                        }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
+                        }
                     }
                 }
             }
@@ -10717,6 +10686,13 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                         SelectCircle(song.id in selectedIds)
                     } else {
                         Text(formatMs(song.durationMs), color = Muted, fontSize = 12.sp)
+                        IconButton(onClick = {
+                            selectedIds.clear()
+                            selectedIds.add(song.id)
+                            showLocalOps = true
+                        }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
+                        }
                     }
                 }
             }
