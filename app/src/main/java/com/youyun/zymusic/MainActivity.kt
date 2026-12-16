@@ -12628,7 +12628,8 @@ fun NowPlayingScreen(
                 }
             }
             if (showTimerSheet) {
-                var customMinutes by remember { mutableStateOf("") }
+                var showCustomTimerDialog by remember { mutableStateOf(false) }
+                var customMinutes by remember { mutableIntStateOf(if (engine.sleepTimerMinutes > 0) engine.sleepTimerMinutes else 30) }
                 ModalBottomSheet(
                     onDismissRequest = { showTimerSheet = false },
                     containerColor = CardBg,
@@ -12650,26 +12651,14 @@ fun NowPlayingScreen(
                         Spacer(Modifier.height(14.dp))
                         HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
                         Spacer(Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = customMinutes,
-                                onValueChange = { customMinutes = it.filter { c -> c.isDigit() }.take(4) },
-                                label = { Text("自定义分钟") },
-                                singleLine = true,
-                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            ZyDialogButton("确定", primary = true) {
-                                val minutes = customMinutes.toIntOrNull() ?: 0
-                                if (minutes <= 0) {
-                                    onToast("请输入大于 0 的分钟数")
-                                } else {
-                                    engine.setSleepTimer(minutes)
-                                    onToast("将在 $minutes 分钟后停止播放")
-                                    showTimerSheet = false
-                                }
-                            }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { showCustomTimerDialog = true }.padding(vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.Timer, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(18.dp))
+                            Text("自定义", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
                         }
                         Spacer(Modifier.height(10.dp))
                         listOf(0, 15, 30, 45, 60, 90).forEach { minutes ->
@@ -12689,6 +12678,60 @@ fun NowPlayingScreen(
                             }
                         }
                         Spacer(Modifier.height(18.dp))
+                    }
+                }
+                if (showCustomTimerDialog) {
+                    ZyAlertDialog(
+                        icon = Icons.Outlined.Timer,
+                        title = "自定义定时",
+                        confirmText = "确定",
+                        dismissText = "取消",
+                        onConfirm = {
+                            engine.setSleepTimer(customMinutes)
+                            onToast("将在 $customMinutes 分钟后停止播放")
+                            showCustomTimerDialog = false
+                            showTimerSheet = false
+                        },
+                        onDismissRequest = { showCustomTimerDialog = false }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                            Surface(
+                                color = ChipBg,
+                                shape = CircleShape,
+                                modifier = Modifier.size(44.dp).clickable { customMinutes = (customMinutes - 5).coerceAtLeast(5) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("−", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Spacer(Modifier.width(22.dp))
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("$customMinutes", color = Ink, fontSize = 52.sp, fontWeight = FontWeight.Bold)
+                                Text("分钟后停止", color = Muted, fontSize = 13.sp)
+                            }
+                            Spacer(Modifier.width(22.dp))
+                            Surface(
+                                color = ChipBg,
+                                shape = CircleShape,
+                                modifier = Modifier.size(44.dp).clickable { customMinutes = (customMinutes + 5).coerceAtMost(180) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("+", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Slider(
+                            value = customMinutes.toFloat(),
+                            onValueChange = { customMinutes = (it / 5).toInt() * 5 },
+                            valueRange = 5f..180f,
+                            steps = 34,
+                            colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
+                        )
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Text("5 分钟", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Text("3 小时", color = Muted, fontSize = 12.sp)
+                        }
                     }
                 }
             }
