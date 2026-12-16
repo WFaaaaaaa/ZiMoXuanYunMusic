@@ -7623,7 +7623,7 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
                             SettingsEntryRow(Icons.Outlined.MusicNote, "状态栏歌词", if (statusLyricsEnabled) "已开启" else "已关闭") { settingsPage = "statuslyrics" }
-                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + when (musicSource) { "qq" -> "QQ音乐"; "both" -> "综合"; else -> "网易云" } + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
+                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + when (musicSource) { "qq" -> "QQ音乐"; "kugou" -> "酷狗"; "soda" -> "汽水音乐"; "both" -> "综合"; else -> "网易云" } + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
                             SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { pluginRepoOpen = false; settingsPage = "plugins" }
                         }
                     }
