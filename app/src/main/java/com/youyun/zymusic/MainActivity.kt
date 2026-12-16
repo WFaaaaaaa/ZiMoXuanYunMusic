@@ -540,15 +540,15 @@ private fun ZyDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         offset = offset,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         containerColor = Color.White,
         tonalElevation = 0.dp,
-        shadowElevation = 8.dp,
-        modifier = Modifier.padding(12.dp).widthIn(min = 136.dp, max = 212.dp)
+        shadowElevation = 3.dp,
+        modifier = Modifier.padding(8.dp).widthIn(min = 118.dp, max = 184.dp)
     ) {
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(2.dp))
         content()
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(2.dp))
     }
 }
 
@@ -564,13 +564,13 @@ private fun ZyDropdownMenuItem(
         onClick = onClick,
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
-        modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.dp).heightIn(min = 40.dp),
+        modifier = Modifier.padding(horizontal = 2.dp, vertical = 0.dp).heightIn(min = 34.dp),
         colors = MenuDefaults.itemColors(
             textColor = Color.Black,
             leadingIconColor = Color.Black,
             trailingIconColor = VinylOrange
         ),
-        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 2.dp)
+        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp)
     )
 }
 
@@ -2364,6 +2364,7 @@ private sealed class AppRoute(val key: String) {
         val customName: String? = null
     ) : AppRoute("playlist-$kind-${playlist.source}-${playlist.id}-${customName ?: ""}")
     data class Local(val forceScan: Boolean = false) : AppRoute("local")
+    data class LocalGroup(val title: String, val subtitle: String, val songs: List<LocalSong>) : AppRoute("local-group-$subtitle-$title")
     object MorePlaylists : AppRoute("more-playlists")
     data class Saved(val title: String) : AppRoute("saved-$title")
     data class Settings(val page: String = "main") : AppRoute("settings-$page-${System.nanoTime()}")
@@ -2943,7 +2944,7 @@ fun ZYMusicApp() {
         val activity = context as? android.app.Activity
         activity?.window?.let { window ->
             WindowInsetsControllerCompat(window, window.decorView).apply {
-                val whiteIcons = topRouteForStatus is AppRoute.Playlist ||
+                val whiteIcons = topRouteForStatus is AppRoute.Playlist || topRouteForStatus is AppRoute.LocalGroup ||
                     (topRouteForStatus is AppRoute.Player && flowBackground)
                 isAppearanceLightStatusBars = if (whiteIcons) false else !darkTheme
                 isAppearanceLightNavigationBars = if (whiteIcons) false else !darkTheme
@@ -3013,7 +3014,7 @@ fun ZYMusicApp() {
                             onRefreshRecommended = { loadRecommended() },
                             onToast = { toast = it }
                         )
-                        2 -> LocalMusicScreen(engine, onBack = { tab = 0 }) { toast = it }
+                        2 -> LocalMusicScreen(engine, onBack = { tab = 0 }, onOpenGroup = { title, subtitle, songs -> push(AppRoute.LocalGroup(title, subtitle, songs)) }) { toast = it }
                         else -> MineScreen(
                             profile = profile, loggedIn = cookie.isNotBlank(),
                             qqProfile = qqProfile, qqLoggedIn = qqCookie.isNotBlank(),
@@ -3238,7 +3239,7 @@ fun ZYMusicApp() {
                 modifier = Modifier.fillMaxSize()
                     .background(Paper)
                     .padding(
-                        top = if (route is AppRoute.Playlist) 0.dp else statusBarPadding,
+                        top = if (route is AppRoute.Playlist || route is AppRoute.LocalGroup) 0.dp else statusBarPadding,
                         bottom = navBarPadding
                     )
               ) {
@@ -3315,8 +3316,29 @@ fun ZYMusicApp() {
                                 onBack = { popRoute() }, onToast = { toast = it }
                             )
                         }
+                        is AppRoute.LocalGroup -> Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
+                            PlaylistDetailScreen(
+                                playlist = NeteasePlaylist(-2L, route.title, "", route.songs.size, 0L, source = "local"),
+                                engine = engine, cookie = cookie, qqCookie = qqCookie,
+                                tracksLoader = {
+                                    route.songs.map {
+                                        NeteaseTrack(
+                                            id = it.id, name = it.title, artists = it.artist,
+                                            album = it.album, coverUrl = "", durationMs = it.durationMs,
+                                            source = "local", localUri = it.uri.toString()
+                                        )
+                                    }
+                                },
+                                coverKind = "local",
+                                subtitlePrefix = route.subtitle,
+                                collectable = false,
+                                favoriteTracks = favoriteTracks,
+                                onToggleFavoriteTrack = { track -> toggleFavoriteTrack(track) },
+                                onBack = { popRoute() }, onToast = { toast = it }
+                            )
+                        }
                         is AppRoute.Local -> Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
-                            LocalMusicScreen(engine, forceScan = route.forceScan, onBack = { popRoute() }) { toast = it }
+                            LocalMusicScreen(engine, forceScan = route.forceScan, onBack = { popRoute() }, onOpenGroup = { title, subtitle, songs -> push(AppRoute.LocalGroup(title, subtitle, songs)) }) { toast = it }
                         }
                         AppRoute.MorePlaylists -> MorePlaylistsScreen(
                             playlists = recommended,
@@ -4842,10 +4864,10 @@ fun PlaylistsScreen(
                     ZyDropdownMenu(expanded = filterMenuOpen, onDismissRequest = { filterMenuOpen = false }) {
                         listOf(Triple("all", "全部平台", Icons.Filled.LibraryMusic), Triple("netease", "网易云", Icons.Filled.MusicNote), Triple("qq", "QQ音乐", Icons.Filled.Album), Triple("kugou", "酷狗", Icons.Filled.GraphicEq), Triple("soda", "汽水音乐", Icons.Filled.Lyrics), Triple("local", "本地歌单", Icons.Filled.Folder)).forEach { (value, label, icon) ->
                             ZyDropdownMenuItem(
-                                text = { Text(label, color = Color.Black, fontSize = 14.sp) },
-                                leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
+                                text = { Text(label, color = Color.Black, fontSize = 13.sp) },
+                                leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
                                 trailingIcon = {
-                                    if (platformFilter == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp))
+                                    if (platformFilter == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
                                 },
                                 onClick = { platformFilter = value; filterMenuOpen = false; randomSeed++ }
                             )
@@ -4971,10 +4993,10 @@ fun PlaylistsScreen(
                                     ZyDropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
                                         listOf(Triple("default", "默认顺序", Icons.Outlined.Sort), Triple("name", "按名称排序", Icons.Outlined.SwapVert), Triple("count", "按歌曲数排序", Icons.Filled.BarChart)).forEach { (value, label, icon) ->
                                             ZyDropdownMenuItem(
-                                                text = { Text(label, color = Color.Black, fontSize = 14.sp) },
-                                                leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
+                                                text = { Text(label, color = Color.Black, fontSize = 13.sp) },
+                                                leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
                                                 trailingIcon = {
-                                                    if (sortMode == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp))
+                                                    if (sortMode == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
                                                 },
                                                 onClick = { sortMode = value; sortMenuOpen = false }
                                             )
@@ -5058,7 +5080,7 @@ fun PlaylistsScreen(
                                     if (favoriteTracks.isEmpty()) onToast("还没有喜欢的歌曲")
                                     else engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
                                 }) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
+                                    Icon(Icons.Filled.ChevronRight, contentDescription = "打开", tint = Muted)
                                 }
                                 IconButton(onClick = { opsKind = "fav"; opsPlaylist = null; opsCustomName = null }) {
                                     Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
@@ -5807,8 +5829,8 @@ fun PlaylistDetailScreen(
                     }
                     ZyDropdownMenu(expanded = showDetailMenu, onDismissRequest = { showDetailMenu = false }) {
                         ZyDropdownMenuItem(
-                            text = { Text("刷新歌单", color = Color.Black, fontSize = 14.sp) },
-                            leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
+                            text = { Text("刷新歌单", color = Color.Black, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 showDetailMenu = false
                                 refreshSeed++
@@ -5816,8 +5838,8 @@ fun PlaylistDetailScreen(
                         )
                         if (customName != null) {
                             ZyDropdownMenuItem(
-                                text = { Text("自定义封面", color = Color.Black, fontSize = 14.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
+                                text = { Text("自定义封面", color = Color.Black, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
                                 onClick = {
                                     showDetailMenu = false
                                     coverPicker.launch("image/*")
@@ -5825,8 +5847,8 @@ fun PlaylistDetailScreen(
                             )
                         }
                         ZyDropdownMenuItem(
-                            text = { Text("导入音乐", color = Color.Black, fontSize = 14.sp) },
-                            leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
+                            text = { Text("导入音乐", color = Color.Black, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 showDetailMenu = false
                                 showImportMusic = true
@@ -7158,7 +7180,7 @@ fun PlayStatsScreen(onBack: () -> Unit) {
                                         if (cover != null) {
                                             CoverImage(cover, Modifier.fillMaxSize())
                                         } else if (day.plays > 0) {
-                                            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
                                         }
                                     }
                                 }
@@ -8789,10 +8811,10 @@ private fun BeautySettingsContent(
                         Triple("dark", "暗色", Icons.Filled.DarkMode)
                     ).forEach { (value, label, icon) ->
                         ZyDropdownMenuItem(
-                            text = { Text(label, color = Color.Black, fontSize = 14.sp) },
-                            leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
+                            text = { Text(label, color = Color.Black, fontSize = 13.sp) },
+                            leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
                             trailingIcon = if (themeMode == value) {
-                                { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(20.dp)) }
+                                { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
                             } else null,
                             onClick = {
                                 themeMenuOpen = false
@@ -8891,19 +8913,19 @@ private fun DebugSettingsContent() {
                 ZyDialogButton("下拉菜单", primary = false, modifier = Modifier.fillMaxWidth()) { menuOpen = true }
                 ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     ZyDropdownMenuItem(
-                        text = { Text("刷新歌单", color = Color.Black, fontSize = 14.sp) },
-                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
+                        text = { Text("刷新歌单", color = Color.Black, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
                         onClick = { menuOpen = false }
                     )
                     ZyDropdownMenuItem(
-                        text = { Text("导入音乐", color = Color.Black, fontSize = 14.sp) },
-                        leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
-                        trailingIcon = { Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp)) },
+                        text = { Text("导入音乐", color = Color.Black, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
+                        trailingIcon = { Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp)) },
                         onClick = { menuOpen = false }
                     )
                     ZyDropdownMenuItem(
-                        text = { Text("删除歌单", color = Color.Black, fontSize = 14.sp) },
-                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
+                        text = { Text("删除歌单", color = Color.Black, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
                         onClick = { menuOpen = false }
                     )
                 }
@@ -8983,7 +9005,7 @@ private fun DebugSettingsContent() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(label, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                                if (index == 0) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
+                                if (index == 0) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
                             }
                         }
                         if (index < 2) Spacer(Modifier.height(6.dp))
@@ -9887,7 +9909,7 @@ private fun formatBytes(bytes: Long): String = when {
 }
 
 @Composable
-fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: () -> Unit, onToast: (String) -> Unit) {
+fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: () -> Unit, onOpenGroup: (String, String, List<LocalSong>) -> Unit = { _, _, _ -> }, onToast: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val localPrefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
@@ -10085,10 +10107,10 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                             ZyDropdownMenu(expanded = localSortMenuOpen, onDismissRequest = { localSortMenuOpen = false }) {
                                 listOf(Triple("default", "默认顺序", Icons.Outlined.Sort), Triple("name", "按名称排序", Icons.Outlined.SwapVert), Triple("recent", "最近添加", Icons.Filled.Refresh)).forEach { (value, label, icon) ->
                                     ZyDropdownMenuItem(
-                                        text = { Text(label, color = Color.Black, fontSize = 14.sp) },
-                                        leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp)) },
+                                        text = { Text(label, color = Color.Black, fontSize = 13.sp) },
+                                        leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
                                         trailingIcon = {
-                                            if (localSort == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(18.dp))
+                                            if (localSort == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
                                         },
                                         onClick = { localSort = value; localSortMenuOpen = false }
                                     )
@@ -10137,7 +10159,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                 Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().clickable {
-                            engine.playQueue(group.second.map { QueueItem(it.title, it.artist, localUri = it.uri, album = it.album) }, 0)
+                            onOpenGroup(group.first, when (localTab) { "albums" -> "本地专辑"; "artists" -> "本地歌手"; else -> "本地文件夹" }, group.second)
                         }.padding(horizontal = 18.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
