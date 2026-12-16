@@ -1327,6 +1327,7 @@ class PlayerEngine {
         when {
             queue.isEmpty() -> {
                 index = -1
+                finishFadeInstant()
                 runCatching { player?.pause() }
                 playing = false
                 currentTitle = ""
@@ -1367,6 +1368,11 @@ class PlayerEngine {
     var pauseOnHeadsetDisconnect: Boolean = true
     var dataReminder: Boolean = true
     var dataSaver: Boolean = false
+    var crossfadeEnabled: Boolean = false
+    private var fadingPlayer: ExoPlayer? = null
+    private var fadeJob: kotlinx.coroutines.Job? = null
+    private var preCrossfadeAttempt: Int = -1
+    private var startedAttempt: Int = -1
     var manualQualityOverride: Boolean = false
     var dataReminderSignal by mutableIntStateOf(0)
     private var dataReminded = false
@@ -1429,6 +1435,7 @@ class PlayerEngine {
                 pauseOnHeadsetDisconnect && player?.isPlaying == true
             ) {
                 pausedByInterrupt = false
+                finishFadeInstant()
                 runCatching { player?.pause() }
                 playing = false
                 updateMediaService()
@@ -1446,6 +1453,7 @@ class PlayerEngine {
                     if (resumeAfterInterrupt && change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                         pausedByInterrupt = true
                     }
+                    finishFadeInstant()
                     runCatching { player?.pause() }
                     playing = false
                 }
@@ -1454,12 +1462,13 @@ class PlayerEngine {
                 if (resumeAfterInterrupt) {
                     if (player?.isPlaying == true) {
                         pausedByInterrupt = true
+                        finishFadeInstant()
                         runCatching { player?.pause() }
                         playing = false
                     }
                 } else {
                     ducked = true
-                    runCatching { player?.volume = 0.2f }
+                    finishFadeInstant()
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
@@ -1477,6 +1486,35 @@ class PlayerEngine {
                     }
                 }
             }
+        }
+    }
+
+    private fun finishFadeInstant() {
+        fadeJob?.cancel()
+        fadeJob = null
+        runCatching { fadingPlayer?.release() }
+        fadingPlayer = null
+        runCatching { player?.volume = if (ducked) 0.2f else 1f }
+    }
+
+    private fun startCrossfade(old: ExoPlayer, current: ExoPlayer) {
+        fadeJob?.cancel()
+        val target = if (ducked) 0.2f else 1f
+        val oldStart = runCatching { old.volume }.getOrDefault(1f).coerceIn(0f, 1f)
+        fadeJob = scope?.launch(Dispatchers.Main) {
+            val steps = 50
+            for (step in 1..steps) {
+                delay(50)
+                if (player !== current || fadingPlayer !== old) return@launch
+                val t = step.toFloat() / steps
+                val angle = t * Math.PI / 2
+                runCatching { current.volume = (kotlin.math.sin(angle) * target).toFloat() }
+                runCatching { old.volume = (kotlin.math.cos(angle) * oldStart).toFloat() }
+            }
+            runCatching { old.release() }
+            if (fadingPlayer === old) fadingPlayer = null
+            runCatching { current.volume = target }
+            fadeJob = null
         }
     }
 
@@ -1561,6 +1599,13 @@ class PlayerEngine {
                         positionMs = p.currentPosition
                         durationMs = p.duration.coerceAtLeast(0)
                         playing = p.isPlaying
+                        if (crossfadeEnabled && p.isPlaying && durationMs > 10_000 &&
+                            durationMs - positionMs in 1..3_200 && preCrossfadeAttempt != attemptId &&
+                            (repeatOne || queue.size > 1)
+                        ) {
+                            preCrossfadeAttempt = attemptId
+                            if (repeatOne) playAt(index) else next()
+                        }
                     }
                 }
                 delay(50)
@@ -1687,6 +1732,7 @@ class PlayerEngine {
             if (source == null) {
                 failureReported = true
                 started = runCatching { player?.isPlaying == true }.getOrDefault(false)
+                if (started && startedAttempt >= 0) attemptId = startedAttempt
                 playing = started
                 onError?.invoke(failureMessage ?: "播放失败，拿不到播放地址")
                 return@launch
@@ -1810,7 +1856,18 @@ class PlayerEngine {
     private fun startPlayer(source: Any, attempt: Int, resumePositionMs: Long = 0L) {
         if (attempt != attemptId) return
         runCatching {
-            player?.release()
+            val oldPlayer = player
+            val doFade = crossfadeEnabled && oldPlayer != null &&
+                runCatching { oldPlayer.isPlaying }.getOrDefault(false) && resumePositionMs <= 0
+            fadeJob?.cancel()
+            fadeJob = null
+            runCatching { fadingPlayer?.takeIf { it !== oldPlayer }?.release() }
+            fadingPlayer = null
+            if (doFade) {
+                fadingPlayer = oldPlayer
+            } else {
+                runCatching { oldPlayer?.release() }
+            }
             val ctx = AppContextHolder.context
             val sodaStream = pendingSoda?.takeIf { it.encrypted && it.url == source.toString() }
             val renderersFactory = DefaultRenderersFactory(ctx)
@@ -1837,6 +1894,7 @@ class PlayerEngine {
                 )
                 .build()
             player = mp
+            if (doFade) runCatching { mp.volume = 0f }
             var preparedHandled = false
             mp.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
@@ -1851,8 +1909,12 @@ class PlayerEngine {
                         applyEffect()
                         requestFocus()
                         started = true
+                        startedAttempt = attempt
                         pendingError = null
                         playing = true
+                        if (doFade && oldPlayer != null && fadingPlayer === oldPlayer) {
+                            startCrossfade(oldPlayer, mp)
+                        }
                         updateMediaService()
                     } else if (state == Player.STATE_ENDED) {
                         if (repeatOne) playAt(index) else next()
@@ -1950,6 +2012,7 @@ class PlayerEngine {
         }
         if (p.isPlaying) {
             pausedByInterrupt = false
+            finishFadeInstant()
             p.pause()
             playing = false
             updateMediaService()
@@ -1985,6 +2048,7 @@ class PlayerEngine {
     }
 
     fun seekTo(ms: Long) {
+        finishFadeInstant()
         val target = ms.coerceAtLeast(0)
         runCatching { player?.seekTo(target) }
         positionMs = target
@@ -1999,6 +2063,10 @@ class PlayerEngine {
         runCatching { bassBoost?.release() }
         equalizer = null
         bassBoost = null
+        fadeJob?.cancel()
+        fadeJob = null
+        runCatching { fadingPlayer?.release() }
+        fadingPlayer = null
         player?.release()
         player = null
     }
@@ -2495,13 +2563,15 @@ fun ZYMusicApp() {
     var pauseOnHeadsetDisconnect by remember { mutableStateOf(prefs.getBoolean("pause_on_headset_disconnect", true)) }
     var dataReminder by remember { mutableStateOf(prefs.getBoolean("data_reminder", true)) }
     var dataSaver by remember { mutableStateOf(prefs.getBoolean("data_saver", false)) }
+    var crossfade by remember { mutableStateOf(prefs.getBoolean("crossfade", false)) }
     var showDataReminderDialog by remember { mutableStateOf(false) }
     LaunchedEffect(engine.dataReminderSignal) {
         if (engine.dataReminderSignal > 0) showDataReminderDialog = true
     }
-    LaunchedEffect(dataReminder, dataSaver) {
+    LaunchedEffect(dataReminder, dataSaver, crossfade) {
         engine.dataReminder = dataReminder
         engine.dataSaver = dataSaver
+        engine.crossfadeEnabled = crossfade
         engine.manualQualityOverride = false
     }
     var flowBackground by remember { mutableStateOf(prefs.getBoolean("flow_background", true)) }
@@ -3444,6 +3514,7 @@ fun ZYMusicApp() {
                             pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect,
                             dataReminder = dataReminder,
                             dataSaver = dataSaver,
+                            crossfade = crossfade,
                             flowBackground = flowBackground,
                             onFlowBackgroundChange = { value ->
                                 flowBackground = value
@@ -3489,6 +3560,7 @@ fun ZYMusicApp() {
                                     "headset" -> { pauseOnHeadsetDisconnect = value; prefs.edit().putBoolean("pause_on_headset_disconnect", value).apply() }
                                     "dataReminder" -> { dataReminder = value; prefs.edit().putBoolean("data_reminder", value).apply() }
                                     "dataSaver" -> { dataSaver = value; prefs.edit().putBoolean("data_saver", value).apply() }
+                                    "crossfade" -> { crossfade = value; prefs.edit().putBoolean("crossfade", value).apply() }
                                 }
                             },
                             themeColorName = themeColorName,
@@ -7485,6 +7557,7 @@ fun SettingsScreen(
     pauseOnHeadsetDisconnect: Boolean = true,
     dataReminder: Boolean = true,
     dataSaver: Boolean = false,
+    crossfade: Boolean = false,
     flowBackground: Boolean = true,
     onFlowBackgroundChange: (Boolean) -> Unit = {},
     capsuleTint: Boolean = false,
@@ -7864,6 +7937,7 @@ fun SettingsScreen(
                         pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect,
                         dataReminder = dataReminder,
                         dataSaver = dataSaver,
+                        crossfade = crossfade,
                         onChange = onPlaybackSettingChange,
                         onToast = onToast
                     )
@@ -8696,6 +8770,7 @@ private fun PlaybackSettingsContent(
     pauseOnHeadsetDisconnect: Boolean = true,
     dataReminder: Boolean = true,
     dataSaver: Boolean = false,
+    crossfade: Boolean = false,
     onChange: (String, Boolean) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -8745,6 +8820,8 @@ private fun PlaybackSettingsContent(
             SettingsSwitchLine("数据播放提醒", dataReminder) { onChange("dataReminder", it) }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
             SettingsSwitchLine("数据播放自动省流", dataSaver) { onChange("dataSaver", it) }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
+            SettingsSwitchLine("音乐淡入淡出", crossfade) { onChange("crossfade", it) }
         }
     }
     Spacer(Modifier.height(16.dp))
