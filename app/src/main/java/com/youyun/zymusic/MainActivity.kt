@@ -553,7 +553,7 @@ private fun ZyDropdownMenu(
         onDismissRequest = onDismissRequest,
         offset = offset,
         shape = RoundedCornerShape(16.dp),
-        containerColor = Color.White,
+        containerColor = if (IsDarkTheme) Color(0xFF1E2A44) else Color.White,
         tonalElevation = 0.dp,
         shadowElevation = 3.dp,
         modifier = Modifier.padding(8.dp).widthIn(min = 118.dp, max = 184.dp)
@@ -578,8 +578,8 @@ private fun ZyDropdownMenuItem(
         trailingIcon = trailingIcon,
         modifier = Modifier.padding(horizontal = 2.dp, vertical = 0.dp).heightIn(min = 34.dp),
         colors = MenuDefaults.itemColors(
-            textColor = Color.Black,
-            leadingIconColor = Color.Black,
+            textColor = if (IsDarkTheme) Ink else Color.Black,
+            leadingIconColor = if (IsDarkTheme) Ink else Color.Black,
             trailingIconColor = VinylOrange
         ),
         contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp)
@@ -823,6 +823,26 @@ private fun renameCustomPlaylist(prefs: android.content.SharedPreferences, oldNa
 private fun loadCustomPlaylistTracks(prefs: android.content.SharedPreferences, name: String): MutableList<SavedTrack> =
     loadSavedTracks(prefs, customPlaylistKey(name))
 
+private fun clearCustomPlaylistData(prefs: android.content.SharedPreferences, name: String) {
+    prefs.edit()
+        .remove(customPlaylistKey(name))
+        .remove("custom_playlist_cover_" + name.hashCode().toString())
+        .apply()
+}
+
+private fun deleteCustomPlaylist(prefs: android.content.SharedPreferences, name: String) {
+    val names = loadCustomPlaylistNames(prefs)
+    names.remove(name)
+    saveCustomPlaylistNames(prefs, names)
+    clearCustomPlaylistData(prefs, name)
+    val key = "custom:$name"
+    savePrefStringSet(prefs, "pinned_playlists", loadPrefStringSet(prefs, "pinned_playlists") - key)
+    savePrefStringSet(prefs, "hidden_playlists", loadPrefStringSet(prefs, "hidden_playlists") - key)
+    savePrefStringMap(prefs, "playlist_name_overrides", loadPrefStringMap(prefs, "playlist_name_overrides") - key)
+    savePrefStringMap(prefs, "playlist_cover_overrides", loadPrefStringMap(prefs, "playlist_cover_overrides") - key)
+    UiState.playlistVersion++
+}
+
 private fun addTracksToCustomPlaylist(
     prefs: android.content.SharedPreferences,
     name: String,
@@ -830,6 +850,7 @@ private fun addTracksToCustomPlaylist(
 ): Int {
     val names = loadCustomPlaylistNames(prefs)
     if (name !in names) {
+        clearCustomPlaylistData(prefs, name)
         names.add(0, name)
         saveCustomPlaylistNames(prefs, names)
     }
@@ -4621,6 +4642,7 @@ fun PlaylistsScreen(
     var multiSelect by remember { mutableStateOf(false) }
     val selectedPlaylistKeys = remember { mutableStateListOf<String>() }
     var confirmDeletePlaylists by remember { mutableStateOf(false) }
+    var showHiddenSheet by remember { mutableStateOf(false) }
     LaunchedEffect(multiSelect) { UiState.multiSelectActive = multiSelect }
     DisposableEffect(Unit) { onDispose { UiState.multiSelectActive = false } }
     var randomSeed by remember { mutableIntStateOf(0) }
@@ -4781,10 +4803,12 @@ fun PlaylistsScreen(
                             when (opsKind) {
                                 "custom" -> {
                                     val name = opsCustomName.orEmpty()
-                                    val names = loadCustomPlaylistNames(prefs)
-                                    names.remove(name)
-                                    saveCustomPlaylistNames(prefs, names)
-                                    customNames = names
+                                    deleteCustomPlaylist(prefs, name)
+                                    customNames = loadCustomPlaylistNames(prefs)
+                                    pinnedKeys = loadPrefStringSet(prefs, "pinned_playlists")
+                                    hiddenKeys = loadPrefStringSet(prefs, "hidden_playlists")
+                                    nameOverrides = loadPrefStringMap(prefs, "playlist_name_overrides")
+                                    coverOverrides = loadPrefStringMap(prefs, "playlist_cover_overrides")
                                     onToast("已删除歌单「$name」")
                                 }
                                 else -> {
@@ -4974,6 +4998,101 @@ fun PlaylistsScreen(
         }
     }
 
+
+    if (showHiddenSheet) {
+        val hiddenPlaylists = allPlaylists.filter { (it.source + ":" + it.id) in hiddenKeys }
+        val hiddenCustom = customNames.filter { "custom:$it" in hiddenKeys }
+        ModalBottomSheet(
+            onDismissRequest = { showHiddenSheet = false },
+            containerColor = CardBg,
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            tonalElevation = 0.dp
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("已隐藏的歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (hiddenKeys.isNotEmpty()) {
+                        Text("全部恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable {
+                                hiddenKeys = emptySet()
+                                savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                                showHiddenSheet = false
+                                onToast("已恢复全部隐藏歌单")
+                            }.padding(vertical = 6.dp))
+                    }
+                    IconButton(onClick = { showHiddenSheet = false }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("平台歌单删除只是从这里隐藏，恢复后会重新显示", color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
+                Spacer(Modifier.height(6.dp))
+                if (hiddenPlaylists.isEmpty() && hiddenCustom.isEmpty()) {
+                    Text("没有已隐藏的歌单", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
+                }
+                hiddenCustom.forEach { name ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverImage(customPlaylistCoverPath(prefs, name), Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("本地歌单", color = Muted, fontSize = 12.sp)
+                        }
+                        Text("恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable {
+                                hiddenKeys = hiddenKeys - "custom:$name"
+                                savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                                onToast("已恢复「$name」")
+                            }.padding(8.dp))
+                    }
+                }
+                hiddenPlaylists.forEach { playlist ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverImage(playlist.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(nameOverrides[playlist.source + ":" + playlist.id] ?: playlist.name,
+                                color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${platformLabel(playlist.source)} · ${playlist.trackCount} 首", color = Muted, fontSize = 12.sp)
+                        }
+                        Text("恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable {
+                                hiddenKeys = hiddenKeys - (playlist.source + ":" + playlist.id)
+                                savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                                onToast("已恢复「${playlist.name}」")
+                            }.padding(8.dp))
+                    }
+                }
+                val unknownHidden = hiddenKeys.filter { key ->
+                    !key.startsWith("custom:") && hiddenPlaylists.none { it.source + ":" + it.id == key }
+                }
+                if (unknownHidden.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            hiddenKeys = hiddenKeys - unknownHidden.toSet()
+                            savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                            onToast("已清理 ${unknownHidden.size} 条失效隐藏记录")
+                        }.padding(vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.Delete, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(18.dp))
+                        Text("清理失效隐藏记录（${unknownHidden.size} 条）", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
@@ -5005,14 +5124,31 @@ fun PlaylistsScreen(
                     ZyDropdownMenu(expanded = filterMenuOpen, onDismissRequest = { filterMenuOpen = false }) {
                         listOf(Triple("all", "全部平台", Icons.Filled.LibraryMusic), Triple("netease", "网易云", Icons.Filled.MusicNote), Triple("qq", "QQ音乐", Icons.Filled.Album), Triple("kugou", "酷狗", Icons.Filled.GraphicEq), Triple("kuwo", "酷我", Icons.Filled.GraphicEq), Triple("soda", "汽水音乐", Icons.Filled.Lyrics), Triple("local", "本地歌单", Icons.Filled.Folder)).forEach { (value, label, icon) ->
                             ZyDropdownMenuItem(
-                                text = { Text(label, color = Color.Black, fontSize = 13.sp) },
-                                leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
+                                text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                                leadingIcon = { Icon(icon, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
                                 trailingIcon = {
                                     if (platformFilter == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
                                 },
                                 onClick = { platformFilter = value; filterMenuOpen = false; randomSeed++ }
                             )
                         }
+                    }
+                }
+            }
+            if (hiddenKeys.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    color = CardBg, shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.clickable { showHiddenSheet = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.LibraryMusic, contentDescription = null, tint = Muted, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("已隐藏歌单 ${hiddenKeys.size} 个，点这里恢复", color = Ink, fontSize = 13.sp)
+                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -5134,8 +5270,8 @@ fun PlaylistsScreen(
                                     ZyDropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
                                         listOf(Triple("default", "默认顺序", Icons.Outlined.Sort), Triple("name", "按名称排序", Icons.Outlined.SwapVert), Triple("count", "按歌曲数排序", Icons.Filled.BarChart)).forEach { (value, label, icon) ->
                                             ZyDropdownMenuItem(
-                                                text = { Text(label, color = Color.Black, fontSize = 13.sp) },
-                                                leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
+                                                text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                                                leadingIcon = { Icon(icon, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
                                                 trailingIcon = {
                                                     if (sortMode == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
                                                 },
@@ -5435,17 +5571,16 @@ fun PlaylistsScreen(
                 onDismissRequest = { confirmDeletePlaylists = false },
                 onConfirm = {
                     val keys = selectedPlaylistKeys.toList()
-                    val names = loadCustomPlaylistNames(prefs)
-                    var changedNames = false
                     keys.forEach { key ->
                         if (key.startsWith("custom:")) {
-                            if (names.remove(key.removePrefix("custom:"))) changedNames = true
+                            deleteCustomPlaylist(prefs, key.removePrefix("custom:"))
                         }
                     }
-                    if (changedNames) {
-                        saveCustomPlaylistNames(prefs, names)
-                        customNames = names
-                    }
+                    customNames = loadCustomPlaylistNames(prefs)
+                    pinnedKeys = loadPrefStringSet(prefs, "pinned_playlists")
+                    hiddenKeys = loadPrefStringSet(prefs, "hidden_playlists")
+                    nameOverrides = loadPrefStringMap(prefs, "playlist_name_overrides")
+                    coverOverrides = loadPrefStringMap(prefs, "playlist_cover_overrides")
                     val ownKeys = keys.filter { !it.startsWith("custom:") }
                     if (ownKeys.isNotEmpty()) {
                         hiddenKeys = hiddenKeys + ownKeys
@@ -5641,6 +5776,7 @@ fun PlaylistDetailScreen(
         }.onFailure { onToast("获取歌曲失败：${it.message}") }
         loading = false
     }
+    val isLocalFavorites = coverKind == "favorites" || (playlist.source == "local" && playlist.liked)
     val sourceLabel = if (customName != null && tracks.isNotEmpty() && tracks.all { it.source == "bilibili" }) "哔哩哔哩"
         else platformLabel(playlist.source)
     val count = if (tracks.isNotEmpty()) tracks.size else playlist.trackCount
@@ -6081,7 +6217,7 @@ fun PlaylistDetailScreen(
                         } else {
                             IconButton(onClick = {
                                 onToggleFavoriteTrack(track)
-                                if (playlist.liked && isFav) tracks.remove(track)
+                                if (isLocalFavorites && isFav) tracks.remove(track)
                             }) {
                                 Icon(
                                     if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -6128,8 +6264,8 @@ fun PlaylistDetailScreen(
                     }
                     ZyDropdownMenu(expanded = showDetailMenu, onDismissRequest = { showDetailMenu = false }) {
                         ZyDropdownMenuItem(
-                            text = { Text("刷新歌单", color = Color.Black, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
+                            text = { Text("刷新歌单", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 showDetailMenu = false
                                 refreshSeed++
@@ -6137,8 +6273,8 @@ fun PlaylistDetailScreen(
                         )
                         if (customName != null) {
                             ZyDropdownMenuItem(
-                                text = { Text("自定义封面", color = Color.Black, fontSize = 13.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
+                                text = { Text("自定义封面", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
                                 onClick = {
                                     showDetailMenu = false
                                     coverPicker.launch("image/*")
@@ -6146,8 +6282,8 @@ fun PlaylistDetailScreen(
                             )
                         }
                         ZyDropdownMenuItem(
-                            text = { Text("导入音乐", color = Color.Black, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
+                            text = { Text("导入音乐", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 showDetailMenu = false
                                 showImportMusic = true
@@ -6381,7 +6517,7 @@ fun PlaylistDetailScreen(
                             }
                         }
                     }
-                    if (customName != null || playlist.liked) {
+                    if (customName != null || isLocalFavorites) {
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 val removing = opsTracks
@@ -9138,8 +9274,8 @@ private fun BeautySettingsContent(
                         Triple("dark", "暗色", Icons.Filled.DarkMode)
                     ).forEach { (value, label, icon) ->
                         ZyDropdownMenuItem(
-                            text = { Text(label, color = Color.Black, fontSize = 13.sp) },
-                            leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
+                            text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                            leadingIcon = { Icon(icon, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
                             trailingIcon = if (themeMode == value) {
                                 { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
                             } else null,
@@ -9240,19 +9376,19 @@ private fun DebugSettingsContent() {
                 ZyDialogButton("下拉菜单", primary = false, modifier = Modifier.fillMaxWidth()) { menuOpen = true }
                 ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     ZyDropdownMenuItem(
-                        text = { Text("刷新歌单", color = Color.Black, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
+                        text = { Text("刷新歌单", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
                         onClick = { menuOpen = false }
                     )
                     ZyDropdownMenuItem(
-                        text = { Text("导入音乐", color = Color.Black, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
+                        text = { Text("导入音乐", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
                         trailingIcon = { Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp)) },
                         onClick = { menuOpen = false }
                     )
                     ZyDropdownMenuItem(
-                        text = { Text("删除歌单", color = Color.Black, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
+                        text = { Text("删除歌单", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
                         onClick = { menuOpen = false }
                     )
                 }
@@ -10769,6 +10905,101 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                 }
             }
     }
+
+    if (showHiddenSheet) {
+        val hiddenPlaylists = allPlaylists.filter { (it.source + ":" + it.id) in hiddenKeys }
+        val hiddenCustom = customNames.filter { "custom:$it" in hiddenKeys }
+        ModalBottomSheet(
+            onDismissRequest = { showHiddenSheet = false },
+            containerColor = CardBg,
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            tonalElevation = 0.dp
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("已隐藏的歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (hiddenKeys.isNotEmpty()) {
+                        Text("全部恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable {
+                                hiddenKeys = emptySet()
+                                savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                                showHiddenSheet = false
+                                onToast("已恢复全部隐藏歌单")
+                            }.padding(vertical = 6.dp))
+                    }
+                    IconButton(onClick = { showHiddenSheet = false }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("平台歌单删除只是从这里隐藏，恢复后会重新显示", color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
+                Spacer(Modifier.height(6.dp))
+                if (hiddenPlaylists.isEmpty() && hiddenCustom.isEmpty()) {
+                    Text("没有已隐藏的歌单", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
+                }
+                hiddenCustom.forEach { name ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverImage(customPlaylistCoverPath(prefs, name), Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("本地歌单", color = Muted, fontSize = 12.sp)
+                        }
+                        Text("恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable {
+                                hiddenKeys = hiddenKeys - "custom:$name"
+                                savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                                onToast("已恢复「$name」")
+                            }.padding(8.dp))
+                    }
+                }
+                hiddenPlaylists.forEach { playlist ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverImage(playlist.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(nameOverrides[playlist.source + ":" + playlist.id] ?: playlist.name,
+                                color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${platformLabel(playlist.source)} · ${playlist.trackCount} 首", color = Muted, fontSize = 12.sp)
+                        }
+                        Text("恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable {
+                                hiddenKeys = hiddenKeys - (playlist.source + ":" + playlist.id)
+                                savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                                onToast("已恢复「${playlist.name}」")
+                            }.padding(8.dp))
+                    }
+                }
+                val unknownHidden = hiddenKeys.filter { key ->
+                    !key.startsWith("custom:") && hiddenPlaylists.none { it.source + ":" + it.id == key }
+                }
+                if (unknownHidden.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            hiddenKeys = hiddenKeys - unknownHidden.toSet()
+                            savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                            onToast("已清理 ${unknownHidden.size} 条失效隐藏记录")
+                        }.padding(vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.Delete, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(18.dp))
+                        Text("清理失效隐藏记录（${unknownHidden.size} 条）", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
@@ -10924,8 +11155,8 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                             ZyDropdownMenu(expanded = localSortMenuOpen, onDismissRequest = { localSortMenuOpen = false }) {
                                 listOf(Triple("default", "默认顺序", Icons.Outlined.Sort), Triple("name", "按名称排序", Icons.Outlined.SwapVert), Triple("recent", "最近添加", Icons.Filled.Refresh)).forEach { (value, label, icon) ->
                                     ZyDropdownMenuItem(
-                                        text = { Text(label, color = Color.Black, fontSize = 13.sp) },
-                                        leadingIcon = { Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp)) },
+                                        text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                                        leadingIcon = { Icon(icon, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
                                         trailingIcon = {
                                             if (localSort == value) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
                                         },
