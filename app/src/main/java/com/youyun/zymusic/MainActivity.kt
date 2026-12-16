@@ -218,6 +218,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
@@ -851,6 +852,24 @@ private fun platformLabel(source: String): String = when (source) {
     else -> "网易云"
 }
 
+
+@Composable
+private fun SelectCircle(selected: Boolean) {
+    Box(
+        modifier = Modifier.size(22.dp).clip(CircleShape)
+            .background(if (selected) Color(0xFFE5484D) else Color.Transparent)
+            .border(
+                if (selected) 0.dp else 1.5.dp,
+                if (selected) Color.Transparent else Muted.copy(alpha = 0.55f),
+                CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Icon(Icons.Filled.Check, contentDescription = "已选", tint = Color.White, modifier = Modifier.size(13.dp))
+        }
+    }
+}
 
 object UiState {
     var multiSelectActive by mutableStateOf(false)
@@ -4487,6 +4506,11 @@ fun PlaylistsScreen(
     var filterMenuOpen by remember { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var sortMode by remember { mutableStateOf("default") }
+    var multiSelect by remember { mutableStateOf(false) }
+    val selectedPlaylistKeys = remember { mutableStateListOf<String>() }
+    var confirmDeletePlaylists by remember { mutableStateOf(false) }
+    LaunchedEffect(multiSelect) { UiState.multiSelectActive = multiSelect }
+    DisposableEffect(Unit) { onDispose { UiState.multiSelectActive = false } }
     var randomSeed by remember { mutableIntStateOf(0) }
     var showNewDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
@@ -4834,6 +4858,7 @@ fun PlaylistsScreen(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
         contentPadding = PaddingValues(bottom = 96.dp)
@@ -5003,6 +5028,16 @@ fun PlaylistsScreen(
                                         }
                                     }
                                 }
+                                IconButton(onClick = {
+                                    multiSelect = !multiSelect
+                                    if (!multiSelect) selectedPlaylistKeys.clear()
+                                }) {
+                                    Icon(
+                                        if (multiSelect) Icons.Filled.Close else Icons.Filled.Checklist,
+                                        contentDescription = if (multiSelect) "退出多选" else "多选歌单",
+                                        tint = Muted
+                                    )
+                                }
                                 IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) localQuery = "" }) {
                                     Icon(Icons.Outlined.Search, contentDescription = "搜索歌单", tint = Muted)
                                 }
@@ -5061,7 +5096,9 @@ fun PlaylistsScreen(
                     item(key = "favorites-playlist") {
                         Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().clickable { onOpenFavorites() }
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    if (multiSelect) onToast("喜欢的歌曲不能删除") else onOpenFavorites()
+                                }
                                     .padding(horizontal = 18.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -5076,14 +5113,16 @@ fun PlaylistsScreen(
                                         Text("本地歌单 · ${favoriteTracks.size} 首", color = Muted, fontSize = 12.sp)
                                     }
                                 }
-                                IconButton(onClick = {
-                                    if (favoriteTracks.isEmpty()) onToast("还没有喜欢的歌曲")
-                                    else engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
-                                }) {
-                                    Icon(Icons.Filled.ChevronRight, contentDescription = "打开", tint = Muted)
-                                }
-                                IconButton(onClick = { opsKind = "fav"; opsPlaylist = null; opsCustomName = null }) {
-                                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
+                                if (!multiSelect) {
+                                    IconButton(onClick = {
+                                        if (favoriteTracks.isEmpty()) onToast("还没有喜欢的歌曲")
+                                        else engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
+                                    }) {
+                                        Icon(Icons.Filled.ChevronRight, contentDescription = "打开", tint = Muted)
+                                    }
+                                    IconButton(onClick = { opsKind = "fav"; opsPlaylist = null; opsCustomName = null }) {
+                                        Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
+                                    }
                                 }
                             }
                         }
@@ -5091,9 +5130,15 @@ fun PlaylistsScreen(
                 }
                 itemsIndexed(visibleCustom, key = { _, name -> "custom|$name" }) { _, name ->
                     val tracks = remember(name, customNames, playlistVersion) { loadCustomPlaylistTracks(prefs, name) }
+                    val selectKey = "custom:$name"
                     Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().clickable { onOpenCustom(name) }
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                if (multiSelect) {
+                                    if (selectKey in selectedPlaylistKeys) selectedPlaylistKeys.remove(selectKey)
+                                    else selectedPlaylistKeys.add(selectKey)
+                                } else onOpenCustom(name)
+                            }
                                 .padding(horizontal = 18.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -5108,22 +5153,32 @@ fun PlaylistsScreen(
                                     Text("本地歌单 · ${tracks.size} 首", color = Muted, fontSize = 12.sp)
                                 }
                             }
-                            IconButton(onClick = {
-                                if (tracks.isEmpty()) onToast("这个歌单还没有歌曲")
-                                else engine.playQueue(tracks.map { it.toQueueItem() }, 0)
-                            }) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
-                            }
-                            IconButton(onClick = { opsKind = "custom"; opsCustomName = name; opsPlaylist = null }) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
+                            if (multiSelect) {
+                                SelectCircle(selectKey in selectedPlaylistKeys)
+                            } else {
+                                IconButton(onClick = {
+                                    if (tracks.isEmpty()) onToast("这个歌单还没有歌曲")
+                                    else engine.playQueue(tracks.map { it.toQueueItem() }, 0)
+                                }) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
+                                }
+                                IconButton(onClick = { opsKind = "custom"; opsCustomName = name; opsPlaylist = null }) {
+                                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
+                                }
                             }
                         }
                     }
                 }
                 itemsIndexed(visibleOwn, key = { index, playlist -> index.toString() + "|" + playlist.source + playlist.id }) { _, playlist ->
+                    val selectKey = playlist.source + ":" + playlist.id
                     Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().clickable { onPlaylist(playlist) }
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                if (multiSelect) {
+                                    if (selectKey in selectedPlaylistKeys) selectedPlaylistKeys.remove(selectKey)
+                                    else selectedPlaylistKeys.add(selectKey)
+                                } else onPlaylist(playlist)
+                            }
                                 .padding(horizontal = 18.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -5138,11 +5193,15 @@ fun PlaylistsScreen(
                                     Text((if (playlist.subscribed) "收藏 · " else "") + "${platformLabel(playlist.source)} · ${playlist.trackCount} 首", color = Muted, fontSize = 12.sp)
                                 }
                             }
-                            IconButton(onClick = { playPlaylist(playlist) }) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
-                            }
-                            IconButton(onClick = { opsKind = "own"; opsPlaylist = playlist; opsCustomName = null }) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
+                            if (multiSelect) {
+                                SelectCircle(selectKey in selectedPlaylistKeys)
+                            } else {
+                                IconButton(onClick = { playPlaylist(playlist) }) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
+                                }
+                                IconButton(onClick = { opsKind = "own"; opsPlaylist = playlist; opsCustomName = null }) {
+                                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
+                                }
                             }
                         }
                     }
@@ -5162,6 +5221,103 @@ fun PlaylistsScreen(
                         modifier = Modifier.fillMaxWidth().height(14.dp)
                     ) {}
                 }
+    }
+
+        if (multiSelect) {
+            val queryText = localQuery.trim()
+            val allKeys = customVisible.filter { queryText.isBlank() || it.contains(queryText, ignoreCase = true) }.map { "custom:$it" } +
+                sortedOwn.filter { queryText.isBlank() || it.name.contains(queryText, ignoreCase = true) }.map { it.source + ":" + it.id }
+            val allSelected = allKeys.isNotEmpty() && allKeys.all { it in selectedPlaylistKeys }
+            Surface(
+                color = CardBg, shape = RoundedCornerShape(999.dp), shadowElevation = 10.dp,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(horizontal = 14.dp, vertical = 24.dp)
+                    .fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = ChipBg, shape = CircleShape,
+                        modifier = Modifier.size(42.dp).clickable {
+                            multiSelect = false
+                            selectedPlaylistKeys.clear()
+                        }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Close, contentDescription = "退出多选", tint = Ink, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Text("已选 ${selectedPlaylistKeys.size} 个", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Spacer(Modifier.weight(1f))
+                    Row(
+                        modifier = Modifier.clickable {
+                            if (allSelected) selectedPlaylistKeys.removeAll(allKeys.toSet())
+                            else allKeys.forEach { if (it !in selectedPlaylistKeys) selectedPlaylistKeys.add(it) }
+                        }.padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SelectCircle(allSelected)
+                        Spacer(Modifier.width(7.dp))
+                        Text("全选", color = Ink, fontSize = 15.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        color = Color(0xFFE5484D), shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.clickable {
+                            if (selectedPlaylistKeys.isEmpty()) onToast("先选择歌单")
+                            else confirmDeletePlaylists = true
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("删除所选", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+        if (confirmDeletePlaylists) {
+            ZyAlertDialog(
+                icon = Icons.Filled.Delete,
+                title = "删除所选歌单",
+                confirmText = "删除",
+                dismissText = "取消",
+                danger = true,
+                onDismissRequest = { confirmDeletePlaylists = false },
+                onConfirm = {
+                    val keys = selectedPlaylistKeys.toList()
+                    val names = loadCustomPlaylistNames(prefs)
+                    var changedNames = false
+                    keys.forEach { key ->
+                        if (key.startsWith("custom:")) {
+                            if (names.remove(key.removePrefix("custom:"))) changedNames = true
+                        }
+                    }
+                    if (changedNames) {
+                        saveCustomPlaylistNames(prefs, names)
+                        customNames = names
+                    }
+                    val ownKeys = keys.filter { !it.startsWith("custom:") }
+                    if (ownKeys.isNotEmpty()) {
+                        hiddenKeys = hiddenKeys + ownKeys
+                        savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                    }
+                    confirmDeletePlaylists = false
+                    multiSelect = false
+                    selectedPlaylistKeys.clear()
+                    onToast("已删除 ${keys.size} 个歌单")
+                }
+            ) {
+                Text("删除后本地歌单不可恢复，平台歌单只从这里移除", color = Muted, fontSize = 14.sp)
+            }
+        }
     }
 }
 
@@ -6132,6 +6288,7 @@ fun PlaylistDetailScreen(
                         Spacer(Modifier.height(10.dp))
                     }
                     names.forEach { name ->
+                        val playlistTracks = loadCustomPlaylistTracks(detailPrefs, name)
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 val added = addTracksToCustomPlaylist(
@@ -6144,13 +6301,19 @@ fun PlaylistDetailScreen(
                                     multiSelect = false
                                     selectedIndices.clear()
                                 }
-                            }.padding(vertical = 14.dp),
+                            }.padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(24.dp))
-                            Spacer(Modifier.width(16.dp))
-                            Text(name, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                            Text("${loadCustomPlaylistTracks(detailPrefs, name).size} 首", color = Muted, fontSize = 13.sp)
+                            CoverImage(
+                                customPlaylistCoverPath(detailPrefs, name).ifBlank { playlistTracks.firstOrNull()?.coverUrl.orEmpty() },
+                                Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(3.dp))
+                                Text("本地歌单 · ${playlistTracks.size} 首", color = Muted, fontSize = 13.sp)
+                            }
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -9908,6 +10071,7 @@ private fun formatBytes(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: () -> Unit, onOpenGroup: (String, String, List<LocalSong>) -> Unit = { _, _, _ -> }, onToast: (String) -> Unit) {
     val context = LocalContext.current
@@ -9921,6 +10085,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                     val arr = org.json.JSONArray(raw)
                     for (i in 0 until arr.length()) {
                         val o = arr.optJSONObject(i) ?: continue
+                        if (o.optLong("id").toString() in loadPrefStringSet(localPrefs, "local_removed_ids")) continue
                         add(LocalSong(o.optLong("id"), o.optString("title"), o.optString("artist"),
                             o.optString("album"), o.optLong("duration"), Uri.parse(o.optString("uri")),
                             o.optString("folder"), o.optLong("dateAdded")))
@@ -9935,6 +10100,13 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     var localTab by remember { mutableStateOf("songs") }
     var localSort by remember { mutableStateOf("default") }
     var localSortMenuOpen by remember { mutableStateOf(false) }
+    var multiSelect by remember { mutableStateOf(false) }
+    val selectedIds = remember { mutableStateListOf<Long>() }
+    var showLocalOps by remember { mutableStateOf(false) }
+    var showMoveSheet by remember { mutableStateOf(false) }
+    var confirmDeleteFiles by remember { mutableStateOf(false) }
+    LaunchedEffect(multiSelect) { UiState.multiSelectActive = multiSelect }
+    DisposableEffect(Unit) { onDispose { UiState.multiSelectActive = false } }
     var hasPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -9947,7 +10119,9 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     fun reload() {
         loading = true
         scope.launch {
+            val removedIds = loadPrefStringSet(localPrefs, "local_removed_ids")
             val result = withContext(Dispatchers.IO) { loadLocalSongs(context) }
+                .filter { it.id.toString() !in removedIds }
             songs.clear()
             songs.addAll(result)
             runCatching {
@@ -9964,6 +10138,22 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             loading = false
             onToast("扫描完成，共 ${result.size} 首本地歌曲")
         }
+    }
+    fun persistSongs() {
+        runCatching {
+            val arr = org.json.JSONArray()
+            songs.forEach { song ->
+                arr.put(org.json.JSONObject().put("id", song.id).put("title", song.title)
+                    .put("artist", song.artist).put("album", song.album)
+                    .put("duration", song.durationMs).put("uri", song.uri.toString())
+                    .put("folder", song.folder).put("dateAdded", song.dateAdded))
+            }
+            localPrefs.edit().putString("local_songs_cache", arr.toString()).apply()
+        }
+    }
+    fun exitMulti() {
+        multiSelect = false
+        selectedIds.clear()
     }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -9993,6 +10183,216 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
         "folders" -> filtered.groupBy { it.folder.ifBlank { "根目录" } }.entries.sortedBy { it.key.lowercase() }.map { it.key to it.value }
         else -> emptyList()
     }
+
+    val selectedSongs = songs.filter { it.id in selectedIds }
+    if (showLocalOps && selectedSongs.isNotEmpty()) {
+        ModalBottomSheet(
+            onDismissRequest = { showLocalOps = false },
+            containerColor = CardBg,
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            tonalElevation = 0.dp
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange)
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (selectedSongs.size == 1) selectedSongs.first().title else "已选 ${selectedSongs.size} 首",
+                            color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            if (selectedSongs.size == 1) {
+                                listOf(selectedSongs.first().artist, selectedSongs.first().album)
+                                    .filter { it.isNotBlank() }.joinToString(" · ")
+                            } else {
+                                "${selectedSongs.first().title} · ${selectedSongs.first().artist} 等 ${selectedSongs.size} 首"
+                            },
+                            color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(if (selectedSongs.size == 1) "歌曲操作" else "批量操作", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        val removing = selectedSongs
+                        val removedIds = loadPrefStringSet(localPrefs, "local_removed_ids")
+                        removing.forEach { removedIds.add(it.id.toString()) }
+                        savePrefStringSet(localPrefs, "local_removed_ids", removedIds)
+                        songs.removeAll(removing)
+                        persistSongs()
+                        showLocalOps = false
+                        exitMulti()
+                        onToast("已移除 ${removing.size} 首，文件还在手机里")
+                    }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(23.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text("移除所选音乐", color = Color(0xFFE5484D), fontSize = 16.sp, modifier = Modifier.weight(1f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        engine.enqueueEnd(selectedSongs.map { QueueItem(it.title, it.artist, localUri = it.uri, album = it.album) })
+                        onToast("已加入播放队列 ${selectedSongs.size} 首")
+                        showLocalOps = false
+                    }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.QueueMusic, contentDescription = null, tint = Ink, modifier = Modifier.size(23.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text("加入播放队列", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        showLocalOps = false
+                        confirmDeleteFiles = true
+                    }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(23.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text("删除音乐文件", color = Color(0xFFE5484D), fontSize = 16.sp, modifier = Modifier.weight(1f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        showLocalOps = false
+                        showMoveSheet = true
+                    }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Ink, modifier = Modifier.size(23.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text("移入歌单", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+    if (confirmDeleteFiles && selectedSongs.isNotEmpty()) {
+        ZyAlertDialog(
+            icon = Icons.Filled.Delete,
+            title = "删除音乐文件",
+            confirmText = "删除",
+            dismissText = "取消",
+            danger = true,
+            onDismissRequest = { confirmDeleteFiles = false },
+            onConfirm = {
+                val deleting = selectedSongs
+                confirmDeleteFiles = false
+                scope.launch {
+                    val deleted = withContext(Dispatchers.IO) {
+                        deleting.filter {
+                            runCatching { context.contentResolver.delete(it.uri, null, null) > 0 }
+                                .getOrDefault(false)
+                        }
+                    }
+                    if (deleted.isNotEmpty()) {
+                        songs.removeAll(deleted)
+                        persistSongs()
+                    }
+                    exitMulti()
+                    onToast(
+                        when {
+                            deleted.size == deleting.size -> "已删除 ${deleted.size} 个音乐文件"
+                            deleted.isEmpty() -> "删除失败，系统没有给删除权限"
+                            else -> "已删除 ${deleted.size} 个，${deleting.size - deleted.size} 个没删掉"
+                        }
+                    )
+                }
+            }
+        ) {
+            Text("会把所选 ${selectedSongs.size} 首的音乐文件从手机里删掉，不能恢复", color = Muted, fontSize = 14.sp)
+        }
+    }
+    if (showMoveSheet && selectedSongs.isNotEmpty()) {
+        var newName by remember { mutableStateOf("") }
+        var names by remember { mutableStateOf(loadCustomPlaylistNames(localPrefs)) }
+        ModalBottomSheet(
+            onDismissRequest = { showMoveSheet = false },
+            containerColor = CardBg,
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            tonalElevation = 0.dp
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
+                Text("移入歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text("已选 ${selectedSongs.size} 首", color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(14.dp))
+                if (names.isEmpty()) {
+                    Text("还没有本地歌单，在下面新建一个", color = Muted, fontSize = 14.sp)
+                    Spacer(Modifier.height(10.dp))
+                }
+                names.forEach { name ->
+                    val playlistTracks = loadCustomPlaylistTracks(localPrefs, name)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            val added = addTracksToCustomPlaylist(
+                                localPrefs, name,
+                                selectedSongs.map {
+                                    SavedTrack(it.title, it.artist, localUri = it.uri.toString(), album = it.album, source = "local")
+                                }
+                            )
+                            onToast(if (added > 0) "已移入 $added 首到「$name」" else "这些歌已经在「$name」里了")
+                            showMoveSheet = false
+                            exitMulti()
+                        }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverImage(
+                            customPlaylistCoverPath(localPrefs, name).ifBlank { playlistTracks.firstOrNull()?.coverUrl.orEmpty() },
+                            Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(3.dp))
+                            Text("本地歌单 · ${playlistTracks.size} 首", color = Muted, fontSize = 13.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = newName, onValueChange = { newName = it },
+                        placeholder = { Text("新建歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
+                        shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Button(
+                        onClick = {
+                            val trimmed = newName.trim()
+                            if (trimmed.isBlank()) {
+                                onToast("先输入歌单名称")
+                            } else {
+                                val added = addTracksToCustomPlaylist(
+                                    localPrefs, trimmed,
+                                    selectedSongs.map {
+                                        SavedTrack(it.title, it.artist, localUri = it.uri.toString(), album = it.album, source = "local")
+                                    }
+                                )
+                                names = loadCustomPlaylistNames(localPrefs)
+                                onToast("已移入 $added 首到「$trimmed」")
+                                showMoveSheet = false
+                                exitMulti()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = VinylOrange, contentColor = OnPrimary),
+                        shape = RoundedCornerShape(16.dp)
+                    ) { Text("创建") }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
         contentPadding = PaddingValues(bottom = 96.dp)
@@ -10065,23 +10465,63 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Surface(color = CardBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.padding(5.dp)) {
-                    listOf("songs" to "歌曲", "albums" to "专辑", "artists" to "歌手", "folders" to "文件夹").forEach { (value, label) ->
-                        val selected = localTab == value
-                        Surface(
-                            color = if (selected) VinylOrange else Color.Transparent,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.weight(1f).clickable { localTab = value }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (searchOpen) {
+                    Surface(color = CardBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                label,
-                                color = if (selected) OnPrimary else Muted,
-                                fontSize = 14.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 9.dp)
+                            Icon(Icons.Outlined.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(10.dp))
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                singleLine = true,
+                                textStyle = searchFieldTextStyle(15.sp).copy(color = Ink),
+                                modifier = Modifier.weight(1f).padding(vertical = 13.dp),
+                                decorationBox = { inner ->
+                                    if (query.isEmpty()) Text("搜索本地音乐", color = Muted, style = searchFieldTextStyle(15.sp))
+                                    inner()
+                                }
                             )
+                            IconButton(onClick = { searchOpen = false; query = "" }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Filled.Close, contentDescription = "关闭搜索", tint = Muted)
+                            }
+                        }
+                    }
+                } else {
+                    Surface(color = CardBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f)) {
+                        Row(modifier = Modifier.padding(5.dp)) {
+                            listOf("songs" to "歌曲", "albums" to "专辑", "artists" to "歌手", "folders" to "文件夹").forEach { (value, label) ->
+                                val selected = localTab == value
+                                Surface(
+                                    color = if (selected) VinylOrange else Color.Transparent,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.weight(1f).clickable {
+                                        localTab = value
+                                        if (value != "songs" && multiSelect) exitMulti()
+                                    }
+                                ) {
+                                    Text(
+                                        label,
+                                        color = if (selected) OnPrimary else Muted,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 9.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Surface(
+                        color = CardBg, shape = CircleShape,
+                        modifier = Modifier.size(46.dp).clickable { searchOpen = true }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.Search, contentDescription = "搜索本地音乐", tint = Muted, modifier = Modifier.size(22.dp))
                         }
                     }
                 }
@@ -10117,27 +10557,15 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                                 }
                             }
                         }
-                        IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" }) {
-                            Icon(Icons.Outlined.Search, contentDescription = "搜索本地音乐", tint = Muted)
-                        }
-                    }
-                    if (searchOpen) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(10.dp))
-                            androidx.compose.foundation.text.BasicTextField(
-                                value = query,
-                                onValueChange = { query = it },
-                                singleLine = true,
-                                textStyle = searchFieldTextStyle(15.sp).copy(color = Ink),
-                                modifier = Modifier.weight(1f).padding(vertical = 10.dp),
-                                decorationBox = { inner ->
-                                    if (query.isEmpty()) Text("搜索本地音乐", color = Muted, style = searchFieldTextStyle(15.sp))
-                                    inner()
-                                }
-                            )
-                            IconButton(onClick = { searchOpen = false; query = "" }) {
-                                Icon(Icons.Filled.Close, contentDescription = "关闭搜索", tint = Muted)
+                        if (localTab == "songs") {
+                            IconButton(onClick = {
+                                if (multiSelect) exitMulti() else multiSelect = true
+                            }) {
+                                Icon(
+                                    if (multiSelect) Icons.Filled.Close else Icons.Filled.Checklist,
+                                    contentDescription = if (multiSelect) "退出多选" else "多选歌曲",
+                                    tint = Muted
+                                )
                             }
                         }
                     }
@@ -10187,7 +10615,11 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable {
-                        engine.playQueue(filtered.map { QueueItem(it.title, it.artist, localUri = it.uri, album = it.album) }, index)
+                        if (multiSelect) {
+                            if (song.id in selectedIds) selectedIds.remove(song.id) else selectedIds.add(song.id)
+                        } else {
+                            engine.playQueue(filtered.map { QueueItem(it.title, it.artist, localUri = it.uri, album = it.album) }, index)
+                        }
                     }.padding(horizontal = 18.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -10204,12 +10636,71 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                             Text("本地 · ${song.artist} · ${song.album}", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    Text(formatMs(song.durationMs), color = Muted, fontSize = 12.sp)
+                    if (multiSelect) {
+                        SelectCircle(song.id in selectedIds)
+                    } else {
+                        Text(formatMs(song.durationMs), color = Muted, fontSize = 12.sp)
+                    }
                 }
             }
         }
         item {
             Surface(color = CardBg, shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp), modifier = Modifier.fillMaxWidth().height(14.dp)) {}
+        }
+    }
+
+        if (multiSelect && localTab == "songs" && !showLocalOps && !showMoveSheet) {
+            val allSelected = filtered.isNotEmpty() && filtered.all { it.id in selectedIds }
+            Surface(
+                color = CardBg, shape = RoundedCornerShape(999.dp), shadowElevation = 10.dp,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(horizontal = 14.dp, vertical = 24.dp)
+                    .fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = ChipBg, shape = CircleShape,
+                        modifier = Modifier.size(42.dp).clickable { exitMulti() }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Close, contentDescription = "退出多选", tint = Ink, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Text("已选 ${selectedIds.size} 首", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Spacer(Modifier.weight(1f))
+                    Row(
+                        modifier = Modifier.clickable {
+                            if (allSelected) selectedIds.removeAll(filtered.map { it.id }.toSet())
+                            else filtered.forEach { if (it.id !in selectedIds) selectedIds.add(it.id) }
+                        }.padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SelectCircle(allSelected)
+                        Spacer(Modifier.width(7.dp))
+                        Text("全选", color = Ink, fontSize = 15.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        color = ChipBg, shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.clickable {
+                            if (selectedIds.isEmpty()) onToast("先选择歌曲") else showLocalOps = true
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("操作", color = OnChip, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = null, tint = OnChip, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
         }
     }
 }
