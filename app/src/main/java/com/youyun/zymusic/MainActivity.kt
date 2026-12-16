@@ -975,8 +975,17 @@ object DownloadManager {
         }
     }
 
+    private fun toast(context: Context, message: String) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching { android.widget.Toast.makeText(context.applicationContext, message, android.widget.Toast.LENGTH_SHORT).show() }
+        }
+    }
+
     fun enqueue(context: Context, tracks: List<NeteaseTrack>, neteaseCookie: String, qqCookie: String) {
         ensureLoaded(context)
+        if (tracks.isNotEmpty()) {
+            toast(context, if (tracks.size == 1) "开始下载：${tracks.first().name}" else "开始下载 ${tracks.size} 首歌曲")
+        }
         val appContext = context.applicationContext
         tracks.forEach { track ->
             val safeName = (track.name + " - " + track.artists)
@@ -1033,6 +1042,7 @@ object DownloadManager {
         }.getOrNull()
         if (finalUrl.isNullOrBlank()) {
             task.status = "失败：拿不到地址"
+            toast(context, "下载失败：${task.title}（拿不到地址）")
             return
         }
         val ext = when {
@@ -1067,6 +1077,7 @@ object DownloadManager {
             uri = resolver.insert(collection, values)
             if (uri == null) {
                 task.status = "失败：无法创建文件"
+                toast(context, "下载失败：${task.title}（无法创建文件）")
                 return
             }
             task.status = "下载中"
@@ -1105,6 +1116,7 @@ object DownloadManager {
             if (done == 0L) {
                 runCatching { resolver.delete(uri, null, null) }
                 task.status = "失败：文件为空"
+                toast(context, "下载失败：${task.title}（文件为空）")
                 return
             }
             if (Build.VERSION.SDK_INT >= 29) {
@@ -1115,6 +1127,7 @@ object DownloadManager {
             task.progress = 1f
             task.speedBps = 0
             task.status = "已完成"
+            toast(context, "下载完成：${task.title}")
             withContext(Dispatchers.Main) {
                 tasks.remove(task)
                 doneItems.add(
@@ -1129,6 +1142,7 @@ object DownloadManager {
         } catch (e: Exception) {
             uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
             task.status = if (task.cancelled) "已取消" else "失败：${e.message ?: "网络错误"}"
+            if (!task.cancelled) toast(context, "下载失败：${task.title}（${e.message ?: "网络错误"}）")
             task.speedBps = 0
         }
     }
@@ -6034,8 +6048,7 @@ fun PlaylistDetailScreen(
     }
     fun doDownload(list: List<NeteaseTrack>) {
         DownloadManager.enqueue(detailContext.applicationContext, list, cookie, qqCookie)
-        onToast("已加入下载 ${list.size} 首，可在「我的 - 下载管理」查看进度")
-    }
+            }
     fun doImportMusic(rawText: String) {
         val text = rawText.trim()
         if (text.isBlank() || importingMusic) return
@@ -12446,8 +12459,7 @@ fun NowPlayingScreen(
                                         extraId = item.extraId
                                     )
                                     DownloadManager.enqueue(context.applicationContext, listOf(track), cookie, qqCookie)
-                                    onToast("已加入下载队列")
-                                    showMoreSheet = false
+                                                                        showMoreSheet = false
                                 }.padding(vertical = 13.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
