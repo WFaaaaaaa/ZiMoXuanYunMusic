@@ -543,8 +543,8 @@ private fun ZyDropdownMenu(
         shape = RoundedCornerShape(18.dp),
         containerColor = Color.White,
         tonalElevation = 0.dp,
-        shadowElevation = 12.dp,
-        modifier = Modifier.widthIn(min = 148.dp, max = 224.dp)
+        shadowElevation = 8.dp,
+        modifier = Modifier.padding(12.dp).widthIn(min = 136.dp, max = 212.dp)
     ) {
         Spacer(Modifier.height(3.dp))
         content()
