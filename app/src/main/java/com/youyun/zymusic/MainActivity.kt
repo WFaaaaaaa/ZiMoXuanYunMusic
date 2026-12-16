@@ -103,6 +103,7 @@ import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.FormatAlignLeft
+import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.FormatAlignCenter
 import androidx.compose.material.icons.outlined.FormatAlignRight
 import androidx.compose.material.icons.outlined.AutoFixHigh
@@ -4210,7 +4211,7 @@ fun FloatingBottomNav(
     }
 }
 
-fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left"): LyricSong {
+fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left", mainMode: String = "original"): LyricSong {
     val creditPattern = Regex("^\\s*(作词|作曲|编曲|制作人|制作|混音|母带|录音|和声编写|词曲|词|曲|Producer|Composer|Lyricist|Arranger)\\s*[:：].*")
     var creditCount = 0
     while (creditCount < lyrics.size - 1 && creditCount < 8 && creditPattern.matches(lyrics[creditCount].text)) creditCount++
@@ -4230,7 +4231,7 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left")
             val capped = if (nextStartMs != null) minOf(estimated, nextStartMs) else estimated
             (if (nextStartMs != null) minOf(capped, nextStartMs) else capped).coerceAtLeast(startMs + 1)
         }
-        val tokens = if (line.syllables.size >= 2) {
+        val tokens = if (mainMode == "original" && line.syllables.size >= 2) {
             hasTokens = true
             line.syllables.filter { nextStartMs == null || it.startMs < nextStartMs }.map { syllable ->
                 LyricToken(
@@ -4245,10 +4246,17 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left")
             begin = startMs,
             end = endMs,
             main = LyricVoice(
-                text = line.text,
+                text = when {
+                    mainMode == "translation" && line.translation.isNotBlank() -> line.translation
+                    mainMode == "pronunciation" && line.pronunciation.isNotBlank() -> line.pronunciation
+                    else -> line.text
+                },
                 tokens = tokens,
-                translation = line.translation,
-                pronunciation = line.pronunciation
+                translation = when (mainMode) {
+                    "translation" -> if (line.translation.isNotBlank()) line.text else ""
+                    else -> line.translation
+                },
+                pronunciation = if (mainMode == "pronunciation") "" else line.pronunciation
             ),
             duetRightAligned = when (lyricAlign) { "right" -> true; "left" -> false; else -> null }
         )
@@ -4270,16 +4278,18 @@ fun LyricKtLyricsView(
     mainTextSizeSp: Float,
     focusCenterPx: Float?,
     onSeek: (Long) -> Unit,
-    lyricAlign: String = "left"
+    lyricAlign: String = "left",
+    fontScale: Float = 1f,
+    mainMode: String = "original"
 ) {
-    val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, lyricAlign) { buildLyricSong(lyrics, lyricAlign) }
+    val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, lyricAlign, mainMode) { buildLyricSong(lyrics, lyricAlign, mainMode) }
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
             NativeLyricsView(context).apply {
                 setTypography(
                     LyricTypography(
-                        mainTextSizeSp = mainTextSizeSp,
+                        mainTextSizeSp = mainTextSizeSp * fontScale,
                         translationTextSizeSp = 17f,
                         leftContentInsetDp = if (lyricAlign == "center") 16f else 24f,
                         rightContentInsetDp = 16f,
@@ -4294,7 +4304,7 @@ fun LyricKtLyricsView(
             view.onSeek = onSeek
             view.setTypography(
                 LyricTypography(
-                    mainTextSizeSp = mainTextSizeSp,
+                    mainTextSizeSp = mainTextSizeSp * fontScale,
                     translationTextSizeSp = 17f,
                     leftContentInsetDp = if (lyricAlign == "center") 16f else 24f,
                     rightContentInsetDp = 16f,
@@ -4302,7 +4312,7 @@ fun LyricKtLyricsView(
                 )
             )
             view.showAnnotations(true, true)
-            val contentKey = songKey + "|" + lyricAlign + "|" + lyrics.size + "|" + (lyrics.firstOrNull()?.timeMs ?: 0) + "|" + (lyrics.lastOrNull()?.timeMs ?: 0) + "|" + lyrics.sumOf { it.text.length + it.pronunciation.length }
+            val contentKey = songKey + "|" + lyricAlign + "|" + mainMode + "|" + lyrics.size + "|" + (lyrics.firstOrNull()?.timeMs ?: 0) + "|" + (lyrics.lastOrNull()?.timeMs ?: 0) + "|" + lyrics.sumOf { it.text.length + it.pronunciation.length }
             val previousTag = view.tag as? String
             when {
                 previousTag == null || !previousTag.startsWith(songKey + "|") -> {
@@ -11614,8 +11624,11 @@ fun NowPlayingScreen(
     var showQualitySheet by rememberSaveable { mutableStateOf(false) }
     var showMoreSheet by rememberSaveable { mutableStateOf(false) }
     var showTimerSheet by rememberSaveable { mutableStateOf(false) }
+    var showLyricSheet by rememberSaveable { mutableStateOf(false) }
     var showAddToSheet by rememberSaveable { mutableStateOf(false) }
     var lyricAlign by rememberSaveable { mutableStateOf("left") }
+    var lyricFontScale by rememberSaveable { mutableFloatStateOf(1f) }
+    var lyricMainMode by rememberSaveable { mutableStateOf("original") }
     val lyrics = remember { mutableStateListOf<Netease.LyricLine>() }
     var lyricsLoading by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
@@ -11632,7 +11645,11 @@ fun NowPlayingScreen(
     val playerCircleBg = if (flow) Color.White.copy(alpha = 0.12f) else ChipBg
     val context = LocalContext.current
     val playerPrefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-    LaunchedEffect(Unit) { lyricAlign = playerPrefs.getString("lyric_align", "left") ?: "left" }
+    LaunchedEffect(Unit) {
+        lyricAlign = playerPrefs.getString("lyric_align", "left") ?: "left"
+        lyricFontScale = playerPrefs.getFloat("lyric_font_scale", 1f)
+        lyricMainMode = playerPrefs.getString("lyric_main_mode", "original") ?: "original"
+    }
     DisposableEffect(flow, active) {
         val activity = context as? android.app.Activity
         if (activity != null && active) {
@@ -11649,9 +11666,10 @@ fun NowPlayingScreen(
         }
     }
 
-    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showAddToSheet)) {
+    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet)) {
         when {
             showAddToSheet -> showAddToSheet = false
+            showLyricSheet -> showLyricSheet = false
             showTimerSheet -> showTimerSheet = false
             showMoreSheet -> showMoreSheet = false
             showQualitySheet -> showQualitySheet = false
@@ -11899,7 +11917,9 @@ fun NowPlayingScreen(
                             mainTextSizeSp = 25f,
                             focusCenterPx = focusCenterPx,
                             onSeek = { engine.seekTo(it) },
-                            lyricAlign = lyricAlign
+                            lyricAlign = lyricAlign,
+                            fontScale = lyricFontScale,
+                            mainMode = lyricMainMode
                         )
                     }
                 }
@@ -12243,7 +12263,9 @@ fun NowPlayingScreen(
                                         mainTextSizeSp = 28f,
                                         focusCenterPx = null,
                                         onSeek = { if (showLyrics) engine.seekTo(it) },
-                                        lyricAlign = lyricAlign
+                                        lyricAlign = lyricAlign,
+                                        fontScale = lyricFontScale,
+                                        mainMode = lyricMainMode
                                     )
                                 }
                             }
@@ -12484,36 +12506,21 @@ fun NowPlayingScreen(
                             )
                             Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text("歌词位置", color = Muted, fontSize = 13.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            listOf(
-                                Triple("left", "居左", Icons.Outlined.FormatAlignLeft),
-                                Triple("center", "居中", Icons.Outlined.FormatAlignCenter),
-                                Triple("right", "居右", Icons.Outlined.FormatAlignRight)
-                            ).forEach { (value, label, icon) ->
-                                val selected = lyricAlign == value
-                                Surface(
-                                    color = if (selected) ChipBg else Color.Transparent,
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.weight(1f).clickable {
-                                        lyricAlign = value
-                                        playerPrefs.edit().putString("lyric_align", value).apply()
-                                        onToast("歌词已$label")
-                                    }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(vertical = 11.dp),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(icon, contentDescription = null, tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(20.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(label, color = if (selected) Ink else Muted, fontSize = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-                                    }
-                                }
-                            }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                showMoreSheet = false
+                                showLyricSheet = true
+                            }.padding(vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.Lyrics, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(18.dp))
+                            Text("歌词显示", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                when (lyricMainMode) { "translation" -> "翻译"; "pronunciation" -> "音译"; else -> "原文" },
+                                color = Muted, fontSize = 13.sp
+                            )
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable {
@@ -12531,7 +12538,97 @@ fun NowPlayingScreen(
                     }
                 }
             }
+
+            if (showLyricSheet) {
+                ModalBottomSheet(
+                    onDismissRequest = { showLyricSheet = false },
+                    containerColor = CardBg,
+                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                    tonalElevation = 0.dp
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("歌词显示", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { showLyricSheet = false }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
+                        Spacer(Modifier.height(14.dp))
+                        Text("歌词位置", color = Muted, fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            listOf(
+                                Triple("left", "居左", Icons.Outlined.FormatAlignLeft),
+                                Triple("center", "居中", Icons.Outlined.FormatAlignCenter),
+                                Triple("right", "居右", Icons.Outlined.FormatAlignRight)
+                            ).forEach { (value, label, icon) ->
+                                val selected = lyricAlign == value
+                                Surface(
+                                    color = if (selected) ChipBg else Color.Transparent,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.weight(1f).clickable {
+                                        lyricAlign = value
+                                        playerPrefs.edit().putString("lyric_align", value).apply()
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(vertical = 11.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(icon, contentDescription = null, tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(20.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(label, color = if (selected) Ink else Muted, fontSize = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("歌词字号", color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            Text("${(lyricFontScale * 100).toInt()}%", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Slider(
+                            value = lyricFontScale,
+                            onValueChange = { lyricFontScale = it },
+                            onValueChangeFinished = { playerPrefs.edit().putFloat("lyric_font_scale", lyricFontScale).apply() },
+                            valueRange = 0.7f..1.5f,
+                            steps = 15,
+                            colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text("主歌词", color = Muted, fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            listOf("original" to "原文", "translation" to "翻译", "pronunciation" to "音译").forEach { (value, label) ->
+                                val selected = lyricMainMode == value
+                                Surface(
+                                    color = if (selected) ChipBg else Color.Transparent,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.weight(1f).clickable {
+                                        lyricMainMode = value
+                                        playerPrefs.edit().putString("lyric_main_mode", value).apply()
+                                    }
+                                ) {
+                                    Text(
+                                        label,
+                                        color = if (selected) Ink else Muted,
+                                        fontSize = 15.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.padding(vertical = 11.dp),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
+                    }
+                }
+            }
             if (showTimerSheet) {
+                var customMinutes by remember { mutableStateOf("") }
                 ModalBottomSheet(
                     onDismissRequest = { showTimerSheet = false },
                     containerColor = CardBg,
@@ -12553,6 +12650,28 @@ fun NowPlayingScreen(
                         Spacer(Modifier.height(14.dp))
                         HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
                         Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = customMinutes,
+                                onValueChange = { customMinutes = it.filter { c -> c.isDigit() }.take(4) },
+                                label = { Text("自定义分钟") },
+                                singleLine = true,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            ZyDialogButton("确定", primary = true) {
+                                val minutes = customMinutes.toIntOrNull() ?: 0
+                                if (minutes <= 0) {
+                                    onToast("请输入大于 0 的分钟数")
+                                } else {
+                                    engine.setSleepTimer(minutes)
+                                    onToast("将在 $minutes 分钟后停止播放")
+                                    showTimerSheet = false
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
                         listOf(0, 15, 30, 45, 60, 90).forEach { minutes ->
                             val selected = engine.sleepTimerMinutes == minutes
                             Row(
