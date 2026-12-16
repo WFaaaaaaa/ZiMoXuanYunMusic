@@ -4434,6 +4434,7 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistsScreen(
     playlists: List<NeteasePlaylist>,
@@ -4468,10 +4469,10 @@ fun PlaylistsScreen(
     var showNewDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var customNames by remember { mutableStateOf(loadCustomPlaylistNames(prefs)) }
-    var pinnedKeys by remember { mutableStateOf(loadPrefStringSet(prefs, "pinned_playlists")) }
-    var hiddenKeys by remember { mutableStateOf(loadPrefStringSet(prefs, "hidden_playlists")) }
-    var nameOverrides by remember { mutableStateOf(loadPrefStringMap(prefs, "playlist_name_overrides")) }
-    var coverOverrides by remember { mutableStateOf(loadPrefStringMap(prefs, "playlist_cover_overrides")) }
+    var pinnedKeys by remember { mutableStateOf<Set<String>>(loadPrefStringSet(prefs, "pinned_playlists")) }
+    var hiddenKeys by remember { mutableStateOf<Set<String>>(loadPrefStringSet(prefs, "hidden_playlists")) }
+    var nameOverrides by remember { mutableStateOf<Map<String, String>>(loadPrefStringMap(prefs, "playlist_name_overrides")) }
+    var coverOverrides by remember { mutableStateOf<Map<String, String>>(loadPrefStringMap(prefs, "playlist_cover_overrides")) }
     var opsKind by remember { mutableStateOf("") }
     var opsPlaylist by remember { mutableStateOf<NeteasePlaylist?>(null) }
     var opsCustomName by remember { mutableStateOf<String?>(null) }
