@@ -849,6 +849,11 @@ open class NativeLyricsView @JvmOverloads constructor(
             val time = (mediaTime - lyricOffsetMs).coerceAtLeast(0L)
             if (time != snapshot?.currentTime || resetTime) {
                 val previous = snapshot
+                if (previous != null && time - previous.currentTime > 2_000L) {
+                    browsing = false
+                    resetFocus = true
+                    stopScroll()
+                }
                 val next = if (resetTime || previous != null && time < previous.currentTime) {
                     traced("LyricKt.seek.timeline") { engine.sync(time, forceSeek = resetTime) }
                 } else engine.sync(time)

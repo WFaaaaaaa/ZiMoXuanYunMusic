@@ -146,11 +146,12 @@ internal class LyricTimeline private constructor(private val compiled: Compiled)
     private var lastPresentation: Snapshot? = null
     private var nextBoundary = Long.MIN_VALUE
 
-    /** Advances to [timeMs]. Decreasing time is treated as a seek, exactly like an explicit discontinuity. */
+    /** Advances to [timeMs]. Decreasing time or a forward jump over 2s (background return) is a seek. */
     fun sync(timeMs: Long, forceSeek: Boolean = false): Snapshot {
         val time = timeMs.coerceAtLeast(0L)
         val initialized = currentTime != Long.MIN_VALUE
-        val isTimeJumped = forceSeek || !initialized || (initialized && time < currentTime)
+        val isTimeJumped = forceSeek || !initialized ||
+            (initialized && (time < currentTime || time - currentTime > FORWARD_JUMP_MS))
         val prior = lastPresentation
         if (prior != null && !isTimeJumped && time < nextBoundary) {
             currentTime = time
@@ -420,6 +421,7 @@ internal class LyricTimeline private constructor(private val compiled: Compiled)
 
     private companion object {
         const val INTERLUDE_MINIMUM = 7_000L
+        const val FORWARD_JUMP_MS = 2_000L
 
         fun compile(song: LyricSong, usePlaybackOrder: Boolean): Compiled {
             val ordered = song.lines.mapIndexed(::measureLine).sortedBy { it.originalBegin }
