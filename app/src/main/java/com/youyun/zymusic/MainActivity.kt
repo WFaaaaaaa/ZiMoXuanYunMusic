@@ -2680,6 +2680,8 @@ fun ZYMusicApp() {
     var kugouCookie by remember { mutableStateOf(prefs.getString("kugou_cookie", "") ?: "") }
     var sodaCookie by remember { mutableStateOf(prefs.getString("soda_cookie", "") ?: "") }
     var kuwoCookie by remember { mutableStateOf(prefs.getString("kuwo_cookie", "") ?: "") }
+    var biliCookie by remember { mutableStateOf(prefs.getString("bilibili_cookie", "") ?: "") }
+    var biliNickname by remember { mutableStateOf(prefs.getString("bilibili_nickname", "") ?: "") }
     var musicSource by remember {
         mutableStateOf(
             prefs.getString("result_source", null) ?: run {
@@ -2693,13 +2695,14 @@ fun ZYMusicApp() {
         )
     }
     var playSource by remember { mutableStateOf(prefs.getString("play_source", "official") ?: "official") }
-    LaunchedEffect(kugouCookie, sodaCookie, kuwoCookie) {
+    LaunchedEffect(kugouCookie, sodaCookie, kuwoCookie, biliCookie) {
         Platforms.kugouCookie = kugouCookie
         Platforms.sodaCookie = sodaCookie
         Platforms.kuwoCookie = kuwoCookie
+        Bilibili.loginCookie = biliCookie
     }
     LaunchedEffect(Unit) {
-        if (musicSource !in listOf("netease", "qq", "kugou", "kuwo", "soda", "both")) {
+        if (musicSource !in listOf("netease", "qq", "kugou", "kuwo", "soda", "bilibili", "both")) {
             musicSource = "netease"
             prefs.edit().putString("result_source", "netease").apply()
         }
@@ -2788,6 +2791,7 @@ fun ZYMusicApp() {
     val qqPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val kugouPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val kuwoPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
+    val biliPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val collectedPlaylists = remember { mutableStateListOf<NeteasePlaylist>().apply { addAll(loadCollectedPlaylists(prefs)) } }
     val recommended = remember { mutableStateListOf<NeteasePlaylist>() }
     val recentTracks = remember { mutableStateListOf<SavedTrack>().apply { addAll(loadSavedTracks(prefs, "recent_tracks")) } }
@@ -2875,6 +2879,30 @@ fun ZYMusicApp() {
         }
     }
 
+    fun loadBiliAccount() {
+        if (biliCookie.isBlank()) return
+        Bilibili.loginCookie = biliCookie
+        scope.launch {
+            runCatching {
+                val profile = withContext(Dispatchers.IO) { Bilibili.fetchProfile() }
+                if (profile == null) {
+                    biliCookie = ""
+                    biliNickname = ""
+                    Bilibili.loginCookie = ""
+                    biliPlaylists.clear()
+                    prefs.edit().remove("bilibili_cookie").remove("bilibili_nickname").apply()
+                    toast = "哔哩哔哩登录已失效，请重新扫码"
+                    return@launch
+                }
+                biliNickname = profile.nickname
+                prefs.edit().putString("bilibili_nickname", profile.nickname).apply()
+                val list = withContext(Dispatchers.IO) { Bilibili.fetchFavFolders() }
+                biliPlaylists.clear()
+                biliPlaylists.addAll(list)
+            }
+        }
+    }
+
     fun toggleCollectPlaylist(playlist: NeteasePlaylist) {
         val existing = collectedPlaylists.firstOrNull { it.source == playlist.source && it.id == playlist.id }
         if (existing != null) {
@@ -2895,7 +2923,7 @@ fun ZYMusicApp() {
                     "qq" -> QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 30)
                     "kugou" -> Platforms.kugouRecommended()
                     "kuwo" -> Platforms.kuwoRecommended()
-                    "soda" -> emptyList()
+                    "soda", "bilibili" -> emptyList()
                     "both" -> {
                         val netease = Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 18)
                         val qq = QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 18)
@@ -2917,6 +2945,8 @@ fun ZYMusicApp() {
             if (list.isNotEmpty()) {
                 recommended.clear()
                 recommended.addAll(list)
+            } else if (musicSource == "soda" || musicSource == "bilibili") {
+                recommended.clear()
             }
             recommendedLoading = false
         }
@@ -3040,6 +3070,7 @@ fun ZYMusicApp() {
             }
         }
         if (sodaCookie.isNotBlank()) Platforms.sodaCookie = sodaCookie
+        if (biliCookie.isNotBlank()) loadBiliAccount()
         if (kuwoCookie.isNotBlank()) {
             Platforms.kuwoCookie = kuwoCookie
             scope.launch {
@@ -3236,7 +3267,7 @@ fun ZYMusicApp() {
                             }
                         )
                         1 -> PlaylistsScreen(
-                            playlists = myPlaylists + qqPlaylists + kugouPlaylists + kuwoPlaylists,
+                            playlists = myPlaylists + qqPlaylists + kugouPlaylists + kuwoPlaylists + biliPlaylists,
                             collectedPlaylists = collectedPlaylists,
                             recommended = recommended,
                             favoriteTracks = favoriteTracks,
@@ -3244,7 +3275,7 @@ fun ZYMusicApp() {
                             engine = engine,
                             cookie = cookie, qqCookie = qqCookie,
                             onToggleFavoriteTrack = { track -> toggleFavoriteTrack(track) },
-                            loggedIn = cookie.isNotBlank() || qqCookie.isNotBlank() || kugouCookie.isNotBlank() || kuwoCookie.isNotBlank(), loading = accountLoading,
+                            loggedIn = cookie.isNotBlank() || qqCookie.isNotBlank() || kugouCookie.isNotBlank() || kuwoCookie.isNotBlank() || biliCookie.isNotBlank(), loading = accountLoading,
                             onSearch = { push(AppRoute.Search(0)) },
                             onPlaylist = { push(AppRoute.Playlist(it)) },
                             onOpenCustom = { name ->
@@ -3272,7 +3303,7 @@ fun ZYMusicApp() {
                             profile = profile, loggedIn = cookie.isNotBlank(),
                             qqProfile = qqProfile, qqLoggedIn = qqCookie.isNotBlank(),
                             onGoSource = { push(AppRoute.Settings("source")) },
-                            playlistCount = myPlaylists.size + qqPlaylists.size + kugouPlaylists.size + kuwoPlaylists.size,
+                            playlistCount = myPlaylists.size + qqPlaylists.size + kugouPlaylists.size + kuwoPlaylists.size + biliPlaylists.size,
                             favoriteCount = favoriteTracks.size,
                             onLoginSuccess = { newCookie ->
                                 cookie = newCookie
@@ -3825,6 +3856,23 @@ fun ZYMusicApp() {
                                 Platforms.sodaCookie = ""
                                 prefs.edit().remove("soda_cookie").apply()
                                 toast = "已退出汽水音乐登录"
+                            },
+                            biliLoggedIn = biliCookie.isNotBlank(),
+                            biliNickname = biliNickname,
+                            onBiliLoginSuccess = { newCookie ->
+                                biliCookie = newCookie
+                                Bilibili.loginCookie = newCookie
+                                prefs.edit().putString("bilibili_cookie", newCookie).apply()
+                                toast = "哔哩哔哩登录成功"
+                                loadBiliAccount()
+                            },
+                            onBiliLogout = {
+                                biliCookie = ""
+                                biliNickname = ""
+                                Bilibili.loginCookie = ""
+                                biliPlaylists.clear()
+                                prefs.edit().remove("bilibili_cookie").remove("bilibili_nickname").apply()
+                                toast = "已退出哔哩哔哩登录"
                             },
                             onNeteaseLoginSuccess = { newCookie ->
                                 cookie = newCookie
@@ -4877,6 +4925,7 @@ fun PlaylistsScreen(
                         "qq" -> QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
                         "kugou" -> Platforms.kugouPlaylistTracks(playlist.id)
                         "kuwo" -> Platforms.kuwoPlaylistTracks(playlist.id)
+                        "bilibili" -> Bilibili.fetchFavTracks(playlist.id)
                         else -> Netease.fetchPlaylistTracks(playlist.id, cookie)
                     }
                 }
@@ -5277,7 +5326,7 @@ fun PlaylistsScreen(
                         }
                     }
                     ZyDropdownMenu(expanded = filterMenuOpen, onDismissRequest = { filterMenuOpen = false }) {
-                        listOf(Triple("all", "全部平台", Icons.Filled.LibraryMusic), Triple("netease", "网易云", Icons.Filled.MusicNote), Triple("qq", "QQ音乐", Icons.Filled.Album), Triple("kugou", "酷狗", Icons.Filled.GraphicEq), Triple("kuwo", "酷我", Icons.Filled.GraphicEq), Triple("soda", "汽水音乐", Icons.Filled.Lyrics), Triple("local", "本地歌单", Icons.Filled.Folder)).forEach { (value, label, icon) ->
+                        listOf(Triple("all", "全部平台", Icons.Filled.LibraryMusic), Triple("netease", "网易云", Icons.Filled.MusicNote), Triple("qq", "QQ音乐", Icons.Filled.Album), Triple("kugou", "酷狗", Icons.Filled.GraphicEq), Triple("kuwo", "酷我", Icons.Filled.GraphicEq), Triple("soda", "汽水音乐", Icons.Filled.Lyrics), Triple("bilibili", "哔哩哔哩", Icons.Filled.PlayArrow), Triple("local", "本地歌单", Icons.Filled.Folder)).forEach { (value, label, icon) ->
                             ZyDropdownMenuItem(
                                 text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
                                 leadingIcon = { Icon(icon, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
@@ -5923,6 +5972,7 @@ fun PlaylistDetailScreen(
                     "qq" -> QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
                     "kugou" -> Platforms.kugouPlaylistTracks(playlist.id)
                     "kuwo" -> Platforms.kuwoPlaylistTracks(playlist.id)
+                    "bilibili" -> Bilibili.fetchFavTracks(playlist.id)
                     else -> Netease.fetchPlaylistTracks(playlist.id, cookie)
                 }
             }
@@ -6856,6 +6906,7 @@ fun SearchScreen(
                             "kugou" -> Platforms.kugouSearch(word)
                             "kuwo" -> Platforms.kuwoSearch(word)
                             "soda" -> Platforms.sodaSearch(word)
+                            "bilibili" -> Bilibili.searchVideos(word)
                             "both", "builtin" -> {
                                 val neteaseSongs = Netease.searchSongs(word, cookie.ifBlank { null })
                                 val qqSongs = QqMusic.searchSongs(word, qqCookie.ifBlank { null })
@@ -6876,6 +6927,7 @@ fun SearchScreen(
                             "kugou" -> Platforms.kugouSearchAlbums(word)
                             "kuwo" -> Platforms.kuwoSearchAlbums(word)
                             "soda" -> Platforms.sodaSearchAlbums(word)
+                            "bilibili" -> emptyList()
                             "both", "builtin" -> Netease.searchAlbums(word, cookie.ifBlank { null }) +
                                 QqMusic.searchAlbums(word, qqCookie.ifBlank { null }) +
                                 Platforms.kugouSearchAlbums(word) + Platforms.kuwoSearchAlbums(word) + Platforms.sodaSearchAlbums(word)
@@ -6888,6 +6940,7 @@ fun SearchScreen(
                             "kugou" -> Platforms.kugouSearchArtists(word)
                             "kuwo" -> Platforms.kuwoSearchArtists(word)
                             "soda" -> Platforms.sodaSearchArtists(word)
+                            "bilibili" -> emptyList()
                             "both", "builtin" -> Netease.searchArtists(word, cookie.ifBlank { null }) +
                                 QqMusic.searchArtists(word, qqCookie.ifBlank { null }) +
                                 Platforms.kugouSearchArtists(word) + Platforms.kuwoSearchArtists(word) + Platforms.sodaSearchArtists(word)
@@ -6899,7 +6952,7 @@ fun SearchScreen(
                             "qq" -> QqMusic.searchPlaylists(word, qqCookie.ifBlank { null })
                             "kugou" -> Platforms.kugouSearchPlaylists(word)
                             "kuwo" -> Platforms.kuwoSearchPlaylists(word)
-                            "soda" -> emptyList()
+                            "soda", "bilibili" -> emptyList()
                             "both", "builtin" -> Netease.searchPlaylists(word, cookie.ifBlank { null }) +
                                 QqMusic.searchPlaylists(word, qqCookie.ifBlank { null }) +
                                 Platforms.kugouSearchPlaylists(word) + Platforms.kuwoSearchPlaylists(word)
@@ -7970,6 +8023,10 @@ fun SettingsScreen(
     onKuwoLogout: () -> Unit = {},
     onSodaLoginSuccess: (String) -> Unit = {},
     onSodaLogout: () -> Unit = {},
+    biliLoggedIn: Boolean = false,
+    biliNickname: String = "",
+    onBiliLoginSuccess: (String) -> Unit = {},
+    onBiliLogout: () -> Unit = {},
     onNeteaseLoginSuccess: (String) -> Unit = {},
     onNeteaseLogout: () -> Unit = {},
     onToast: (String) -> Unit,
@@ -8074,7 +8131,7 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
                             SettingsEntryRow(Icons.Outlined.MusicNote, "状态栏歌词", if (statusLyricsEnabled) "已开启" else "已关闭") { settingsPage = "statuslyrics" }
-                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + when (musicSource) { "qq" -> "QQ音乐"; "kugou" -> "酷狗"; "kuwo" -> "酷我"; "soda" -> "汽水音乐"; "both" -> "综合"; else -> "网易云" } + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
+                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + when (musicSource) { "qq" -> "QQ音乐"; "kugou" -> "酷狗"; "kuwo" -> "酷我"; "soda" -> "汽水音乐"; "bilibili" -> "哔哩哔哩"; "both" -> "综合"; else -> "网易云" } + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
                             SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { pluginRepoOpen = false; settingsPage = "plugins" }
                         }
                     }
@@ -8377,6 +8434,10 @@ fun SettingsScreen(
                         onKuwoLogout = onKuwoLogout,
                         onSodaLoginSuccess = onSodaLoginSuccess,
                         onSodaLogout = onSodaLogout,
+                        biliLoggedIn = biliLoggedIn,
+                        biliNickname = biliNickname,
+                        onBiliLoginSuccess = onBiliLoginSuccess,
+                        onBiliLogout = onBiliLogout,
                         onNeteaseLoginSuccess = onNeteaseLoginSuccess,
                         onNeteaseLogout = onNeteaseLogout,
                         onToast = onToast
@@ -10136,6 +10197,10 @@ private fun SourceSettingsContent(
     onKuwoLogout: () -> Unit = {},
     onSodaLoginSuccess: (String) -> Unit = {},
     onSodaLogout: () -> Unit = {},
+    biliLoggedIn: Boolean = false,
+    biliNickname: String = "",
+    onBiliLoginSuccess: (String) -> Unit = {},
+    onBiliLogout: () -> Unit = {},
     onNeteaseLoginSuccess: (String) -> Unit,
     onNeteaseLogout: () -> Unit = {},
     onToast: (String) -> Unit
@@ -10145,6 +10210,7 @@ private fun SourceSettingsContent(
     var showKugouQr by remember { mutableStateOf(false) }
     var showSodaWeb by remember { mutableStateOf(false) }
     var showKuwoWeb by remember { mutableStateOf(false) }
+    var showBiliQr by remember { mutableStateOf(false) }
     var logoutTarget by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     logoutTarget?.let { (platformName, action) ->
         ZyAlertDialog(
@@ -10190,6 +10256,16 @@ private fun SourceSettingsContent(
             onToast = onToast
         )
     }
+    if (showBiliQr) {
+        BiliQrLoginDialog(
+            onDismiss = { showBiliQr = false },
+            onSuccess = { cookie ->
+                showBiliQr = false
+                onBiliLoginSuccess(cookie)
+            },
+            onToast = onToast
+        )
+    }
     if (showNeteaseQr) {
         QrLoginDialog(
             onDismiss = { showNeteaseQr = false },
@@ -10229,6 +10305,9 @@ private fun SourceSettingsContent(
             SettingsEntryRow(Icons.Outlined.LibraryMusic, "汽水音乐", if (sodaLoggedIn) "已登录" else "未登录") {
                 if (!sodaLoggedIn) showSodaWeb = true else logoutTarget = "汽水音乐" to onSodaLogout
             }
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "哔哩哔哩", if (biliLoggedIn) biliNickname.ifBlank { "已登录" } else "未登录") {
+                if (!biliLoggedIn) showBiliQr = true else logoutTarget = "哔哩哔哩" to onBiliLogout
+            }
         }
     }
     SectionTitle("结果返回")
@@ -10242,6 +10321,7 @@ private fun SourceSettingsContent(
                 Triple("kugou", "酷狗", "搜索与推荐只返回酷狗的结果"),
                 Triple("kuwo", "酷我", "搜索与推荐只返回酷我的结果"),
                 Triple("soda", "汽水音乐", "搜索返回汽水音乐的结果（加密流播放已接）"),
+                Triple("bilibili", "哔哩哔哩", "搜索返回哔哩哔哩视频，点开导入播放"),
                 Triple("both", "综合", "多平台合并返回，重复歌曲合并为一条")
             ).forEach { (value, label, description) ->
                 Row(
@@ -10292,6 +10372,75 @@ private fun SourceSettingsContent(
     }
     Spacer(Modifier.height(8.dp))
     Text("实际播放来源会在播放页音质处如实标注。", color = Muted, fontSize = 12.sp)
+}
+
+
+@Composable
+private fun BiliQrLoginDialog(
+    onDismiss: () -> Unit,
+    onSuccess: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    var ticket by remember { mutableStateOf<Bilibili.QrTicket?>(null) }
+    var status by remember { mutableStateOf("正在获取二维码…") }
+    var round by remember { mutableIntStateOf(0) }
+    LaunchedEffect(round) {
+        ticket = null
+        status = "正在获取二维码…"
+        val created = runCatching { withContext(Dispatchers.IO) { Bilibili.createQr() } }
+            .getOrElse {
+                status = "获取二维码失败：${it.message}"
+                return@LaunchedEffect
+            }
+        ticket = created
+        status = "请用哔哩哔哩 App 扫码登录"
+        while (true) {
+            delay(2000)
+            when (val state = withContext(Dispatchers.IO) { Bilibili.checkQr(created) }) {
+                is Bilibili.QrState.Waiting -> status = "请用哔哩哔哩 App 扫码登录"
+                is Bilibili.QrState.Scanned -> status = "已扫码，请在哔哩哔哩 App 里确认登录"
+                is Bilibili.QrState.Expired -> {
+                    status = "二维码已过期，正在刷新…"
+                    delay(1000)
+                    round++
+                    return@LaunchedEffect
+                }
+                is Bilibili.QrState.Success -> {
+                    onSuccess(state.cookie)
+                    return@LaunchedEffect
+                }
+                is Bilibili.QrState.Failed -> {
+                    status = state.message
+                    onToast(state.message)
+                    return@LaunchedEffect
+                }
+            }
+        }
+    }
+    ZyDialog(onDismissRequest = onDismiss) {
+        ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("哔哩哔哩扫码登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                Spacer(Modifier.height(16.dp))
+                Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+                    val current = ticket
+                    if (current != null) {
+                        val image = remember(current.url) { makeQrBitmap(current.url) }
+                        Image(bitmap = image.asImageBitmap(), contentDescription = "哔哩哔哩登录二维码", modifier = Modifier.fillMaxSize())
+                    } else {
+                        CircularProgressIndicator(color = VinylOrange)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(status, color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ZyDialogButton("取消", primary = false, modifier = Modifier.weight(1f)) { onDismiss() }
+                    ZyDialogButton("刷新二维码", primary = true, modifier = Modifier.weight(1f)) { round++ }
+                }
+            }
+        }
+    }
 }
 
 @Composable

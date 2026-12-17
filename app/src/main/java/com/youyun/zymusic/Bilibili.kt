@@ -10,6 +10,7 @@ object Bilibili {
     const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
     const val REFERER = "https://www.bilibili.com/"
 
+    @Volatile var loginCookie: String = ""
     @Volatile private var buvidCookie: String = ""
     @Volatile private var wbiMixinKey: String = ""
     @Volatile private var wbiKeyAt: Long = 0L
@@ -23,7 +24,8 @@ object Bilibili {
         conn.instanceFollowRedirects = follow
         conn.setRequestProperty("User-Agent", UA)
         conn.setRequestProperty("Referer", REFERER)
-        if (buvidCookie.isNotBlank()) conn.setRequestProperty("Cookie", buvidCookie)
+        val cookie = listOf(buvidCookie, loginCookie).filter { it.isNotBlank() }.joinToString("; ")
+        if (cookie.isNotBlank()) conn.setRequestProperty("Cookie", cookie)
         return conn
     }
 
@@ -159,10 +161,21 @@ object Bilibili {
         return query + "&w_rid=" + md5Hex(query + key)
     }
 
+    private fun resolveCid(bvid: String): String {
+        val root = runCatching {
+            getJson("https://api.bilibili.com/x/player/pagelist?bvid=$bvid")
+        }.getOrNull() ?: return ""
+        val first = root.optJSONArray("data")?.optJSONObject(0) ?: return ""
+        val cid = first.optLong("cid")
+        return if (cid > 0) cid.toString() else ""
+    }
+
     fun playUrl(extraId: String): Pair<String?, String> {
         val bvid = extraId.substringBefore("|")
-        val cid = extraId.substringAfter("|", "")
-        if (bvid.isBlank() || cid.isBlank()) return null to "哔哩哔哩缺少视频标识"
+        var cid = extraId.substringAfter("|", "")
+        if (bvid.isBlank()) return null to "哔哩哔哩缺少视频标识"
+        if (cid.isBlank()) cid = resolveCid(bvid)
+        if (cid.isBlank()) return null to "哔哩哔哩拿不到分P信息"
         val params = linkedMapOf(
             "bvid" to bvid, "cid" to cid,
             "qn" to "127", "fnval" to "4048", "fnver" to "0", "fourk" to "1"
@@ -216,8 +229,10 @@ object Bilibili {
 
     fun lyrics(extraId: String): List<Netease.LyricLine> {
         val bvid = extraId.substringBefore("|")
-        val cid = extraId.substringAfter("|", "")
-        if (bvid.isBlank() || cid.isBlank()) return emptyList()
+        var cid = extraId.substringAfter("|", "")
+        if (bvid.isBlank()) return emptyList()
+        if (cid.isBlank()) cid = resolveCid(bvid)
+        if (cid.isBlank()) return emptyList()
         val root = runCatching {
             getJson("https://api.bilibili.com/x/player/v2?bvid=$bvid&cid=$cid")
         }.getOrNull() ?: return emptyList()
@@ -245,5 +260,200 @@ object Bilibili {
             if (text.isBlank()) null
             else Netease.LyricLine(timeMs = (line.optDouble("from") * 1000).toLong(), text = text)
         }.sortedBy { it.timeMs }
+    }
+
+    data class QrTicket(val url: String, val key: String)
+
+    sealed class QrState {
+        object Waiting : QrState()
+        object Scanned : QrState()
+        object Expired : QrState()
+        data class Success(val cookie: String) : QrState()
+        data class Failed(val message: String) : QrState()
+    }
+
+    fun createQr(): QrTicket {
+        val root = getJson("https://passport.bilibili.com/x/passport-login/web/qrcode/generate")
+        val data = root.optJSONObject("data") ?: throw IllegalStateException("二维码生成失败")
+        val url = data.optString("url")
+        val key = data.optString("qrcode_key")
+        if (url.isBlank() || key.isBlank()) throw IllegalStateException("二维码生成失败")
+        return QrTicket(url, key)
+    }
+
+    fun checkQr(ticket: QrTicket): QrState {
+        ensureBuvid()
+        val conn = open("https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=" + enc(ticket.key))
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val setCookies = mutableListOf<String>()
+        var i = 1
+        while (true) {
+            val headerKey = conn.getHeaderFieldKey(i) ?: break
+            if (headerKey.equals("Set-Cookie", ignoreCase = true)) {
+                conn.getHeaderField(i)?.substringBefore(";")?.trim()?.takeIf { it.isNotBlank() }?.let { setCookies.add(it) }
+            }
+            i++
+        }
+        runCatching { conn.disconnect() }
+        val root = runCatching { JSONObject(body) }.getOrNull()
+            ?: return QrState.Failed("哔哩哔哩登录轮询失败")
+        val data = root.optJSONObject("data") ?: return QrState.Failed(root.optString("message").ifBlank { "哔哩哔哩登录失败" })
+        return when (data.optInt("code", -1)) {
+            0 -> {
+                val cookie = setCookies.distinctBy { it.substringBefore("=") }.joinToString("; ")
+                if (cookie.contains("SESSDATA=")) QrState.Success(cookie)
+                else QrState.Failed("哔哩哔哩登录成功但没拿到登录凭证，请重试")
+            }
+            86038 -> QrState.Expired
+            86090 -> QrState.Scanned
+            86101 -> QrState.Waiting
+            else -> QrState.Failed(data.optString("message").ifBlank { "哔哩哔哩登录失败" })
+        }
+    }
+
+    data class Profile(val mid: Long, val nickname: String, val avatarUrl: String)
+
+    fun fetchProfile(): Profile? {
+        if (loginCookie.isBlank()) return null
+        val root = runCatching { getJson("https://api.bilibili.com/x/web-interface/nav") }.getOrNull() ?: return null
+        val data = root.optJSONObject("data") ?: return null
+        if (!data.optBoolean("isLogin")) return null
+        return Profile(
+            mid = data.optLong("mid"),
+            nickname = data.optString("uname"),
+            avatarUrl = data.optString("face").replace("http://", "https://")
+        )
+    }
+
+    fun fetchFavFolders(): List<NeteasePlaylist> {
+        val profile = fetchProfile() ?: return emptyList()
+        val result = mutableListOf<NeteasePlaylist>()
+        runCatching {
+            val root = getJson("https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=" + profile.mid)
+            val list = root.optJSONObject("data")?.optJSONArray("list")
+            if (list != null) {
+                for (i in 0 until list.length()) {
+                    val item = list.optJSONObject(i) ?: continue
+                    val id = item.optLong("id")
+                    val title = item.optString("title")
+                    if (id <= 0 || title.isBlank()) continue
+                    result.add(
+                        NeteasePlaylist(
+                            id = id, name = title,
+                            coverUrl = item.optString("cover").replace("http://", "https://"),
+                            trackCount = item.optInt("media_count"), playCount = 0L,
+                            source = "bilibili"
+                        )
+                    )
+                }
+            }
+        }
+        var page = 1
+        while (page <= 10) {
+            val root = runCatching {
+                getJson("https://api.bilibili.com/x/v3/fav/folder/collected/list?pn=$page&ps=20&up_mid=" + profile.mid)
+            }.getOrNull() ?: break
+            val data = root.optJSONObject("data") ?: break
+            val list = data.optJSONArray("list") ?: break
+            if (list.length() == 0) break
+            for (i in 0 until list.length()) {
+                val item = list.optJSONObject(i) ?: continue
+                val id = item.optLong("id")
+                val title = item.optString("title")
+                if (id <= 0 || title.isBlank()) continue
+                result.add(
+                    NeteasePlaylist(
+                        id = id, name = title,
+                        coverUrl = item.optString("cover").replace("http://", "https://"),
+                        trackCount = item.optInt("media_count"), playCount = 0L,
+                        subscribed = true, source = "bilibili"
+                    )
+                )
+            }
+            if (list.length() < 20) break
+            page++
+        }
+        return result.distinctBy { it.id }
+    }
+
+    fun fetchFavTracks(mediaId: Long): List<NeteaseTrack> {
+        val result = mutableListOf<NeteaseTrack>()
+        var page = 1
+        while (page <= 50) {
+            val root = runCatching {
+                getJson("https://api.bilibili.com/x/v3/fav/resource/list?media_id=$mediaId&pn=$page&ps=20&platform=web")
+            }.getOrNull() ?: break
+            if (root.optInt("code") != 0) break
+            val data = root.optJSONObject("data") ?: break
+            val medias = data.optJSONArray("medias") ?: break
+            if (medias.length() == 0) break
+            for (i in 0 until medias.length()) {
+                val item = medias.optJSONObject(i) ?: continue
+                val bvid = item.optString("bvid")
+                val title = item.optString("title")
+                if (bvid.isBlank() || title.isBlank() || title == "已失效视频") continue
+                result.add(
+                    NeteaseTrack(
+                        id = 0L, name = title,
+                        artists = item.optJSONObject("upper")?.optString("name").orEmpty().ifBlank { "哔哩哔哩" },
+                        album = "哔哩哔哩",
+                        coverUrl = item.optString("cover").replace("http://", "https://"),
+                        durationMs = item.optLong("duration") * 1000,
+                        source = "bilibili", extraId = bvid
+                    )
+                )
+            }
+            if (!data.optBoolean("has_more")) break
+            page++
+        }
+        return result.distinctBy { it.extraId }
+    }
+
+    fun searchVideos(keyword: String): List<NeteaseTrack> {
+        val params = linkedMapOf(
+            "search_type" to "video", "keyword" to keyword, "page" to "1"
+        )
+        val attempts = listOf(
+            "https://api.bilibili.com/x/web-interface/wbi/search/type?" + wbiSign(params),
+            "https://api.bilibili.com/x/web-interface/search/type?" +
+                params.entries.joinToString("&") { it.key + "=" + enc(it.value) }
+        )
+        for (url in attempts) {
+            val root = runCatching { getJson(url) }.getOrNull() ?: continue
+            if (root.optInt("code") != 0) continue
+            val list = root.optJSONObject("data")?.optJSONArray("result") ?: continue
+            val result = mutableListOf<NeteaseTrack>()
+            for (i in 0 until list.length()) {
+                val item = list.optJSONObject(i) ?: continue
+                val bvid = item.optString("bvid")
+                val title = item.optString("title")
+                    .replace(Regex("<[^>]+>"), "")
+                    .replace("&quot;", "\"").replace("&amp;", "&")
+                    .replace("&#39;", "'").trim()
+                if (bvid.isBlank() || title.isBlank()) continue
+                var pic = item.optString("pic")
+                if (pic.startsWith("//")) pic = "https:$pic"
+                val durationParts = item.optString("duration").split(":").mapNotNull { it.toLongOrNull() }
+                val durationMs = when (durationParts.size) {
+                    3 -> (durationParts[0] * 3600 + durationParts[1] * 60 + durationParts[2]) * 1000
+                    2 -> (durationParts[0] * 60 + durationParts[1]) * 1000
+                    else -> 0L
+                }
+                result.add(
+                    NeteaseTrack(
+                        id = 0L, name = title,
+                        artists = item.optString("author").ifBlank { "哔哩哔哩" },
+                        album = "哔哩哔哩",
+                        coverUrl = pic.replace("http://", "https://"),
+                        durationMs = durationMs,
+                        source = "bilibili", extraId = bvid
+                    )
+                )
+            }
+            if (result.isNotEmpty()) return result.distinctBy { it.extraId }
+        }
+        return emptyList()
     }
 }
