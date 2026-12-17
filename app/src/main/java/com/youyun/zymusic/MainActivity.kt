@@ -83,6 +83,7 @@ import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Speed
@@ -2758,10 +2759,11 @@ fun ZYMusicApp() {
     var zyAvatar by remember { mutableStateOf(prefs.getString("zy_avatar", "") ?: "") }
     var zyEmail by remember { mutableStateOf(prefs.getString("zy_email", "") ?: "") }
     var zyCreated by remember { mutableStateOf(prefs.getString("zy_created", "") ?: "") }
+    var zyPro by remember { mutableStateOf(prefs.getBoolean("zy_pro", false)) }
     var zyAnnouncement by remember { mutableStateOf<JSONObject?>(null) }
     fun kickZyLogin(msg: String) {
-        zyToken = ""; zyName = ""; zyAvatar = ""; zyEmail = ""; zyCreated = ""
-        prefs.edit().remove("zy_token").remove("zy_name").remove("zy_avatar").remove("zy_email").remove("zy_created").apply()
+        zyToken = ""; zyName = ""; zyAvatar = ""; zyEmail = ""; zyCreated = ""; zyPro = false; zyPro = false
+        prefs.edit().remove("zy_token").remove("zy_pro").remove("zy_name").remove("zy_avatar").remove("zy_email").remove("zy_created").apply()
         toast = msg
     }
     suspend fun syncListening(token: String) {
@@ -2784,7 +2786,8 @@ fun ZYMusicApp() {
         zyAvatar = user.optString("avatar_url")
         zyEmail = user.optString("email")
         zyCreated = user.optString("created_at")
-        prefs.edit().putString("zy_name", zyName).putString("zy_avatar", zyAvatar).putString("zy_email", zyEmail).putString("zy_created", zyCreated).apply()
+        zyPro = user.optBoolean("is_pro") || user.optInt("is_pro") == 1 || user.optString("plan") == "pro"
+        prefs.edit().putString("zy_name", zyName).putString("zy_avatar", zyAvatar).putString("zy_email", zyEmail).putString("zy_created", zyCreated).putBoolean("zy_pro", zyPro).apply()
     }
     LaunchedEffect(ZyAuthDeepLink.nonce) {
         val code = ZyAuthDeepLink.code
@@ -3478,7 +3481,7 @@ fun ZYMusicApp() {
                             },
                             onZyLogout = {
                                 val oldToken = zyToken
-                                zyToken = ""; zyName = ""; zyAvatar = ""; zyEmail = ""; zyCreated = ""
+                                zyToken = ""; zyName = ""; zyAvatar = ""; zyEmail = ""; zyCreated = ""; zyPro = false
                                 prefs.edit().remove("zy_token").remove("zy_name").remove("zy_avatar").remove("zy_email").remove("zy_created").apply()
                                 scope.launch { runCatching { withContext(Dispatchers.IO) { zyApiJson("auth/logout", oldToken, JSONObject()) } } }
                                 toast = "已退出登录"
@@ -3838,7 +3841,7 @@ fun ZYMusicApp() {
                         AppRoute.Stats -> PlayStatsScreen(onBack = { popRoute() })
                         AppRoute.Downloads -> DownloadManagerScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it })
                         AppRoute.UserCenter -> UserCenterScreen(
-                            zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyCreated = zyCreated, zyToken = zyToken,
+                            zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyCreated = zyCreated, zyToken = zyToken, zyPro = zyPro,
                             onBack = { popRoute() },
                             onAvatarPicked = { uri ->
                                 scope.launch {
@@ -7678,11 +7681,13 @@ fun MineScreen(
 
 @Composable
 fun UserCenterScreen(
-    zyName: String, zyAvatar: String, zyEmail: String, zyCreated: String, zyToken: String,
+    zyName: String, zyAvatar: String, zyEmail: String, zyCreated: String, zyToken: String, zyPro: Boolean = false,
     onBack: () -> Unit, onAvatarPicked: (Uri) -> Unit,
     onUserUpdated: (JSONObject) -> Unit, onToast: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val centerContext = androidx.compose.ui.platform.LocalContext.current
+    val centerPrefs = remember { centerContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
     var entered by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
@@ -7698,6 +7703,11 @@ fun UserCenterScreen(
     var emailInput by remember { mutableStateOf("") }
     var codeInput by remember { mutableStateOf("") }
     var passInput by remember { mutableStateOf("") }
+    var proInput by remember { mutableStateOf("") }
+    var syncMode by remember { mutableStateOf("") }
+    var syncProgress by remember { mutableStateOf(0f) }
+    var syncItems by remember { mutableStateOf<List<String>>(emptyList()) }
+    var syncDone by remember { mutableStateOf(false) }
     var countdown by remember { mutableIntStateOf(0) }
     LaunchedEffect(countdown) {
         if (countdown > 0) { kotlinx.coroutines.delay(1000); countdown-- }
@@ -7726,6 +7736,98 @@ fun UserCenterScreen(
                     onToast(okMsg)
                 }
                 .onFailure { onToast(it.message ?: "操作失败") }
+            busy = false
+        }
+    }
+
+    fun collectPlaylists(): JSONObject {
+        val obj = JSONObject()
+        listOf("favorite_tracks", "recent_tracks", "collected_playlists", "custom_playlist_names", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides").forEach { k ->
+            obj.put(k, centerPrefs.getString(k, "") ?: "")
+        }
+        val names = loadCustomPlaylistNames(centerPrefs)
+        val tracks = JSONObject()
+        names.forEach { n -> tracks.put(n, centerPrefs.getString(customPlaylistKey(n), "") ?: "") }
+        obj.put("custom_tracks", tracks)
+        return obj
+    }
+    fun applyPlaylists(obj: JSONObject) {
+        val e = centerPrefs.edit()
+        listOf("favorite_tracks", "recent_tracks", "collected_playlists", "custom_playlist_names", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides").forEach { k ->
+            if (obj.has(k)) e.putString(k, obj.optString(k))
+        }
+        val tracks = obj.optJSONObject("custom_tracks")
+        if (tracks != null) {
+            val it = tracks.keys()
+            while (it.hasNext()) { val n = it.next(); e.putString(customPlaylistKey(n), tracks.optString(n)) }
+        }
+        e.apply()
+        UiState.playlistVersion++
+    }
+    fun collectSettings(): JSONObject {
+        val obj = JSONObject()
+        centerPrefs.all.forEach { (k, v) ->
+            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("password")) return@forEach
+            when (v) {
+                is String -> obj.put(k, JSONObject().put("t", "s").put("v", v))
+                is Boolean -> obj.put(k, JSONObject().put("t", "b").put("v", v))
+                is Int -> obj.put(k, JSONObject().put("t", "i").put("v", v))
+                is Long -> obj.put(k, JSONObject().put("t", "l").put("v", v))
+                is Float -> obj.put(k, JSONObject().put("t", "f").put("v", v.toDouble()))
+            }
+        }
+        return obj
+    }
+    fun applySettings(obj: JSONObject) {
+        val e = centerPrefs.edit()
+        val it = obj.keys()
+        while (it.hasNext()) {
+            val k = it.next()
+            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token")) continue
+            val o = obj.optJSONObject(k) ?: continue
+            when (o.optString("t")) {
+                "s" -> e.putString(k, o.optString("v"))
+                "b" -> e.putBoolean(k, o.optBoolean("v"))
+                "i" -> e.putInt(k, o.optInt("v"))
+                "l" -> e.putLong(k, o.optLong("v"))
+                "f" -> e.putFloat(k, o.optDouble("v").toFloat())
+            }
+        }
+        e.apply()
+    }
+    fun runSync(upload: Boolean) {
+        if (busy) return
+        busy = true; syncDone = false; syncProgress = 0f; syncItems = emptyList()
+        dialog = "sync"
+        scope.launch {
+            val labels = listOf("歌单数据", "软件设置", "听歌时长", "插件列表")
+            val done = mutableListOf<String>()
+            runCatching {
+                labels.forEachIndexed { idx, label ->
+                    withContext(Dispatchers.IO) {
+                        when (idx) {
+                            0 -> if (upload) zyApiJson("backup/playlists", zyToken, JSONObject().put("data", collectPlaylists()))
+                                 else zyApiJson("backup/playlists", zyToken).optJSONObject("data")?.let { applyPlaylists(it) }
+                            1 -> if (upload) zyApiJson("backup/settings", zyToken, JSONObject().put("data", collectSettings()))
+                                 else zyApiJson("backup/settings", zyToken).optJSONObject("data")?.let { applySettings(it) }
+                            2 -> if (upload) zyApiJson("backup/listening", zyToken, JSONObject().put("data", PlayStats.exportJson(centerPrefs)))
+                                 else zyApiJson("backup/listening", zyToken).optJSONObject("data")?.let { PlayStats.importMerge(centerPrefs, it) }
+                            else -> {
+                                val arr = JSONArray()
+                                LxPluginStore.list(centerContext).forEach { pl ->
+                                    arr.put(JSONObject().put("name", pl.name).put("version", pl.version).put("author", pl.author).put("enabled", pl.enabled))
+                                }
+                                if (upload) zyApiJson("backup/settings", zyToken, JSONObject().put("data", collectSettings().put("_plugins", arr)))
+                                else zyApiJson("backup/plugins", zyToken)
+                            }
+                        }
+                    }
+                    done.add(label)
+                    syncItems = done.toList()
+                    syncProgress = (idx + 1).toFloat() / labels.size
+                }
+            }.onSuccess { syncDone = true; onToast(if (upload) "已上传至云端" else "已获取到本地") }
+             .onFailure { syncDone = true; onToast(it.message ?: "同步失败") }
             busy = false
         }
     }
@@ -7788,12 +7890,63 @@ fun UserCenterScreen(
             }
         }
     }
+
+    if (dialog == "syncChoice") {
+        ZyAlertDialog(
+            icon = Icons.Outlined.Extension, title = "数据同步", confirmText = "上传至云端", dismissText = "取消",
+            confirmEnabled = !busy,
+            onDismissRequest = { dialog = "" },
+            onConfirm = { syncMode = "upload"; runSync(true) }
+        ) {
+            Column {
+                Text("同步歌单、设置、听歌时长和插件列表。", color = Muted, fontSize = 14.sp)
+                Spacer(Modifier.height(14.dp))
+                Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { syncMode = "download"; runSync(false) }) {
+                    Text("获取到本地", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp))
+                }
+            }
+        }
+    }
+    if (dialog == "sync") {
+        ZyAlertDialog(
+            icon = Icons.Outlined.Extension, title = if (syncMode == "upload") "上传至云端" else "获取到本地",
+            confirmText = if (syncDone) "确定" else "同步中", dismissText = "取消",
+            confirmEnabled = syncDone,
+            onDismissRequest = { if (syncDone) dialog = "" },
+            onConfirm = { dialog = "" }
+        ) {
+            Column {
+                LinearProgressIndicator(progress = { syncProgress }, modifier = Modifier.fillMaxWidth(), color = VinylOrange)
+                Spacer(Modifier.height(12.dp))
+                if (syncItems.isEmpty()) Text("正在准备…", color = Muted, fontSize = 14.sp)
+                syncItems.forEach { item ->
+                    Text((if (syncMode == "upload") "已上传：" else "已获取：") + item, color = Ink, fontSize = 14.sp, modifier = Modifier.padding(vertical = 3.dp))
+                }
+            }
+        }
+    }
+    if (dialog == "pro") {
+        ZyAlertDialog(
+            icon = Icons.Filled.Star, title = "Pro权益", confirmText = if (zyPro) "已激活" else "激活", dismissText = "取消",
+            confirmEnabled = !busy && !zyPro && proInput.isNotBlank(),
+            onDismissRequest = { dialog = "" },
+            onConfirm = { submit("user/pro/activate", JSONObject().put("code", proInput.trim()), "Pro权益已激活") }
+        ) {
+            Column {
+                Text(if (zyPro) "当前账号已是 Pro用户。" else "输入激活码激活 Pro权益。", color = Muted, fontSize = 14.sp)
+                if (!zyPro) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(value = proInput, onValueChange = { proInput = it.trim().uppercase() }, singleLine = true, label = { Text("激活码") }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
     LazyColumn(modifier = Modifier.fillMaxSize().graphicsLayer { translationX = size.width * slideX; alpha = 1f - slideX * 0.25f }.background(Paper).padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
         item {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink) }
-                Text("个人资料", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Text("个人中心", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
             }
             Spacer(Modifier.height(14.dp))
             Box(
@@ -7815,13 +7968,15 @@ fun UserCenterScreen(
                         }
                         Spacer(Modifier.width(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(zyName.ifBlank { "ZYMusic" }, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(zyName.ifBlank { "ZYMusic" }, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                Spacer(Modifier.width(8.dp))
+                                Surface(color = if (zyPro) Color(0xFFF59E0B) else CardBg.copy(alpha = 0.75f), shape = RoundedCornerShape(8.dp)) {
+                                    Text(if (zyPro) "Pro用户" else "注册用户", color = if (zyPro) Color.White else VinylOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                                }
+                            }
                             Spacer(Modifier.height(3.dp))
                             Text("@" + zyEmail.substringBefore('@').ifBlank { "ZYMusic" }, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(8.dp))
-                            Surface(color = CardBg.copy(alpha = 0.75f), shape = RoundedCornerShape(50)) {
-                                Text("注册用户", color = VinylOrange, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
-                            }
                         }
                     }
                 }
@@ -7852,6 +8007,34 @@ fun UserCenterScreen(
                             Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                         }
                         if (index < 2) Box(Modifier.padding(start = 66.dp).fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.06f)))
+                    }
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            Text("操作", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    listOf(
+                        Triple(Icons.Outlined.Extension, "数据同步" to "上传至云端 / 获取到本地", { dialog = "syncChoice" }),
+                        Triple(Icons.Filled.Star, "Pro权益" to if (zyPro) "Pro用户已激活" else "输入激活码激活", { proInput = ""; dialog = "pro" })
+                    ).forEachIndexed { index, (icon, texts, action) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { action() }.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(if (index == 1 && zyPro) Color(0xFFF59E0B) else ChipBg), contentAlignment = Alignment.Center) {
+                                Icon(icon, contentDescription = null, tint = if (index == 1 && zyPro) Color.White else VinylOrange, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(texts.first, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
+                                Spacer(Modifier.height(2.dp))
+                                Text(texts.second, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
+                        }
+                        if (index < 1) Box(Modifier.padding(start = 66.dp).fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.06f)))
                     }
                 }
             }

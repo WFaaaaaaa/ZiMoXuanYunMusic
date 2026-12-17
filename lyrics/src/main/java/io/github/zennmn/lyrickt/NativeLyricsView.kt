@@ -32,7 +32,7 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private const val CLICK_CONFIRM_TIMEOUT_MS = 8_000L
-private const val CLICK_CONFIRM_EARLY_MS = 80L
+private const val CLICK_CONFIRM_EARLY_MS = 2000L
 private const val AMLL_ROW_TRANSITION_MS = 400f
 private const val AMLL_MAX_BLUR = 5f
 private const val PRESENTATION_EMPHASIZED = 1 shl 0
@@ -618,6 +618,11 @@ open class NativeLyricsView @JvmOverloads constructor(
     fun syncPlayback(positionMs: Long, playing: Boolean, discontinuity: Boolean = false,
         allowBackwardCorrection: Boolean = true) {
         this.allowBackwardCorrection = allowBackwardCorrection
+        val preview = seekPreview
+        if (preview != null && clickPreviewDeadline != 0L && positionMs in (preview - 2000L).coerceAtLeast(0L)..(preview + 2000L)) {
+            confirmSeek(positionMs, playing, preview)
+            return
+        }
         receivePosition(positionMs, playing, discontinuity)
     }
 
