@@ -90,11 +90,11 @@ object BuiltinSource {
 
     private fun gdUrl(source: String, id: String, br: Int): BuiltinPlayResult? {
         if (id.isBlank()) return null
+        val cacheKey = "$source|$id|$br"
+        urlCache[cacheKey]?.let { return it }
         if (System.currentTimeMillis() < rateLimitedUntil) {
             return BuiltinPlayResult(null, "内置音源（主）请求频繁，已被限流", kind = "gd", rateLimited = true)
         }
-        val cacheKey = "$source|$id|$br"
-        urlCache[cacheKey]?.let { return it }
         val r = get("https://music-api.gdstudio.xyz/api.php?types=url&source=$source&id=${enc(id)}&br=$br")
         if (isRateLimited(r)) {
             rateLimitedUntil = System.currentTimeMillis() + 60_000
@@ -161,9 +161,6 @@ object BuiltinSource {
     }
 
     fun fetchGd(platform: String, songId: String, title: String, artist: String, album: String = "", br: Int = 320): BuiltinPlayResult {
-        if (System.currentTimeMillis() < rateLimitedUntil) {
-            return BuiltinPlayResult(null, "内置音源（主）请求频繁，已被限流", kind = "gd", rateLimited = true)
-        }
         var lastError = ""
         if (platform == "netease" && songId.isNotBlank() && songId != "null") {
             val direct = runCatching { gdUrl("netease", songId, br) }.getOrNull()

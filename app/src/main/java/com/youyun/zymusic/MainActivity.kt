@@ -200,6 +200,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -1418,6 +1420,12 @@ class PlayerEngine {
     var sleepTimerMinutes by mutableIntStateOf(0)
     var sleepTimerEndMs by mutableLongStateOf(0L)
     private var sleepTimerJob: Job? = null
+    fun sleepTimerRemainingMinutes(): Int {
+        if (sleepTimerEndMs <= 0L) return 0
+        val remainMs = sleepTimerEndMs - System.currentTimeMillis()
+        if (remainMs <= 0L) return 0
+        return ((remainMs + 59_999L) / 60_000L).toInt()
+    }
     fun setSleepTimer(minutes: Int) {
         sleepTimerJob?.cancel()
         sleepTimerMinutes = minutes
@@ -3348,7 +3356,7 @@ fun ZYMusicApp() {
                 modifier = Modifier.fillMaxSize()
                     .alpha(if (isTop || (routeStack.lastOrNull() is AppRoute.Player && routeIndex == routeStack.lastIndex - 1)) 1f else 0f)
                     .zIndex(if (route is AppRoute.Player) 10f else 0f)
-                    .then(if (floatingBottomBar && route !is AppRoute.Player && isTop) Modifier.drawWithContent {
+                    .then(if (floatingBottomBar && route !is AppRoute.Player && (isTop || (routeStack.lastOrNull() is AppRoute.Player && routeIndex == routeStack.lastIndex - 1))) Modifier.drawWithContent {
                         floatingBackdropLayer.record { this@drawWithContent.drawContent() }
                         drawLayer(floatingBackdropLayer)
                     } else Modifier)
@@ -4106,21 +4114,27 @@ fun FloatingBottomNav(
     val selectedColor = Color(0xFFFF1F3D)
     val unselectedColor = if (IsDarkTheme) Color(0xFFB9C0D4) else Color(0xFF8A8A8A)
     var barOffset by remember { mutableStateOf(Offset.Zero) }
-    Box(
+    val blurInset = 28.dp
+    val blurInsetPx = with(androidx.compose.ui.platform.LocalDensity.current) { blurInset.toPx() }
+    BoxWithConstraints(
         modifier = modifier.fillMaxWidth().height(56.dp)
             .onGloballyPositioned { barOffset = it.positionInRoot() }
             .shadow(12.dp, shape, clip = false)
             .clip(shape)
     ) {
         if (Build.VERSION.SDK_INT >= 31) {
-            Canvas(modifier = Modifier.fillMaxSize().blur(24.dp)) {
+            Canvas(
+                modifier = Modifier.offset(x = -blurInset, y = -blurInset)
+                    .requiredSize(maxWidth + blurInset * 2, 56.dp + blurInset * 2)
+                    .blur(24.dp)
+            ) {
                 drawContext.canvas.save()
-                drawContext.canvas.translate(-barOffset.x, -barOffset.y)
+                drawContext.canvas.translate(-(barOffset.x - blurInsetPx), -(barOffset.y - blurInsetPx))
                 drawLayer(backdropLayer)
                 drawContext.canvas.restore()
             }
             Box(modifier = Modifier.fillMaxSize().background(
-                (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.72f)
+                (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.55f)
             ))
         } else {
             Box(modifier = Modifier.fillMaxSize().background(
@@ -10501,25 +10515,59 @@ private fun KuwoWebLoginDialog(
     onSuccess: (String) -> Unit,
     onToast: (String) -> Unit
 ) {
-    var status by remember { mutableStateOf("已打开酷我电脑版页面并自动点登录，请在弹窗里完成登录，成功后自动保存") }
+    var status by remember { mutableStateOf("请在页面里完成登录，成功后自动返回") }
     var captured by remember { mutableStateOf(false) }
-    ZyDialog(
+    fun collectCookies(extraUrl: String = ""): Map<String, String> {
+        val cookieManager = android.webkit.CookieManager.getInstance()
+        val merged = linkedMapOf<String, String>()
+        listOf("https://www.kuwo.cn", "https://m.kuwo.cn", "https://kuwo.cn", extraUrl).forEach { u ->
+            if (u.isBlank()) return@forEach
+            cookieManager.getCookie(u)?.split(";")?.forEach { part ->
+                val kv = part.trim().split("=", limit = 2)
+                if (kv.size == 2 && kv[0].isNotBlank()) merged[kv[0]] = kv[1]
+            }
+        }
+        return merged
+    }
+    fun checkLogin(extraUrl: String = ""): Boolean {
+        if (captured) return true
+        val merged = collectCookies(extraUrl)
+        val loginKeys = listOf("uid", "userid", "userId", "loginUid", "kw_uid", "sid", "sessionid")
+        val hasLogin = loginKeys.any { key -> merged[key]?.let { it.isNotBlank() && it != "0" } == true }
+        if (hasLogin && merged.isNotEmpty()) {
+            captured = true
+            status = "登录成功，正在返回…"
+            onSuccess(merged.entries.joinToString("; ") { it.key + "=" + it.value })
+            return true
+        }
+        return false
+    }
+    LaunchedEffect(Unit) {
+        while (!captured) {
+            delay(1500)
+            if (checkLogin()) break
+        }
+    }
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        ZyDialogSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("酷我音乐登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink, modifier = Modifier.weight(1f))
+        Surface(color = Color.White, modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("酷我音乐登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                        Text(status, color = Muted, fontSize = 12.sp)
+                    }
                     ZyDialogButton("取消", primary = false) { onDismiss() }
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(status, color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(520.dp)
-                        .clip(RoundedCornerShape(16.dp)).background(Color.White)
-                ) {
+                Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color.White)) {
                     androidx.compose.ui.viewinterop.AndroidView(
                         factory = { ctx ->
                             android.webkit.WebView(ctx).apply {
@@ -10550,27 +10598,7 @@ private fun KuwoWebLoginDialog(
                                             "(function(){var els=document.querySelectorAll('a,button,span,div');for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();if(t==='登录'||t==='立即登录'){els[i].click();return 'clicked';}}return 'notfound';})()",
                                             null
                                         )
-                                        if (captured) return
-                                        val urls = listOf(
-                                            "https://www.kuwo.cn", "https://m.kuwo.cn",
-                                            "https://kuwo.cn", url.orEmpty()
-                                        )
-                                        val merged = linkedMapOf<String, String>()
-                                        urls.forEach { u ->
-                                            cookieManager.getCookie(u)?.split(";")?.forEach { part ->
-                                                val kv = part.trim().split("=", limit = 2)
-                                                if (kv.size == 2 && kv[0].isNotBlank()) merged[kv[0]] = kv[1]
-                                            }
-                                        }
-                                        val loginKeys = listOf("uid", "userid", "userId", "loginUid", "kw_uid", "sid", "sessionid")
-                                        val hasLogin = loginKeys.any { key ->
-                                            merged[key]?.let { it.isNotBlank() && it != "0" } == true
-                                        }
-                                        if (hasLogin && merged.isNotEmpty()) {
-                                            captured = true
-                                            status = "登录成功，正在保存…"
-                                            onSuccess(merged.entries.joinToString("; ") { it.key + "=" + it.value })
-                                        }
+                                        checkLogin(url.orEmpty())
                                     }
                                 }
                                 loadUrl("https://www.kuwo.cn/")
@@ -10579,20 +10607,9 @@ private fun KuwoWebLoginDialog(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                ZyDialogButton("我已登录完成", primary = true, modifier = Modifier.fillMaxWidth()) {
-                    val cookieManager = android.webkit.CookieManager.getInstance()
-                    val merged = linkedMapOf<String, String>()
-                    listOf("https://www.kuwo.cn", "https://m.kuwo.cn", "https://kuwo.cn").forEach { u ->
-                        cookieManager.getCookie(u)?.split(";")?.forEach { part ->
-                            val kv = part.trim().split("=", limit = 2)
-                            if (kv.size == 2 && kv[0].isNotBlank()) merged[kv[0]] = kv[1]
-                        }
-                    }
-                    if (merged.isEmpty()) {
-                        onToast("还没有拿到登录状态，请先在页面里完成登录")
-                    } else {
-                        onSuccess(merged.entries.joinToString("; ") { it.key + "=" + it.value })
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    ZyDialogButton("我已登录完成", primary = true, modifier = Modifier.fillMaxWidth()) {
+                        if (!checkLogin()) onToast("还没有拿到登录状态，请先在页面里完成登录")
                     }
                 }
             }
@@ -12501,7 +12518,7 @@ fun NowPlayingScreen(
                             Spacer(Modifier.width(18.dp))
                             Text("定时停止播放", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
                             Text(
-                                if (engine.sleepTimerMinutes > 0) "${engine.sleepTimerMinutes} 分钟后" else "未开启",
+                                if (engine.sleepTimerMinutes > 0) "剩余 ${engine.sleepTimerRemainingMinutes()} 分钟" else "未开启",
                                 color = Muted, fontSize = 13.sp
                             )
                             Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
@@ -12629,7 +12646,15 @@ fun NowPlayingScreen(
             }
             if (showTimerSheet) {
                 var showCustomTimerDialog by remember { mutableStateOf(false) }
-                var customMinutes by remember { mutableIntStateOf(if (engine.sleepTimerMinutes > 0) engine.sleepTimerMinutes else 30) }
+                var timerNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(showTimerSheet) {
+                    while (showTimerSheet) {
+                        timerNowMs = System.currentTimeMillis()
+                        delay(1000)
+                    }
+                }
+                val timerRemaining = if (engine.sleepTimerEndMs > timerNowMs) ((engine.sleepTimerEndMs - timerNowMs + 59_999L) / 60_000L).toInt() else 0
+                var customMinutes by remember { mutableIntStateOf(if (engine.sleepTimerMinutes > 0) (((engine.sleepTimerRemainingMinutes() + 4) / 5) * 5).coerceIn(5, 180) else 30) }
                 ModalBottomSheet(
                     onDismissRequest = { showTimerSheet = false },
                     containerColor = CardBg,
@@ -12645,7 +12670,7 @@ fun NowPlayingScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            if (engine.sleepTimerMinutes > 0) "当前将在 ${engine.sleepTimerMinutes} 分钟后停止播放" else "到时间后自动暂停播放",
+                            if (engine.sleepTimerMinutes > 0) "剩余 $timerRemaining 分钟后停止播放" else "到时间后自动暂停播放",
                             color = Muted, fontSize = 13.sp
                         )
                         Spacer(Modifier.height(14.dp))
