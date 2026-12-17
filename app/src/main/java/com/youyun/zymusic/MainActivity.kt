@@ -8084,8 +8084,8 @@ fun UserCenterScreen(
                             modifier = Modifier.fillMaxWidth().clickable { action() }.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(if (index == 1 && zyPro) Color(0xFFF3E3B8) else ChipBg), contentAlignment = Alignment.Center) {
-                                Icon(icon, contentDescription = null, tint = if (index == 1 && zyPro) Color(0xFF7A5C14) else VinylOrange, modifier = Modifier.size(20.dp))
+                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+                                Icon(icon, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
                             }
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
