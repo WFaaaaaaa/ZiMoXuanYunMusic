@@ -418,38 +418,14 @@ private fun ZyDialogSurface(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val shape = RoundedCornerShape(28.dp)
+    val shape = RoundedCornerShape(24.dp)
     Surface(
-        color = Color.Transparent,
+        color = CardBg,
         shape = shape,
         shadowElevation = 0.dp,
-        modifier = modifier
+        modifier = modifier.border(1.dp, OutlineSoft.copy(alpha = if (IsDarkTheme) 0.5f else 0.65f), shape)
     ) {
-        Box(
-            modifier = Modifier
-                .clip(shape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            if (IsDarkTheme) Color(0xFF22304F) else Color(0xFFFFFFFF),
-                            if (IsDarkTheme) CardBg else Color(0xFFF1F6FF)
-                        )
-                    )
-                )
-                .border(1.dp, OutlineSoft.copy(alpha = if (IsDarkTheme) 0.55f else 0.8f), shape)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(88.dp)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(VinylOrange.copy(alpha = if (IsDarkTheme) 0.20f else 0.14f), Color.Transparent)
-                        )
-                    )
-            )
-            content()
-        }
+        content()
     }
 }
 
@@ -511,33 +487,77 @@ private fun ZyAlertDialog(
     confirmEnabled: Boolean = true,
     danger: Boolean = false,
     iconTint: Color = VinylOrange,
+    hero: Boolean = false,
     body: @Composable () -> Unit
 ) {
     ZyDialog(onDismissRequest = onDismissRequest) {
         ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(horizontal = 22.dp, vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                ZyDialogIcon(icon, iconTint)
-                Spacer(Modifier.height(16.dp))
-                Text(title, color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(10.dp))
-                body()
-                Spacer(Modifier.height(24.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (dismissText != null) {
-                        ZyDialogButton(dismissText, primary = false, modifier = Modifier.weight(1f), enabled = true) {
-                            onDismissRequest()
-                        }
+            if (hero) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 26.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(20.dp))
+                            .background(if (danger) Color(0xFFE5484D) else VinylOrange),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
                     }
-                    ZyDialogButton(
-                        confirmText,
-                        primary = true,
-                        modifier = Modifier.weight(1f),
-                        enabled = confirmEnabled,
-                        danger = danger
-                    ) { onConfirm() }
+                    Spacer(Modifier.height(16.dp))
+                    Text(title, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(18.dp))
+                    body()
+                    Spacer(Modifier.height(22.dp))
+                    ZyDialogButton(confirmText, primary = true, modifier = Modifier.fillMaxWidth(), enabled = confirmEnabled, danger = danger) { onConfirm() }
+                    if (dismissText != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            dismissText, color = Muted, fontSize = 15.sp,
+                            modifier = Modifier.clickable { onDismissRequest() }.padding(horizontal = 20.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+            } else {
+                Column(modifier = Modifier.padding(top = 22.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(icon, contentDescription = null, tint = if (danger) Color(0xFFE5484D) else iconTint, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(title, color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Icon(
+                            Icons.Filled.Close, contentDescription = "关闭", tint = Muted,
+                            modifier = Modifier.size(22.dp).clickable { onDismissRequest() }
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) { body() }
+                    Spacer(Modifier.height(20.dp))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.07f)))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (dismissText != null) {
+                            Text(
+                                dismissText, color = Ink, fontSize = 15.sp,
+                                modifier = Modifier.clickable { onDismissRequest() }.padding(horizontal = 16.dp, vertical = 12.dp)
+                            )
+                        }
+                        Text(
+                            confirmText,
+                            color = when {
+                                !confirmEnabled -> Muted
+                                danger -> Color(0xFFE5484D)
+                                else -> VinylOrange
+                            },
+                            fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable(enabled = confirmEnabled) { onConfirm() }.padding(horizontal = 16.dp, vertical = 12.dp)
+                        )
+                    }
                 }
             }
         }
@@ -546,7 +566,7 @@ private fun ZyAlertDialog(
 
 @Composable
 private fun ZyDialogBodyText(text: String) {
-    Text(text, color = Muted, fontSize = 14.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
+    Text(text, color = Muted, fontSize = 14.sp, lineHeight = 21.sp)
 }
 
 @Composable
@@ -720,8 +740,8 @@ private fun saveSavedTracks(prefs: android.content.SharedPreferences, key: Strin
     prefs.edit().putString(key, arr.toString()).apply()
 }
 
-private fun loadCollectedPlaylists(prefs: android.content.SharedPreferences): MutableList<NeteasePlaylist> {
-    val raw = prefs.getString("collected_playlists", "") ?: ""
+private fun loadCollectedPlaylists(prefs: android.content.SharedPreferences, key: String = "collected_playlists"): MutableList<NeteasePlaylist> {
+    val raw = prefs.getString(key, "") ?: ""
     if (raw.isBlank()) return mutableListOf()
     return runCatching {
         val arr = JSONArray(raw)
@@ -2952,6 +2972,7 @@ fun ZYMusicApp() {
     val kuwoPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val biliPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val collectedPlaylists = remember { mutableStateListOf<NeteasePlaylist>().apply { addAll(loadCollectedPlaylists(prefs)) } }
+    val syncedPlatformPlaylists = remember { mutableStateListOf<NeteasePlaylist>().apply { addAll(loadCollectedPlaylists(prefs, "synced_platform_playlists")) } }
     val recommended = remember { mutableStateListOf<NeteasePlaylist>() }
     val recentTracks = remember { mutableStateListOf<SavedTrack>().apply { addAll(loadSavedTracks(prefs, "recent_tracks")) } }
     val favoriteTracks = remember { mutableStateListOf<SavedTrack>().apply { addAll(loadSavedTracks(prefs, "favorite_tracks")) } }
@@ -3426,7 +3447,7 @@ fun ZYMusicApp() {
                             }
                         )
                         1 -> PlaylistsScreen(
-                            playlists = myPlaylists + qqPlaylists + kugouPlaylists + kuwoPlaylists + biliPlaylists,
+                            playlists = (myPlaylists + qqPlaylists + kugouPlaylists + kuwoPlaylists + biliPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
                             collectedPlaylists = collectedPlaylists,
                             recommended = recommended,
                             favoriteTracks = favoriteTracks,
@@ -3488,7 +3509,7 @@ fun ZYMusicApp() {
                             },
                             onOpenUserCenter = { push(AppRoute.UserCenter) },
                             onGoSource = { push(AppRoute.Settings("source")) },
-                            playlistCount = myPlaylists.size + qqPlaylists.size + kugouPlaylists.size + kuwoPlaylists.size + biliPlaylists.size,
+                            playlistCount = run { val pv = UiState.playlistVersion; (myPlaylists + qqPlaylists + kugouPlaylists + kuwoPlaylists + biliPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId }.size + collectedPlaylists.size + loadCustomPlaylistNames(prefs).size },
                             favoriteCount = favoriteTracks.size,
                             onFavorites = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-1L, "喜欢的歌曲", favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), favoriteTracks.size, 0, source = "local", liked = true), kind = "favorites", subtitle = "本地歌单", collectable = false)) },
                             onSettings = { push(AppRoute.Settings()) },
@@ -3842,6 +3863,12 @@ fun ZYMusicApp() {
                         AppRoute.Downloads -> DownloadManagerScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it })
                         AppRoute.UserCenter -> UserCenterScreen(
                             zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyCreated = zyCreated, zyToken = zyToken, zyPro = zyPro,
+                            platformPlaylists = (myPlaylists + qqPlaylists + kugouPlaylists + kuwoPlaylists + biliPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
+                            onPlaylistsSynced = {
+                                favoriteTracks.clear(); favoriteTracks.addAll(loadSavedTracks(prefs, "favorite_tracks"))
+                                collectedPlaylists.clear(); collectedPlaylists.addAll(loadCollectedPlaylists(prefs))
+                                syncedPlatformPlaylists.clear(); syncedPlatformPlaylists.addAll(loadCollectedPlaylists(prefs, "synced_platform_playlists"))
+                            },
                             onBack = { popRoute() },
                             onAvatarPicked = { uri ->
                                 scope.launch {
@@ -5327,7 +5354,7 @@ fun PlaylistsScreen(
         var name by remember { mutableStateOf("") }
         ZyAlertDialog(
             icon = Icons.Outlined.LibraryMusic,
-            title = "新建歌单",
+            title = "新建歌单", hero = true,
             confirmText = "创建",
             dismissText = "取消",
             onDismissRequest = { showNewDialog = false },
@@ -7107,7 +7134,7 @@ fun PlaylistDetailScreen(
                 if (showCreateDialog) {
                     ZyAlertDialog(
                         icon = Icons.Outlined.LibraryMusic,
-                        title = "创建歌单",
+                        title = "创建歌单", hero = true,
                         confirmText = "创建",
                         dismissText = "取消",
                         onDismissRequest = { showCreateDialog = false },
@@ -7682,6 +7709,8 @@ fun MineScreen(
 @Composable
 fun UserCenterScreen(
     zyName: String, zyAvatar: String, zyEmail: String, zyCreated: String, zyToken: String, zyPro: Boolean = false,
+    platformPlaylists: List<NeteasePlaylist> = emptyList(),
+    onPlaylistsSynced: () -> Unit = {},
     onBack: () -> Unit, onAvatarPicked: (Uri) -> Unit,
     onUserUpdated: (JSONObject) -> Unit, onToast: (String) -> Unit
 ) {
@@ -7740,22 +7769,47 @@ fun UserCenterScreen(
         }
     }
 
+    fun stripLocalTracks(raw: String): String {
+        if (raw.isBlank()) return raw
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = JSONArray()
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                if (item.optString("localUri").isNotBlank() || item.optString("source") == "local") continue
+                out.put(item)
+            }
+            out.toString()
+        }.getOrDefault(raw)
+    }
     fun collectPlaylists(): JSONObject {
         val obj = JSONObject()
-        listOf("favorite_tracks", "recent_tracks", "collected_playlists", "custom_playlist_names", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides").forEach { k ->
+        obj.put("favorite_tracks", stripLocalTracks(centerPrefs.getString("favorite_tracks", "") ?: ""))
+        listOf("collected_playlists", "custom_playlist_names", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides").forEach { k ->
             obj.put(k, centerPrefs.getString(k, "") ?: "")
         }
         val names = loadCustomPlaylistNames(centerPrefs)
         val tracks = JSONObject()
-        names.forEach { n -> tracks.put(n, centerPrefs.getString(customPlaylistKey(n), "") ?: "") }
+        names.forEach { n -> tracks.put(n, stripLocalTracks(centerPrefs.getString(customPlaylistKey(n), "") ?: "")) }
         obj.put("custom_tracks", tracks)
+        val platform = JSONArray()
+        platformPlaylists.forEach { playlist ->
+            platform.put(
+                JSONObject()
+                    .put("id", playlist.id).put("name", playlist.name).put("coverUrl", playlist.coverUrl)
+                    .put("trackCount", playlist.trackCount).put("playCount", playlist.playCount)
+                    .put("source", playlist.source).put("liked", playlist.liked).put("extraId", playlist.extraId)
+            )
+        }
+        obj.put("platform_playlists", platform.toString())
         return obj
     }
     fun applyPlaylists(obj: JSONObject) {
         val e = centerPrefs.edit()
-        listOf("favorite_tracks", "recent_tracks", "collected_playlists", "custom_playlist_names", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides").forEach { k ->
+        listOf("favorite_tracks", "collected_playlists", "custom_playlist_names", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides").forEach { k ->
             if (obj.has(k)) e.putString(k, obj.optString(k))
         }
+        if (obj.has("platform_playlists")) e.putString("synced_platform_playlists", obj.optString("platform_playlists"))
         val tracks = obj.optJSONObject("custom_tracks")
         if (tracks != null) {
             val it = tracks.keys()
@@ -7763,11 +7817,12 @@ fun UserCenterScreen(
         }
         e.apply()
         UiState.playlistVersion++
+        onPlaylistsSynced()
     }
     fun collectSettings(): JSONObject {
         val obj = JSONObject()
         centerPrefs.all.forEach { (k, v) ->
-            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("password")) return@forEach
+            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("password") || k.contains("local") || k in listOf("downloaded_items", "recent_tracks", "favorite_tracks", "collected_playlists", "custom_playlist_names", "synced_platform_playlists", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides") || k.startsWith("custom_playlist_")) return@forEach
             when (v) {
                 is String -> obj.put(k, JSONObject().put("t", "s").put("v", v))
                 is Boolean -> obj.put(k, JSONObject().put("t", "b").put("v", v))
@@ -7783,7 +7838,7 @@ fun UserCenterScreen(
         val it = obj.keys()
         while (it.hasNext()) {
             val k = it.next()
-            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token")) continue
+            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("local") || k in listOf("downloaded_items", "recent_tracks", "favorite_tracks", "collected_playlists", "custom_playlist_names", "synced_platform_playlists")) continue
             val o = obj.optJSONObject(k) ?: continue
             when (o.optString("t")) {
                 "s" -> e.putString(k, o.optString("v"))
@@ -7899,7 +7954,7 @@ fun UserCenterScreen(
             onConfirm = { syncMode = "upload"; runSync(true) }
         ) {
             Column {
-                Text("同步歌单、设置、听歌时长和插件列表。", color = Muted, fontSize = 14.sp)
+                Text("歌单同步自建、收藏、喜欢的歌曲和平台歌单，不含本地音乐。另同步设置、听歌时长和插件列表。", color = Muted, fontSize = 14.sp, lineHeight = 21.sp)
                 Spacer(Modifier.height(14.dp))
                 Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { syncMode = "download"; runSync(false) }) {
                     Text("获取到本地", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp))
@@ -7971,8 +8026,13 @@ fun UserCenterScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(zyName.ifBlank { "ZYMusic" }, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                 Spacer(Modifier.width(8.dp))
-                                Surface(color = if (zyPro) Color(0xFFF59E0B) else CardBg.copy(alpha = 0.75f), shape = RoundedCornerShape(8.dp)) {
-                                    Text(if (zyPro) "Pro用户" else "注册用户", color = if (zyPro) Color.White else VinylOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                                Box(
+                                    modifier = Modifier.width(76.dp).height(24.dp).clip(RoundedCornerShape(7.dp))
+                                        .background(if (zyPro) Brush.linearGradient(listOf(Color(0xFFF3E3B8), Color(0xFFE4C87E))) else Brush.linearGradient(listOf(CardBg.copy(alpha = 0.8f), CardBg.copy(alpha = 0.8f))))
+                                        .border(1.dp, if (zyPro) Color(0xFFD9BE7A) else OutlineSoft.copy(alpha = 0.7f), RoundedCornerShape(7.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(if (zyPro) "Pro用户" else "注册用户", color = if (zyPro) Color(0xFF7A5C14) else Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 }
                             }
                             Spacer(Modifier.height(3.dp))
@@ -8023,8 +8083,8 @@ fun UserCenterScreen(
                             modifier = Modifier.fillMaxWidth().clickable { action() }.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(if (index == 1 && zyPro) Color(0xFFF59E0B) else ChipBg), contentAlignment = Alignment.Center) {
-                                Icon(icon, contentDescription = null, tint = if (index == 1 && zyPro) Color.White else VinylOrange, modifier = Modifier.size(20.dp))
+                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(if (index == 1 && zyPro) Color(0xFFF3E3B8) else ChipBg), contentAlignment = Alignment.Center) {
+                                Icon(icon, contentDescription = null, tint = if (index == 1 && zyPro) Color(0xFF7A5C14) else VinylOrange, modifier = Modifier.size(20.dp))
                             }
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -11941,7 +12001,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             if (showCreateDialog) {
                 ZyAlertDialog(
                     icon = Icons.Outlined.LibraryMusic,
-                    title = "创建歌单",
+                    title = "创建歌单", hero = true,
                     confirmText = "创建",
                     dismissText = "取消",
                     onDismissRequest = { showCreateDialog = false },
@@ -13677,7 +13737,7 @@ fun NowPlayingScreen(
                 if (showCreateDialog) {
                     ZyAlertDialog(
                         icon = Icons.Outlined.LibraryMusic,
-                        title = "创建歌单",
+                        title = "创建歌单", hero = true,
                         confirmText = "创建",
                         dismissText = "取消",
                         onDismissRequest = { showCreateDialog = false },
