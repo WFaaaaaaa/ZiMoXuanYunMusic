@@ -113,6 +113,8 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -2671,6 +2673,7 @@ private sealed class AppRoute(val key: String) {
     object Player : AppRoute("player")
     object Stats : AppRoute("stats")
     object Downloads : AppRoute("downloads")
+    object UserCenter : AppRoute("user-center")
 }
 
 @Composable
@@ -2752,11 +2755,13 @@ fun ZYMusicApp() {
     var zyName by remember { mutableStateOf(prefs.getString("zy_name", "") ?: "") }
     var zyAvatar by remember { mutableStateOf(prefs.getString("zy_avatar", "") ?: "") }
     var zyEmail by remember { mutableStateOf(prefs.getString("zy_email", "") ?: "") }
+    var zyCreated by remember { mutableStateOf(prefs.getString("zy_created", "") ?: "") }
     fun saveZyUser(user: JSONObject) {
         zyName = user.optString("name")
         zyAvatar = user.optString("avatar_url")
         zyEmail = user.optString("email")
-        prefs.edit().putString("zy_name", zyName).putString("zy_avatar", zyAvatar).putString("zy_email", zyEmail).apply()
+        zyCreated = user.optString("created_at")
+        prefs.edit().putString("zy_name", zyName).putString("zy_avatar", zyAvatar).putString("zy_email", zyEmail).putString("zy_created", zyCreated).apply()
     }
     LaunchedEffect(ZyAuthDeepLink.nonce) {
         val code = ZyAuthDeepLink.code
@@ -3426,11 +3431,12 @@ fun ZYMusicApp() {
                             },
                             onZyLogout = {
                                 val oldToken = zyToken
-                                zyToken = ""; zyName = ""; zyAvatar = ""; zyEmail = ""
-                                prefs.edit().remove("zy_token").remove("zy_name").remove("zy_avatar").remove("zy_email").apply()
+                                zyToken = ""; zyName = ""; zyAvatar = ""; zyEmail = ""; zyCreated = ""
+                                prefs.edit().remove("zy_token").remove("zy_name").remove("zy_avatar").remove("zy_email").remove("zy_created").apply()
                                 scope.launch { runCatching { withContext(Dispatchers.IO) { zyApiJson("auth/logout", oldToken, JSONObject()) } } }
                                 toast = "已退出登录"
                             },
+                            onOpenUserCenter = { push(AppRoute.UserCenter) },
                             onGoSource = { push(AppRoute.Settings("source")) },
                             playlistCount = myPlaylists.size + qqPlaylists.size + kugouPlaylists.size + kuwoPlaylists.size + biliPlaylists.size,
                             favoriteCount = favoriteTracks.size,
@@ -3784,6 +3790,19 @@ fun ZYMusicApp() {
                         )
                         AppRoute.Stats -> PlayStatsScreen(onBack = { popRoute() })
                         AppRoute.Downloads -> DownloadManagerScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it })
+                        AppRoute.UserCenter -> UserCenterScreen(
+                            zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyCreated = zyCreated, zyToken = zyToken,
+                            onBack = { popRoute() },
+                            onAvatarPicked = { uri ->
+                                scope.launch {
+                                    runCatching { withContext(Dispatchers.IO) { zyUploadAvatar(context, uri, zyToken) } }
+                                        .onSuccess { url -> zyAvatar = url; prefs.edit().putString("zy_avatar", url).apply(); toast = "头像已同步" }
+                                        .onFailure { toast = it.message ?: "头像上传失败" }
+                                }
+                            },
+                            onUserUpdated = { user -> saveZyUser(user) },
+                            onToast = { toast = it }
+                        )
                         is AppRoute.Settings -> SettingsScreen(
                             active = isTop,
                             initialPage = route.page,
@@ -7402,6 +7421,7 @@ fun MineScreen(
     onZyLogin: () -> Unit = {},
     onZyAvatarPicked: (Uri) -> Unit = {},
     onZyLogout: () -> Unit = {},
+    onOpenUserCenter: () -> Unit = {},
     onGoSource: () -> Unit = {},
     playlistCount: Int,
     favoriteCount: Int,
@@ -7444,7 +7464,7 @@ fun MineScreen(
             Surface(
                 color = ChipBg, shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth().clickable {
-                    if (!zyLoggedIn) showLoginConfirm = true
+                    if (!zyLoggedIn) showLoginConfirm = true else onOpenUserCenter()
                 }
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
@@ -7563,6 +7583,190 @@ fun MineScreen(
             Spacer(Modifier.height(24.dp))
             Text("ZYMusic v1.0.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+
+@Composable
+fun UserCenterScreen(
+    zyName: String, zyAvatar: String, zyEmail: String, zyCreated: String, zyToken: String,
+    onBack: () -> Unit, onAvatarPicked: (Uri) -> Unit,
+    onUserUpdated: (JSONObject) -> Unit, onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var dialog by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var nameInput by remember { mutableStateOf(zyName) }
+    var emailInput by remember { mutableStateOf("") }
+    var codeInput by remember { mutableStateOf("") }
+    var passInput by remember { mutableStateOf("") }
+    var countdown by remember { mutableIntStateOf(0) }
+    LaunchedEffect(countdown) {
+        if (countdown > 0) { kotlinx.coroutines.delay(1000); countdown-- }
+    }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) onAvatarPicked(uri)
+    }
+    fun sendCode(action: String, body: JSONObject) {
+        if (busy || countdown > 0) return
+        busy = true
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { zyApiJson(action, zyToken, body) } }
+                .onSuccess { countdown = 60; onToast("验证码已发送到邮箱") }
+                .onFailure { onToast(it.message ?: "发送失败") }
+            busy = false
+        }
+    }
+    fun submit(action: String, body: JSONObject, okMsg: String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { zyApiJson(action, zyToken, body) } }
+                .onSuccess { json ->
+                    json.optJSONObject("user")?.let { onUserUpdated(it) }
+                    dialog = ""; codeInput = ""; passInput = ""
+                    onToast(okMsg)
+                }
+                .onFailure { onToast(it.message ?: "操作失败") }
+            busy = false
+        }
+    }
+    val maskedEmail = remember(zyEmail) {
+        val at = zyEmail.indexOf('@')
+        if (at <= 1) zyEmail else zyEmail.take(2) + "***" + zyEmail.substring(at)
+    }
+    val joinedDate = zyCreated.take(10).replace('-', '.')
+    val accompanyDays = remember(zyCreated) {
+        runCatching {
+            val d = java.time.LocalDate.parse(zyCreated.take(10))
+            (java.time.temporal.ChronoUnit.DAYS.between(d, java.time.LocalDate.now()) + 1).coerceAtLeast(1)
+        }.getOrDefault(1L)
+    }
+    if (dialog == "name") {
+        ZyAlertDialog(
+            icon = Icons.Outlined.Edit, title = "修改昵称", confirmText = "保存", dismissText = "取消",
+            confirmEnabled = !busy && nameInput.isNotBlank(),
+            onDismissRequest = { dialog = "" },
+            onConfirm = { submit("user/profile", JSONObject().put("name", nameInput.trim()), "昵称已同步") }
+        ) {
+            OutlinedTextField(value = nameInput, onValueChange = { nameInput = it.take(30) }, singleLine = true, label = { Text("昵称") }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+    if (dialog == "email") {
+        ZyAlertDialog(
+            icon = Icons.Filled.Email, title = "换绑邮箱", confirmText = "确认换绑", dismissText = "取消",
+            confirmEnabled = !busy && emailInput.isNotBlank() && codeInput.length >= 6,
+            onDismissRequest = { dialog = "" },
+            onConfirm = { submit("user/email", JSONObject().put("email", emailInput.trim()).put("code", codeInput.trim()), "邮箱已换绑") }
+        ) {
+            Column {
+                OutlinedTextField(value = emailInput, onValueChange = { emailInput = it }, singleLine = true, label = { Text("新邮箱") }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = codeInput, onValueChange = { codeInput = it.filter { c -> c.isDigit() }.take(6) }, singleLine = true, label = { Text("验证码") }, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = { sendCode("user/email/code", JSONObject().put("email", emailInput.trim())) }, enabled = !busy && countdown == 0 && emailInput.isNotBlank()) {
+                        Text(if (countdown > 0) countdown.toString() + " 秒" else "发送验证码", color = VinylOrange, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+    if (dialog == "password") {
+        ZyAlertDialog(
+            icon = Icons.Filled.Lock, title = "修改登录密码", confirmText = "保存", dismissText = "取消",
+            confirmEnabled = !busy && codeInput.length >= 6 && passInput.length >= 6,
+            onDismissRequest = { dialog = "" },
+            onConfirm = { submit("user/password", JSONObject().put("code", codeInput.trim()).put("password", passInput), "密码已修改") }
+        ) {
+            Column {
+                Text("验证码将发送到 " + maskedEmail, color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = codeInput, onValueChange = { codeInput = it.filter { c -> c.isDigit() }.take(6) }, singleLine = true, label = { Text("验证码") }, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = { sendCode("user/password/code", JSONObject()) }, enabled = !busy && countdown == 0) {
+                        Text(if (countdown > 0) countdown.toString() + " 秒" else "发送验证码", color = VinylOrange, fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(value = passInput, onValueChange = { passInput = it }, singleLine = true, label = { Text("新密码（至少 6 位）") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
+        item {
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink) }
+                Text("个人资料", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
+            }
+            Spacer(Modifier.height(14.dp))
+            Box(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+                    .background(Brush.horizontalGradient(listOf(ChipBg, SoftBlue, lerp(SoftBlue, VinylOrange, 0.18f))))
+                    .padding(20.dp)
+            ) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.clickable { avatarPicker.launch("image/*") }) {
+                            if (zyAvatar.isNotBlank()) {
+                                CoverImage(zyAvatar, Modifier.size(76.dp).clip(CircleShape), noCache = true)
+                            } else {
+                                Box(Modifier.size(76.dp).clip(CircleShape).background(VinylOrange), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(zyName.ifBlank { "ZYMusic" }, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(3.dp))
+                            Text("@" + zyEmail.substringBefore('@').ifBlank { "ZYMusic" }, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(8.dp))
+                            Surface(color = CardBg.copy(alpha = 0.75f), shape = RoundedCornerShape(50)) {
+                                Text("注册用户", color = VinylOrange, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.08f)))
+                    Spacer(Modifier.height(14.dp))
+                    if (joinedDate.isNotBlank()) Text(joinedDate + " 加入 ZYMusic", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(5.dp))
+                    Text("音乐相伴 " + accompanyDays + " 天", color = VinylOrange, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            Text("资料与安全", color = Muted, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    listOf(
+                        Triple(Icons.Outlined.Edit, "昵称" to zyName.ifBlank { "ZYMusic" }, { nameInput = zyName; dialog = "name" }),
+                        Triple(Icons.Filled.Email, "注册邮箱" to maskedEmail, { emailInput = ""; codeInput = ""; dialog = "email" }),
+                        Triple(Icons.Filled.Lock, "登录密码" to "验证注册邮箱后修改", { codeInput = ""; passInput = ""; dialog = "password" })
+                    ).forEachIndexed { index, (icon, texts, action) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { action() }.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+                                Icon(icon, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(23.dp))
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(texts.first, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
+                                Spacer(Modifier.height(2.dp))
+                                Text(texts.second, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
+                        }
+                        if (index < 2) Box(Modifier.padding(start = 76.dp).fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.06f)))
+                    }
+                }
+            }
         }
     }
 }
