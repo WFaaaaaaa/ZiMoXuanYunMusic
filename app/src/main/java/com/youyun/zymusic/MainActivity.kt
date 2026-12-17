@@ -2404,9 +2404,60 @@ private object NoIndication : IndicationNodeFactory {
     override fun hashCode(): Int = System.identityHashCode(this)
 }
 
+
+object ZyAuthDeepLink {
+    var code by mutableStateOf("")
+    var state by mutableStateOf("")
+    var nonce by mutableIntStateOf(0)
+}
+
+private fun zyApiJson(path: String, token: String = "", body: JSONObject? = null): JSONObject {
+    val conn = java.net.URL("https://zymusic.cv/api/?action=" + path).openConnection() as java.net.HttpURLConnection
+    conn.connectTimeout = 12000
+    conn.readTimeout = 12000
+    if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer " + token)
+    if (body != null) {
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+    }
+    val text = (if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream)
+        ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+    if (conn.responseCode !in 200..299) throw IllegalStateException(JSONObject(text).optString("error").ifBlank { "请求失败" })
+    return JSONObject(text)
+}
+
+private fun zyUploadAvatar(context: Context, uri: Uri, token: String): String {
+    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        ?: throw IllegalStateException("头像读取失败")
+    if (bytes.size > 3 * 1024 * 1024) throw IllegalStateException("头像不能超过 3MB")
+    val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+    val ext = when (mime) { "image/png" -> "png"; "image/webp" -> "webp"; "image/gif" -> "gif"; else -> "jpg" }
+    val boundary = "----ZYMusic" + System.currentTimeMillis()
+    val conn = java.net.URL("https://zymusic.cv/api/?action=user/avatar").openConnection() as java.net.HttpURLConnection
+    conn.connectTimeout = 15000
+    conn.readTimeout = 30000
+    conn.requestMethod = "POST"
+    conn.doOutput = true
+    conn.setRequestProperty("Authorization", "Bearer " + token)
+    conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary)
+    conn.outputStream.use { out ->
+        out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"avatar." + ext + "\"\r\nContent-Type: " + mime + "\r\n\r\n").toByteArray())
+        out.write(bytes)
+        out.write(("\r\n--" + boundary + "--\r\n").toByteArray())
+    }
+    val text = (if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream)
+        ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+    val json = JSONObject(text)
+    if (conn.responseCode !in 200..299 || !json.optBoolean("ok")) throw IllegalStateException(json.optString("error").ifBlank { "头像上传失败" })
+    return json.optString("avatar_url")
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleAuthIntent(intent)
         AppContextHolder.context = applicationContext
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -2455,6 +2506,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAuthIntent(intent)
+    }
+
+    private fun handleAuthIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "zymusic" && data.host == "auth") {
+            ZyAuthDeepLink.code = data.getQueryParameter("code").orEmpty()
+            ZyAuthDeepLink.state = data.getQueryParameter("state").orEmpty()
+            if (ZyAuthDeepLink.code.isNotBlank()) ZyAuthDeepLink.nonce++
         }
     }
 }
@@ -2682,6 +2749,44 @@ fun ZYMusicApp() {
     var kuwoCookie by remember { mutableStateOf(prefs.getString("kuwo_cookie", "") ?: "") }
     var biliCookie by remember { mutableStateOf(prefs.getString("bilibili_cookie", "") ?: "") }
     var biliNickname by remember { mutableStateOf(prefs.getString("bilibili_nickname", "") ?: "") }
+    var zyToken by remember { mutableStateOf(prefs.getString("zy_token", "") ?: "") }
+    var zyName by remember { mutableStateOf(prefs.getString("zy_name", "") ?: "") }
+    var zyAvatar by remember { mutableStateOf(prefs.getString("zy_avatar", "") ?: "") }
+    var zyEmail by remember { mutableStateOf(prefs.getString("zy_email", "") ?: "") }
+    fun saveZyUser(user: JSONObject) {
+        zyName = user.optString("name")
+        zyAvatar = user.optString("avatar_url")
+        zyEmail = user.optString("email")
+        prefs.edit().putString("zy_name", zyName).putString("zy_avatar", zyAvatar).putString("zy_email", zyEmail).apply()
+    }
+    LaunchedEffect(ZyAuthDeepLink.nonce) {
+        val code = ZyAuthDeepLink.code
+        if (code.isBlank()) return@LaunchedEffect
+        val expected = prefs.getString("zy_auth_state", "") ?: ""
+        if (expected.isNotBlank() && ZyAuthDeepLink.state.isNotBlank() && expected != ZyAuthDeepLink.state) {
+            toast = "授权校验失败，请重新登录"
+            ZyAuthDeepLink.code = ""
+            return@LaunchedEffect
+        }
+        ZyAuthDeepLink.code = ""
+        runCatching {
+            withContext(Dispatchers.IO) {
+                zyApiJson("auth/exchange", body = JSONObject().put("code", code).put("device", Build.MODEL ?: "Android"))
+            }
+        }.onSuccess { json ->
+            zyToken = json.optString("token")
+            prefs.edit().putString("zy_token", zyToken).remove("zy_auth_state").apply()
+            json.optJSONObject("user")?.let { saveZyUser(it) }
+            tab = 3
+            toast = "登录成功"
+        }.onFailure { toast = it.message ?: "授权失败，请重新登录" }
+    }
+    LaunchedEffect(Unit) {
+        if (zyToken.isNotBlank()) {
+            runCatching { withContext(Dispatchers.IO) { zyApiJson("user/profile", zyToken) } }
+                .onSuccess { it.optJSONObject("user")?.let { u -> saveZyUser(u) } }
+        }
+    }
     var musicSource by remember {
         mutableStateOf(
             prefs.getString("result_source", null) ?: run {
@@ -3294,33 +3399,42 @@ fun ZYMusicApp() {
                                 )
                             },
                             onOpenFavorites = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-1L, "喜欢的歌曲", favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), favoriteTracks.size, 0, source = "local", liked = true), kind = "favorites", subtitle = "本地歌单", collectable = false)) },
+                            onOpenRecent = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-3L, "最近播放", recentTracks.firstOrNull()?.coverUrl.orEmpty(), recentTracks.size, 0, source = "local"), kind = "recent", subtitle = "本地歌单", collectable = false)) },
                             onLogin = { tab = 3 },
                             onRefreshRecommended = { loadRecommended() },
                             onToast = { toast = it }
                         )
                         2 -> LocalMusicScreen(engine, onBack = { tab = 0 }, onOpenGroup = { title, subtitle, songs -> push(AppRoute.LocalGroup(title, subtitle, songs)) }) { toast = it }
                         else -> MineScreen(
-                            profile = profile, loggedIn = cookie.isNotBlank(),
-                            qqProfile = qqProfile, qqLoggedIn = qqCookie.isNotBlank(),
+                            zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyLoggedIn = zyToken.isNotBlank(),
+                            onZyLogin = {
+                                val state = java.util.UUID.randomUUID().toString().replace("-", "")
+                                prefs.edit().putString("zy_auth_state", state).apply()
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://zymusic.cv/Auth/?client=app&state=" + state)))
+                                }.onFailure { toast = "没有可用的浏览器" }
+                            },
+                            onZyAvatarPicked = { uri ->
+                                scope.launch {
+                                    runCatching { withContext(Dispatchers.IO) { zyUploadAvatar(context, uri, zyToken) } }
+                                        .onSuccess { url ->
+                                            zyAvatar = url
+                                            prefs.edit().putString("zy_avatar", url).apply()
+                                            toast = "头像已同步"
+                                        }
+                                        .onFailure { toast = it.message ?: "头像上传失败" }
+                                }
+                            },
+                            onZyLogout = {
+                                val oldToken = zyToken
+                                zyToken = ""; zyName = ""; zyAvatar = ""; zyEmail = ""
+                                prefs.edit().remove("zy_token").remove("zy_name").remove("zy_avatar").remove("zy_email").apply()
+                                scope.launch { runCatching { withContext(Dispatchers.IO) { zyApiJson("auth/logout", oldToken, JSONObject()) } } }
+                                toast = "已退出登录"
+                            },
                             onGoSource = { push(AppRoute.Settings("source")) },
                             playlistCount = myPlaylists.size + qqPlaylists.size + kugouPlaylists.size + kuwoPlaylists.size + biliPlaylists.size,
                             favoriteCount = favoriteTracks.size,
-                            onLoginSuccess = { newCookie ->
-                                cookie = newCookie
-                                prefs.edit().putString("netease_cookie", newCookie).apply()
-                                loadAccount()
-                                loadRecommended()
-                            },
-                            onLogout = {
-                                cookie = ""
-                                profile = null
-                                myPlaylists.clear()
-                                prefs.edit().putString("netease_cookie", "").apply()
-                                toast = "已退出网易云登录"
-                            },
-                            onLocal = { push(AppRoute.Local()) },
-                            onScan = { push(AppRoute.Local(forceScan = true)) },
-                            onRecent = { push(AppRoute.Saved("最近播放")) },
                             onFavorites = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-1L, "喜欢的歌曲", favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), favoriteTracks.size, 0, source = "local", liked = true), kind = "favorites", subtitle = "本地歌单", collectable = false)) },
                             onSettings = { push(AppRoute.Settings()) },
                             onPlaylists = { tab = 1 },
@@ -3533,6 +3647,18 @@ fun ZYMusicApp() {
                             PlaylistDetailScreen(
                                 playlist = route.playlist, engine = engine, cookie = cookie, qqCookie = qqCookie,
                                 tracksLoader = when {
+                                    route.kind == "recent" -> {
+                                        {
+                                            recentTracks.map {
+                                                NeteaseTrack(
+                                                    id = it.neteaseId ?: 0L, name = it.title, artists = it.artist,
+                                                    album = it.album, coverUrl = it.coverUrl, durationMs = 0L,
+                                                    source = it.source, qqMid = it.qqMid, qqMediaMid = it.qqMediaMid,
+                                                    extraId = it.extraId, localUri = it.localUri
+                                                )
+                                            }
+                                        }
+                                    }
                                     route.kind == "favorites" -> {
                                         {
                                             favoriteTracks.map {
@@ -4829,6 +4955,7 @@ fun PlaylistsScreen(
     onPlaylist: (NeteasePlaylist) -> Unit,
     onOpenCustom: (String) -> Unit = {},
     onOpenFavorites: () -> Unit = {},
+    onOpenRecent: () -> Unit = {},
     onLogin: () -> Unit,
     onRefreshRecommended: () -> Unit,
     onToast: (String) -> Unit = {}
@@ -4845,6 +4972,7 @@ fun PlaylistsScreen(
     var multiSelect by remember { mutableStateOf(false) }
     val selectedPlaylistKeys = remember { mutableStateListOf<String>() }
     var confirmDeletePlaylists by remember { mutableStateOf(false) }
+    var showMultiOps by remember { mutableStateOf(false) }
     var showHiddenSheet by remember { mutableStateOf(false) }
     LaunchedEffect(multiSelect) { UiState.multiSelectActive = multiSelect }
     DisposableEffect(Unit) { onDispose { UiState.multiSelectActive = false } }
@@ -4862,16 +4990,19 @@ fun PlaylistsScreen(
     var renameTarget by remember { mutableStateOf(false) }
     var pendingOpsCover by remember { mutableStateOf<Bitmap?>(null) }
     fun opsKey(): String = when (opsKind) {
+        "recent" -> "recent"
         "fav" -> "fav"
         "custom" -> "custom:" + opsCustomName.orEmpty()
         else -> (opsPlaylist?.source ?: "") + ":" + (opsPlaylist?.id ?: 0L)
     }
     fun opsTitle(): String = when (opsKind) {
+        "recent" -> nameOverrides["recent"] ?: "最近播放"
         "fav" -> nameOverrides["fav"] ?: "喜欢的歌曲"
         "custom" -> opsCustomName.orEmpty()
         else -> opsPlaylist?.let { nameOverrides[it.source + ":" + it.id] ?: it.name }.orEmpty()
     }
     fun opsCover(): String = when (opsKind) {
+        "recent" -> coverOverrides["recent"] ?: recentTracks.firstOrNull()?.coverUrl.orEmpty()
         "fav" -> coverOverrides["fav"] ?: favoriteTracks.firstOrNull()?.coverUrl.orEmpty()
         "custom" -> opsCustomName?.let { customPlaylistCoverPath(prefs, it).ifBlank { loadCustomPlaylistTracks(prefs, it).firstOrNull()?.coverUrl.orEmpty() } }.orEmpty()
         else -> opsPlaylist?.let { coverOverrides[it.source + ":" + it.id] ?: it.coverUrl }.orEmpty()
@@ -4910,8 +5041,9 @@ fun PlaylistsScreen(
     val customVisible = (if (platformFilter == "all" || platformFilter == "local") customNames else emptyList())
         .filter { "custom:$it" !in hiddenKeys }
         .sortedByDescending { "custom:$it" in pinnedKeys }
-    val showFavorites = (platformFilter == "all" || platformFilter == "local") && favoriteTracks.isNotEmpty()
-    val totalCount = sortedOwn.size + customVisible.size + if (showFavorites) 1 else 0
+    val showFavorites = (platformFilter == "all" || platformFilter == "local")
+    val showRecent = (platformFilter == "all" || platformFilter == "local")
+    val totalCount = sortedOwn.size + customVisible.size + (if (showFavorites) 1 else 0) + (if (showRecent) 1 else 0)
     val randomPlaylist = remember(sortedOwn, randomSeed) {
         if (sortedOwn.isEmpty()) null
         else sortedOwn[(randomSeed * 7919).mod(sortedOwn.size.coerceAtLeast(1))]
@@ -4951,6 +5083,7 @@ fun PlaylistsScreen(
                         Spacer(Modifier.height(3.dp))
                         Text(
                             when (opsKind) {
+                                "recent" -> "本地歌单 · ${recentTracks.size} 首"
                                 "fav" -> "本地歌单 · ${favoriteTracks.size} 首"
                                 "custom" -> "本地歌单 · ${opsCustomName?.let { loadCustomPlaylistTracks(prefs, it).size } ?: 0} 首"
                                 else -> "${platformLabel(opsPlaylist?.source ?: "")} · ${opsPlaylist?.trackCount ?: 0} 首"
@@ -4969,6 +5102,7 @@ fun PlaylistsScreen(
                 listOf(
                     Triple(Icons.Outlined.PlayArrow, "播放") {
                         when (opsKind) {
+                            "recent" -> if (recentTracks.isEmpty()) onToast("还没有最近播放") else engine.playQueue(recentTracks.map { it.toQueueItem() }, 0)
                             "fav" -> if (favoriteTracks.isEmpty()) onToast("还没有喜欢的歌曲") else engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
                             "custom" -> {
                                 val list = opsCustomName?.let { loadCustomPlaylistTracks(prefs, it) }.orEmpty()
@@ -5001,7 +5135,7 @@ fun PlaylistsScreen(
                         Text(label, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
                     }
                 }
-                if (opsKind != "fav") {
+                if (opsKind != "fav" && opsKind != "recent") {
                     Row(
                         modifier = Modifier.fillMaxWidth().clickable {
                             when (opsKind) {
@@ -5548,23 +5682,31 @@ fun PlaylistsScreen(
                 val query = localQuery.trim()
                 val visibleOwn = sortedOwn.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
                 val visibleCustom = customVisible.filter { query.isBlank() || it.contains(query, ignoreCase = true) }
-                val showFavEntry = showFavorites && (query.isBlank() || "喜欢的歌曲".contains(query, true))
+                val showFavEntry = showFavorites && (query.isBlank() || "喜欢的歌曲".contains(query, true) || (nameOverrides["fav"] ?: "").contains(query, true))
+                val showRecentEntry = showRecent && (query.isBlank() || "最近播放".contains(query, true) || (nameOverrides["recent"] ?: "").contains(query, true))
                 val playlistEntries: List<Triple<String, String?, NeteasePlaylist?>> =
-                    ((if (showFavEntry) listOf(Triple("fav", null, null)) else emptyList()) +
+                    ((if (showRecentEntry) listOf(Triple("recent", null, null)) else emptyList()) +
+                        (if (showFavEntry) listOf(Triple("fav", null, null)) else emptyList()) +
                         visibleCustom.map { Triple("custom", it, null) } +
                         visibleOwn.map { Triple("own", null, it) })
-                        .sortedByDescending { entry ->
+                        .sortedWith(compareBy { entry ->
                             val key = when (entry.first) {
+                                "recent" -> "recent"
                                 "fav" -> "fav"
                                 "custom" -> "custom:" + entry.second.orEmpty()
                                 else -> (entry.third?.source ?: "") + ":" + (entry.third?.id ?: 0L)
                             }
-                            key in pinnedKeys
-                        }
+                            when {
+                                key in pinnedKeys -> 0
+                                entry.first == "recent" || entry.first == "fav" -> 1
+                                else -> 2
+                            }
+                        })
                 itemsIndexed(
                     playlistEntries,
                     key = { _, entry ->
                         when (entry.first) {
+                            "recent" -> "recent-playlist"
                             "fav" -> "favorites-playlist"
                             "custom" -> "custom|" + entry.second.orEmpty()
                             else -> "own|" + (entry.third?.source ?: "") + "|" + (entry.third?.id ?: 0L)
@@ -5572,6 +5714,40 @@ fun PlaylistsScreen(
                     }
                 ) { _, entry ->
                     when (entry.first) {
+                        "recent" -> {
+                            Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        if (multiSelect) onToast("最近播放不能删除") else onOpenRecent()
+                                    }
+                                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CoverImage(coverOverrides["recent"] ?: recentTracks.firstOrNull()?.coverUrl.orEmpty(), Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(nameOverrides["recent"] ?: "最近播放", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Spacer(Modifier.height(4.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.size(5.dp).clip(CircleShape).background(VinylOrange))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("本地歌单 · ${recentTracks.size} 首", color = Muted, fontSize = 12.sp)
+                                        }
+                                    }
+                                    if (!multiSelect) {
+                                        IconButton(onClick = {
+                                            if (recentTracks.isEmpty()) onToast("还没有最近播放")
+                                            else engine.playQueue(recentTracks.map { it.toQueueItem() }, 0)
+                                        }) {
+                                            Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
+                                        }
+                                        IconButton(onClick = { opsKind = "recent"; opsPlaylist = null; opsCustomName = null }) {
+                                            Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         "fav" -> {
                             Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
                                 Row(
@@ -5747,21 +5923,55 @@ fun PlaylistsScreen(
                     }
                     Spacer(Modifier.width(8.dp))
                     Surface(
-                        color = Color(0xFFE5484D), shape = RoundedCornerShape(999.dp),
+                        color = VinylOrange, shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.clickable {
                             if (selectedPlaylistKeys.isEmpty()) onToast("先选择歌单")
-                            else confirmDeletePlaylists = true
+                            else showMultiOps = true
                         }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.Delete, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.MoreVert, contentDescription = null, tint = OnPrimary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("删除所选", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text("操作", color = OnPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                }
+            }
+        }
+        if (showMultiOps) {
+            ModalBottomSheet(
+                onDismissRequest = { showMultiOps = false },
+                containerColor = CardBg,
+                shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                tonalElevation = 0.dp
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("已选 ${selectedPlaylistKeys.size} 个歌单", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(onClick = { showMultiOps = false }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            showMultiOps = false
+                            confirmDeletePlaylists = true
+                        }.padding(vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(18.dp))
+                        Text("删除所选", color = Color(0xFFE5484D), fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(18.dp))
                 }
             }
         }
@@ -7186,18 +7396,16 @@ fun SearchScreen(
 
 @Composable
 fun MineScreen(
-    profile: NeteaseProfile?,
-    loggedIn: Boolean,
-    qqProfile: QqProfile? = null,
-    qqLoggedIn: Boolean = false,
+    zyName: String = "",
+    zyAvatar: String = "",
+    zyEmail: String = "",
+    zyLoggedIn: Boolean = false,
+    onZyLogin: () -> Unit = {},
+    onZyAvatarPicked: (Uri) -> Unit = {},
+    onZyLogout: () -> Unit = {},
     onGoSource: () -> Unit = {},
     playlistCount: Int,
     favoriteCount: Int,
-    onLoginSuccess: (String) -> Unit,
-    onLogout: () -> Unit,
-    onLocal: () -> Unit,
-    onScan: () -> Unit = onLocal,
-    onRecent: () -> Unit,
     onFavorites: () -> Unit,
     onSettings: () -> Unit,
     onPlaylists: () -> Unit,
@@ -7205,17 +7413,21 @@ fun MineScreen(
     onDownloads: () -> Unit = {},
     onToast: (String) -> Unit
 ) {
-    var showQr by remember { mutableStateOf(false) }
-    if (showQr) {
-        QrLoginDialog(
-            onDismiss = { showQr = false },
-            onSuccess = { newCookie ->
-                showQr = false
-                onLoginSuccess(newCookie)
-                onToast("网易云登录成功")
-            },
-            onToast = onToast
-        )
+    var showLoginConfirm by remember { mutableStateOf(false) }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) onZyAvatarPicked(uri)
+    }
+    if (showLoginConfirm) {
+        ZyAlertDialog(
+            icon = Icons.Filled.Person,
+            title = "登录 ZYMusic",
+            confirmText = "去登录",
+            dismissText = "取消",
+            onDismissRequest = { showLoginConfirm = false },
+            onConfirm = { showLoginConfirm = false; onZyLogin() }
+        ) {
+            Text("将打开浏览器登录，完成后自动返回应用", color = Muted, fontSize = 14.sp)
+        }
     }
     val mineContext = LocalContext.current
     val statsVersion = PlayStats.version
@@ -7233,29 +7445,33 @@ fun MineScreen(
             Surface(
                 color = ChipBg, shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth().clickable {
-                    if (loggedIn) onPlaylists() else showQr = true
+                    if (!zyLoggedIn) showLoginConfirm = true
                 }
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (profile != null && profile.avatarUrl.isNotBlank()) {
-                            CoverImage(profile.avatarUrl, Modifier.size(72.dp).clip(CircleShape))
-                        } else {
-                            Box(
-                                Modifier.size(72.dp).clip(CircleShape).background(VinylOrange),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Filled.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
+                        Box(modifier = Modifier.clickable {
+                            if (zyLoggedIn) avatarPicker.launch("image/*") else showLoginConfirm = true
+                        }) {
+                            if (zyLoggedIn && zyAvatar.isNotBlank()) {
+                                CoverImage(zyAvatar, Modifier.size(72.dp).clip(CircleShape), noCache = true)
+                            } else {
+                                Box(
+                                    Modifier.size(72.dp).clip(CircleShape).background(VinylOrange),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(38.dp))
+                                }
                             }
                         }
                         Spacer(Modifier.width(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                (profile?.nickname ?: "小云的音乐库") + if ((profile?.vipType ?: 0) > 0) " · VIP" else "",
+                                if (zyLoggedIn) zyName.ifBlank { "ZYMusic" } else "ZYMusic",
                                 fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink
                             )
                             Spacer(Modifier.height(4.dp))
-                            Text(if (loggedIn) "享受音乐，享受生活 ~" else "扫码登录网易云，同步你的歌单", color = OnChip.copy(alpha = 0.72f), fontSize = 13.sp)
+                            Text(if (zyLoggedIn) zyEmail.ifBlank { "已登录" } else "点击登录，同步歌单与插件", color = OnChip.copy(alpha = 0.72f), fontSize = 13.sp)
                         }
                         Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = OnChip.copy(alpha = 0.72f))
                     }
@@ -7325,40 +7541,24 @@ fun MineScreen(
                     Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                 }
             }
-            SectionTitle("音乐库管理")
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                listOf(
-                    Triple(Icons.Filled.Search, "扫描音乐", onScan),
-                    Triple(Icons.Filled.Folder, "本地音乐", onLocal),
-                    Triple(Icons.Filled.History, "最近播放", onRecent)
-                ).forEach { (icon, label, action) ->
-                    Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f).clickable { action() }) {
-                        Column(modifier = Modifier.padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(icon, contentDescription = label, tint = VinylOrange, modifier = Modifier.size(30.dp))
-                            Spacer(Modifier.height(8.dp))
-                            Text(label, fontSize = 13.sp, color = Ink)
-                        }
-                    }
-                }
-            }
             Spacer(Modifier.height(22.dp))
-            if (loggedIn) {
+            if (zyLoggedIn) {
                 Button(
-                    onClick = onLogout,
+                    onClick = onZyLogout,
                     colors = ButtonDefaults.buttonColors(containerColor = lerp(Color(0xFFE5484D), CardBg, 0.86f), contentColor = Color(0xFFD64545)),
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("退出网易云登录") }
+                ) { Text("退出登录") }
             } else {
                 Button(
-                    onClick = onGoSource,
+                    onClick = { showLoginConfirm = true },
                     colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Filled.QrCode2, contentDescription = null)
+                    Icon(Icons.Filled.Person, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("前往扫码登录")
+                    Text("登录 ZYMusic")
                 }
             }
             Spacer(Modifier.height(24.dp))
