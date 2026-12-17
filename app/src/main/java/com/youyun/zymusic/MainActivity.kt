@@ -13004,17 +13004,15 @@ fun NowPlayingScreen(
 
     @Composable
     fun PosterPlayerLayout() {
-        var posterProgress by remember { mutableFloatStateOf(if (showLyrics) 1f else 0f) }
         var posterDragging by remember { mutableStateOf(false) }
         var posterSettleTarget by remember { mutableStateOf<Float?>(null) }
         val posterAnim = remember { Animatable(if (showLyrics) 1f else 0f) }
+        val posterScope = rememberCoroutineScope()
+        val showMainPage by remember { derivedStateOf { posterAnim.value < 1f } }
+        val showLyricsPage by remember { derivedStateOf { posterAnim.value > 0f } }
         LaunchedEffect(posterSettleTarget) {
             val target = posterSettleTarget ?: return@LaunchedEffect
-            posterAnim.snapTo(posterProgress)
-            posterAnim.animateTo(target, spring(dampingRatio = 0.9f, stiffness = 380f)) {
-                posterProgress = value
-            }
-            posterProgress = target
+            posterAnim.animateTo(target, spring(dampingRatio = 0.9f, stiffness = 380f))
             posterSettleTarget = null
         }
         LaunchedEffect(showLyrics) {
@@ -13031,7 +13029,7 @@ fun NowPlayingScreen(
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         totalX = 0f
-                        startProgress = posterProgress
+                        startProgress = posterAnim.value
                         startInLyrics = showLyrics
                         dragValid = startInLyrics || offset.y < size.height * 0.82f
                         if (dragValid) {
@@ -13043,9 +13041,9 @@ fun NowPlayingScreen(
                         if (dragValid) {
                             posterDragging = false
                             val goLyrics = if (startInLyrics) {
-                                !(totalX > 90f || posterProgress < 0.75f)
+                                !(totalX > 90f || posterAnim.value < 0.75f)
                             } else {
-                                totalX < -90f || posterProgress > 0.25f
+                                totalX < -90f || posterAnim.value > 0.25f
                             }
                             if (goLyrics != showLyrics) {
                                 showLyrics = goLyrics
@@ -13066,24 +13064,25 @@ fun NowPlayingScreen(
                         if (dragValid && size.width > 0) {
                             change.consume()
                             totalX += dragAmount
-                            posterProgress = (startProgress - totalX / size.width.toFloat()).coerceIn(0f, 1f)
+                            val target = (startProgress - totalX / size.width.toFloat()).coerceIn(0f, 1f)
+                            posterScope.launch { posterAnim.snapTo(target) }
                         }
                     }
                 )
             }
         ) {
             val pageWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
-            if (posterProgress < 1f) {
+            if (showMainPage) {
                 Box(
-                    modifier = Modifier.fillMaxSize().offset {
-                        androidx.compose.ui.unit.IntOffset((-posterProgress * pageWidthPx).toInt(), 0)
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        translationX = -posterAnim.value * pageWidthPx
                     }
                 ) { PosterMainLayout() }
             }
-            if (posterProgress > 0f) {
+            if (showLyricsPage) {
                 Box(
-                    modifier = Modifier.fillMaxSize().offset {
-                        androidx.compose.ui.unit.IntOffset(((1f - posterProgress) * pageWidthPx).toInt(), 0)
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        translationX = (1f - posterAnim.value) * pageWidthPx
                     }
                 ) { PosterFullLyricsLayout() }
             }
@@ -13888,7 +13887,7 @@ fun NowPlayingScreen(
             Column(
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer { alpha = chromeAlpha }
-                    .blur(((1f - chromeAlpha) * 14f).dp)
+                    .then(if (chromeAlpha < 1f) Modifier.blur(((1f - chromeAlpha) * 14f).dp) else Modifier)
                     .padding(
                         start = if (playerLandscape || posterPortrait) 0.dp else 24.dp,
                         end = if (playerLandscape || posterPortrait) 0.dp else 24.dp,
