@@ -13054,7 +13054,6 @@ fun NowPlayingScreen(
                                 )
                             }
                         }
-                    }
                         Box(
                             modifier = Modifier.fillMaxWidth().height(64.dp).align(Alignment.BottomCenter).background(
                                 Brush.verticalGradient(
