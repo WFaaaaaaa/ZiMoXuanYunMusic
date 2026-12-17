@@ -226,6 +226,7 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Check
@@ -12564,6 +12565,8 @@ fun NowPlayingScreen(
     var showTimerSheet by rememberSaveable { mutableStateOf(false) }
     var showLyricSheet by rememberSaveable { mutableStateOf(false) }
     var showAddToSheet by rememberSaveable { mutableStateOf(false) }
+    var showQueueSheet by rememberSaveable { mutableStateOf(false) }
+    var playerStyle by rememberSaveable { mutableStateOf("classic") }
     var lyricAlign by rememberSaveable { mutableStateOf("left") }
     var lyricFontScale by rememberSaveable { mutableFloatStateOf(1f) }
     var lyricMainMode by rememberSaveable { mutableStateOf("original") }
@@ -12574,7 +12577,8 @@ fun NowPlayingScreen(
     val songId = engine.currentNeteaseId
     val qqMid = engine.currentQqMid
     val clipboard = LocalClipboardManager.current
-    val flow = flowBackground
+    val posterStyle = playerStyle == "poster"
+    val flow = flowBackground || posterStyle
     val coverPalette = rememberCoverPalette(engine.currentCover)
     val playerTitleColor = if (flow) Color.White else Ink
     val playerSubColor = if (flow) Color.White.copy(alpha = 0.65f) else Muted
@@ -12587,6 +12591,7 @@ fun NowPlayingScreen(
         lyricAlign = playerPrefs.getString("lyric_align", "left") ?: "left"
         lyricFontScale = playerPrefs.getFloat("lyric_font_scale", 1f)
         lyricMainMode = playerPrefs.getString("lyric_main_mode", "original") ?: "original"
+        playerStyle = playerPrefs.getString("player_style", "classic") ?: "classic"
     }
     DisposableEffect(flow, active) {
         val activity = context as? android.app.Activity
@@ -12604,8 +12609,9 @@ fun NowPlayingScreen(
         }
     }
 
-    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet)) {
+    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet)) {
         when {
+            showQueueSheet -> showQueueSheet = false
             showAddToSheet -> showAddToSheet = false
             showLyricSheet -> showLyricSheet = false
             showTimerSheet -> showTimerSheet = false
@@ -12714,6 +12720,140 @@ fun NowPlayingScreen(
         label = "cover-pause-scale"
     )
 
+
+
+    @Composable
+    fun PosterPlayerLayout() {
+        val baseColor = lerp(coverPalette.base, Color.Black, 0.38f)
+        val progress = if (dragging) dragFraction
+            else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
+            else 0f
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().background(baseColor)) {
+            val coverHeight = maxHeight * 0.47f
+            CoverImage(engine.currentCover, Modifier.fillMaxWidth().height(coverHeight), large = true)
+            Box(
+                modifier = Modifier.fillMaxWidth().height(coverHeight).background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.22f),
+                        0.42f to Color.Transparent,
+                        0.72f to baseColor.copy(alpha = 0.55f),
+                        1f to baseColor
+                    )
+                )
+            )
+            Column(modifier = Modifier.fillMaxSize()) {
+                Spacer(Modifier.height(coverHeight - 18.dp))
+                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 30.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            engine.currentTitle.ifBlank { "未在播放" },
+                            color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 23.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).combinedClickable(onClick = {}, onLongClick = { copyTitle() })
+                        )
+                        IconButton(onClick = { showMoreSheet = true }, modifier = Modifier.size(42.dp)) {
+                            Icon(Icons.Filled.Menu, contentDescription = "更多", tint = Color.White, modifier = Modifier.size(27.dp))
+                        }
+                        IconButton(onClick = { showQueueSheet = true }, modifier = Modifier.size(42.dp)) {
+                            Icon(Icons.Filled.QueueMusic, contentDescription = "播放列表", tint = Color.White, modifier = Modifier.size(27.dp))
+                        }
+                        IconButton(onClick = { engine.toggle() }, modifier = Modifier.size(42.dp)) {
+                            Icon(
+                                if (engine.playing) Icons.Filled.Close else Icons.Filled.PlayArrow,
+                                contentDescription = if (engine.playing) "暂停" else "播放",
+                                tint = Color.White, modifier = Modifier.size(27.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            engine.currentArtist, color = Color.White.copy(alpha = 0.62f), fontSize = 14.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(18.dp))
+                        Icon(
+                            if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = if (isFavorite) "取消收藏" else "收藏",
+                            tint = if (isFavorite) Color(0xFFE5484D) else Color.White.copy(alpha = 0.62f),
+                            modifier = Modifier.size(17.dp).clickable { onToggleFavorite() }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            engine.currentAlbum.ifBlank { engine.currentTitle },
+                            color = Color.White.copy(alpha = 0.62f), fontSize = 14.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 14.dp)) {
+                        when {
+                            lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = Color.White)
+                            }
+                            lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("暂无歌词", color = Color.White.copy(alpha = 0.55f), fontSize = 16.sp)
+                            }
+                            else -> {
+                                val lyricSongKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|")
+                                LyricKtLyricsView(
+                                    lyrics = lyrics,
+                                    songKey = lyricSongKey,
+                                    positionMs = engine.positionMs + 80,
+                                    playing = engine.playing,
+                                    mainTextSizeSp = 23f,
+                                    focusCenterPx = null,
+                                    onSeek = { engine.seekTo(it) },
+                                    lyricAlign = lyricAlign,
+                                    fontScale = lyricFontScale,
+                                    mainMode = lyricMainMode
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = Color.Transparent, shape = RoundedCornerShape(50),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                            modifier = Modifier.clickable { showQualitySheet = true }
+                        ) {
+                            Text(
+                                engine.qualityLabel.ifBlank { "音质" },
+                                color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 7.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Surface(
+                            color = Color.Transparent, shape = RoundedCornerShape(50),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                platformLabel(currentQueueItem?.source.orEmpty()),
+                                color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    AppleMusicProgress(
+                        flow = true, progress = progress, dragging = dragging,
+                        onDrag = { dragging = true; dragFraction = it },
+                        onFinished = {
+                            if (engine.durationMs > 0) engine.seekTo((dragFraction * engine.durationMs).toLong())
+                            dragging = false
+                        }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+        }
+    }
 
     @Composable
     fun LandscapeLyricsLayout() {
@@ -13014,7 +13154,10 @@ fun NowPlayingScreen(
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
         Box(
             modifier = Modifier.fillMaxSize().background(
-                if (flow) Brush.verticalGradient(
+                if (posterStyle) Brush.verticalGradient(
+                    listOf(lerp(coverPalette.base, Color.Black, 0.38f).copy(alpha = expansion), lerp(coverPalette.base, Color.Black, 0.38f).copy(alpha = expansion))
+                )
+                else if (flow) Brush.verticalGradient(
                     listOf(Color(0xFF101216).copy(alpha = expansion), Color(0xFF101216).copy(alpha = expansion))
                 )
                 else Brush.verticalGradient(
@@ -13022,7 +13165,7 @@ fun NowPlayingScreen(
                 )
             )
         ) {
-            if (flow) {
+            if (flow && !posterStyle) {
                 FlowCoverBackground(
                     coverUrl = engine.currentCover,
                     playing = engine.playing,
@@ -13040,7 +13183,7 @@ fun NowPlayingScreen(
                 modifier = Modifier.align(Alignment.TopCenter)
                     .padding(top = playerStatusPadding + 6.dp)
                     .size(width = 180.dp, height = 36.dp)
-                    .alpha(expansion)
+                    .alpha(if (posterStyle) 0f else expansion)
                     .zIndex(5f)
                     .pointerInput(Unit) {
                         var totalY = 0f
@@ -13080,15 +13223,16 @@ fun NowPlayingScreen(
             }
             val playerLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
                 android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val posterPortrait = posterStyle && !playerLandscape
             Column(
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer { alpha = chromeAlpha }
                     .blur(((1f - chromeAlpha) * 14f).dp)
                     .padding(
-                        start = if (playerLandscape) 0.dp else 24.dp,
-                        end = if (playerLandscape) 0.dp else 24.dp,
-                        top = if (playerLandscape) 0.dp else playerStatusPadding + 14.dp,
-                        bottom = if (playerLandscape) 0.dp else playerNavPadding + 14.dp
+                        start = if (playerLandscape || posterPortrait) 0.dp else 24.dp,
+                        end = if (playerLandscape || posterPortrait) 0.dp else 24.dp,
+                        top = if (playerLandscape || posterPortrait) 0.dp else playerStatusPadding + 14.dp,
+                        bottom = if (playerLandscape) 0.dp else if (posterPortrait) playerNavPadding + 12.dp else playerNavPadding + 14.dp
                     )
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -13105,6 +13249,8 @@ fun NowPlayingScreen(
                         ) { lyricsMode ->
                             if (lyricsMode) LandscapeLyricsLayout() else LandscapePlayerLayout()
                         }
+                    } else if (posterStyle) {
+                        PosterPlayerLayout()
                     } else {
                     val largeCoverSize = minOf(maxWidth, (maxHeight - 360.dp).coerceAtLeast(180.dp))
                     val coverTop = (maxHeight - 236.dp - largeCoverSize - 104.dp).coerceAtLeast(8.dp)
@@ -13458,6 +13604,20 @@ fun NowPlayingScreen(
                                 when (lyricMainMode) { "translation" -> "翻译"; "pronunciation" -> "音译"; else -> "原文" },
                                 color = Muted, fontSize = 13.sp
                             )
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                playerStyle = if (posterStyle) "classic" else "poster"
+                                playerPrefs.edit().putString("player_style", playerStyle).apply()
+                                showMoreSheet = false
+                            }.padding(vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.Album, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(18.dp))
+                            Text("播放界面", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                            Text(if (posterStyle) "海报" else "经典", color = Muted, fontSize = 13.sp)
                             Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
                         }
                         Row(
@@ -13912,7 +14072,62 @@ fun NowPlayingScreen(
                     }
                 }
             }
-            if (queueBlend > 0.001f) {
+
+            if (showQueueSheet) {
+                ModalBottomSheet(
+                    onDismissRequest = { showQueueSheet = false },
+                    containerColor = CardBg,
+                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                    tonalElevation = 0.dp
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("播放列表", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text("${engine.queue.size} 首", color = Muted, fontSize = 13.sp)
+                            IconButton(onClick = { showQueueSheet = false }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        if (engine.queue.isEmpty()) {
+                            Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                                Text("播放队列是空的", color = Muted, fontSize = 15.sp)
+                            }
+                        } else {
+                            val sheetListState = rememberLazyListState(
+                                initialFirstVisibleItemIndex = engine.index.coerceIn(0, engine.queue.lastIndex.coerceAtLeast(0))
+                            )
+                            LazyColumn(state = sheetListState, modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
+                                itemsIndexed(engine.queue, key = { i, item -> "sheet-$i-${item.title}-${item.neteaseId}-${item.qqMid}" }) { i, item ->
+                                    val current = i == engine.index
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (current) ChipBg else Color.Transparent)
+                                            .clickable { engine.playAt(i); showQueueSheet = false }
+                                            .padding(vertical = 7.dp, horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CoverImage(item.coverUrl, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                            Text(item.title, color = Ink, fontSize = 15.sp, fontWeight = if (current) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(item.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        if (current) {
+                                            Icon(
+                                                if (engine.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                                contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
+                    }
+                }
+            }
+            if (queueBlend > 0.001f && !posterStyle) {
                 val queueLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
                     android.content.res.Configuration.ORIENTATION_LANDSCAPE
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
