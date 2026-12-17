@@ -12763,14 +12763,13 @@ fun NowPlayingScreen(
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Surface(
-                        color = Color.White.copy(alpha = 0.10f), shape = CircleShape,
-                        modifier = Modifier.size(46.dp).clickable { showLyricSheet = true }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("Tt", color = Color.White.copy(alpha = 0.75f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                    CircleAction(
+                        if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        if (isFavorite) "取消收藏" else "收藏",
+                        tint = if (isFavorite) Color(0xFFE5484D) else playerIconColor
+                    ) { onToggleFavorite() }
+                    Spacer(Modifier.width(8.dp))
+                    MoreMenu()
                 }
                 Box(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 22.dp)) {
                     when {
@@ -12850,7 +12849,7 @@ fun NowPlayingScreen(
             if (swipeOffsetY > 12f && prevTitle.isNotBlank()) {
                 Column(
                     modifier = Modifier.fillMaxWidth()
-                        .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 18.dp)
+                        .height(64.dp).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 30.dp)
                         .alpha((swipeOffsetY / 110f).coerceIn(0f, 1f)),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -12862,7 +12861,7 @@ fun NowPlayingScreen(
             if (swipeOffsetY < -12f && nextTitle.isNotBlank()) {
                 Column(
                     modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter)
-                        .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 30.dp)
+                        .height(64.dp).padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 30.dp)
                         .alpha((-swipeOffsetY / 110f).coerceIn(0f, 1f)),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -14605,12 +14604,12 @@ private fun AppleMusicProgress(
             val thickness = trackHeight.dp.toPx()
             val radius = thickness / 2f
             val trackColor = when {
-                translucent -> Color.White.copy(alpha = 0.16f)
+                translucent -> Color.White.copy(alpha = 0.10f)
                 flow -> Color.White.copy(alpha = 0.25f)
                 else -> OutlineSoft
             }
             val accent = when {
-                translucent -> Color.White.copy(alpha = 0.55f)
+                translucent -> Color.White.copy(alpha = 0.35f)
                 flow -> Color.White
                 else -> VinylOrange
             }
