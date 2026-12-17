@@ -115,6 +115,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -2756,6 +2757,27 @@ fun ZYMusicApp() {
     var zyAvatar by remember { mutableStateOf(prefs.getString("zy_avatar", "") ?: "") }
     var zyEmail by remember { mutableStateOf(prefs.getString("zy_email", "") ?: "") }
     var zyCreated by remember { mutableStateOf(prefs.getString("zy_created", "") ?: "") }
+    var zyAnnouncement by remember { mutableStateOf<JSONObject?>(null) }
+    fun kickZyLogin(msg: String) {
+        zyToken = ""; zyName = ""; zyAvatar = ""; zyEmail = ""; zyCreated = ""
+        prefs.edit().remove("zy_token").remove("zy_name").remove("zy_avatar").remove("zy_email").remove("zy_created").apply()
+        toast = msg
+    }
+    suspend fun syncListening(token: String) {
+        val remote = runCatching { withContext(Dispatchers.IO) { zyApiJson("backup/listening", token) } }.getOrNull()
+        remote?.optJSONObject("data")?.let { PlayStats.importMerge(prefs, it) }
+        runCatching {
+            withContext(Dispatchers.IO) {
+                zyApiJson("backup/listening", token, JSONObject().put("data", PlayStats.exportJson(prefs)))
+            }
+        }
+    }
+    suspend fun checkAnnouncement() {
+        val json = runCatching { withContext(Dispatchers.IO) { zyApiJson("announcements&limit=1") } }.getOrNull() ?: return
+        val latest = json.optJSONObject("latest") ?: return
+        val mark = latest.optInt("id").toString() + ":" + latest.optString("updated_at")
+        if (prefs.getString("zy_ann_seen", "") != mark) zyAnnouncement = latest
+    }
     fun saveZyUser(user: JSONObject) {
         zyName = user.optString("name")
         zyAvatar = user.optString("avatar_url")
@@ -2783,12 +2805,36 @@ fun ZYMusicApp() {
             json.optJSONObject("user")?.let { saveZyUser(it) }
             tab = 3
             toast = "登录成功"
+            scope.launch { syncListening(zyToken); checkAnnouncement() }
         }.onFailure { toast = it.message ?: "授权失败，请重新登录" }
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(zyToken) {
+        if (zyToken.isBlank()) return@LaunchedEffect
+        val token = zyToken
+        var first = true
+        while (true) {
+            val result = runCatching { withContext(Dispatchers.IO) { zyApiJson("user/profile", token) } }
+            result.onSuccess { it.optJSONObject("user")?.let { u -> saveZyUser(u) } }
+                .onFailure {
+                    val m = it.message.orEmpty()
+                    if (m.contains("未登录") || m.contains("失效") || m.contains("不可用") || m.contains("禁用")) {
+                        kickZyLogin("账号已被禁用或删除，已退出登录")
+                        return@LaunchedEffect
+                    }
+                }
+            if (first) { syncListening(token); checkAnnouncement(); first = false }
+            kotlinx.coroutines.delay(30000)
+        }
+    }
+    LaunchedEffect(PlayStats.version, zyToken) {
+        if (zyToken.isBlank() || PlayStats.version == 0) return@LaunchedEffect
+        kotlinx.coroutines.delay(15000)
         if (zyToken.isNotBlank()) {
-            runCatching { withContext(Dispatchers.IO) { zyApiJson("user/profile", zyToken) } }
-                .onSuccess { it.optJSONObject("user")?.let { u -> saveZyUser(u) } }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    zyApiJson("backup/listening", zyToken, JSONObject().put("data", PlayStats.exportJson(prefs)))
+                }
+            }
         }
     }
     var musicSource by remember {
@@ -4158,6 +4204,23 @@ fun ZYMusicApp() {
             SplashScreen()
         }
 
+        zyAnnouncement?.let { ann ->
+            ZyAlertDialog(
+                icon = Icons.Filled.Notifications,
+                title = ann.optString("title").ifBlank { "公告" },
+                confirmText = "确定",
+                onConfirm = {
+                    prefs.edit().putString("zy_ann_seen", ann.optInt("id").toString() + ":" + ann.optString("updated_at")).apply()
+                    zyAnnouncement = null
+                },
+                onDismissRequest = {
+                    prefs.edit().putString("zy_ann_seen", ann.optInt("id").toString() + ":" + ann.optString("updated_at")).apply()
+                    zyAnnouncement = null
+                }
+            ) {
+                ZyDialogBodyText(ann.optString("content"))
+            }
+        }
         if (showDataReminderDialog) {
             ZyAlertDialog(
                 icon = Icons.Outlined.Speed,
@@ -7515,6 +7578,30 @@ fun MineScreen(
             Spacer(Modifier.height(14.dp))
             Surface(
                 color = CardBg, shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth().clickable { onGoSource() }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.LibraryMusic, contentDescription = "平台账号登录", tint = VinylOrange, modifier = Modifier.size(23.dp))
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("平台账号登录", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Spacer(Modifier.height(3.dp))
+                        Text("网易云、QQ、酷狗、酷我、汽水、哔哩哔哩", color = Muted, fontSize = 13.sp)
+                    }
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                color = CardBg, shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth().clickable { onStats() }
             ) {
                 Row(
@@ -7918,6 +8005,44 @@ object PlayStats {
             val artists = root.optJSONObject("artists") ?: JSONObject().also { root.put("artists", it) }
             val artist = artists.optJSONObject(name) ?: JSONObject().also { artists.put(name, it) }
             artist.put("avatar", avatar)
+            save(prefs, root)
+        }
+    }
+
+
+    fun exportJson(prefs: android.content.SharedPreferences): JSONObject = load(prefs)
+
+    fun importMerge(prefs: android.content.SharedPreferences, remote: JSONObject) {
+        runCatching {
+            val root = load(prefs)
+            listOf("days", "songs", "artists").forEach { section ->
+                val localSec = root.optJSONObject(section) ?: JSONObject().also { root.put(section, it) }
+                val remoteSec = remote.optJSONObject(section) ?: return@forEach
+                val keys = remoteSec.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val r = remoteSec.optJSONObject(k) ?: continue
+                    val l = localSec.optJSONObject(k)
+                    if (l == null) { localSec.put(k, JSONObject(r.toString())); continue }
+                    if (r.optLong("sec") > l.optLong("sec")) l.put("sec", r.optLong("sec"))
+                    if (r.optInt("plays") > l.optInt("plays")) l.put("plays", r.optInt("plays"))
+                    listOf("title", "artist", "cover", "avatar").forEach { f ->
+                        if (l.optString(f).isBlank() && r.optString(f).isNotBlank()) l.put(f, r.optString(f))
+                    }
+                    val rc = r.optJSONArray("covers")
+                    if (rc != null && rc.length() > 0 && (l.optJSONArray("covers")?.length() ?: 0) == 0) l.put("covers", rc)
+                    val rs = r.optJSONObject("songs")
+                    if (rs != null) {
+                        val ls = l.optJSONObject("songs") ?: JSONObject().also { l.put("songs", it) }
+                        val sk = rs.keys()
+                        while (sk.hasNext()) {
+                            val kk = sk.next(); val rv = rs.optJSONObject(kk) ?: continue
+                            val lv = ls.optJSONObject(kk)
+                            if (lv == null || rv.optLong("sec") > lv.optLong("sec")) ls.put(kk, JSONObject(rv.toString()))
+                        }
+                    }
+                }
+            }
             save(prefs, root)
         }
     }
