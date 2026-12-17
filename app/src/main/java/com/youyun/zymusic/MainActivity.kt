@@ -12802,10 +12802,25 @@ fun NowPlayingScreen(
 
     @Composable
     fun PosterPlayerLayout() {
-        if (showLyrics) {
-            PosterFullLyricsLayout()
-            return
+        AnimatedContent(
+            targetState = showLyrics,
+            transitionSpec = {
+                if (targetState) {
+                    (slideInHorizontally(tween(340)) { it } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(340)) { -it } + fadeOut(tween(220)))
+                } else {
+                    (slideInHorizontally(tween(340)) { -it } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(340)) { it } + fadeOut(tween(220)))
+                }
+            },
+            label = "poster-lyrics-slide"
+        ) { lyrics ->
+            if (lyrics) PosterFullLyricsLayout() else PosterMainLayout()
         }
+    }
+
+    @Composable
+    fun PosterMainLayout() {
         val baseColor = coverPalette.vibrant
         val progress = if (dragging) dragFraction
             else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
