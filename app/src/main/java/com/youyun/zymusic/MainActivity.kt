@@ -12754,31 +12754,237 @@ fun NowPlayingScreen(
 
 
     @Composable
-    fun PosterPlayerLayout() {
-        val baseColor = coverPalette.vibrant
+    fun PosterFullLyricsLayout() {
         val progress = if (dragging) dragFraction
             else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
             else 0f
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().background(baseColor).pointerInput(showLyrics) {
+        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF101216)).pointerInput(Unit) {
             var totalX = 0f
             var startY = 0f
             detectHorizontalDragGestures(
                 onDragStart = { offset -> totalX = 0f; startY = offset.y },
                 onDragEnd = {
-                    if (startY < size.height * 0.82f) {
-                        if (totalX < -90f) showLyrics = true
-                        else if (totalX > 90f) showLyrics = false
-                    }
+                    if (startY < size.height * 0.80f && totalX < -90f) showLyrics = false
                 },
                 onDragCancel = { totalX = 0f },
                 onHorizontalDrag = { _, dragAmount -> totalX += dragAmount }
             )
         }) {
-            val coverHeight by animateDpAsState(
-                targetValue = if (showLyrics) maxHeight * 0.16f else maxHeight * 0.47f,
-                animationSpec = tween(380, easing = FastOutSlowInEasing),
-                label = "poster-cover-height"
+            FlowCoverBackground(
+                coverUrl = engine.currentCover,
+                playing = engine.playing,
+                active = active,
+                modifier = Modifier.fillMaxSize()
             )
+            Column(
+                modifier = Modifier.fillMaxSize().padding(
+                    start = 24.dp, end = 24.dp,
+                    top = (if (hideTopBar) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()) + 14.dp
+                )
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp), shadowElevation = 8.dp,
+                        modifier = Modifier.size(56.dp).clickable { showLyrics = false }
+                    ) {
+                        CoverImage(engine.currentCover, Modifier.fillMaxSize())
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            engine.currentTitle.ifBlank { "未在播放" },
+                            color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { copyTitle() })
+                        )
+                        Text(
+                            engine.currentArtist, color = Color.White.copy(alpha = 0.65f), fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    CircleAction(
+                        if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        if (isFavorite) "取消收藏" else "收藏",
+                        tint = if (isFavorite) Color(0xFFE5484D) else playerIconColor
+                    ) { onToggleFavorite() }
+                    Spacer(Modifier.width(8.dp))
+                    MoreMenu()
+                }
+                Box(
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                        .padding(top = 18.dp, bottom = if (lyricsControlsVisible) 10.dp else 8.dp)
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                var downTime = 0L
+                                var downPos = Offset.Zero
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull() ?: continue
+                                    when (event.type) {
+                                        PointerEventType.Press -> {
+                                            downTime = change.uptimeMillis
+                                            downPos = change.position
+                                        }
+                                        PointerEventType.Release -> {
+                                            val dt = change.uptimeMillis - downTime
+                                            val dist = (change.position - downPos).getDistance()
+                                            if (dt in 1..350 && dist < 24f) {
+                                                lyricsControlsVisible = !lyricsControlsVisible
+                                                lyricsControlsTick++
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                ) {
+                    when {
+                        lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Color.White)
+                        }
+                        lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("暂无歌词", color = Color.White.copy(alpha = 0.65f), fontSize = 16.sp)
+                        }
+                        else -> {
+                            val lyricSongKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|")
+                            LyricKtLyricsView(
+                                lyrics = lyrics,
+                                songKey = lyricSongKey,
+                                positionMs = engine.positionMs + 80,
+                                playing = engine.playing,
+                                mainTextSizeSp = 28f,
+                                focusCenterPx = null,
+                                onSeek = { engine.seekTo(it) },
+                                lyricAlign = lyricAlign,
+                                fontScale = lyricFontScale,
+                                mainMode = lyricMainMode
+                            )
+                        }
+                    }
+                }
+                AnimatedVisibility(
+                    visible = lyricsControlsVisible,
+                    enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 },
+                    exit = fadeOut(tween(260)) + slideOutVertically(tween(300)) { it / 3 }
+                ) {
+                    Column {
+                        AppleMusicProgress(
+                            flow = true, progress = progress, dragging = dragging,
+                            onDrag = { dragging = true; dragFraction = it; lyricsControlsTick++ },
+                            onFinished = {
+                                if (engine.durationMs > 0) engine.seekTo((dragFraction * engine.durationMs).toLong())
+                                dragging = false
+                                lyricsControlsTick++
+                            }
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(formatClock(if (dragging) (dragFraction * engine.durationMs).toLong() else engine.positionMs), color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+                            Spacer(Modifier.weight(1f))
+                            Surface(
+                                color = Color.White.copy(alpha = 0.18f), shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.clickable { showQualitySheet = true }
+                            ) {
+                                Text(
+                                    engine.qualityLabel.ifBlank { "音质" },
+                                    color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text(formatClock(engine.durationMs), color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.height(22.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            IconButton(onClick = { lyricsControlsTick++; engine.previous() }, modifier = Modifier.size(64.dp)) {
+                                Icon(painterResource(R.drawable.ic_player_previous), contentDescription = "上一首", tint = playerIconColor, modifier = Modifier.size(44.dp))
+                            }
+                            IconButton(onClick = { lyricsControlsTick++; engine.toggle() }, modifier = Modifier.size(76.dp)) {
+                                Icon(
+                                    painterResource(if (engine.playing) R.drawable.ic_player_pause else R.drawable.ic_player_play),
+                                    contentDescription = if (engine.playing) "暂停" else "播放",
+                                    tint = playerIconColor, modifier = Modifier.size(56.dp)
+                                )
+                            }
+                            IconButton(onClick = { lyricsControlsTick++; engine.next() }, modifier = Modifier.size(64.dp)) {
+                                Icon(painterResource(R.drawable.ic_player_next), contentDescription = "下一首", tint = playerIconColor, modifier = Modifier.size(44.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            IconButton(onClick = { showLyrics = false }) {
+                                Icon(Icons.Filled.Album, contentDescription = "查看封面", tint = playerIconColor, modifier = Modifier.size(30.dp))
+                            }
+                            IconButton(onClick = { cyclePlayMode() }) {
+                                Icon(
+                                    when {
+                                        engine.repeatOne -> Icons.Filled.RepeatOne
+                                        engine.shuffle -> Icons.Filled.Shuffle
+                                        else -> Icons.Filled.Repeat
+                                    },
+                                    contentDescription = "播放模式",
+                                    tint = if (engine.shuffle || engine.repeatOne) playerIconColor else playerIconDimColor,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                            IconButton(onClick = { showQueueSheet = true }) {
+                                Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列", tint = playerIconDimColor, modifier = Modifier.size(30.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun PosterPlayerLayout() {
+        if (showLyrics) {
+            PosterFullLyricsLayout()
+            return
+        }
+        val baseColor = coverPalette.vibrant
+        val progress = if (dragging) dragFraction
+            else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
+            else 0f
+        var progressExpanded by remember { mutableStateOf(true) }
+        var progressTick by remember { mutableIntStateOf(0) }
+        LaunchedEffect(engine.currentTitle) {
+            progressExpanded = true
+            progressTick++
+        }
+        LaunchedEffect(progressTick, dragging) {
+            if (!dragging) {
+                delay(3000)
+                progressExpanded = false
+            }
+        }
+        val progressWidthFraction by animateFloatAsState(
+            targetValue = if (progressExpanded || dragging) 1f else 0.45f,
+            animationSpec = tween(420, easing = FastOutSlowInEasing),
+            label = "poster-progress-width"
+        )
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().background(baseColor).pointerInput(Unit) {
+            var totalX = 0f
+            var startY = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { offset -> totalX = 0f; startY = offset.y },
+                onDragEnd = {
+                    if (startY < size.height * 0.82f && totalX > 90f) showLyrics = true
+                },
+                onDragCancel = { totalX = 0f },
+                onHorizontalDrag = { _, dragAmount -> totalX += dragAmount }
+            )
+        }) {
+            val coverHeight = maxHeight * 0.47f
             CoverImage(engine.currentCover, Modifier.fillMaxWidth().height(coverHeight), large = true)
             Box(
                 modifier = Modifier.fillMaxWidth().height(coverHeight).background(
@@ -12789,6 +12995,23 @@ fun NowPlayingScreen(
                         1f to baseColor
                     )
                 )
+            )
+            Box(
+                modifier = Modifier.fillMaxWidth().height(coverHeight - 18.dp).pointerInput(Unit) {
+                    var totalY = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { totalY = 0f },
+                        onDragEnd = {
+                            if (totalY < -90f) engine.next()
+                            else if (totalY > 90f) engine.previous()
+                        },
+                        onDragCancel = { totalY = 0f },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            totalY += dragAmount
+                        }
+                    )
+                }
             )
             Column(modifier = Modifier.fillMaxSize()) {
                 Spacer(Modifier.height(coverHeight - 18.dp))
@@ -12861,6 +13084,16 @@ fun NowPlayingScreen(
                             }
                         }
                     }
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(64.dp).align(Alignment.BottomCenter).background(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.55f to baseColor.copy(alpha = 0.72f),
+                                    1f to baseColor
+                                )
+                            )
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
@@ -12890,14 +13123,34 @@ fun NowPlayingScreen(
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    AppleMusicProgress(
-                        flow = true, progress = progress, dragging = dragging,
-                        onDrag = { dragging = true; dragFraction = it },
-                        onFinished = {
-                            if (engine.durationMs > 0) engine.seekTo((dragFraction * engine.durationMs).toLong())
-                            dragging = false
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.fillMaxWidth(progressWidthFraction)) {
+                            AppleMusicProgress(
+                                flow = true, progress = progress, dragging = dragging,
+                                onDrag = {
+                                    progressExpanded = true
+                                    dragging = true
+                                    dragFraction = it
+                                },
+                                onFinished = {
+                                    if (engine.durationMs > 0) engine.seekTo((dragFraction * engine.durationMs).toLong())
+                                    dragging = false
+                                    progressTick++
+                                }
+                            )
+                            if (!progressExpanded && !dragging) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(28.dp).clickable(
+                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        progressExpanded = true
+                                        progressTick++
+                                    }
+                                )
+                            }
                         }
-                    )
+                    }
                     Spacer(Modifier.height(10.dp))
                 }
             }
