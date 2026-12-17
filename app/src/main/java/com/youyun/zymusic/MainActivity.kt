@@ -12566,6 +12566,7 @@ fun NowPlayingScreen(
     var showLyricSheet by rememberSaveable { mutableStateOf(false) }
     var showAddToSheet by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
+    var showThemeSheet by rememberSaveable { mutableStateOf(false) }
     var playerStyle by rememberSaveable { mutableStateOf("classic") }
     var lyricAlign by rememberSaveable { mutableStateOf("left") }
     var lyricFontScale by rememberSaveable { mutableFloatStateOf(1f) }
@@ -12609,8 +12610,9 @@ fun NowPlayingScreen(
         }
     }
 
-    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet)) {
+    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet || showThemeSheet)) {
         when {
+            showThemeSheet -> showThemeSheet = false
             showQueueSheet -> showQueueSheet = false
             showAddToSheet -> showAddToSheet = false
             showLyricSheet -> showLyricSheet = false
@@ -13879,15 +13881,14 @@ fun NowPlayingScreen(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable {
-                                playerStyle = if (posterStyle) "classic" else "poster"
-                                playerPrefs.edit().putString("player_style", playerStyle).apply()
                                 showMoreSheet = false
+                                showThemeSheet = true
                             }.padding(vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Outlined.Album, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
                             Spacer(Modifier.width(18.dp))
-                            Text("播放界面", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                            Text("播放页主题", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
                             Text(if (posterStyle) "海报" else "经典", color = Muted, fontSize = 13.sp)
                             Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
                         }
@@ -13904,6 +13905,95 @@ fun NowPlayingScreen(
                             Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
                         }
                         Spacer(Modifier.height(18.dp))
+                    }
+                }
+            }
+
+            if (showThemeSheet) {
+                ModalBottomSheet(
+                    onDismissRequest = { showThemeSheet = false },
+                    containerColor = Color(0xFF1B1B1D),
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    tonalElevation = 0.dp,
+                    dragHandle = null
+                ) {
+                    Column(modifier = Modifier.padding(top = 18.dp, bottom = 26.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { showThemeSheet = false }) {
+                                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                            Text("播放页主题", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { showThemeSheet = false }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(24.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            "选择播放详情页的整体布局，新增主题会自动出现在这里。",
+                            color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 22.dp)
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 22.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            listOf(
+                                Triple("classic", "经典", "theme_classic.jpg.b64"),
+                                Triple("poster", "海报", "theme_poster.jpg.b64")
+                            ).forEach { (value, label, asset) ->
+                                val selected = playerStyle == value
+                                val preview = remember(asset) {
+                                    runCatching {
+                                        val text = context.assets.open(asset).bufferedReader().use { it.readText() }
+                                        val bytes = android.util.Base64.decode(text, android.util.Base64.DEFAULT)
+                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                    }.getOrNull()
+                                }
+                                Column(
+                                    modifier = Modifier.width(118.dp).clip(RoundedCornerShape(18.dp))
+                                        .background(Color(0xFF2C2C2E))
+                                        .clickable {
+                                            playerStyle = value
+                                            playerPrefs.edit().putString("player_style", value).apply()
+                                            if (value == "classic") showLyrics = false
+                                        }
+                                ) {
+                                    Box(modifier = Modifier.fillMaxWidth().height(208.dp)) {
+                                        if (preview != null) {
+                                            Image(
+                                                bitmap = preview,
+                                                contentDescription = label,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        if (selected) {
+                                            Box(
+                                                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+                                                    .size(26.dp).clip(CircleShape).background(Color.White),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(Icons.Filled.Check, contentDescription = "已选", tint = Color.Black, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            label, color = Color.White, fontSize = 15.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
