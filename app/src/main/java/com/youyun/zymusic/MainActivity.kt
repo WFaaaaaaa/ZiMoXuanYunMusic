@@ -417,7 +417,7 @@ private fun ZyDialogSurface(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val shape = RoundedCornerShape(32.dp)
+    val shape = RoundedCornerShape(28.dp)
     Surface(
         color = Color.Transparent,
         shape = shape,
@@ -456,12 +456,13 @@ private fun ZyDialogSurface(
 private fun ZyDialogIcon(icon: ImageVector, tint: Color = VinylOrange) {
     Box(
         modifier = Modifier
-            .size(56.dp)
+            .size(52.dp)
             .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(ChipBg, SoftBlue))),
+            .background(Brush.linearGradient(listOf(ChipBg, SoftBlue)))
+            .border(1.dp, VinylOrange.copy(alpha = 0.18f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(27.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(25.dp))
     }
 }
 
@@ -483,8 +484,8 @@ private fun ZyDialogButton(
     Surface(
         color = bg,
         shape = RoundedCornerShape(999.dp),
-        shadowElevation = if (primary && enabled) 6.dp else 0.dp,
-        modifier = modifier.height(50.dp).clickable(enabled = enabled) { onClick() }
+        shadowElevation = 0.dp,
+        modifier = modifier.height(48.dp).clickable(enabled = enabled) { onClick() }
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
             Text(
@@ -514,18 +515,18 @@ private fun ZyAlertDialog(
     ZyDialog(onDismissRequest = onDismissRequest) {
         ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 26.dp),
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 ZyDialogIcon(icon, iconTint)
                 Spacer(Modifier.height(16.dp))
-                Text(title, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text(title, color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(10.dp))
                 body()
                 Spacer(Modifier.height(24.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (dismissText != null) {
-                        ZyDialogButton(dismissText, primary = false, modifier = Modifier.weight(1f), enabled = confirmEnabled) {
+                        ZyDialogButton(dismissText, primary = false, modifier = Modifier.weight(1f), enabled = true) {
                             onDismissRequest()
                         }
                     }
@@ -7594,7 +7595,7 @@ fun MineScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("平台账号登录", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
                         Spacer(Modifier.height(3.dp))
-                        Text("网易云、QQ、酷狗、酷我、汽水、哔哩哔哩", color = Muted, fontSize = 13.sp)
+                        Text("登录您的音乐平台账号", color = Muted, fontSize = 13.sp)
                     }
                     Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                 }
@@ -7682,6 +7683,15 @@ fun UserCenterScreen(
     onUserUpdated: (JSONObject) -> Unit, onToast: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    var entered by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val slideX by animateFloatAsState(if (entered && !leaving) 0f else 1f, tween(280, easing = FastOutSlowInEasing), label = "user-center-slide")
+    fun goBack() {
+        if (leaving) return
+        leaving = true
+        scope.launch { kotlinx.coroutines.delay(280); onBack() }
+    }
     var dialog by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var nameInput by remember { mutableStateOf(zyName) }
@@ -7750,13 +7760,11 @@ fun UserCenterScreen(
             Column {
                 OutlinedTextField(value = emailInput, onValueChange = { emailInput = it }, singleLine = true, label = { Text("新邮箱") }, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = codeInput, onValueChange = { codeInput = it.filter { c -> c.isDigit() }.take(6) }, singleLine = true, label = { Text("验证码") }, modifier = Modifier.weight(1f))
-                    Spacer(Modifier.width(8.dp))
+                OutlinedTextField(value = codeInput, onValueChange = { codeInput = it.filter { c -> c.isDigit() }.take(6) }, singleLine = true, label = { Text("验证码") }, modifier = Modifier.fillMaxWidth(), trailingIcon = {
                     TextButton(onClick = { sendCode("user/email/code", JSONObject().put("email", emailInput.trim())) }, enabled = !busy && countdown == 0 && emailInput.isNotBlank()) {
-                        Text(if (countdown > 0) countdown.toString() + " 秒" else "发送验证码", color = VinylOrange, fontSize = 13.sp)
+                        Text(if (countdown > 0) countdown.toString() + " 秒后重发" else "发送验证码", color = VinylOrange, fontSize = 13.sp)
                     }
-                }
+                })
             }
         }
     }
@@ -7770,38 +7778,37 @@ fun UserCenterScreen(
             Column {
                 Text("验证码将发送到 " + maskedEmail, color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = codeInput, onValueChange = { codeInput = it.filter { c -> c.isDigit() }.take(6) }, singleLine = true, label = { Text("验证码") }, modifier = Modifier.weight(1f))
-                    Spacer(Modifier.width(8.dp))
+                OutlinedTextField(value = codeInput, onValueChange = { codeInput = it.filter { c -> c.isDigit() }.take(6) }, singleLine = true, label = { Text("验证码") }, modifier = Modifier.fillMaxWidth(), trailingIcon = {
                     TextButton(onClick = { sendCode("user/password/code", JSONObject()) }, enabled = !busy && countdown == 0) {
-                        Text(if (countdown > 0) countdown.toString() + " 秒" else "发送验证码", color = VinylOrange, fontSize = 13.sp)
+                        Text(if (countdown > 0) countdown.toString() + " 秒后重发" else "发送验证码", color = VinylOrange, fontSize = 13.sp)
                     }
-                }
+                })
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(value = passInput, onValueChange = { passInput = it }, singleLine = true, label = { Text("新密码（至少 6 位）") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
             }
         }
     }
-    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().graphicsLayer { translationX = size.width * slideX; alpha = 1f - slideX * 0.25f }.background(Paper).padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
         item {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink) }
+                IconButton(onClick = { goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink) }
                 Text("个人资料", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
             }
             Spacer(Modifier.height(14.dp))
             Box(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                    .background(Brush.horizontalGradient(listOf(ChipBg, SoftBlue, lerp(SoftBlue, VinylOrange, 0.18f))))
+                    .background(Brush.linearGradient(listOf(CardBg, ChipBg, lerp(SoftBlue, VinylOrange, 0.12f))))
+                    .border(1.dp, OutlineSoft.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
                     .padding(20.dp)
             ) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.clickable { avatarPicker.launch("image/*") }) {
                             if (zyAvatar.isNotBlank()) {
-                                CoverImage(zyAvatar, Modifier.size(76.dp).clip(CircleShape), noCache = true)
+                                CoverImage(zyAvatar, Modifier.size(72.dp).clip(CircleShape))
                             } else {
-                                Box(Modifier.size(76.dp).clip(CircleShape).background(VinylOrange), contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(72.dp).clip(CircleShape).background(VinylOrange), contentAlignment = Alignment.Center) {
                                     Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
                                 }
                             }
@@ -7817,18 +7824,12 @@ fun UserCenterScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(18.dp))
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.08f)))
-                    Spacer(Modifier.height(14.dp))
-                    if (joinedDate.isNotBlank()) Text(joinedDate + " 加入 ZYMusic", color = Muted, fontSize = 13.sp)
-                    Spacer(Modifier.height(5.dp))
-                    Text("音乐相伴 " + accompanyDays + " 天", color = VinylOrange, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.height(22.dp))
-            Text("资料与安全", color = Muted, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text("资料与安全", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
-            Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                 Column {
                     listOf(
                         Triple(Icons.Outlined.Edit, "昵称" to zyName.ifBlank { "ZYMusic" }, { nameInput = zyName; dialog = "name" }),
@@ -7836,21 +7837,21 @@ fun UserCenterScreen(
                         Triple(Icons.Filled.Lock, "登录密码" to "验证注册邮箱后修改", { codeInput = ""; passInput = ""; dialog = "password" })
                     ).forEachIndexed { index, (icon, texts, action) ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().clickable { action() }.padding(horizontal = 16.dp, vertical = 14.dp),
+                            modifier = Modifier.fillMaxWidth().clickable { action() }.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
-                                Icon(icon, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(23.dp))
+                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+                                Icon(icon, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
                             }
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(texts.first, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
+                                Text(texts.first, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
                                 Spacer(Modifier.height(2.dp))
-                                Text(texts.second, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(texts.second, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                         }
-                        if (index < 2) Box(Modifier.padding(start = 76.dp).fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.06f)))
+                        if (index < 2) Box(Modifier.padding(start = 66.dp).fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.06f)))
                     }
                 }
             }
