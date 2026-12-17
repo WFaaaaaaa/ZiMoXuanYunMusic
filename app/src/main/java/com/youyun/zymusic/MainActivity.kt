@@ -12727,15 +12727,7 @@ fun NowPlayingScreen(
     @Composable
     fun PosterFullLyricsLayout() {
         val baseColor = coverPalette.vibrant
-        Box(modifier = Modifier.fillMaxSize().background(baseColor).pointerInput(Unit) {
-            var totalX = 0f
-            detectHorizontalDragGestures(
-                onDragStart = { totalX = 0f },
-                onDragEnd = { if (totalX > 90f) showLyrics = false },
-                onDragCancel = { totalX = 0f },
-                onHorizontalDrag = { _, dragAmount -> totalX += dragAmount }
-            )
-        }) {
+        Box(modifier = Modifier.fillMaxSize().background(baseColor)) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(
                     start = 24.dp, end = 24.dp,
@@ -12802,20 +12794,89 @@ fun NowPlayingScreen(
 
     @Composable
     fun PosterPlayerLayout() {
-        AnimatedContent(
-            targetState = showLyrics,
-            transitionSpec = {
-                if (targetState) {
-                    (slideInHorizontally(tween(340)) { it } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally(tween(340)) { -it } + fadeOut(tween(220)))
-                } else {
-                    (slideInHorizontally(tween(340)) { -it } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally(tween(340)) { it } + fadeOut(tween(220)))
-                }
-            },
-            label = "poster-lyrics-slide"
-        ) { lyrics ->
-            if (lyrics) PosterFullLyricsLayout() else PosterMainLayout()
+        var posterProgress by remember { mutableFloatStateOf(if (showLyrics) 1f else 0f) }
+        var posterDragging by remember { mutableStateOf(false) }
+        var posterSettleTarget by remember { mutableStateOf<Float?>(null) }
+        val posterAnim = remember { Animatable(if (showLyrics) 1f else 0f) }
+        LaunchedEffect(posterSettleTarget) {
+            val target = posterSettleTarget ?: return@LaunchedEffect
+            posterAnim.snapTo(posterProgress)
+            posterAnim.animateTo(target, spring(dampingRatio = 0.9f, stiffness = 380f)) {
+                posterProgress = value
+            }
+            posterProgress = target
+            posterSettleTarget = null
+        }
+        LaunchedEffect(showLyrics) {
+            if (!posterDragging) {
+                posterSettleTarget = if (showLyrics) 1f else 0f
+            }
+        }
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                var totalX = 0f
+                var startProgress = 0f
+                var startInLyrics = false
+                var dragValid = false
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        totalX = 0f
+                        startProgress = posterProgress
+                        startInLyrics = showLyrics
+                        dragValid = startInLyrics || offset.y < size.height * 0.82f
+                        if (dragValid) {
+                            posterDragging = true
+                            posterSettleTarget = null
+                        }
+                    },
+                    onDragEnd = {
+                        if (dragValid) {
+                            posterDragging = false
+                            val goLyrics = if (startInLyrics) {
+                                !(totalX > 90f || posterProgress < 0.75f)
+                            } else {
+                                totalX < -90f || posterProgress > 0.25f
+                            }
+                            if (goLyrics != showLyrics) {
+                                showLyrics = goLyrics
+                            } else {
+                                posterSettleTarget = if (goLyrics) 1f else 0f
+                            }
+                        }
+                        dragValid = false
+                    },
+                    onDragCancel = {
+                        if (dragValid) {
+                            posterDragging = false
+                            posterSettleTarget = if (showLyrics) 1f else 0f
+                        }
+                        dragValid = false
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        if (dragValid && size.width > 0) {
+                            change.consume()
+                            totalX += dragAmount
+                            posterProgress = (startProgress - totalX / size.width.toFloat()).coerceIn(0f, 1f)
+                        }
+                    }
+                )
+            }
+        ) {
+            val pageWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
+            if (posterProgress < 1f) {
+                Box(
+                    modifier = Modifier.fillMaxSize().offset {
+                        androidx.compose.ui.unit.IntOffset((-posterProgress * pageWidthPx).toInt(), 0)
+                    }
+                ) { PosterMainLayout() }
+            }
+            if (posterProgress > 0f) {
+                Box(
+                    modifier = Modifier.fillMaxSize().offset {
+                        androidx.compose.ui.unit.IntOffset(((1f - posterProgress) * pageWidthPx).toInt(), 0)
+                    }
+                ) { PosterFullLyricsLayout() }
+            }
         }
     }
 
@@ -12837,18 +12898,7 @@ fun NowPlayingScreen(
         }
         val prevTitle = engine.queue.getOrNull(engine.index - 1)?.title.orEmpty()
         val nextTitle = engine.queue.getOrNull(engine.index + 1)?.title.orEmpty()
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().background(baseColor).pointerInput(Unit) {
-            var totalX = 0f
-            var startY = 0f
-            detectHorizontalDragGestures(
-                onDragStart = { offset -> totalX = 0f; startY = offset.y },
-                onDragEnd = {
-                    if (startY < size.height * 0.82f && totalX < -90f) showLyrics = true
-                },
-                onDragCancel = { totalX = 0f },
-                onHorizontalDrag = { _, dragAmount -> totalX += dragAmount }
-            )
-        }) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().background(baseColor)) {
             val coverHeight = maxHeight * 0.47f
             CoverImage(engine.currentCover, Modifier.fillMaxWidth().height(coverHeight).offset { androidx.compose.ui.unit.IntOffset(0, swipeOffsetY.toInt()) }, large = true)
             Box(
@@ -12864,7 +12914,7 @@ fun NowPlayingScreen(
             if (swipeOffsetY > 12f && prevTitle.isNotBlank()) {
                 Column(
                     modifier = Modifier.fillMaxWidth()
-                        .height(64.dp).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 30.dp)
+                        .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 30.dp).height(64.dp)
                         .alpha((swipeOffsetY / 110f).coerceIn(0f, 1f)),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -12876,7 +12926,7 @@ fun NowPlayingScreen(
             if (swipeOffsetY < -12f && nextTitle.isNotBlank()) {
                 Column(
                     modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter)
-                        .height(64.dp).padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 30.dp)
+                        .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 30.dp).height(64.dp)
                         .alpha((-swipeOffsetY / 110f).coerceIn(0f, 1f)),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
