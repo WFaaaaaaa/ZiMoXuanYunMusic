@@ -2894,6 +2894,7 @@ fun ZYMusicApp() {
     var pauseOnHeadsetDisconnect by remember { mutableStateOf(prefs.getBoolean("pause_on_headset_disconnect", true)) }
     var dataReminder by remember { mutableStateOf(prefs.getBoolean("data_reminder", true)) }
     var dataSaver by remember { mutableStateOf(prefs.getBoolean("data_saver", false)) }
+    var hidePlayerTopBar by remember { mutableStateOf(prefs.getBoolean("hide_player_top_bar", false)) }
     var showDataReminderDialog by remember { mutableStateOf(false) }
     LaunchedEffect(engine.dataReminderSignal) {
         if (engine.dataReminderSignal > 0) showDataReminderDialog = true
@@ -3933,6 +3934,7 @@ fun ZYMusicApp() {
                             pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect,
                             dataReminder = dataReminder,
                             dataSaver = dataSaver,
+                            hidePlayerTopBar = hidePlayerTopBar,
                             flowBackground = flowBackground,
                             onFlowBackgroundChange = { value ->
                                 flowBackground = value
@@ -3978,6 +3980,7 @@ fun ZYMusicApp() {
                                     "headset" -> { pauseOnHeadsetDisconnect = value; prefs.edit().putBoolean("pause_on_headset_disconnect", value).apply() }
                                     "dataReminder" -> { dataReminder = value; prefs.edit().putBoolean("data_reminder", value).apply() }
                                     "dataSaver" -> { dataSaver = value; prefs.edit().putBoolean("data_saver", value).apply() }
+                                    "hideTopBar" -> { hidePlayerTopBar = value; prefs.edit().putBoolean("hide_player_top_bar", value).apply() }
                                 }
                             },
                             themeColorName = themeColorName,
@@ -8759,6 +8762,7 @@ fun SettingsScreen(
     pauseOnHeadsetDisconnect: Boolean = true,
     dataReminder: Boolean = true,
     dataSaver: Boolean = false,
+    hidePlayerTopBar: Boolean = false,
     flowBackground: Boolean = true,
     onFlowBackgroundChange: (Boolean) -> Unit = {},
     capsuleTint: Boolean = false,
@@ -9145,6 +9149,7 @@ fun SettingsScreen(
                         pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect,
                         dataReminder = dataReminder,
                         dataSaver = dataSaver,
+                        hidePlayerTopBar = hidePlayerTopBar,
                         onChange = onPlaybackSettingChange,
                         onToast = onToast
                     )
@@ -9984,6 +9989,7 @@ private fun PlaybackSettingsContent(
     pauseOnHeadsetDisconnect: Boolean = true,
     dataReminder: Boolean = true,
     dataSaver: Boolean = false,
+    hidePlayerTopBar: Boolean = false,
     onChange: (String, Boolean) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -10033,6 +10039,8 @@ private fun PlaybackSettingsContent(
             SettingsSwitchLine("数据播放提醒", dataReminder) { onChange("dataReminder", it) }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
             SettingsSwitchLine("数据播放自动省流", dataSaver) { onChange("dataSaver", it) }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
+            SettingsSwitchLine("播放界面隐藏顶部栏", hidePlayerTopBar) { onChange("hideTopBar", it) }
         }
     }
     Spacer(Modifier.height(16.dp))
@@ -12567,6 +12575,7 @@ fun NowPlayingScreen(
     var showAddToSheet by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var playerStyle by rememberSaveable { mutableStateOf("classic") }
+    var hideTopBar by rememberSaveable { mutableStateOf(false) }
     var lyricAlign by rememberSaveable { mutableStateOf("left") }
     var lyricFontScale by rememberSaveable { mutableFloatStateOf(1f) }
     var lyricMainMode by rememberSaveable { mutableStateOf("original") }
@@ -12592,6 +12601,28 @@ fun NowPlayingScreen(
         lyricFontScale = playerPrefs.getFloat("lyric_font_scale", 1f)
         lyricMainMode = playerPrefs.getString("lyric_main_mode", "original") ?: "original"
         playerStyle = playerPrefs.getString("player_style", "classic") ?: "classic"
+        hideTopBar = playerPrefs.getBoolean("hide_player_top_bar", false)
+    }
+    LaunchedEffect(active) {
+        if (active) hideTopBar = playerPrefs.getBoolean("hide_player_top_bar", false)
+    }
+    DisposableEffect(active, hideTopBar) {
+        val activity = context as? android.app.Activity
+        if (activity != null) {
+            val controller = WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+            if (active && hideTopBar) {
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.statusBars())
+            }
+        }
+        onDispose {
+            if (activity != null) {
+                WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+                    .show(WindowInsetsCompat.Type.statusBars())
+            }
+        }
     }
     DisposableEffect(flow, active) {
         val activity = context as? android.app.Activity
@@ -13191,7 +13222,7 @@ fun NowPlayingScreen(
                     modifier = Modifier.fillMaxSize().alpha(expansion)
                 )
             }
-            val playerStatusPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val playerStatusPadding = if (hideTopBar) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val playerNavPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val handleDensity = androidx.compose.ui.platform.LocalDensity.current
             val handleScreenHeightPx = with(handleDensity) {
