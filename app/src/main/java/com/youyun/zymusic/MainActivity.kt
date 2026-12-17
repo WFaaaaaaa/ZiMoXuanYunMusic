@@ -12793,94 +12793,6 @@ fun NowPlayingScreen(
     }
 
     @Composable
-    fun PosterPlayerLayout() {
-        var posterProgress by remember { mutableFloatStateOf(if (showLyrics) 1f else 0f) }
-        var posterDragging by remember { mutableStateOf(false) }
-        var posterSettleTarget by remember { mutableStateOf<Float?>(null) }
-        val posterAnim = remember { Animatable(if (showLyrics) 1f else 0f) }
-        LaunchedEffect(posterSettleTarget) {
-            val target = posterSettleTarget ?: return@LaunchedEffect
-            posterAnim.snapTo(posterProgress)
-            posterAnim.animateTo(target, spring(dampingRatio = 0.9f, stiffness = 380f)) {
-                posterProgress = value
-            }
-            posterProgress = target
-            posterSettleTarget = null
-        }
-        LaunchedEffect(showLyrics) {
-            if (!posterDragging) {
-                posterSettleTarget = if (showLyrics) 1f else 0f
-            }
-        }
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
-                var totalX = 0f
-                var startProgress = 0f
-                var startInLyrics = false
-                var dragValid = false
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        totalX = 0f
-                        startProgress = posterProgress
-                        startInLyrics = showLyrics
-                        dragValid = startInLyrics || offset.y < size.height * 0.82f
-                        if (dragValid) {
-                            posterDragging = true
-                            posterSettleTarget = null
-                        }
-                    },
-                    onDragEnd = {
-                        if (dragValid) {
-                            posterDragging = false
-                            val goLyrics = if (startInLyrics) {
-                                !(totalX > 90f || posterProgress < 0.75f)
-                            } else {
-                                totalX < -90f || posterProgress > 0.25f
-                            }
-                            if (goLyrics != showLyrics) {
-                                showLyrics = goLyrics
-                            } else {
-                                posterSettleTarget = if (goLyrics) 1f else 0f
-                            }
-                        }
-                        dragValid = false
-                    },
-                    onDragCancel = {
-                        if (dragValid) {
-                            posterDragging = false
-                            posterSettleTarget = if (showLyrics) 1f else 0f
-                        }
-                        dragValid = false
-                    },
-                    onHorizontalDrag = { change, dragAmount ->
-                        if (dragValid && size.width > 0) {
-                            change.consume()
-                            totalX += dragAmount
-                            posterProgress = (startProgress - totalX / size.width.toFloat()).coerceIn(0f, 1f)
-                        }
-                    }
-                )
-            }
-        ) {
-            val pageWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
-            if (posterProgress < 1f) {
-                Box(
-                    modifier = Modifier.fillMaxSize().offset {
-                        androidx.compose.ui.unit.IntOffset((-posterProgress * pageWidthPx).toInt(), 0)
-                    }
-                ) { PosterMainLayout() }
-            }
-            if (posterProgress > 0f) {
-                Box(
-                    modifier = Modifier.fillMaxSize().offset {
-                        androidx.compose.ui.unit.IntOffset(((1f - posterProgress) * pageWidthPx).toInt(), 0)
-                    }
-                ) { PosterFullLyricsLayout() }
-            }
-        }
-    }
-
-    @Composable
     fun PosterMainLayout() {
         val baseColor = coverPalette.vibrant
         val progress = if (dragging) dragFraction
@@ -13076,6 +12988,94 @@ fun NowPlayingScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                 }
+            }
+        }
+    }
+
+    @Composable
+    fun PosterPlayerLayout() {
+        var posterProgress by remember { mutableFloatStateOf(if (showLyrics) 1f else 0f) }
+        var posterDragging by remember { mutableStateOf(false) }
+        var posterSettleTarget by remember { mutableStateOf<Float?>(null) }
+        val posterAnim = remember { Animatable(if (showLyrics) 1f else 0f) }
+        LaunchedEffect(posterSettleTarget) {
+            val target = posterSettleTarget ?: return@LaunchedEffect
+            posterAnim.snapTo(posterProgress)
+            posterAnim.animateTo(target, spring(dampingRatio = 0.9f, stiffness = 380f)) {
+                posterProgress = value
+            }
+            posterProgress = target
+            posterSettleTarget = null
+        }
+        LaunchedEffect(showLyrics) {
+            if (!posterDragging) {
+                posterSettleTarget = if (showLyrics) 1f else 0f
+            }
+        }
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                var totalX = 0f
+                var startProgress = 0f
+                var startInLyrics = false
+                var dragValid = false
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        totalX = 0f
+                        startProgress = posterProgress
+                        startInLyrics = showLyrics
+                        dragValid = startInLyrics || offset.y < size.height * 0.82f
+                        if (dragValid) {
+                            posterDragging = true
+                            posterSettleTarget = null
+                        }
+                    },
+                    onDragEnd = {
+                        if (dragValid) {
+                            posterDragging = false
+                            val goLyrics = if (startInLyrics) {
+                                !(totalX > 90f || posterProgress < 0.75f)
+                            } else {
+                                totalX < -90f || posterProgress > 0.25f
+                            }
+                            if (goLyrics != showLyrics) {
+                                showLyrics = goLyrics
+                            } else {
+                                posterSettleTarget = if (goLyrics) 1f else 0f
+                            }
+                        }
+                        dragValid = false
+                    },
+                    onDragCancel = {
+                        if (dragValid) {
+                            posterDragging = false
+                            posterSettleTarget = if (showLyrics) 1f else 0f
+                        }
+                        dragValid = false
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        if (dragValid && size.width > 0) {
+                            change.consume()
+                            totalX += dragAmount
+                            posterProgress = (startProgress - totalX / size.width.toFloat()).coerceIn(0f, 1f)
+                        }
+                    }
+                )
+            }
+        ) {
+            val pageWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
+            if (posterProgress < 1f) {
+                Box(
+                    modifier = Modifier.fillMaxSize().offset {
+                        androidx.compose.ui.unit.IntOffset((-posterProgress * pageWidthPx).toInt(), 0)
+                    }
+                ) { PosterMainLayout() }
+            }
+            if (posterProgress > 0f) {
+                Box(
+                    modifier = Modifier.fillMaxSize().offset {
+                        androidx.compose.ui.unit.IntOffset(((1f - posterProgress) * pageWidthPx).toInt(), 0)
+                    }
+                ) { PosterFullLyricsLayout() }
             }
         }
     }
