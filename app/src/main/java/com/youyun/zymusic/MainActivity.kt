@@ -2074,6 +2074,7 @@ class PlayerEngine {
                 )
                 .build()
             player = mp
+            runCatching { mp.setPlaybackSpeed(playbackSpeed) }
             runCatching { mp.volume = if (ducked) 0.2f else 1f }
             var preparedHandled = false
             mp.addListener(object : Player.Listener {
@@ -2228,6 +2229,12 @@ class PlayerEngine {
         val target = ms.coerceAtLeast(0)
         runCatching { player?.seekTo(target) }
         positionMs = target
+    }
+
+    var playbackSpeed by mutableFloatStateOf(1f)
+    fun setPlaybackSpeed(speed: Float) {
+        playbackSpeed = speed
+        runCatching { player?.setPlaybackSpeed(speed) }
     }
 
     fun release() {
@@ -12567,6 +12574,7 @@ fun NowPlayingScreen(
     var showAddToSheet by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showThemeSheet by rememberSaveable { mutableStateOf(false) }
+    var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
     var playerStyle by rememberSaveable { mutableStateOf("classic") }
     var lyricAlign by rememberSaveable { mutableStateOf("left") }
     var lyricFontScale by rememberSaveable { mutableFloatStateOf(1f) }
@@ -12579,7 +12587,8 @@ fun NowPlayingScreen(
     val qqMid = engine.currentQqMid
     val clipboard = LocalClipboardManager.current
     val posterStyle = playerStyle == "poster"
-    val flow = flowBackground || posterStyle
+    val md3Style = playerStyle == "md3"
+    val flow = flowBackground || posterStyle || md3Style
     val coverPalette = rememberCoverPalette(engine.currentCover)
     val playerTitleColor = if (flow) Color.White else Ink
     val playerSubColor = if (flow) Color.White.copy(alpha = 0.65f) else Muted
@@ -12610,8 +12619,9 @@ fun NowPlayingScreen(
         }
     }
 
-    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet || showThemeSheet)) {
+    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet)) {
         when {
+            showSpeedSheet -> showSpeedSheet = false
             showThemeSheet -> showThemeSheet = false
             showQueueSheet -> showQueueSheet = false
             showAddToSheet -> showAddToSheet = false
@@ -13081,6 +13091,426 @@ fun NowPlayingScreen(
     }
 
     @Composable
+    fun Md3PlayerLayout() {
+        val accent by animateColorAsState(
+            lerp(coverPalette.vibrant, Color.White, 0.52f), tween(700), label = "md3-accent"
+        )
+        val onAccent = lerp(coverPalette.vibrant, Color.Black, 0.78f)
+        val tonal = Color.White.copy(alpha = 0.10f)
+        val progress = if (dragging) dragFraction
+            else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
+            else 0f
+
+        @Composable
+        fun Md3BottomPill() {
+            Surface(color = Color.White.copy(alpha = 0.08f), shape = CircleShape) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(onClick = { showLyrics = !showLyrics }, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            Icons.Filled.Lyrics, contentDescription = "歌词",
+                            tint = if (showLyrics) accent else Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                    IconButton(onClick = { showTimerSheet = true }, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            Icons.Outlined.Timer, contentDescription = "定时",
+                            tint = if (engine.sleepTimerEndMs > 0L) accent else Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                    IconButton(onClick = { showSpeedSheet = true }, modifier = Modifier.size(44.dp)) {
+                        if (engine.playbackSpeed != 1f) {
+                            Text(
+                                "${engine.playbackSpeed}x".replace(".0x", "x"),
+                                color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            Icon(
+                                Icons.Outlined.Speed, contentDescription = "倍速",
+                                tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(23.dp)
+                            )
+                        }
+                    }
+                    Box {
+                        IconButton(onClick = { showQueueSheet = true }, modifier = Modifier.size(44.dp)) {
+                            Icon(
+                                Icons.Filled.QueueMusic, contentDescription = "播放队列",
+                                tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(23.dp)
+                            )
+                        }
+                        if (engine.queue.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier.align(Alignment.TopEnd).offset(x = (-2).dp, y = 2.dp)
+                                    .clip(CircleShape).background(accent)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text("${engine.queue.size}", color = onAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showLyrics) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(
+                    start = 24.dp, end = 24.dp,
+                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 44.dp,
+                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
+                )
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.size(52.dp).clickable { showLyrics = false }
+                    ) {
+                        CoverImage(engine.currentCover, Modifier.fillMaxSize())
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            engine.currentTitle.ifBlank { "未在播放" },
+                            color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { copyTitle() })
+                        )
+                        Text(
+                            engine.currentArtist, color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { onToggleFavorite() }) {
+                        Icon(
+                            if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = "收藏",
+                            tint = if (isFavorite) Color(0xFFE5484D) else Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    IconButton(onClick = { showMoreSheet = true }) {
+                        Icon(
+                            Icons.Filled.MoreVert, contentDescription = "更多",
+                            tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                Box(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 20.dp)) {
+                    when {
+                        lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = accent)
+                        }
+                        lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("暂无歌词", color = Color.White.copy(alpha = 0.6f), fontSize = 16.sp)
+                        }
+                        else -> {
+                            val lyricSongKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|")
+                            LyricKtLyricsView(
+                                lyrics = lyrics,
+                                songKey = lyricSongKey,
+                                positionMs = engine.positionMs + 80,
+                                playing = engine.playing,
+                                mainTextSizeSp = 27f,
+                                focusCenterPx = null,
+                                onSeek = { engine.seekTo(it) },
+                                lyricAlign = lyricAlign,
+                                fontScale = lyricFontScale,
+                                mainMode = lyricMainMode
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Md3BottomPill() }
+            }
+            return
+        }
+
+        Column(
+            modifier = Modifier.fillMaxSize().padding(
+                start = 24.dp, end = 24.dp,
+                top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 44.dp,
+                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 14.dp
+            )
+        ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                val side = minOf(maxWidth, maxHeight)
+                var coverSwipeX by remember { mutableFloatStateOf(0f) }
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier.size(side).align(Alignment.Center)
+                        .clickable { showLyrics = true }
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { coverSwipeX = 0f },
+                                onHorizontalDrag = { change, amount ->
+                                    change.consume()
+                                    coverSwipeX += amount
+                                },
+                                onDragEnd = { if (coverSwipeX < -80f) showLyrics = true }
+                            )
+                        }
+                ) {
+                    CoverImage(engine.currentCover, Modifier.fillMaxSize())
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    engine.currentTitle.ifBlank { "未在播放" },
+                    color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).combinedClickable(onClick = {}, onLongClick = { copyTitle() })
+                )
+                IconButton(onClick = { onToggleFavorite() }) {
+                    Icon(
+                        if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = "收藏",
+                        tint = if (isFavorite) Color(0xFFE5484D) else Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(25.dp)
+                    )
+                }
+                IconButton(onClick = { showMoreSheet = true }) {
+                    Icon(
+                        Icons.Filled.MoreVert, contentDescription = "更多",
+                        tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(25.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(5.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    color = accent.copy(alpha = 0.85f), shape = RoundedCornerShape(5.dp),
+                    modifier = Modifier.clickable { showQualitySheet = true }
+                ) {
+                    Text(
+                        engine.qualityLabel.ifBlank { "音质" },
+                        color = onAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    listOf(engine.currentArtist, engine.currentAlbum).filter { it.isNotBlank() }.joinToString(" - "),
+                    color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            val waveAmp by animateFloatAsState(
+                if (engine.playing && !dragging) 1f else 0f, tween(450), label = "md3-wave-amp"
+            )
+            val waveTransition = rememberInfiniteTransition(label = "md3-wave")
+            val wavePhase by waveTransition.animateFloat(
+                initialValue = 0f, targetValue = (2 * Math.PI).toFloat(),
+                animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+                label = "md3-wave-phase"
+            )
+            Canvas(
+                modifier = Modifier.fillMaxWidth().height(30.dp)
+                    .pointerInput(engine.durationMs) {
+                        fun frac(x: Float) = (x / size.width).coerceIn(0f, 1f)
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                dragging = true
+                                dragFraction = frac(offset.x)
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                dragFraction = frac(change.position.x)
+                            },
+                            onDragEnd = {
+                                if (engine.durationMs > 0) engine.seekTo((dragFraction * engine.durationMs).toLong())
+                                dragging = false
+                            },
+                            onDragCancel = { dragging = false }
+                        )
+                    }
+            ) {
+                val cy = size.height / 2f
+                val activeX = (size.width * progress).coerceIn(2f, size.width - 2f)
+                val ampPx = 3.2.dp.toPx() * waveAmp
+                val waveLenPx = 17.dp.toPx()
+                if (activeX < size.width - 10.dp.toPx()) {
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.22f),
+                        start = Offset(activeX + 9.dp.toPx(), cy),
+                        end = Offset(size.width, cy),
+                        strokeWidth = 3.dp.toPx(),
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+                }
+                val path = androidx.compose.ui.graphics.Path()
+                var x = 0f
+                while (x <= activeX) {
+                    val y = cy + ampPx * kotlin.math.sin((x / waveLenPx) * 2f * Math.PI.toFloat() - wavePhase)
+                    if (x == 0f) path.moveTo(x, y) else path.lineTo(x, y)
+                    x += 3f
+                }
+                drawPath(
+                    path, color = accent,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+                )
+                drawRoundRect(
+                    color = accent,
+                    topLeft = Offset(activeX - 2.dp.toPx(), cy - 8.dp.toPx()),
+                    size = androidx.compose.ui.geometry.Size(4.dp.toPx(), 16.dp.toPx()),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    formatClock(if (dragging) (dragFraction * engine.durationMs).toLong() else engine.positionMs),
+                    color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (engine.durationMs > 0) formatClock(engine.durationMs) else "--:--",
+                    color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = {
+                            engine.shuffle = !engine.shuffle
+                            if (engine.shuffle) engine.repeatOne = false
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Shuffle, contentDescription = "随机播放",
+                            tint = if (engine.shuffle) accent else Color.White.copy(alpha = 0.8f),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.size(5.dp).clip(CircleShape)
+                            .background(if (engine.shuffle) accent else Color.Transparent)
+                    )
+                }
+                Box(
+                    modifier = Modifier.size(58.dp).clip(RoundedCornerShape(20.dp)).background(tonal)
+                        .clickable { engine.previous() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.SkipPrevious, contentDescription = "上一首", tint = Color.White, modifier = Modifier.size(30.dp))
+                }
+                val playMorph by animateFloatAsState(
+                    if (engine.playing) 1f else 0f,
+                    spring(dampingRatio = 0.72f, stiffness = 320f), label = "md3-play-morph"
+                )
+                val playShape = remember(playMorph) {
+                    object : androidx.compose.ui.graphics.Shape {
+                        override fun createOutline(
+                            size: androidx.compose.ui.geometry.Size,
+                            layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                            density: androidx.compose.ui.unit.Density
+                        ): androidx.compose.ui.graphics.Outline {
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val path = androidx.compose.ui.graphics.Path()
+                            val steps = 160
+                            for (i in 0..steps) {
+                                val theta = (i.toFloat() / steps) * 2f * Math.PI.toFloat()
+                                val cosT = kotlin.math.cos(theta)
+                                val sinT = kotlin.math.sin(theta)
+                                val flower = 0.94f + 0.055f * kotlin.math.cos(9f * theta)
+                                val p = 4.6f
+                                val squircle = (Math.pow(
+                                    Math.pow(kotlin.math.abs(cosT).toDouble(), p.toDouble()) +
+                                        Math.pow(kotlin.math.abs(sinT).toDouble(), p.toDouble()),
+                                    -1.0 / p
+                                ) * 0.98).toFloat()
+                                val r = (flower + (squircle - flower) * playMorph) * cx
+                                val px = cx + r * cosT
+                                val py = cy + r * sinT
+                                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                            }
+                            path.close()
+                            return androidx.compose.ui.graphics.Outline.Generic(path)
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier.size(78.dp).clip(playShape).background(accent)
+                        .clickable { engine.toggle() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedContent(
+                        targetState = engine.playing,
+                        transitionSpec = {
+                            (scaleIn(tween(200), initialScale = 0.7f) + fadeIn(tween(160))) togetherWith
+                                (scaleOut(tween(200), targetScale = 1.15f) + fadeOut(tween(140)))
+                        },
+                        label = "md3-play-icon"
+                    ) { playing ->
+                        Icon(
+                            if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (playing) "暂停" else "播放",
+                            tint = onAccent, modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier.size(58.dp).clip(RoundedCornerShape(20.dp)).background(tonal)
+                        .clickable { engine.next() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(30.dp))
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = {
+                            engine.repeatOne = !engine.repeatOne
+                            if (engine.repeatOne) engine.shuffle = false
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            if (engine.repeatOne) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                            contentDescription = "循环播放",
+                            tint = if (engine.repeatOne) accent else Color.White.copy(alpha = 0.8f),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.size(5.dp).clip(CircleShape)
+                            .background(if (engine.repeatOne) accent else Color.Transparent)
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            val nextTitle = when {
+                engine.queue.isEmpty() -> ""
+                engine.shuffle -> "随机播放"
+                else -> engine.queue.getOrNull((engine.index + 1) % engine.queue.size)?.title.orEmpty()
+            }
+            Text(
+                if (nextTitle.isBlank()) " " else "下一首：$nextTitle",
+                color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Md3BottomPill() }
+        }
+    }
+
+    @Composable
     fun LandscapeLyricsLayout() {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val geom = landscapeGeom(
@@ -13379,7 +13809,13 @@ fun NowPlayingScreen(
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
         Box(
             modifier = Modifier.fillMaxSize().background(
-                if (posterStyle) Brush.verticalGradient(
+                if (md3Style) Brush.verticalGradient(
+                    listOf(
+                        lerp(coverPalette.vibrant, Color.Black, 0.72f).copy(alpha = expansion),
+                        lerp(coverPalette.vibrant, Color.Black, 0.88f).copy(alpha = expansion)
+                    )
+                )
+                else if (posterStyle) Brush.verticalGradient(
                     listOf(coverPalette.vibrant.copy(alpha = expansion), coverPalette.vibrant.copy(alpha = expansion))
                 )
                 else if (flow) Brush.verticalGradient(
@@ -13390,7 +13826,7 @@ fun NowPlayingScreen(
                 )
             )
         ) {
-            if (flow && !posterStyle) {
+            if (flow && !posterStyle && !md3Style) {
                 FlowCoverBackground(
                     coverUrl = engine.currentCover,
                     playing = engine.playing,
@@ -13448,7 +13884,7 @@ fun NowPlayingScreen(
             }
             val playerLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
                 android.content.res.Configuration.ORIENTATION_LANDSCAPE
-            val posterPortrait = posterStyle && !playerLandscape
+            val posterPortrait = (posterStyle || md3Style) && !playerLandscape
             Column(
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer { alpha = chromeAlpha }
@@ -13476,6 +13912,8 @@ fun NowPlayingScreen(
                         }
                     } else if (posterStyle) {
                         PosterPlayerLayout()
+                    } else if (md3Style) {
+                        Md3PlayerLayout()
                     } else {
                     val largeCoverSize = minOf(maxWidth, (maxHeight - 360.dp).coerceAtLeast(180.dp))
                     val coverTop = (maxHeight - 236.dp - largeCoverSize - 104.dp).coerceAtLeast(8.dp)
@@ -13841,7 +14279,7 @@ fun NowPlayingScreen(
                             Icon(Icons.Outlined.Album, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
                             Spacer(Modifier.width(18.dp))
                             Text("播放页主题", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                            Text(if (posterStyle) "海报" else "经典", color = Muted, fontSize = 13.sp)
+                            Text(when { posterStyle -> "海报"; md3Style -> "MD3"; else -> "经典" }, color = Muted, fontSize = 13.sp)
                             Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
                         }
                         Row(
@@ -13896,7 +14334,8 @@ fun NowPlayingScreen(
                         ) {
                             listOf(
                                 Triple("classic", "经典", "theme_classic.jpg.b64"),
-                                Triple("poster", "海报", "theme_poster.jpg.b64")
+                                Triple("poster", "海报", "theme_poster.jpg.b64"),
+                                Triple("md3", "MD3", "theme_md3.jpg.b64")
                             ).forEach { (value, label, asset) ->
                                 val selected = playerStyle == value
                                 val preview = remember(asset) {
@@ -14039,6 +14478,45 @@ fun NowPlayingScreen(
                     }
                 }
             }
+            if (showSpeedSheet) {
+                ModalBottomSheet(
+                    onDismissRequest = { showSpeedSheet = false },
+                    containerColor = CardBg,
+                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                    tonalElevation = 0.dp
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("播放速度", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { showSpeedSheet = false }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { speed ->
+                                val selected = engine.playbackSpeed == speed
+                                Surface(
+                                    color = if (selected) lerp(coverPalette.vibrant, Color.White, 0.52f) else ChipBg,
+                                    shape = CircleShape,
+                                    modifier = Modifier.weight(1f).clickable { engine.setPlaybackSpeed(speed) }
+                                ) {
+                                    Text(
+                                        "${speed}x".replace(".0x", "x"),
+                                        color = if (selected) lerp(coverPalette.vibrant, Color.Black, 0.78f) else Ink,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 13.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(26.dp))
+                    }
+                }
+            }
+
             if (showTimerSheet) {
                 var showCustomTimerDialog by remember { mutableStateOf(false) }
                 var timerNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
