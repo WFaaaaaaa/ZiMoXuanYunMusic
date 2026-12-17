@@ -2232,7 +2232,7 @@ class PlayerEngine {
     }
 
     var playbackSpeed by mutableFloatStateOf(1f)
-    fun setPlaybackSpeed(speed: Float) {
+    fun updatePlaybackSpeed(speed: Float) {
         playbackSpeed = speed
         runCatching { player?.setPlaybackSpeed(speed) }
     }
@@ -14498,7 +14498,7 @@ fun NowPlayingScreen(
                                 Surface(
                                     color = if (selected) lerp(coverPalette.vibrant, Color.White, 0.52f) else ChipBg,
                                     shape = CircleShape,
-                                    modifier = Modifier.weight(1f).clickable { engine.setPlaybackSpeed(speed) }
+                                    modifier = Modifier.weight(1f).clickable { engine.updatePlaybackSpeed(speed) }
                                 ) {
                                     Text(
                                         "${speed}x".replace(".0x", "x"),
