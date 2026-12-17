@@ -13963,7 +13963,7 @@ fun NowPlayingScreen(
                                             if (value == "classic") showLyrics = false
                                         }
                                 ) {
-                                    Box(modifier = Modifier.fillMaxWidth().height(208.dp)) {
+                                    Box(modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 6.dp).height(202.dp).clip(RoundedCornerShape(14.dp))) {
                                         if (preview != null) {
                                             Image(
                                                 bitmap = preview,
