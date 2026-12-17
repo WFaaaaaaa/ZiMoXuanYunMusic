@@ -13135,130 +13135,93 @@ fun NowPlayingScreen(
                             )
                         }
                     }
-                    Box {
-                        IconButton(onClick = { showQueueSheet = true }, modifier = Modifier.size(44.dp)) {
-                            Icon(
-                                Icons.Filled.QueueMusic, contentDescription = "播放队列",
-                                tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(23.dp)
-                            )
-                        }
-                        if (engine.queue.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier.align(Alignment.TopEnd).offset(x = (-2).dp, y = 2.dp)
-                                    .clip(CircleShape).background(accent)
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                            ) {
-                                Text("${engine.queue.size}", color = onAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
+                    IconButton(onClick = { showQueueSheet = true }, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            Icons.Filled.QueueMusic, contentDescription = "播放队列",
+                            tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(23.dp)
+                        )
                     }
                 }
             }
         }
 
-        if (showLyrics) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(
-                    start = 24.dp, end = 24.dp,
-                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 44.dp,
-                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
-                )
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.size(52.dp).clickable { showLyrics = false }
-                    ) {
-                        CoverImage(engine.currentCover, Modifier.fillMaxSize())
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            engine.currentTitle.ifBlank { "未在播放" },
-                            color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { copyTitle() })
-                        )
-                        Text(
-                            engine.currentArtist, color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = { onToggleFavorite() }) {
-                        Icon(
-                            if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = "收藏",
-                            tint = if (isFavorite) Color(0xFFE5484D) else Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    IconButton(onClick = { showMoreSheet = true }) {
-                        Icon(
-                            Icons.Filled.MoreVert, contentDescription = "更多",
-                            tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-                Box(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 20.dp)) {
-                    when {
-                        lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = accent)
-                        }
-                        lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("暂无歌词", color = Color.White.copy(alpha = 0.6f), fontSize = 16.sp)
-                        }
-                        else -> {
-                            val lyricSongKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|")
-                            LyricKtLyricsView(
-                                lyrics = lyrics,
-                                songKey = lyricSongKey,
-                                positionMs = engine.positionMs + 80,
-                                playing = engine.playing,
-                                mainTextSizeSp = 27f,
-                                focusCenterPx = null,
-                                onSeek = { engine.seekTo(it) },
-                                lyricAlign = lyricAlign,
-                                fontScale = lyricFontScale,
-                                mainMode = lyricMainMode
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Md3BottomPill() }
-            }
-            return
-        }
-
-        Column(
+        BoxWithConstraints(
             modifier = Modifier.fillMaxSize().padding(
                 start = 24.dp, end = 24.dp,
                 top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 44.dp,
                 bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 14.dp
             )
         ) {
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                val side = minOf(maxWidth, maxHeight)
-                var coverSwipeX by remember { mutableFloatStateOf(0f) }
-                Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    modifier = Modifier.size(side).align(Alignment.Center)
-                        .clickable { showLyrics = true }
-                        .pointerInput(Unit) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { coverSwipeX = 0f },
-                                onHorizontalDrag = { change, amount ->
-                                    change.consume()
-                                    coverSwipeX += amount
-                                },
-                                onDragEnd = { if (coverSwipeX < -80f) showLyrics = true }
+            val largeCover = minOf(maxWidth, (maxHeight - 352.dp).coerceAtLeast(170.dp))
+            val coverTop = ((maxHeight - 352.dp - largeCover) / 2).coerceAtLeast(0.dp)
+            if (morph > 0.01f) {
+                Column(
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = morph }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 64.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                engine.currentTitle.ifBlank { "未在播放" },
+                                color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { copyTitle() })
+                            )
+                            Text(
+                                engine.currentArtist, color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
-                ) {
-                    CoverImage(engine.currentCover, Modifier.fillMaxSize())
+                        IconButton(onClick = { onToggleFavorite() }) {
+                            Icon(
+                                if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = "收藏",
+                                tint = if (isFavorite) Color(0xFFE5484D) else Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        IconButton(onClick = { showMoreSheet = true }) {
+                            Icon(
+                                Icons.Filled.MoreVert, contentDescription = "更多",
+                                tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 20.dp)) {
+                        when {
+                            lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = accent)
+                            }
+                            lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("暂无歌词", color = Color.White.copy(alpha = 0.6f), fontSize = 16.sp)
+                            }
+                            else -> {
+                                val lyricSongKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|")
+                                LyricKtLyricsView(
+                                    lyrics = lyrics,
+                                    songKey = lyricSongKey,
+                                    positionMs = engine.positionMs + 80,
+                                    playing = engine.playing,
+                                    mainTextSizeSp = 27f,
+                                    focusCenterPx = null,
+                                    onSeek = { engine.seekTo(it) },
+                                    lyricAlign = lyricAlign,
+                                    fontScale = lyricFontScale,
+                                    mainMode = lyricMainMode
+                                )
+                            }
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(22.dp))
+            if (morph < 0.99f) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .offset(y = coverTop + largeCover + 22.dp)
+                    .graphicsLayer { alpha = 1f - morph }
+            ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     engine.currentTitle.ifBlank { "未在播放" },
@@ -13381,23 +13344,19 @@ fun NowPlayingScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    IconButton(
-                        onClick = {
+                Box(
+                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(18.dp))
+                        .background(if (engine.shuffle) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable {
                             engine.shuffle = !engine.shuffle
                             if (engine.shuffle) engine.repeatOne = false
                         },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.Shuffle, contentDescription = "随机播放",
-                            tint = if (engine.shuffle) accent else Color.White.copy(alpha = 0.8f),
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier.size(5.dp).clip(CircleShape)
-                            .background(if (engine.shuffle) accent else Color.Transparent)
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Shuffle, contentDescription = "随机播放",
+                        tint = if (engine.shuffle) accent else Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.size(24.dp)
                     )
                 }
                 Box(
@@ -13470,42 +13429,65 @@ fun NowPlayingScreen(
                 ) {
                     Icon(Icons.Filled.SkipNext, contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(30.dp))
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    IconButton(
-                        onClick = {
+                Box(
+                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(18.dp))
+                        .background(if (engine.repeatOne) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable {
                             engine.repeatOne = !engine.repeatOne
                             if (engine.repeatOne) engine.shuffle = false
                         },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            if (engine.repeatOne) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                            contentDescription = "循环播放",
-                            tint = if (engine.repeatOne) accent else Color.White.copy(alpha = 0.8f),
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier.size(5.dp).clip(CircleShape)
-                            .background(if (engine.repeatOne) accent else Color.Transparent)
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (engine.repeatOne) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                        contentDescription = "循环播放",
+                        tint = if (engine.repeatOne) accent else Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
             Spacer(Modifier.height(14.dp))
-            val nextTitle = when {
-                engine.queue.isEmpty() -> ""
-                engine.shuffle -> "随机播放"
-                else -> engine.queue.getOrNull((engine.index + 1) % engine.queue.size)?.title.orEmpty()
-            }
             Text(
-                if (nextTitle.isBlank()) " " else "下一首：$nextTitle",
-                color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp,
+                when {
+                    engine.repeatOne -> "单曲循环"
+                    engine.shuffle -> "随机播放"
+                    else -> "顺序播放"
+                },
+                color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(12.dp))
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Md3BottomPill() }
+            }
+            }
+            var coverSwipeX by remember { mutableFloatStateOf(0f) }
+            Surface(
+                shape = RoundedCornerShape(28.dp + (12.dp - 28.dp) * morph),
+                modifier = Modifier
+                    .offset(
+                        x = (maxWidth - largeCover) / 2 * (1f - morph),
+                        y = coverTop * (1f - morph)
+                    )
+                    .size(largeCover + (52.dp - largeCover) * morph)
+                    .clickable { showLyrics = !showLyrics }
+                    .pointerInput(showLyrics) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { coverSwipeX = 0f },
+                            onHorizontalDrag = { change, amount ->
+                                change.consume()
+                                coverSwipeX += amount
+                            },
+                            onDragEnd = {
+                                if (!showLyrics && coverSwipeX < -80f) showLyrics = true
+                                else if (showLyrics && coverSwipeX > 80f) showLyrics = false
+                            }
+                        )
+                    }
+            ) {
+                CoverImage(engine.currentCover, Modifier.fillMaxSize())
+            }
         }
     }
 
@@ -13808,13 +13790,7 @@ fun NowPlayingScreen(
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
         Box(
             modifier = Modifier.fillMaxSize().background(
-                if (md3Style) Brush.verticalGradient(
-                    listOf(
-                        lerp(coverPalette.vibrant, Color.Black, 0.72f).copy(alpha = expansion),
-                        lerp(coverPalette.vibrant, Color.Black, 0.88f).copy(alpha = expansion)
-                    )
-                )
-                else if (posterStyle) Brush.verticalGradient(
+                if (md3Style || posterStyle) Brush.verticalGradient(
                     listOf(coverPalette.vibrant.copy(alpha = expansion), coverPalette.vibrant.copy(alpha = expansion))
                 )
                 else if (flow) Brush.verticalGradient(
