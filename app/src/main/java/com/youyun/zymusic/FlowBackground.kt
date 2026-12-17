@@ -30,14 +30,16 @@ internal data class FlowPalette(
     val base: Color,
     val orb0: Color,
     val orb1: Color,
-    val orb2: Color
+    val orb2: Color,
+    val vibrant: Color = base
 )
 
 private val DefaultPalette = FlowPalette(
     base = Color(0xFF1A1D24),
     orb0 = Color(0xFF6B7280),
     orb1 = Color(0xFF565D6B),
-    orb2 = Color(0xFF7A808C)
+    orb2 = Color(0xFF7A808C),
+    vibrant = Color(0xFF3A4152)
 )
 
 @Composable
@@ -174,11 +176,24 @@ private fun extractPalette(bitmap: Bitmap): FlowPalette? {
         val seed = if (picked.isEmpty()) avg else picked[0]
         picked.add(variantTone(seed, picked.size))
     }
+    var vibrant = picked[0]
+    var bestScore = -1f
+    for ((_, entry) in buckets) {
+        val c = Color(
+            (entry[1] / entry[0] / 255f).coerceIn(0f, 1f),
+            (entry[2] / entry[0] / 255f).coerceIn(0f, 1f),
+            (entry[3] / entry[0] / 255f).coerceIn(0f, 1f)
+        )
+        val hsv = hsvOf(c)
+        val score = hsv[1] * hsv[1] * (0.35f + hsv[2]) * kotlin.math.sqrt(entry[0])
+        if (score > bestScore) { bestScore = score; vibrant = c }
+    }
     return FlowPalette(
         base = baseTone(avg),
         orb0 = picked[0],
         orb1 = picked[1],
-        orb2 = picked[2]
+        orb2 = picked[2],
+        vibrant = vibrantTone(vibrant)
     )
 }
 
@@ -221,5 +236,12 @@ private fun baseTone(color: Color): Color {
     val hsv = hsvOf(color)
     hsv[2] = (hsv[2] * 0.32f).coerceIn(0.06f, 0.24f)
     hsv[1] = (hsv[1] * 0.85f).coerceAtMost(0.85f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+private fun vibrantTone(color: Color): Color {
+    val hsv = hsvOf(color)
+    hsv[1] = (hsv[1] * 1.25f).coerceIn(0.45f, 0.95f)
+    hsv[2] = hsv[2].coerceIn(0.30f, 0.52f)
     return Color(android.graphics.Color.HSVToColor(hsv))
 }

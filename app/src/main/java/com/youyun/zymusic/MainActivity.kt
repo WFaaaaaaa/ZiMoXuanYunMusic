@@ -12724,12 +12724,30 @@ fun NowPlayingScreen(
 
     @Composable
     fun PosterPlayerLayout() {
-        val baseColor = lerp(coverPalette.base, Color.Black, 0.38f)
+        val baseColor = coverPalette.vibrant
         val progress = if (dragging) dragFraction
             else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
             else 0f
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().background(baseColor)) {
-            val coverHeight = maxHeight * 0.47f
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().background(baseColor).pointerInput(showLyrics) {
+            var totalX = 0f
+            var startY = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { offset -> totalX = 0f; startY = offset.y },
+                onDragEnd = {
+                    if (startY < size.height * 0.82f) {
+                        if (totalX < -90f) showLyrics = true
+                        else if (totalX > 90f) showLyrics = false
+                    }
+                },
+                onDragCancel = { totalX = 0f },
+                onHorizontalDrag = { _, dragAmount -> totalX += dragAmount }
+            )
+        }) {
+            val coverHeight by animateDpAsState(
+                targetValue = if (showLyrics) maxHeight * 0.16f else maxHeight * 0.47f,
+                animationSpec = tween(380, easing = FastOutSlowInEasing),
+                label = "poster-cover-height"
+            )
             CoverImage(engine.currentCover, Modifier.fillMaxWidth().height(coverHeight), large = true)
             Box(
                 modifier = Modifier.fillMaxWidth().height(coverHeight).background(
@@ -12824,19 +12842,19 @@ fun NowPlayingScreen(
                         ) {
                             Text(
                                 engine.qualityLabel.ifBlank { "音质" },
-                                color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 7.dp)
+                                color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 3.dp)
                             )
                         }
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(8.dp))
                         Surface(
                             color = Color.Transparent, shape = RoundedCornerShape(50),
                             border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
                         ) {
                             Text(
                                 platformLabel(currentQueueItem?.source.orEmpty()),
-                                color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 7.dp)
+                                color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 3.dp)
                             )
                         }
                     }
@@ -13155,7 +13173,7 @@ fun NowPlayingScreen(
         Box(
             modifier = Modifier.fillMaxSize().background(
                 if (posterStyle) Brush.verticalGradient(
-                    listOf(lerp(coverPalette.base, Color.Black, 0.38f).copy(alpha = expansion), lerp(coverPalette.base, Color.Black, 0.38f).copy(alpha = expansion))
+                    listOf(coverPalette.vibrant.copy(alpha = expansion), coverPalette.vibrant.copy(alpha = expansion))
                 )
                 else if (flow) Brush.verticalGradient(
                     listOf(Color(0xFF101216).copy(alpha = expansion), Color(0xFF101216).copy(alpha = expansion))
