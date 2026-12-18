@@ -12681,6 +12681,8 @@ fun TileCoverWall(
                                 if (idx != engine.index) {
                                     ignoreIndexChange = true
                                     engine.playAt(idx)
+                                } else if (!engine.playing) {
+                                    engine.toggle()
                                 }
                             }
                         }
@@ -14284,7 +14286,7 @@ fun NowPlayingScreen(
                         }
                     }
 
-                    Surface(
+                    if (!tileStyle || !tileWallActive || tileWallAlpha < 0.99f) Surface(
                         shape = RoundedCornerShape(18.dp),
                         shadowElevation = if (tileStyle && tileWallActive) 0.dp else 10.dp,
                         modifier = Modifier
@@ -14298,7 +14300,7 @@ fun NowPlayingScreen(
                                 alpha = if (tileStyle) 1f - tileWallAlpha else 1f
                             )
                             .then(
-                                if (tileStyle && !showLyrics && !showQueue) Modifier.pointerInput(Unit) {
+                                if (tileStyle && !tileWallActive && !showLyrics && !showQueue) Modifier.pointerInput(Unit) {
                                     detectDragGestures(
                                         onDragStart = { tileWallActive = true; tileExternalDragging = true },
                                         onDragEnd = { tileExternalDragging = false; tileInteractTick++ },
