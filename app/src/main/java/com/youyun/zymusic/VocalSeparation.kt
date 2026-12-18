@@ -347,6 +347,24 @@ object VocalSeparation {
         }.apply { isDaemon = true }.start()
     }
 
+    fun downloadAllRuntimes(context: Context, onDone: (String) -> Unit) {
+        if (runtimeDownloading || npuRuntimeDownloading) return
+        val needCpu = !isRuntimeInstalled(context)
+        val needNpu = npuArchitecture() != null && !isNpuRuntimeInstalled(context)
+        if (!needCpu && !needNpu) { onDone(""); return }
+        fun afterCpu(error: String) {
+            if (error.isNotBlank()) { onDone(error); return }
+            if (needNpu) downloadNpuRuntime(context, onDone) else onDone("")
+        }
+        if (needCpu) downloadRuntime(context) { afterCpu(it) } else afterCpu("")
+    }
+
+    fun uninstallAllRuntimes(context: Context) {
+        uninstallNpuRuntime(context)
+        uninstallRuntime(context)
+        status = "运行库已卸载"
+    }
+
     fun uninstallNpuRuntime(context: Context) {
         init(context)
         VocalEngine.resetModel()

@@ -9058,34 +9058,48 @@ fun SettingsScreen(
                         color = Muted, fontSize = 13.sp, lineHeight = 20.sp
                     )
                     Spacer(Modifier.height(14.dp))
+                    val npuArch = VocalSeparation.npuArchitecture()
+                    val runtimesInstalled = VocalSeparation.runtimeInstalled && (npuArch == null || VocalSeparation.npuRuntimeInstalled)
+                    val runtimesDownloading = VocalSeparation.runtimeDownloading || VocalSeparation.npuRuntimeDownloading
+                    val runtimesProgress = when {
+                        VocalSeparation.runtimeDownloading -> VocalSeparation.runtimeProgress * 0.85f
+                        VocalSeparation.npuRuntimeDownloading -> 0.85f + VocalSeparation.npuRuntimeProgress * 0.15f
+                        else -> 0f
+                    }
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(18.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("推理运行库", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                if (VocalSeparation.runtimeInstalled) {
+                                if (runtimesInstalled) {
                                     Surface(color = VinylOrange, shape = RoundedCornerShape(999.dp)) {
                                         Text("已安装", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                                     }
                                 }
                             }
                             Spacer(Modifier.height(6.dp))
-                            Text("约 11.9MB（含依赖库），CPU 人声分离必需，不占安装包体积。卸载后 CPU 分离不可用，模型文件保留。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
-                            if (VocalSeparation.runtimeDownloading) {
+                            Text(
+                                if (npuArch != null) "约 13.9MB，依赖库和 NPU 运行库一起装，不占安装包体积。卸载后人声分离不可用，模型文件保留。"
+                                else "约 11.9MB（含依赖库），人声分离必需，不占安装包体积。卸载后人声分离不可用，模型文件保留。",
+                                color = Muted, fontSize = 13.sp, lineHeight = 19.sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(VocalSeparation.npuNote(), color = Muted, fontSize = 12.sp)
+                            if (runtimesDownloading) {
                                 Spacer(Modifier.height(12.dp))
                                 LinearProgressIndicator(
-                                    progress = { VocalSeparation.runtimeProgress },
+                                    progress = { runtimesProgress },
                                     modifier = Modifier.fillMaxWidth(),
                                     color = VinylOrange
                                 )
                                 Spacer(Modifier.height(6.dp))
-                                Text("下载中 ${(VocalSeparation.runtimeProgress * 100).roundToInt()}%", color = Muted, fontSize = 12.sp)
+                                Text("下载中 ${(runtimesProgress * 100).roundToInt()}%", color = Muted, fontSize = 12.sp)
                             }
                             Spacer(Modifier.height(14.dp))
-                            if (VocalSeparation.runtimeInstalled) {
+                            if (runtimesInstalled) {
                                 Surface(
                                     color = ChipBg, shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.fillMaxWidth().clickable {
-                                        VocalSeparation.uninstallRuntime(context)
+                                        VocalSeparation.uninstallAllRuntimes(context)
                                         onToast("运行库已卸载")
                                     }
                                 ) {
@@ -9093,10 +9107,10 @@ fun SettingsScreen(
                                 }
                             } else {
                                 Surface(
-                                    color = if (VocalSeparation.runtimeDownloading) ChipBg else VinylOrange,
+                                    color = if (runtimesDownloading) ChipBg else VinylOrange,
                                     shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !VocalSeparation.runtimeDownloading) {
-                                        VocalSeparation.downloadRuntime(context) { error ->
+                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !runtimesDownloading) {
+                                        VocalSeparation.downloadAllRuntimes(context) { error ->
                                             scope.launch {
                                                 onToast(if (error.isBlank()) "运行库已安装，可以下载模型了" else error)
                                             }
@@ -9104,7 +9118,7 @@ fun SettingsScreen(
                                     }
                                 ) {
                                     Text(
-                                        if (VocalSeparation.runtimeDownloading) "下载中" else "下载运行库",
+                                        if (runtimesDownloading) "下载中" else "下载运行库",
                                         color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                                         modifier = Modifier.padding(vertical = 12.dp)
                                     )
@@ -9199,64 +9213,6 @@ fun SettingsScreen(
                             }
                         }
                         Spacer(Modifier.height(12.dp))
-                    }
-                    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(18.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("NPU 运行库", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                if (VocalSeparation.npuRuntimeInstalled) {
-                                    Surface(color = VinylOrange, shape = RoundedCornerShape(999.dp)) {
-                                        Text("已安装", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text("约 2MB，骁龙 Hexagon 专用，安卓 12 以上。装好后下载上方 NPU 模型即可用 NPU 分离，卸载后 NPU 分离不可用，模型文件保留。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
-                            Spacer(Modifier.height(4.dp))
-                            Text(VocalSeparation.npuNote(), color = Muted, fontSize = 12.sp)
-                            if (VocalSeparation.npuRuntimeDownloading) {
-                                Spacer(Modifier.height(12.dp))
-                                LinearProgressIndicator(
-                                    progress = { VocalSeparation.npuRuntimeProgress },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = VinylOrange
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text("下载中 ${(VocalSeparation.npuRuntimeProgress * 100).roundToInt()}%", color = Muted, fontSize = 12.sp)
-                            }
-                            if (VocalSeparation.npuArchitecture() != null) {
-                                Spacer(Modifier.height(14.dp))
-                                if (VocalSeparation.npuRuntimeInstalled) {
-                                    Surface(
-                                        color = ChipBg, shape = RoundedCornerShape(999.dp),
-                                        modifier = Modifier.fillMaxWidth().clickable {
-                                            VocalSeparation.uninstallNpuRuntime(context)
-                                            onToast("NPU 运行库已卸载")
-                                        }
-                                    ) {
-                                        Text("卸载 NPU 运行库", color = Color(0xFFE5484D), fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 12.dp))
-                                    }
-                                } else {
-                                    Surface(
-                                        color = if (VocalSeparation.npuRuntimeDownloading) ChipBg else VinylOrange,
-                                        shape = RoundedCornerShape(999.dp),
-                                        modifier = Modifier.fillMaxWidth().clickable(enabled = !VocalSeparation.npuRuntimeDownloading) {
-                                            VocalSeparation.downloadNpuRuntime(context) { error ->
-                                                scope.launch {
-                                                    onToast(if (error.isBlank()) "NPU 运行库已安装，可以下载 NPU 模型了" else error)
-                                                }
-                                            }
-                                        }
-                                    ) {
-                                        Text(
-                                            if (VocalSeparation.npuRuntimeDownloading) "下载中" else "下载 NPU 运行库",
-                                            color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                                            modifier = Modifier.padding(vertical = 12.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(
