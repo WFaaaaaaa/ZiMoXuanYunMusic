@@ -12690,6 +12690,7 @@ fun TileCoverWall(
     var focusX by remember { mutableFloatStateOf(0f) }
     var focusY by remember { mutableFloatStateOf(0f) }
     var ignoreIndexChange by remember { mutableStateOf(false) }
+    val tileScope = rememberCoroutineScope()
 
     LaunchedEffect(engine.index, count) {
         if (ignoreIndexChange) {
@@ -12770,6 +12771,21 @@ fun TileCoverWall(
                                 if (idx != engine.index) {
                                     ignoreIndexChange = true
                                     engine.playAt(idx)
+                                    val targetX = -col * cellPx
+                                    val targetY = -row * cellPx
+                                    if (kotlin.math.hypot(targetX - panX, targetY - panY) > 1f) {
+                                        val startX = panX
+                                        val startY = panY
+                                        tileScope.launch {
+                                            val progress = Animatable(0f)
+                                            progress.animateTo(1f, tween(480, easing = FastOutSlowInEasing)) {
+                                                panX = startX + (targetX - startX) * value
+                                                panY = startY + (targetY - startY) * value
+                                            }
+                                            panX = targetX
+                                            panY = targetY
+                                        }
+                                    }
                                 } else if (!engine.playing) {
                                     engine.toggle()
                                 }
