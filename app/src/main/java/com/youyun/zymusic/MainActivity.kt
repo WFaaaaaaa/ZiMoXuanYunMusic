@@ -2826,6 +2826,7 @@ fun ZYMusicApp() {
         zyPro = user.optBoolean("is_pro") || user.optInt("is_pro") == 1 || user.optString("plan") == "pro"
         prefs.edit().putString("zy_name", zyName).putString("zy_avatar", zyAvatar).putString("zy_email", zyEmail).putString("zy_created", zyCreated).putBoolean("zy_pro", zyPro).apply()
     }
+    LaunchedEffect(Unit) { checkAnnouncement() }
     LaunchedEffect(ZyAuthDeepLink.nonce) {
         val code = ZyAuthDeepLink.code
         if (code.isBlank()) return@LaunchedEffect
@@ -9002,7 +9003,7 @@ fun SettingsScreen(
                                             else -> Icons.Filled.PhoneAndroid
                                         },
                                         contentDescription = null,
-                                        tint = if (selected) VinylOrange else Muted,
+                                        tint = if (selected) VinylOrange else Color.White.copy(alpha = 0.62f),
                                         modifier = Modifier.size(22.dp)
                                     )
                                     Spacer(Modifier.weight(1f))
@@ -14193,294 +14194,500 @@ fun NowPlayingScreen(
                 }
 
 
-            if (showMoreSheet) {
-                val item = engine.queue.getOrNull(engine.index)
-                val isLocalSong = item?.localUri != null || item?.source == "local"
-                ModalBottomSheet(
-                    onDismissRequest = { showMoreSheet = false },
-                    containerColor = CardBg,
-                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                    tonalElevation = 0.dp
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CoverImage(engine.currentCover, Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(engine.currentTitle.ifBlank { "未在播放" }, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    listOf(engine.currentArtist, engine.currentAlbum).filter { it.isNotBlank() }.joinToString(" · "),
-                                    color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(onClick = { showMoreSheet = false }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
-                            }
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
-                        Spacer(Modifier.height(6.dp))
-                        if (!isLocalSong && item != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    val track = NeteaseTrack(
-                                        id = item.neteaseId ?: 0L, name = item.title, artists = item.artist,
-                                        album = item.album, coverUrl = item.coverUrl, durationMs = engine.durationMs,
-                                        source = item.source, qqMid = item.qqMid, qqMediaMid = item.qqMediaMid,
-                                        extraId = item.extraId
-                                    )
-                                    DownloadManager.enqueue(context.applicationContext, listOf(track), cookie, qqCookie)
-                                                                        showMoreSheet = false
-                                }.padding(vertical = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Outlined.Download, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
-                                Spacer(Modifier.width(18.dp))
-                                Text("下载音乐", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                showMoreSheet = false
-                                showTimerSheet = true
-                            }.padding(vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Outlined.Timer, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
-                            Spacer(Modifier.width(18.dp))
-                            Text("定时停止播放", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                            Text(
-                                if (engine.sleepTimerMinutes > 0) "剩余 ${engine.sleepTimerRemainingMinutes()} 分钟" else "未开启",
-                                color = Muted, fontSize = 13.sp
-                            )
-                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                showMoreSheet = false
-                                showLyricSheet = true
-                            }.padding(vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Outlined.Lyrics, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
-                            Spacer(Modifier.width(18.dp))
-                            Text("歌词显示", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                            Text(
-                                when (lyricMainMode) { "translation" -> "翻译"; "pronunciation" -> "音译"; else -> "原文" },
-                                color = Muted, fontSize = 13.sp
-                            )
-                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                showMoreSheet = false
-                                showThemeSheet = true
-                            }.padding(vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Outlined.Album, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
-                            Spacer(Modifier.width(18.dp))
-                            Text("播放页主题", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                            Text(when { posterStyle -> "海报"; md3Style -> "MD3"; else -> "经典" }, color = Muted, fontSize = 13.sp)
-                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                showMoreSheet = false
-                                showAddToSheet = true
-                            }.padding(vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
-                            Spacer(Modifier.width(18.dp))
-                            Text("添加到歌单", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
-                        }
-                        Spacer(Modifier.height(18.dp))
-                    }
+            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet) {
+                val moreSheetPage = when {
+                    showThemeSheet -> "theme"
+                    showLyricSheet -> "lyric"
+                    showTimerSheet -> "timer"
+                    showAddToSheet -> "add"
+                    else -> "more"
                 }
-            }
-
-            if (showThemeSheet) {
                 ModalBottomSheet(
-                    onDismissRequest = { showThemeSheet = false },
+                    onDismissRequest = {
+                        showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
+                        showTimerSheet = false; showAddToSheet = false
+                    },
                     containerColor = Color(0xFF1B1B1D),
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                     tonalElevation = 0.dp,
                     dragHandle = null
                 ) {
-                    Column(modifier = Modifier.padding(top = 18.dp, bottom = 26.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(onClick = { showThemeSheet = false }) {
-                                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
+                    AnimatedContent(
+                        targetState = moreSheetPage,
+                        transitionSpec = {
+                            if (targetState == "more") {
+                                (slideInHorizontally(tween(300)) { -it } + fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally(tween(300)) { it } + fadeOut(tween(180)))
+                            } else {
+                                (slideInHorizontally(tween(300)) { it } + fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally(tween(300)) { -it } + fadeOut(tween(180)))
                             }
-                            Text("播放页主题", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { showThemeSheet = false }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(24.dp))
-                            }
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            "选择播放详情页的整体布局，新增主题会自动出现在这里。",
-                            color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = 22.dp)
-                        )
-                        Spacer(Modifier.height(18.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 22.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            listOf(
-                                Triple("classic", "经典", "theme_classic.jpg.b64"),
-                                Triple("poster", "海报", "theme_poster.jpg.b64"),
-                                Triple("md3", "MD3", "theme_md3.jpg.b64")
-                            ).forEach { (value, label, asset) ->
-                                val selected = playerStyle == value
-                                val preview = remember(asset) {
-                                    runCatching {
-                                        val text = context.assets.open(asset).bufferedReader().use { it.readText() }
-                                        val bytes = android.util.Base64.decode(text, android.util.Base64.DEFAULT)
-                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                                    }.getOrNull()
-                                }
-                                Column(
-                                    modifier = Modifier.width(118.dp)
-                                        .clickable {
-                                            playerStyle = value
-                                            playerPrefs.edit().putString("player_style", value).apply()
-                                            if (value == "classic") showLyrics = false
-                                        }
+                        },
+                        label = "more-sheet-page"
+                    ) { page ->
+                        when (page) {
+                            "theme" -> {
+                            Column(modifier = Modifier.padding(top = 18.dp, bottom = 26.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(modifier = Modifier.fillMaxWidth().height(202.dp).clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))) {
-                                        if (preview != null) {
-                                            Image(
-                                                bitmap = preview,
-                                                contentDescription = label,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
+                                    IconButton(onClick = { showThemeSheet = false }) {
+                                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                    Text("播放页主题", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { showThemeSheet = false; showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(24.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Text(
+                                    "选择播放详情页的整体布局，新增主题会自动出现在这里。",
+                                    color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp,
+                                    modifier = Modifier.padding(horizontal = 22.dp)
+                                )
+                                Spacer(Modifier.height(18.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 22.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    listOf(
+                                        Triple("classic", "经典", "theme_classic.jpg.b64"),
+                                        Triple("poster", "海报", "theme_poster.jpg.b64"),
+                                        Triple("md3", "MD3", "theme_md3.jpg.b64")
+                                    ).forEach { (value, label, asset) ->
+                                        val selected = playerStyle == value
+                                        val preview = remember(asset) {
+                                            runCatching {
+                                                val text = context.assets.open(asset).bufferedReader().use { it.readText() }
+                                                val bytes = android.util.Base64.decode(text, android.util.Base64.DEFAULT)
+                                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                            }.getOrNull()
                                         }
-                                        if (selected) {
+                                        Column(
+                                            modifier = Modifier.width(118.dp)
+                                                .clickable {
+                                                    playerStyle = value
+                                                    playerPrefs.edit().putString("player_style", value).apply()
+                                                    if (value == "classic") showLyrics = false
+                                                }
+                                        ) {
+                                            Box(modifier = Modifier.fillMaxWidth().height(202.dp).clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))) {
+                                                if (preview != null) {
+                                                    Image(
+                                                        bitmap = preview,
+                                                        contentDescription = label,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                                if (selected) {
+                                                    Box(
+                                                        modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+                                                            .size(26.dp).clip(CircleShape).background(Color.White),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(Icons.Filled.Check, contentDescription = "已选", tint = Color.Black, modifier = Modifier.size(16.dp))
+                                                    }
+                                                }
+                                            }
                                             Box(
-                                                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
-                                                    .size(26.dp).clip(CircleShape).background(Color.White),
+                                                modifier = Modifier.fillMaxWidth().height(44.dp)
+                                                    .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
+                                                    .background(Color(0xFF2C2C2E)),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Icon(Icons.Filled.Check, contentDescription = "已选", tint = Color.Black, modifier = Modifier.size(16.dp))
+                                                Text(
+                                                    label, color = Color.White, fontSize = 15.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                                )
                                             }
                                         }
                                     }
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth().height(44.dp)
-                                            .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
-                                            .background(Color(0xFF2C2C2E)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            label, color = Color.White, fontSize = 15.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                                        )
+                                }
+                            }
+
+                            }
+                            "lyric" -> {
+                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("歌词显示", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { showLyricSheet = false; showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(22.dp))
                                     }
                                 }
+                                Spacer(Modifier.height(14.dp))
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                                Spacer(Modifier.height(14.dp))
+                                Text("歌词位置", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    listOf(
+                                        Triple("left", "居左", Icons.Outlined.FormatAlignLeft),
+                                        Triple("center", "居中", Icons.Outlined.FormatAlignCenter),
+                                        Triple("right", "居右", Icons.Outlined.FormatAlignRight)
+                                    ).forEach { (value, label, icon) ->
+                                        val selected = lyricAlign == value
+                                        Surface(
+                                            color = if (selected) Color(0xFF2C2C2E) else Color.Transparent,
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier.weight(1f).clickable {
+                                                lyricAlign = value
+                                                playerPrefs.edit().putString("lyric_align", value).apply()
+                                            }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(vertical = 11.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(icon, contentDescription = null, tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(20.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(label, color = if (selected) Color.White else Color.White.copy(alpha = 0.62f), fontSize = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(18.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("歌词字号", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                    Text("${(lyricFontScale * 100).toInt()}%", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Slider(
+                                    value = lyricFontScale,
+                                    onValueChange = { lyricFontScale = it },
+                                    onValueChangeFinished = { playerPrefs.edit().putFloat("lyric_font_scale", lyricFontScale).apply() },
+                                    valueRange = 0.7f..1.5f,
+                                    steps = 15,
+                                    colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text("主歌词", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    listOf("original" to "原文", "translation" to "翻译", "pronunciation" to "音译").forEach { (value, label) ->
+                                        val selected = lyricMainMode == value
+                                        Surface(
+                                            color = if (selected) Color(0xFF2C2C2E) else Color.Transparent,
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier.weight(1f).clickable {
+                                                lyricMainMode = value
+                                                playerPrefs.edit().putString("lyric_main_mode", value).apply()
+                                            }
+                                        ) {
+                                            Text(
+                                                label,
+                                                color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
+                                                fontSize = 15.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                modifier = Modifier.padding(vertical = 11.dp),
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(18.dp))
+                            }
+
+                            }
+                            "timer" -> {
+                        var showCustomTimerDialog by remember { mutableStateOf(false) }
+                        var timerNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                        LaunchedEffect(showTimerSheet) {
+                            while (showTimerSheet) {
+                                timerNowMs = System.currentTimeMillis()
+                                delay(1000)
+                            }
+                        }
+                        val timerRemaining = if (engine.sleepTimerEndMs > timerNowMs) ((engine.sleepTimerEndMs - timerNowMs + 59_999L) / 60_000L).toInt() else 0
+                        var customMinutes by remember { mutableIntStateOf(if (engine.sleepTimerMinutes > 0) (((engine.sleepTimerRemainingMinutes() + 4) / 5) * 5).coerceIn(5, 180) else 30) }
+
+                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("定时停止播放", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { showTimerSheet = false; showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(22.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    if (engine.sleepTimerMinutes > 0) "剩余 $timerRemaining 分钟后停止播放" else "到时间后自动暂停播放",
+                                    color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { showCustomTimerDialog = true }.padding(vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(18.dp))
+                                    Text("自定义", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                listOf(0, 15, 30, 45, 60, 90).forEach { minutes ->
+                                    val selected = engine.sleepTimerMinutes == minutes
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            engine.setSleepTimer(minutes)
+                                            onToast(if (minutes == 0) "已关闭定时停止" else "将在 $minutes 分钟后停止播放")
+                                            showTimerSheet = false; showMoreSheet = false
+                                        }.padding(vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                        Spacer(Modifier.width(18.dp))
+                                        Text(if (minutes == 0) "关闭" else "$minutes 分钟后", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                        if (selected) Icon(Icons.Filled.Check, contentDescription = "已选择", tint = VinylOrange)
+                                    }
+                                }
+                                Spacer(Modifier.height(18.dp))
+                            }
+
+                        if (showCustomTimerDialog) {
+                            ZyAlertDialog(
+                                icon = Icons.Outlined.Timer,
+                                title = "自定义定时",
+                                confirmText = "确定",
+                                dismissText = "取消",
+                                onConfirm = {
+                                    engine.setSleepTimer(customMinutes)
+                                    onToast("将在 $customMinutes 分钟后停止播放")
+                                    showCustomTimerDialog = false
+                                    showTimerSheet = false; showMoreSheet = false
+                                },
+                                onDismissRequest = { showCustomTimerDialog = false }
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                                    Surface(
+                                        color = ChipBg,
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(44.dp).clickable { customMinutes = (customMinutes - 5).coerceAtLeast(5) }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text("−", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(22.dp))
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("$customMinutes", color = Ink, fontSize = 52.sp, fontWeight = FontWeight.Bold)
+                                        Text("分钟后停止", color = Muted, fontSize = 13.sp)
+                                    }
+                                    Spacer(Modifier.width(22.dp))
+                                    Surface(
+                                        color = ChipBg,
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(44.dp).clickable { customMinutes = (customMinutes + 5).coerceAtMost(180) }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text("+", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Slider(
+                                    value = customMinutes.toFloat(),
+                                    onValueChange = { customMinutes = (it / 5).toInt() * 5 },
+                                    valueRange = 5f..180f,
+                                    steps = 34,
+                                    colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
+                                )
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    Text("5 分钟", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                    Text("3 小时", color = Muted, fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                            }
+                            "add" -> {
+                        val item = engine.queue.getOrNull(engine.index)
+                        var newName by remember { mutableStateOf("") }
+                        var showCreateDialog by remember { mutableStateOf(false) }
+                        var names by remember { mutableStateOf(loadCustomPlaylistNames(playerPrefs)) }
+
+                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("添加到歌单", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Text("创建歌单", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { showCreateDialog = true }.padding(vertical = 6.dp))
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(engine.currentTitle, color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(14.dp))
+                                if (names.isEmpty()) {
+                                    Text("还没有本地歌单，点右上角创建歌单", color = Color.White.copy(alpha = 0.62f), fontSize = 14.sp)
+                                    Spacer(Modifier.height(10.dp))
+                                }
+                                names.forEach { name ->
+                                    val playlistTracks = loadCustomPlaylistTracks(playerPrefs, name)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            if (item == null) {
+                                                onToast("当前没有歌曲")
+                                            } else {
+                                                val added = addTracksToCustomPlaylist(playerPrefs, name, listOf(item.toSavedTrack()))
+                                                UiState.playlistVersion++
+                                                onToast(if (added > 0) "已添加到「$name」" else "这首歌已经在「$name」里了")
+                                            }
+                                            showAddToSheet = false; showMoreSheet = false
+                                        }.padding(vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CoverImage(
+                                            customPlaylistCoverPath(playerPrefs, name).ifBlank { playlistTracks.firstOrNull()?.coverUrl.orEmpty() },
+                                            Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
+                                        )
+                                        Spacer(Modifier.width(14.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Spacer(Modifier.height(3.dp))
+                                            Text("本地歌单 · ${playlistTracks.size} 首", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(24.dp))
+                            }
+
+                        if (showCreateDialog) {
+                            ZyAlertDialog(
+                                icon = Icons.Outlined.LibraryMusic,
+                                title = "创建歌单", hero = true,
+                                confirmText = "创建",
+                                dismissText = "取消",
+                                onDismissRequest = { showCreateDialog = false },
+                                onConfirm = {
+                                    val trimmed = newName.trim()
+                                    if (trimmed.isBlank()) {
+                                        onToast("先输入歌单名称")
+                                    } else if (item == null) {
+                                        onToast("当前没有歌曲")
+                                        showCreateDialog = false
+                                    } else {
+                                        val added = addTracksToCustomPlaylist(playerPrefs, trimmed, listOf(item.toSavedTrack()))
+                                        UiState.playlistVersion++
+                                        names = loadCustomPlaylistNames(playerPrefs)
+                                        showCreateDialog = false
+                                        onToast(if (added > 0) "已添加到「$trimmed」" else "这首歌已经在「$trimmed」里了")
+                                        showAddToSheet = false; showMoreSheet = false
+                                    }
+                                }
+                            ) {
+                                OutlinedTextField(
+                                    value = newName, onValueChange = { newName = it },
+                                    placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
+                                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+
+                            }
+                            else -> {
+                        val item = engine.queue.getOrNull(engine.index)
+                        val isLocalSong = item?.localUri != null || item?.source == "local"
+
+                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CoverImage(engine.currentCover, Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(engine.currentTitle.ifBlank { "未在播放" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            listOf(engine.currentArtist, engine.currentAlbum).filter { it.isNotBlank() }.joinToString(" · "),
+                                            color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(onClick = { showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(22.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                                Spacer(Modifier.height(6.dp))
+                                if (!isLocalSong && item != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            val track = NeteaseTrack(
+                                                id = item.neteaseId ?: 0L, name = item.title, artists = item.artist,
+                                                album = item.album, coverUrl = item.coverUrl, durationMs = engine.durationMs,
+                                                source = item.source, qqMid = item.qqMid, qqMediaMid = item.qqMediaMid,
+                                                extraId = item.extraId
+                                            )
+                                            DownloadManager.enqueue(context.applicationContext, listOf(track), cookie, qqCookie)
+                                                                                showMoreSheet = false
+                                        }.padding(vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Outlined.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                        Spacer(Modifier.width(18.dp))
+                                        Text("下载音乐", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        showTimerSheet = true
+                                    }.padding(vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(18.dp))
+                                    Text("定时停止播放", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Text(
+                                        if (engine.sleepTimerMinutes > 0) "剩余 ${engine.sleepTimerRemainingMinutes()} 分钟" else "未开启",
+                                        color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp
+                                    )
+                                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        showLyricSheet = true
+                                    }.padding(vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Outlined.Lyrics, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(18.dp))
+                                    Text("歌词显示", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Text(
+                                        when (lyricMainMode) { "translation" -> "翻译"; "pronunciation" -> "音译"; else -> "原文" },
+                                        color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp
+                                    )
+                                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        showThemeSheet = true
+                                    }.padding(vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Outlined.Album, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(18.dp))
+                                    Text("播放页主题", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Text(when { posterStyle -> "海报"; md3Style -> "MD3"; else -> "经典" }, color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
+                                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        showAddToSheet = true
+                                    }.padding(vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(18.dp))
+                                    Text("添加到歌单", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
+                                }
+                                Spacer(Modifier.height(18.dp))
+                            }
+
                             }
                         }
                     }
                 }
             }
 
-            if (showLyricSheet) {
-                ModalBottomSheet(
-                    onDismissRequest = { showLyricSheet = false },
-                    containerColor = CardBg,
-                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                    tonalElevation = 0.dp
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("歌词显示", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { showLyricSheet = false }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
-                            }
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
-                        Spacer(Modifier.height(14.dp))
-                        Text("歌词位置", color = Muted, fontSize = 13.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            listOf(
-                                Triple("left", "居左", Icons.Outlined.FormatAlignLeft),
-                                Triple("center", "居中", Icons.Outlined.FormatAlignCenter),
-                                Triple("right", "居右", Icons.Outlined.FormatAlignRight)
-                            ).forEach { (value, label, icon) ->
-                                val selected = lyricAlign == value
-                                Surface(
-                                    color = if (selected) ChipBg else Color.Transparent,
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.weight(1f).clickable {
-                                        lyricAlign = value
-                                        playerPrefs.edit().putString("lyric_align", value).apply()
-                                    }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(vertical = 11.dp),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(icon, contentDescription = null, tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(20.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(label, color = if (selected) Ink else Muted, fontSize = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(18.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("歌词字号", color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                            Text("${(lyricFontScale * 100).toInt()}%", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Slider(
-                            value = lyricFontScale,
-                            onValueChange = { lyricFontScale = it },
-                            onValueChangeFinished = { playerPrefs.edit().putFloat("lyric_font_scale", lyricFontScale).apply() },
-                            valueRange = 0.7f..1.5f,
-                            steps = 15,
-                            colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text("主歌词", color = Muted, fontSize = 13.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            listOf("original" to "原文", "translation" to "翻译", "pronunciation" to "音译").forEach { (value, label) ->
-                                val selected = lyricMainMode == value
-                                Surface(
-                                    color = if (selected) ChipBg else Color.Transparent,
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.weight(1f).clickable {
-                                        lyricMainMode = value
-                                        playerPrefs.edit().putString("lyric_main_mode", value).apply()
-                                    }
-                                ) {
-                                    Text(
-                                        label,
-                                        color = if (selected) Ink else Muted,
-                                        fontSize = 15.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                        modifier = Modifier.padding(vertical = 11.dp),
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(18.dp))
-                    }
-                }
-            }
             if (showSpeedSheet) {
                 ModalBottomSheet(
                     onDismissRequest = { showSpeedSheet = false },
@@ -14520,207 +14727,6 @@ fun NowPlayingScreen(
                 }
             }
 
-            if (showTimerSheet) {
-                var showCustomTimerDialog by remember { mutableStateOf(false) }
-                var timerNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-                LaunchedEffect(showTimerSheet) {
-                    while (showTimerSheet) {
-                        timerNowMs = System.currentTimeMillis()
-                        delay(1000)
-                    }
-                }
-                val timerRemaining = if (engine.sleepTimerEndMs > timerNowMs) ((engine.sleepTimerEndMs - timerNowMs + 59_999L) / 60_000L).toInt() else 0
-                var customMinutes by remember { mutableIntStateOf(if (engine.sleepTimerMinutes > 0) (((engine.sleepTimerRemainingMinutes() + 4) / 5) * 5).coerceIn(5, 180) else 30) }
-                ModalBottomSheet(
-                    onDismissRequest = { showTimerSheet = false },
-                    containerColor = CardBg,
-                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                    tonalElevation = 0.dp
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("定时停止播放", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { showTimerSheet = false }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            if (engine.sleepTimerMinutes > 0) "剩余 $timerRemaining 分钟后停止播放" else "到时间后自动暂停播放",
-                            color = Muted, fontSize = 13.sp
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { showCustomTimerDialog = true }.padding(vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Outlined.Timer, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
-                            Spacer(Modifier.width(18.dp))
-                            Text("自定义", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        listOf(0, 15, 30, 45, 60, 90).forEach { minutes ->
-                            val selected = engine.sleepTimerMinutes == minutes
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    engine.setSleepTimer(minutes)
-                                    onToast(if (minutes == 0) "已关闭定时停止" else "将在 $minutes 分钟后停止播放")
-                                    showTimerSheet = false
-                                }.padding(vertical = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Outlined.Timer, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
-                                Spacer(Modifier.width(18.dp))
-                                Text(if (minutes == 0) "关闭" else "$minutes 分钟后", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                                if (selected) Icon(Icons.Filled.Check, contentDescription = "已选择", tint = VinylOrange)
-                            }
-                        }
-                        Spacer(Modifier.height(18.dp))
-                    }
-                }
-                if (showCustomTimerDialog) {
-                    ZyAlertDialog(
-                        icon = Icons.Outlined.Timer,
-                        title = "自定义定时",
-                        confirmText = "确定",
-                        dismissText = "取消",
-                        onConfirm = {
-                            engine.setSleepTimer(customMinutes)
-                            onToast("将在 $customMinutes 分钟后停止播放")
-                            showCustomTimerDialog = false
-                            showTimerSheet = false
-                        },
-                        onDismissRequest = { showCustomTimerDialog = false }
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                            Surface(
-                                color = ChipBg,
-                                shape = CircleShape,
-                                modifier = Modifier.size(44.dp).clickable { customMinutes = (customMinutes - 5).coerceAtLeast(5) }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text("−", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            Spacer(Modifier.width(22.dp))
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("$customMinutes", color = Ink, fontSize = 52.sp, fontWeight = FontWeight.Bold)
-                                Text("分钟后停止", color = Muted, fontSize = 13.sp)
-                            }
-                            Spacer(Modifier.width(22.dp))
-                            Surface(
-                                color = ChipBg,
-                                shape = CircleShape,
-                                modifier = Modifier.size(44.dp).clickable { customMinutes = (customMinutes + 5).coerceAtMost(180) }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text("+", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Slider(
-                            value = customMinutes.toFloat(),
-                            onValueChange = { customMinutes = (it / 5).toInt() * 5 },
-                            valueRange = 5f..180f,
-                            steps = 34,
-                            colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
-                        )
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            Text("5 分钟", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                            Text("3 小时", color = Muted, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-            if (showAddToSheet) {
-                val item = engine.queue.getOrNull(engine.index)
-                var newName by remember { mutableStateOf("") }
-                var showCreateDialog by remember { mutableStateOf(false) }
-                var names by remember { mutableStateOf(loadCustomPlaylistNames(playerPrefs)) }
-                ModalBottomSheet(
-                    onDismissRequest = { showAddToSheet = false },
-                    containerColor = CardBg,
-                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                    tonalElevation = 0.dp
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("添加到歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            Text("创建歌单", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { showCreateDialog = true }.padding(vertical = 6.dp))
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(engine.currentTitle, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(14.dp))
-                        if (names.isEmpty()) {
-                            Text("还没有本地歌单，点右上角创建歌单", color = Muted, fontSize = 14.sp)
-                            Spacer(Modifier.height(10.dp))
-                        }
-                        names.forEach { name ->
-                            val playlistTracks = loadCustomPlaylistTracks(playerPrefs, name)
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    if (item == null) {
-                                        onToast("当前没有歌曲")
-                                    } else {
-                                        val added = addTracksToCustomPlaylist(playerPrefs, name, listOf(item.toSavedTrack()))
-                                        UiState.playlistVersion++
-                                        onToast(if (added > 0) "已添加到「$name」" else "这首歌已经在「$name」里了")
-                                    }
-                                    showAddToSheet = false
-                                }.padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CoverImage(
-                                    customPlaylistCoverPath(playerPrefs, name).ifBlank { playlistTracks.firstOrNull()?.coverUrl.orEmpty() },
-                                    Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
-                                )
-                                Spacer(Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Spacer(Modifier.height(3.dp))
-                                    Text("本地歌单 · ${playlistTracks.size} 首", color = Muted, fontSize = 13.sp)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(24.dp))
-                    }
-                }
-                if (showCreateDialog) {
-                    ZyAlertDialog(
-                        icon = Icons.Outlined.LibraryMusic,
-                        title = "创建歌单", hero = true,
-                        confirmText = "创建",
-                        dismissText = "取消",
-                        onDismissRequest = { showCreateDialog = false },
-                        onConfirm = {
-                            val trimmed = newName.trim()
-                            if (trimmed.isBlank()) {
-                                onToast("先输入歌单名称")
-                            } else if (item == null) {
-                                onToast("当前没有歌曲")
-                                showCreateDialog = false
-                            } else {
-                                val added = addTracksToCustomPlaylist(playerPrefs, trimmed, listOf(item.toSavedTrack()))
-                                UiState.playlistVersion++
-                                names = loadCustomPlaylistNames(playerPrefs)
-                                showCreateDialog = false
-                                onToast(if (added > 0) "已添加到「$trimmed」" else "这首歌已经在「$trimmed」里了")
-                                showAddToSheet = false
-                            }
-                        }
-                    ) {
-                        OutlinedTextField(
-                            value = newName, onValueChange = { newName = it },
-                            placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
-                            shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-            }
 
             if (showQualitySheet) {
                 val isPlugin = engine.qualityLabel.startsWith("插件")

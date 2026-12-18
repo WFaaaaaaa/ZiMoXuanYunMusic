@@ -78,7 +78,8 @@ internal class LyricPlaybackClock {
             }
             hard -> {
                 // A pause must not redraw a frame that the play clock has already passed.
-                val corrected = if (playStateChanged && !discontinuity && lastOutputMs != Long.MIN_VALUE) {
+                val corrected = if (playStateChanged && !discontinuity && !backward && lastOutputMs != Long.MIN_VALUE &&
+                    lastOutputMs - positionMs <= BACKWARD_JITTER_MS) {
                     maxOf(positionMs, lastOutputMs)
                 } else positionMs
                 timeValueMs = corrected.coerceAtLeast(0L).toDouble()
@@ -86,7 +87,7 @@ internal class LyricPlaybackClock {
                 rate = 1.0
                 // A confirmed backward correction must be visible even if the projection has
                 // already caught up enough to fall back inside the 120 ms monotonic guard.
-                forceBackwardOutput = followOutput && playing && lastOutputMs != Long.MIN_VALUE &&
+                forceBackwardOutput = followOutput && lastOutputMs != Long.MIN_VALUE &&
                     corrected < lastOutputMs
             }
             !playing -> {
@@ -94,7 +95,11 @@ internal class LyricPlaybackClock {
                 // later value, but accept a newer authoritative paused position (for
                 // example a scrub that arrived without a generation change) immediately.
                 val visible = lastOutputMs.takeUnless { it == Long.MIN_VALUE }?.toDouble() ?: projected
-                timeValueMs = maxOf(projected, positionMs.toDouble(), visible).coerceAtLeast(0.0)
+                timeValueMs = if (visible - positionMs > BACKWARD_JITTER_MS || projected - positionMs > BACKWARD_JITTER_MS) {
+                    positionMs.toDouble()
+                } else {
+                    maxOf(projected, positionMs.toDouble(), visible)
+                }.coerceAtLeast(0.0)
                 timeAtMs = nowMs
                 rate = 1.0
             }
@@ -117,8 +122,7 @@ internal class LyricPlaybackClock {
 
     fun position(nowMs: Long, lastDispatchedMs: Long): Long {
         val projected = project(nowMs)
-        if (!playing) forceBackwardOutput = false
-        if (playing && forceBackwardOutput) {
+        if (forceBackwardOutput) {
             forceBackwardOutput = false
             lastOutputMs = projected
             return projected
