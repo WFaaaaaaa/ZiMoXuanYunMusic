@@ -46,6 +46,22 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_music_info" />
         </receiver>
+        <receiver android:name=".MusicWidget2x2Provider" android:exported="false" android:label="ZYMusic 播放 2×2">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_music_2x2_info" />
+        </receiver>
+        <receiver android:name=".MusicWidget4x1Provider" android:exported="false" android:label="ZYMusic 播放 4×1">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_music_4x1_info" />
+        </receiver>
+        <receiver android:name=".MusicWidget4x2Provider" android:exported="false" android:label="ZYMusic 播放 4×2">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_music_4x2_info" />
+        </receiver>
+        <receiver android:name=".MusicWidget4x4Provider" android:exported="false" android:label="ZYMusic 播放 4×4">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_music_4x4_info" />
+        </receiver>
         <service
             android:name=".PlaybackService"
             android:exported="false"

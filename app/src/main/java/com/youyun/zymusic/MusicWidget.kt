@@ -24,19 +24,19 @@ object MusicWidget {
                 .putBoolean("widget_playing", playing)
                 .apply()
             val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(ComponentName(context, MusicWidgetProvider::class.java))
-            if (ids.isEmpty()) return
+            val targets = widgetTargets(context, manager)
+            if (targets.isEmpty()) return
             val bitmap = if (cover.isNotBlank()) ImageCache.cached(cover) else null
-            ids.forEach { id ->
-                manager.updateAppWidget(id, buildViews(context, title, artist, playing, bitmap))
+            targets.forEach { (id, layout) ->
+                manager.updateAppWidget(id, buildViews(context, title, artist, playing, bitmap, layout))
             }
             if (cover.isNotBlank() && bitmap == null) {
                 Thread {
                     val loaded = runCatching { ImageCache.load(context.applicationContext, cover) }.getOrNull()
                     if (loaded != null) {
                         val scaled = scaleBitmap(loaded)
-                        ids.forEach { id ->
-                            manager.updateAppWidget(id, buildViews(context, title, artist, playing, scaled))
+                        targets.forEach { (id, layout) ->
+                            manager.updateAppWidget(id, buildViews(context, title, artist, playing, scaled, layout))
                         }
                     }
                 }.start()
@@ -74,17 +74,31 @@ object MusicWidget {
         return PendingIntent.getBroadcast(context, requestCode, intent, flags)
     }
 
+    fun widgetTargets(context: Context, manager: AppWidgetManager): List<Pair<Int, Int>> {
+        val providers = listOf(
+            MusicWidgetProvider::class.java to R.layout.widget_music,
+            MusicWidget2x2Provider::class.java to R.layout.widget_music_2x2,
+            MusicWidget4x1Provider::class.java to R.layout.widget_music_4x1,
+            MusicWidget4x2Provider::class.java to R.layout.widget_music_4x2,
+            MusicWidget4x4Provider::class.java to R.layout.widget_music_4x4
+        )
+        return providers.flatMap { (cls, layout) ->
+            manager.getAppWidgetIds(ComponentName(context, cls)).map { it to layout }
+        }
+    }
+
     fun buildViews(
         context: Context,
         title: String,
         artist: String,
         playing: Boolean,
-        cover: Bitmap?
+        cover: Bitmap?,
+        layout: Int = R.layout.widget_music
     ): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_music)
+        val views = RemoteViews(context.packageName, layout)
         val prefs = context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
         val monet = prefs.getBoolean("monet_enabled", false) && Build.VERSION.SDK_INT >= 31
-        if (monet) {
+        if (false && monet) {
             runCatching {
                 val ink = context.getColor(android.R.color.system_neutral1_900)
                 val muted = context.getColor(android.R.color.system_neutral2_600)
@@ -110,8 +124,10 @@ object MusicWidget {
         )
         if (cover != null) {
             views.setImageViewBitmap(R.id.widget_cover, scaleBitmap(cover))
+            runCatching { views.setImageViewBitmap(R.id.widget_bg_image, scaleBitmap(cover)) }
         } else {
             views.setImageViewResource(R.id.widget_cover, R.drawable.app_icon)
+            runCatching { views.setImageViewResource(R.id.widget_bg_image, R.drawable.app_icon) }
         }
         val openIntent = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -128,7 +144,7 @@ object MusicWidget {
     }
 }
 
-class MusicWidgetProvider : AppWidgetProvider() {
+open class MusicWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         MusicWidget.refreshFromPrefs(context)
     }
@@ -151,3 +167,8 @@ class MusicWidgetProvider : AppWidgetProvider() {
         }
     }
 }
+
+class MusicWidget2x2Provider : MusicWidgetProvider()
+class MusicWidget4x1Provider : MusicWidgetProvider()
+class MusicWidget4x2Provider : MusicWidgetProvider()
+class MusicWidget4x4Provider : MusicWidgetProvider()

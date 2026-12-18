@@ -12570,6 +12570,28 @@ fun QrLoginDialog(onDismiss: () -> Unit, onSuccess: (String) -> Unit, onToast: (
     }
 }
 
+@Composable
+fun TileCoverBackground(engine: PlayerEngine, modifier: Modifier = Modifier) {
+    val covers = remember(engine.queue, engine.currentCover) {
+        (listOf(engine.currentCover) + engine.queue.map { it.coverUrl }).filter { it.isNotBlank() }.distinct().ifEmpty { listOf("") }
+    }
+    BoxWithConstraints(modifier.background(Color.Black)) {
+        val cols = 4
+        val cell = maxWidth / cols
+        val rows = kotlin.math.ceil((maxHeight / cell).toDouble()).toInt().coerceAtLeast(1)
+        Column(Modifier.fillMaxSize()) {
+            repeat(rows) { r ->
+                Row(Modifier.fillMaxWidth().height(cell)) {
+                    repeat(cols) { c ->
+                        CoverImage(covers[(r * cols + c) % covers.size], Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.18f), Color.Black.copy(alpha = 0.42f), Color.Black.copy(alpha = 0.72f)))))
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingScreen(
@@ -12617,7 +12639,8 @@ fun NowPlayingScreen(
     val clipboard = LocalClipboardManager.current
     val posterStyle = playerStyle == "poster"
     val md3Style = playerStyle == "md3"
-    val flow = flowBackground || posterStyle || md3Style
+    val tileStyle = playerStyle == "tile"
+    val flow = flowBackground || posterStyle || md3Style || tileStyle
     val coverPalette = rememberCoverPalette(engine.currentCover)
     val playerTitleColor = if (flow) Color.White else Ink
     val playerSubColor = if (flow) Color.White.copy(alpha = 0.65f) else Muted
@@ -13819,7 +13842,7 @@ fun NowPlayingScreen(
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
         Box(
             modifier = Modifier.fillMaxSize().background(
-                if (md3Style || posterStyle) Brush.verticalGradient(
+                if (md3Style || posterStyle || tileStyle) Brush.verticalGradient(
                     listOf(coverPalette.vibrant.copy(alpha = expansion), coverPalette.vibrant.copy(alpha = expansion))
                 )
                 else if (flow) Brush.verticalGradient(
@@ -13830,7 +13853,10 @@ fun NowPlayingScreen(
                 )
             )
         ) {
-            if (flow && !posterStyle && !md3Style) {
+            if (tileStyle) {
+                TileCoverBackground(engine, Modifier.fillMaxSize().alpha(expansion))
+            }
+            if (flow && !posterStyle && !md3Style && !tileStyle) {
                 FlowCoverBackground(
                     coverUrl = engine.currentCover,
                     playing = engine.playing,
@@ -13888,7 +13914,7 @@ fun NowPlayingScreen(
             }
             val playerLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
                 android.content.res.Configuration.ORIENTATION_LANDSCAPE
-            val posterPortrait = (posterStyle || md3Style) && !playerLandscape
+            val posterPortrait = (posterStyle || md3Style || tileStyle) && !playerLandscape
             Column(
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer { alpha = chromeAlpha }
@@ -13916,7 +13942,7 @@ fun NowPlayingScreen(
                         }
                     } else if (posterStyle) {
                         PosterPlayerLayout()
-                    } else if (md3Style) {
+                    } else if (md3Style || tileStyle) {
                         Md3PlayerLayout()
                     } else {
                     val largeCoverSize = minOf(maxWidth, (maxHeight - 360.dp).coerceAtLeast(180.dp))
@@ -14255,11 +14281,12 @@ fun NowPlayingScreen(
                                     listOf(
                                         Triple("classic", "经典", "theme_classic.jpg.b64"),
                                         Triple("poster", "海报", "theme_poster.jpg.b64"),
-                                        Triple("md3", "MD3", "theme_md3.jpg.b64")
+                                        Triple("md3", "MD3", "theme_md3.jpg.b64"),
+                                        Triple("tile", "平铺封面", "")
                                     ).forEach { (value, label, asset) ->
                                         val selected = playerStyle == value
                                         val preview = remember(asset) {
-                                            runCatching {
+                                            if (asset.isBlank()) null else runCatching {
                                                 val text = context.assets.open(asset).bufferedReader().use { it.readText() }
                                                 val bytes = android.util.Base64.decode(text, android.util.Base64.DEFAULT)
                                                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
@@ -14281,6 +14308,9 @@ fun NowPlayingScreen(
                                                         contentScale = ContentScale.Crop,
                                                         modifier = Modifier.fillMaxSize()
                                                     )
+                                                }
+                                                if (asset.isBlank()) {
+                                                    Column(Modifier.fillMaxSize()) { repeat(5) { r -> Row(Modifier.weight(1f)) { repeat(3) { c -> CoverImage(engine.queue.getOrNull((r * 3 + c) % maxOf(1, engine.queue.size))?.coverUrl ?: engine.currentCover, Modifier.weight(1f).fillMaxHeight()) } } } }
                                                 }
                                                 if (selected) {
                                                     Box(
@@ -14665,7 +14695,7 @@ fun NowPlayingScreen(
                                     Icon(Icons.Outlined.Album, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
                                     Spacer(Modifier.width(18.dp))
                                     Text("播放页主题", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                                    Text(when { posterStyle -> "海报"; md3Style -> "MD3"; else -> "经典" }, color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
+                                    Text(when { posterStyle -> "海报"; md3Style -> "MD3"; tileStyle -> "平铺封面"; else -> "经典" }, color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
                                     Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
                                 }
                                 Row(
