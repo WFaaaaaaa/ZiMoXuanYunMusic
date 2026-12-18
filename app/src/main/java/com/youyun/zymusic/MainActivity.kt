@@ -12629,7 +12629,8 @@ fun TileCoverWall(
                         if (d < bestDist) { bestDist = d; bestX = tx; bestY = ty }
                     }
                 }
-                if (bestDist > 1f) {
+                val needsReturn = bestDist > 1f
+                if (needsReturn) {
                     returning = true
                     val startX = panX
                     val startY = panY
@@ -12645,6 +12646,7 @@ fun TileCoverWall(
                 anchorIndex = engine.index.coerceIn(0, count - 1)
                 panX = 0f
                 panY = 0f
+                if (needsReturn) delay(3000)
             } else {
                 anchorIndex = 0
                 panX = 0f
@@ -12661,8 +12663,19 @@ fun TileCoverWall(
                     .pointerInput(count, anchorIndex) {
                         detectTapGestures { offset ->
                             if (cellPx > 1f && engine.queue.isNotEmpty()) {
-                                val col = kotlin.math.round((offset.x - focusX - panX) / cellPx).toInt()
-                                val row = kotlin.math.round((offset.y - focusY - panY) / cellPx).toInt()
+                                var col = kotlin.math.round((offset.x - focusX - panX) / cellPx).toInt()
+                                var row = kotlin.math.round((offset.y - focusY - panY) / cellPx).toInt()
+                                val centerCol = kotlin.math.round(-panX / cellPx).toInt()
+                                val centerRow = kotlin.math.round(-panY / cellPx).toInt()
+                                val centerTileX = focusX + centerCol * cellPx + panX
+                                val centerTileY = focusY + centerRow * cellPx + panY
+                                val centerDist = kotlin.math.hypot(centerTileX - focusX, centerTileY - focusY) / cellPx
+                                val centerScale = 1f + 0.83f * (1f - (centerDist / 0.7071f)).coerceIn(0f, 1f)
+                                val centerHalf = cellPx * centerScale / 2f
+                                if (kotlin.math.abs(offset.x - centerTileX) <= centerHalf && kotlin.math.abs(offset.y - centerTileY) <= centerHalf) {
+                                    col = centerCol
+                                    row = centerRow
+                                }
                                 val idx = ((anchorIndex + col + row * stride) % count + count) % count
                                 localTick++
                                 if (idx != engine.index) {
@@ -12733,6 +12746,24 @@ fun TileCoverWall(
                 )
             )
         )
+        val centerCol = kotlin.math.round(-panX / cellValuePx).toInt()
+        val centerRow = kotlin.math.round(-panY / cellValuePx).toInt()
+        val centerItemIndex = ((anchorIndex + centerCol + centerRow * stride) % count + count) % count
+        val centerTileX = focusValueX + centerCol * cellValuePx + panX
+        val centerTileY = focusValueY + centerRow * cellValuePx + panY
+        val centerDistCells = kotlin.math.hypot(centerTileX - focusValueX, centerTileY - focusValueY) / cellValuePx
+        val centerScale = 1f + 0.83f * (1f - (centerDistCells / 0.7071f)).coerceIn(0f, 1f)
+        val centerSizePx = cellValuePx * centerScale
+        Box(
+            modifier = Modifier
+                .offset { IntOffset((centerTileX - centerSizePx / 2f).toInt(), (centerTileY - centerSizePx / 2f).toInt()) }
+                .size(cell * centerScale)
+                .shadow(24.dp, RoundedCornerShape(12.dp), clip = false)
+                .clip(RoundedCornerShape(12.dp))
+                .border(2.dp, Color.White.copy(alpha = 0.90f), RoundedCornerShape(12.dp))
+        ) {
+            CoverImage(items[centerItemIndex].coverUrl, Modifier.fillMaxSize())
+        }
     }
 }
 
@@ -13994,6 +14025,11 @@ fun NowPlayingScreen(
         }
     }
 
+    val tileWallAlpha by animateFloatAsState(
+        if (tileStyle && tileWallActive) 1f else 0f,
+        tween(650, easing = FastOutSlowInEasing),
+        label = "tile-wall-alpha"
+    )
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
         Box(
             modifier = Modifier.fillMaxSize().background(
@@ -14009,7 +14045,6 @@ fun NowPlayingScreen(
             )
         ) {
             if (tileStyle) {
-                val tileWallAlpha by animateFloatAsState(if (tileWallActive) 1f else 0f, tween(420), label = "tile-wall-alpha")
                 TileCoverWall(
                     engine,
                     enabled = !showLyrics && !showQueue && expansion > 0.95f,
@@ -14022,12 +14057,12 @@ fun NowPlayingScreen(
                     modifier = Modifier.fillMaxSize().alpha(expansion * tileWallAlpha)
                 )
             }
-            if (flow && !posterStyle && !md3Style && (!tileStyle || !tileWallActive)) {
+            if (flow && !posterStyle && !md3Style && (!tileStyle || tileWallAlpha < 0.99f)) {
                 FlowCoverBackground(
                     coverUrl = engine.currentCover,
                     playing = engine.playing,
                     active = active,
-                    modifier = Modifier.fillMaxSize().alpha(expansion)
+                    modifier = Modifier.fillMaxSize().alpha(expansion * if (tileStyle) 1f - tileWallAlpha else 1f)
                 )
             }
             val playerStatusPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -14219,7 +14254,7 @@ fun NowPlayingScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .offset(y = coverTop + largeCoverSize + 22.dp)
-                                .alpha((1f - morph) * if (tileStyle && tileWallActive) 0f else 1f),
+                                .alpha((1f - morph) * if (tileStyle) 1f - tileWallAlpha else 1f),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -14255,12 +14290,12 @@ fun NowPlayingScreen(
                         modifier = Modifier
                             .size(largeCoverSize)
                             .graphicsLayer(
-                                scaleX = coverScale,
-                                scaleY = coverScale,
-                                translationX = coverTranslationX,
-                                translationY = coverTranslationY,
+                                scaleX = coverScale * if (tileStyle) 0.94f + 0.06f * (1f - tileWallAlpha) else 1f,
+                                scaleY = coverScale * if (tileStyle) 0.94f + 0.06f * (1f - tileWallAlpha) else 1f,
+                                translationX = coverTranslationX + if (tileStyle) with(density) { largeCoverSize.toPx() } * 0.03f * tileWallAlpha else 0f,
+                                translationY = coverTranslationY + if (tileStyle) with(density) { largeCoverSize.toPx() } * 0.03f * tileWallAlpha else 0f,
                                 transformOrigin = TransformOrigin(0f, 0f),
-                                alpha = if (tileStyle && tileWallActive) 0f else 1f
+                                alpha = if (tileStyle) 1f - tileWallAlpha else 1f
                             )
                             .then(
                                 if (tileStyle && !showLyrics && !showQueue) Modifier.pointerInput(Unit) {
