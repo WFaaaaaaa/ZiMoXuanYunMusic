@@ -2789,6 +2789,15 @@ fun ZYMusicApp() {
     var zyCreated by remember { mutableStateOf(prefs.getString("zy_created", "") ?: "") }
     var zyPro by remember { mutableStateOf(prefs.getBoolean("zy_pro", false)) }
     var zyAnnouncement by remember { mutableStateOf<JSONObject?>(null) }
+    var zyUpdate by remember { mutableStateOf<JSONObject?>(null) }
+    LaunchedEffect(Unit) {
+        val vc = runCatching {
+            val pi = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode.toInt() else @Suppress("DEPRECATION") pi.versionCode
+        }.getOrDefault(0)
+        val json = runCatching { withContext(Dispatchers.IO) { zyApiJson("update&version_code=" + vc) } }.getOrNull()
+        if (json != null && json.optBoolean("has_update")) zyUpdate = json
+    }
     fun kickZyLogin(msg: String) {
         zyToken = ""; zyName = ""; zyAvatar = ""; zyEmail = ""; zyCreated = ""; zyPro = false; zyPro = false
         prefs.edit().remove("zy_token").remove("zy_pro").remove("zy_name").remove("zy_avatar").remove("zy_email").remove("zy_created").apply()
@@ -4246,6 +4255,23 @@ fun ZYMusicApp() {
             SplashScreen()
         }
 
+        zyUpdate?.let { upd ->
+            val force = upd.optBoolean("force_update")
+            ZyAlertDialog(
+                icon = Icons.Filled.Notifications,
+                title = "发现新版本 " + upd.optString("version"),
+                confirmText = "立即更新",
+                dismissText = if (force) null else "稍后再说",
+                onConfirm = {
+                    val url = upd.optString("download_url")
+                    if (url.isNotBlank()) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    if (!force) zyUpdate = null
+                },
+                onDismissRequest = { if (!force) zyUpdate = null }
+            ) {
+                ZyDialogBodyText(upd.optString("changelog").ifBlank { "有新版本可用" })
+            }
+        }
         zyAnnouncement?.let { ann ->
             ZyAlertDialog(
                 icon = Icons.Filled.Notifications,
