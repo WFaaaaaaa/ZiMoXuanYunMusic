@@ -13,6 +13,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
@@ -253,6 +255,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MenuDefaults
@@ -348,6 +351,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -2098,7 +2102,18 @@ class PlayerEngine {
             runCatching { oldPlayer?.release() }
             val ctx = AppContextHolder.context
             val sodaStream = pendingSoda?.takeIf { it.encrypted && it.url == source.toString() }
-            val renderersFactory = DefaultRenderersFactory(ctx)
+            val renderersFactory = object : DefaultRenderersFactory(ctx) {
+                @androidx.media3.common.util.UnstableApi
+                override fun buildAudioSink(
+                    context: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean
+                ): AudioSink = DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(VocalAudioProcessor()))
+                    .build()
+            }
             if (sodaStream == null) renderersFactory
                 .setMediaCodecSelector(MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
                     val infos = MediaCodecUtil.getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
@@ -4263,7 +4278,8 @@ fun ZYMusicApp() {
                             if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                         },
                             onToast = { toast = it },
-                            onClose = { popRoute() }
+                            onClose = { popRoute() },
+                            onGoModels = { push(AppRoute.Settings("models")) }
                         )
                     }
                 }
@@ -8987,6 +9003,7 @@ fun SettingsScreen(
                             "about" -> "关于"
                             "thanks" -> "特别鸣谢"
                             "source" -> "音源"
+                            "models" -> "模型"
                             "debug" -> "DebugGing"
                             else -> "设置"
                         },
@@ -9014,6 +9031,7 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.MusicNote, "状态栏歌词", if (statusLyricsEnabled) "已开启" else "已关闭") { settingsPage = "statuslyrics" }
                             SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + when (musicSource) { "qq" -> "QQ音乐"; "kugou" -> "酷狗"; "kuwo" -> "酷我"; "soda" -> "汽水音乐"; "bilibili" -> "哔哩哔哩"; "both" -> "综合"; else -> "网易云" } + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
                             SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { pluginRepoOpen = false; settingsPage = "plugins" }
+                            SettingsEntryRow(Icons.Outlined.GraphicEq, "模型", VocalSeparation.appliedModel(context)?.name ?: "人声分离") { settingsPage = "models" }
                         }
                     }
                     Spacer(Modifier.height(24.dp))
@@ -9033,6 +9051,115 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+                if (page == "models") {
+                    VocalSeparation.init(context)
+                    SectionTitle("人声分离模型")
+                    Text(
+                        "模型在本机运行，不上传音频。当前设备可用的排在前面，下载后点应用，再到播放页三点抽屉里调节人声和伴奏。",
+                        color = Muted, fontSize = 13.sp, lineHeight = 20.sp
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    val sortedModels = VocalSeparation.models.sortedByDescending {
+                        VocalSeparation.modelAvailable(context, it).first
+                    }
+                    sortedModels.forEach { model ->
+                        val downloaded = VocalSeparation.isDownloaded(context, model)
+                        val applied = VocalSeparation.appliedModelId == model.id && downloaded
+                        val (available, availableNote) = VocalSeparation.modelAvailable(context, model)
+                        val downloading = VocalSeparation.downloadingId == model.id
+                        Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(18.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(model.name, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    if (applied) {
+                                        Surface(color = VinylOrange, shape = RoundedCornerShape(999.dp)) {
+                                            Text("使用中", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(model.note, color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    if (available) availableNote else availableNote,
+                                    color = if (available) Muted else Color(0xFFE5484D), fontSize = 12.sp
+                                )
+                                if (downloading) {
+                                    Spacer(Modifier.height(12.dp))
+                                    LinearProgressIndicator(
+                                        progress = { VocalSeparation.downloadProgress },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = VinylOrange
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("下载中 ${(VocalSeparation.downloadProgress * 100).roundToInt()}%", color = Muted, fontSize = 12.sp)
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (!downloaded) {
+                                        Surface(
+                                            color = if (available && VocalSeparation.downloadingId.isEmpty()) VinylOrange else ChipBg,
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier.weight(1f).clickable(enabled = available && VocalSeparation.downloadingId.isEmpty()) {
+                                                VocalSeparation.download(context, model) { error ->
+                                                    scope.launch {
+                                                        if (error.isBlank()) {
+                                                            VocalSeparation.apply(context, model)
+                                                            onToast("模型已下载并应用")
+                                                        } else onToast(error)
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Text(
+                                                if (downloading) "下载中" else "下载并应用",
+                                                color = if (available) Color.White else Muted,
+                                                fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                                modifier = Modifier.padding(vertical = 12.dp)
+                                            )
+                                        }
+                                    } else {
+                                        if (!applied) {
+                                            Surface(
+                                                color = VinylOrange, shape = RoundedCornerShape(999.dp),
+                                                modifier = Modifier.weight(1f).clickable {
+                                                    VocalSeparation.apply(context, model)
+                                                    onToast("已应用${model.name}")
+                                                }
+                                            ) {
+                                                Text("应用", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 12.dp))
+                                            }
+                                        }
+                                        Surface(
+                                            color = ChipBg, shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier.weight(1f).clickable {
+                                                VocalSeparation.delete(context, model)
+                                                onToast("已删除${model.name}")
+                                            }
+                                        ) {
+                                            Text("删除", color = Color(0xFFE5484D), fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 12.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(18.dp)) {
+                            Text("NPU 模型", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(6.dp))
+                            Text("约 200MB，骁龙 Hexagon 专用，安卓 12 以上。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text(VocalSeparation.npuNote(), color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        "设备：${Build.SUPPORTED_ABIS.firstOrNull() ?: "未知"} · 内存约 ${"%.1f".format(VocalSeparation.totalRamGb(context))}GB · 安卓 ${Build.VERSION.RELEASE}",
+                        color = Muted, fontSize = 12.sp
+                    )
                 }
                 if (page == "about") {
                     AboutSettingsContent(
@@ -12946,6 +13073,7 @@ fun NowPlayingScreen(
     onPluginQualityChange: (String) -> Unit = {},
     onToast: (String) -> Unit,
     onClose: () -> Unit,
+    onGoModels: () -> Unit = {},
     onHandleDrag: (Float) -> Unit = {},
     onHandleRelease: (Float) -> Unit = {}
 ) {
@@ -12960,6 +13088,7 @@ fun NowPlayingScreen(
     var showAddToSheet by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showThemeSheet by rememberSaveable { mutableStateOf(false) }
+    var showVocalSheet by rememberSaveable { mutableStateOf(false) }
     var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
     var playerStyle by rememberSaveable { mutableStateOf("classic") }
     var lyricAlign by rememberSaveable { mutableStateOf("left") }
@@ -13018,8 +13147,9 @@ fun NowPlayingScreen(
         }
     }
 
-    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet)) {
+    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet || showVocalSheet)) {
         when {
+            showVocalSheet -> showVocalSheet = false
             showSpeedSheet -> showSpeedSheet = false
             showThemeSheet -> showThemeSheet = false
             showQueueSheet -> showQueueSheet = false
@@ -14309,8 +14439,8 @@ fun NowPlayingScreen(
                     } else if (md3Style) {
                         Md3PlayerLayout()
                     } else {
-                    val largeCoverSize = minOf(maxWidth, (maxHeight - 360.dp).coerceAtLeast(180.dp))
-                    val coverTop = (maxHeight - 236.dp - largeCoverSize - 104.dp).coerceAtLeast(8.dp)
+                    val largeCoverSize = minOf(maxWidth, (maxHeight - 392.dp).coerceAtLeast(180.dp))
+                    val coverTop = (maxHeight - 386.dp - largeCoverSize).coerceAtLeast(8.dp)
                     val density = androidx.compose.ui.platform.LocalDensity.current
                     val morphScale = (56f / largeCoverSize.value) * morph + (1f - morph)
                     val pauseFactor = 1f - (1f - pauseScale) * (1f - morph)
@@ -14480,7 +14610,7 @@ fun NowPlayingScreen(
                         CoverImage(engine.currentCover, Modifier.fillMaxSize())
                     }
 
-                Column(modifier = Modifier.fillMaxWidth().height(if (!tileStyle || !tileWallActive) 284.dp else 236.dp).align(Alignment.BottomCenter)) {
+                Column(modifier = Modifier.fillMaxWidth().height(if (!tileStyle || !tileWallActive) 300.dp else 236.dp).align(Alignment.BottomCenter)) {
                 AnimatedVisibility(
                     visible = !showLyrics || lyricsControlsVisible,
                     enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 },
@@ -14553,7 +14683,11 @@ fun NowPlayingScreen(
                         Icon(painterResource(R.drawable.ic_player_next), contentDescription = "下一首", tint = playerIconColor, modifier = Modifier.size(44.dp))
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                if (!tileStyle || !tileWallActive) {
+                    Spacer(Modifier.height(12.dp))
+                    PlayerVolumeRow(flow = flow, iconColor = playerIconDimColor)
+                }
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -14590,10 +14724,6 @@ fun NowPlayingScreen(
                         )
                     }
                 }
-                if (!tileStyle || !tileWallActive) {
-                    Spacer(Modifier.height(10.dp))
-                    PlayerVolumeRow(flow = flow, iconColor = playerIconDimColor)
-                }
                 Spacer(Modifier.height(6.dp))
             }
 
@@ -14604,18 +14734,19 @@ fun NowPlayingScreen(
                 }
 
 
-            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet) {
+            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet) {
                 val moreSheetPage = when {
                     showThemeSheet -> "theme"
                     showLyricSheet -> "lyric"
                     showTimerSheet -> "timer"
                     showAddToSheet -> "add"
+                    showVocalSheet -> "vocal"
                     else -> "more"
                 }
                 ModalBottomSheet(
                     onDismissRequest = {
                         showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
-                        showTimerSheet = false; showAddToSheet = false
+                        showTimerSheet = false; showAddToSheet = false; showVocalSheet = false
                     },
                     containerColor = Color(0xFF1B1B1D),
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -14804,6 +14935,110 @@ fun NowPlayingScreen(
                                 Spacer(Modifier.height(18.dp))
                             }
 
+                            }
+                            "vocal" -> {
+                            val appliedModel = VocalSeparation.appliedModel(context)
+                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { showVocalSheet = false }) {
+                                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                    Text("人声分离", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { showVocalSheet = false; showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(24.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                if (appliedModel == null) {
+                                    Text(
+                                        "还没有可用的人声分离模型。先到设置-模型下载并应用一个模型，回来就能调节人声和伴奏。",
+                                        color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp, lineHeight = 21.sp
+                                    )
+                                    Spacer(Modifier.height(18.dp))
+                                    Surface(
+                                        color = VinylOrange, shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            showVocalSheet = false; showMoreSheet = false; onGoModels()
+                                        }
+                                    ) {
+                                        Text(
+                                            "去下载模型", color = Color.White, fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 14.dp)
+                                        )
+                                    }
+                                } else {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("开启人声分离", color = Color.White, fontSize = 16.sp)
+                                            Text(
+                                                "当前模型：${appliedModel.name}，本机处理不上传音频",
+                                                color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp
+                                            )
+                                        }
+                                        IosSwitch(checked = VocalSeparation.enabled) {
+                                            VocalSeparation.setEnabled(context, it)
+                                        }
+                                    }
+                                    Spacer(Modifier.height(18.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("人声", color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                        Text("${(VocalSeparation.vocalGain * 100).roundToInt()}%", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Slider(
+                                        value = VocalSeparation.vocalGain,
+                                        onValueChange = { VocalSeparation.setGains(context, it, VocalSeparation.accompGain) },
+                                        valueRange = 0f..1.5f,
+                                        colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("伴奏", color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                        Text("${(VocalSeparation.accompGain * 100).roundToInt()}%", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Slider(
+                                        value = VocalSeparation.accompGain,
+                                        onValueChange = { VocalSeparation.setGains(context, VocalSeparation.vocalGain, it) },
+                                        valueRange = 0f..1.5f,
+                                        colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        listOf(
+                                            Triple("原声", 1f, 1f),
+                                            Triple("伴奏", 0f, 1f),
+                                            Triple("清唱", 1f, 0f)
+                                        ).forEach { (label, vocal, accomp) ->
+                                            val selected = VocalSeparation.vocalGain == vocal && VocalSeparation.accompGain == accomp
+                                            Surface(
+                                                color = if (selected) Color(0xFF2C2C2E) else Color.Transparent,
+                                                shape = RoundedCornerShape(999.dp),
+                                                modifier = Modifier.weight(1f).clickable {
+                                                    VocalSeparation.setEnabled(context, true)
+                                                    VocalSeparation.setGains(context, vocal, accomp)
+                                                }
+                                            ) {
+                                                Text(
+                                                    label,
+                                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
+                                                    fontSize = 15.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(vertical = 11.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (VocalSeparation.status.isNotBlank()) {
+                                        Spacer(Modifier.height(12.dp))
+                                        Text(VocalSeparation.status, color = Color(0xFFFF9F0A), fontSize = 13.sp, lineHeight = 19.sp)
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        "开启后播放会先缓冲几秒做分离；跟不上时自动播放原声，不会卡歌。",
+                                        color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, lineHeight = 18.sp
+                                    )
+                                }
+                            }
                             }
                             "timer" -> {
                         var showCustomTimerDialog by remember { mutableStateOf(false) }
@@ -15066,6 +15301,22 @@ fun NowPlayingScreen(
                                     Text("歌词显示", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
                                     Text(
                                         when (lyricMainMode) { "translation" -> "翻译"; "pronunciation" -> "音译"; else -> "原文" },
+                                        color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp
+                                    )
+                                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        showVocalSheet = true
+                                    }.padding(vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(18.dp))
+                                    Text("人声分离", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Text(
+                                        if (VocalSeparation.appliedModel(context) == null) "未下载模型"
+                                        else if (VocalSeparation.enabled) "已开启" else "未开启",
                                         color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp
                                     )
                                     Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))

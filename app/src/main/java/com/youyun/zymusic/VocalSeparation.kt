@@ -1,0 +1,614 @@
+package com.youyun.zymusic
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioProcessor
+import org.pytorch.executorch.EValue
+import org.pytorch.executorch.Module
+import org.pytorch.executorch.Tensor
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.security.MessageDigest
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+data class VocalModel(
+    val id: String,
+    val name: String,
+    val tier: String,
+    val fileName: String,
+    val sizeBytes: Long,
+    val sha256: String,
+    val fftSize: Int,
+    val hop: Int,
+    val bins: Int,
+    val frames: Int,
+    val memoryMb: Int,
+    val note: String
+) {
+    val windowFrames: Int get() = (frames - 1) * hop
+}
+
+object VocalSeparation {
+    private const val RELEASE_BASE =
+        "https://github.com/cwuom/NeriPlayer/releases/download/vocal-separation-v3/"
+    val models = listOf(
+        VocalModel(
+            "nvs-m-v1", "标准模型", "standard", "nvs-m-v1.pte", 26636672L,
+            "ec4d847ff9dd4ec3f5d56d9dcb8f80bfca0de9ff04e52a5d8a39749a9a28e756",
+            4096, 1024, 2048, 256, 115, "约 25.4MB，老设备和安卓 10 可用，推荐先装这个"
+        ),
+        VocalModel(
+            "nvs-p-v4", "极致模型", "ultra", "nvs-p-v4.pte", 109215552L,
+            "3308408247610e8c73da6eaa558ad5363163280e8b5a128ef0c7100f6e18bc6c",
+            2048, 441, 1024, 768, 315, "约 104MB，分离更干净，运算量大得多，低端机可能跟不上"
+        )
+    )
+
+    var enabled by mutableStateOf(false)
+    var vocalGain by mutableFloatStateOf(1f)
+    var accompGain by mutableFloatStateOf(1f)
+    var appliedModelId by mutableStateOf("")
+    var status by mutableStateOf("")
+    var downloadingId by mutableStateOf("")
+    var downloadProgress by mutableFloatStateOf(0f)
+    private var initialized = false
+
+    fun init(context: Context) {
+        if (initialized) return
+        initialized = true
+        val prefs = context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+        enabled = prefs.getBoolean("vocal_enabled", false)
+        vocalGain = prefs.getFloat("vocal_gain", 1f)
+        accompGain = prefs.getFloat("accomp_gain", 1f)
+        appliedModelId = prefs.getString("vocal_model", "") ?: ""
+    }
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+
+    fun setEnabled(context: Context, value: Boolean) {
+        init(context); enabled = value
+        prefs(context).edit().putBoolean("vocal_enabled", value).apply()
+    }
+
+    fun setGains(context: Context, vocal: Float, accomp: Float) {
+        init(context); vocalGain = vocal; accompGain = accomp
+        prefs(context).edit().putFloat("vocal_gain", vocal).putFloat("accomp_gain", accomp).apply()
+    }
+
+    fun modelDir(context: Context): File = File(context.filesDir, "vocal-models").apply { mkdirs() }
+    fun modelFile(context: Context, model: VocalModel): File = File(modelDir(context), model.fileName)
+    fun isDownloaded(context: Context, model: VocalModel): Boolean {
+        val f = modelFile(context, model)
+        return f.isFile && f.length() == model.sizeBytes
+    }
+
+    fun appliedModel(context: Context): VocalModel? {
+        init(context)
+        return models.firstOrNull { it.id == appliedModelId && isDownloaded(context, it) }
+    }
+
+    fun apply(context: Context, model: VocalModel) {
+        init(context); appliedModelId = model.id; status = ""
+        prefs(context).edit().putString("vocal_model", model.id).apply()
+        VocalEngine.resetModel()
+    }
+
+    fun delete(context: Context, model: VocalModel) {
+        modelFile(context, model).delete()
+        if (appliedModelId == model.id) {
+            appliedModelId = ""
+            prefs(context).edit().remove("vocal_model").apply()
+            VocalEngine.resetModel()
+        }
+    }
+
+    fun totalRamGb(context: Context): Double {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return info.totalMem / 1073741824.0
+    }
+
+    fun cpuSupported(): Boolean =
+        Build.SUPPORTED_ABIS.any { it == "arm64-v8a" || it == "x86_64" }
+
+    fun modelAvailable(context: Context, model: VocalModel): Pair<Boolean, String> {
+        if (!cpuSupported()) return false to "当前设备架构不支持"
+        if (model.tier == "ultra" && totalRamGb(context) < 5.5)
+            return false to "内存不足，极致模型需要约 6GB 以上内存"
+        return true to if (model.tier == "standard") "当前设备可用" else "当前设备可用，运算量大"
+    }
+
+    fun npuNote(): String {
+        val soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL ?: "" else Build.HARDWARE ?: ""
+        val snapdragon = soc.startsWith("SM8", true) || soc.startsWith("SM7", true)
+        return when {
+            Build.VERSION.SDK_INT < 31 -> "NPU 版需要安卓 12 以上，当前设备不可用"
+            !snapdragon -> "NPU 版只支持骁龙 Hexagon，当前设备不可用"
+            else -> "NPU 版运行库暂未内置，先用 CPU 模型"
+        }
+    }
+
+    fun download(context: Context, model: VocalModel, onDone: (String) -> Unit) {
+        if (downloadingId.isNotEmpty()) return
+        downloadingId = model.id
+        downloadProgress = 0f
+        Thread {
+            var error = ""
+            try {
+                val target = modelFile(context, model)
+                val tmp = File(modelDir(context), model.fileName + ".part")
+                val conn = URL(RELEASE_BASE + model.fileName).openConnection() as HttpURLConnection
+                conn.connectTimeout = 20000
+                conn.readTimeout = 60000
+                conn.setRequestProperty("User-Agent", "ZYMusic")
+                conn.instanceFollowRedirects = true
+                if (conn.responseCode !in 200..299) throw IllegalStateException("下载失败 HTTP ${conn.responseCode}")
+                val total = if (conn.contentLengthLong > 0) conn.contentLengthLong else model.sizeBytes
+                conn.inputStream.use { input ->
+                    tmp.outputStream().use { output ->
+                        val buf = ByteArray(1 shl 16)
+                        var done = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            output.write(buf, 0, n)
+                            done += n
+                            downloadProgress = (done.toFloat() / total).coerceIn(0f, 1f)
+                        }
+                    }
+                }
+                if (tmp.length() != model.sizeBytes) throw IllegalStateException("文件大小不对，请重试")
+                val digest = MessageDigest.getInstance("SHA-256")
+                tmp.inputStream().use { input ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        digest.update(buf, 0, n)
+                    }
+                }
+                val hash = digest.digest().joinToString("") { "%02x".format(it) }
+                if (hash != model.sha256) {
+                    tmp.delete()
+                    throw IllegalStateException("文件校验不通过，请重试")
+                }
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) throw IllegalStateException("保存模型失败")
+            } catch (e: Exception) {
+                error = e.message ?: "下载失败"
+            }
+            downloadingId = ""
+            downloadProgress = 0f
+            onDone(error)
+        }.apply { isDaemon = true }.start()
+    }
+}
+
+private class Fft(private val size: Int) {
+    private val rev = IntArray(size)
+    private val cosT = FloatArray(size / 2)
+    private val sinT = FloatArray(size / 2)
+
+    init {
+        var bits = 0
+        while ((1 shl bits) < size) bits++
+        for (i in 0 until size) {
+            var r = 0
+            var v = i
+            repeat(bits) { r = (r shl 1) or (v and 1); v = v shr 1 }
+            rev[i] = r
+        }
+        for (i in 0 until size / 2) {
+            val a = -2.0 * PI * i / size
+            cosT[i] = cos(a).toFloat()
+            sinT[i] = sin(a).toFloat()
+        }
+    }
+
+    fun transform(re: FloatArray, im: FloatArray, inverse: Boolean) {
+        for (i in 0 until size) {
+            val j = rev[i]
+            if (j > i) {
+                var t = re[i]; re[i] = re[j]; re[j] = t
+                t = im[i]; im[i] = im[j]; im[j] = t
+            }
+        }
+        var len = 2
+        while (len <= size) {
+            val step = size / len
+            val half = len / 2
+            var base = 0
+            while (base < size) {
+                for (k in 0 until half) {
+                    val wr = cosT[k * step]
+                    val wi = if (inverse) -sinT[k * step] else sinT[k * step]
+                    val a = base + k
+                    val b = a + half
+                    val xr = re[b] * wr - im[b] * wi
+                    val xi = re[b] * wi + im[b] * wr
+                    re[b] = re[a] - xr
+                    im[b] = im[a] - xi
+                    re[a] += xr
+                    im[a] += xi
+                }
+                base += len
+            }
+            len = len shl 1
+        }
+        if (inverse) {
+            val scale = 1f / size
+            for (i in 0 until size) { re[i] *= scale; im[i] *= scale }
+        }
+    }
+}
+
+private class SpectrumCodec(private val model: VocalModel) {
+    private val fft = Fft(model.fftSize)
+    private val window = FloatArray(model.fftSize) {
+        (0.5 - 0.5 * cos(2.0 * PI * it / model.fftSize)).toFloat()
+    }
+    private val inverseEnvelope = FloatArray(model.windowFrames)
+    val spectrum: FloatBuffer = ByteBuffer
+        .allocateDirect(4 * model.bins * model.frames * 4)
+        .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private val re = FloatArray(model.fftSize)
+    private val im = FloatArray(model.fftSize)
+    private val padded = FloatArray(model.windowFrames + model.fftSize)
+
+    init {
+        val envelope = DoubleArray(model.windowFrames + model.fftSize)
+        for (f in 0 until model.frames) {
+            val start = f * model.hop
+            for (n in 0 until model.fftSize) {
+                val w = window[n].toDouble()
+                envelope[start + n] += w * w
+            }
+        }
+        val pad = model.fftSize / 2
+        for (i in 0 until model.windowFrames) {
+            val e = envelope[pad + i]
+            inverseEnvelope[i] = if (e > 1e-8) (1.0 / e).toFloat() else 0f
+        }
+    }
+
+    fun analyze(stereo: FloatArray): Float {
+        var sum = 0.0
+        for (v in stereo) sum += v.toDouble() * v
+        val rms = sqrt(sum / max(1, stereo.size)).toFloat()
+        val gain = 0.1f / max(rms, 1e-3f)
+        val pad = model.fftSize / 2
+        val planeSize = model.bins * model.frames
+        spectrum.clear()
+        for (channel in 0..1) {
+            for (i in 0 until model.windowFrames) padded[pad + i] = stereo[i * 2 + channel] * gain
+            for (i in 0 until pad) {
+                padded[i] = padded[2 * pad - i]
+                padded[pad + model.windowFrames + i] = padded[pad + model.windowFrames - 2 - i]
+            }
+            for (f in 0 until model.frames) {
+                val start = f * model.hop
+                for (n in 0 until model.fftSize) {
+                    re[n] = padded[start + n] * window[n]
+                    im[n] = 0f
+                }
+                fft.transform(re, im, false)
+                for (bin in 0 until model.bins) {
+                    spectrum.put(channel * planeSize + bin * model.frames + f, re[bin])
+                    spectrum.put((2 + channel) * planeSize + bin * model.frames + f, im[bin])
+                }
+            }
+        }
+        spectrum.rewind()
+        return gain
+    }
+
+    fun synthesize(estimate: FloatBuffer, gain: Float, output: FloatArray) {
+        val pad = model.fftSize / 2
+        val planeSize = model.bins * model.frames
+        val scale = 1f / gain
+        for (channel in 0..1) {
+            padded.fill(0f)
+            for (f in 0 until model.frames) {
+                re.fill(0f); im.fill(0f)
+                for (bin in 0 until model.bins) {
+                    re[bin] = estimate.get(channel * planeSize + bin * model.frames + f)
+                    im[bin] = estimate.get((2 + channel) * planeSize + bin * model.frames + f)
+                }
+                for (bin in 1 until model.fftSize / 2) {
+                    re[model.fftSize - bin] = re[bin]
+                    im[model.fftSize - bin] = -im[bin]
+                }
+                fft.transform(re, im, true)
+                val start = f * model.hop
+                for (n in 0 until model.fftSize) padded[start + n] += re[n] * window[n]
+            }
+            for (i in 0 until model.windowFrames) {
+                output[i * 2 + channel] = padded[pad + i] * inverseEnvelope[i] * scale
+            }
+        }
+    }
+}
+
+object VocalEngine {
+    @Volatile private var module: Module? = null
+    @Volatile private var codec: SpectrumCodec? = null
+    @Volatile private var loadedPath = ""
+    private val lock = Any()
+
+    fun resetModel() {
+        synchronized(lock) {
+            runCatching { module?.destroy() }
+            module = null; codec = null; loadedPath = ""
+        }
+    }
+
+    fun separate(context: Context, model: VocalModel, stereo: FloatArray): FloatArray {
+        synchronized(lock) {
+            val file = VocalSeparation.modelFile(context, model)
+            if (loadedPath != file.absolutePath || module == null) {
+                runCatching { module?.destroy() }
+                val threads = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4)
+                val loaded = Module.load(file.absolutePath, Module.LOAD_MODE_MMAP, threads)
+                loaded.loadMethod("forward")
+                module = loaded
+                codec = SpectrumCodec(model)
+                loadedPath = file.absolutePath
+            }
+            val c = codec!!
+            val gain = c.analyze(stereo)
+            val shape = longArrayOf(1L, 4L, model.bins.toLong(), model.frames.toLong())
+            val result = module!!.forward(EValue.from(Tensor.fromBlob(c.spectrum, shape)))
+            val tensor = result.firstOrNull()?.toTensor() ?: error("模型没有返回结果")
+            val expected = 4 * model.bins * model.frames
+            check(tensor.numel() == expected.toLong()) { "模型输出大小不对" }
+            val buffer = (tensor.getRawDataBuffer() as? FloatBuffer)?.takeIf { it.isDirect }
+                ?: ByteBuffer.allocateDirect(expected * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                    .also { tensor.copyDataInto(it) }
+            val output = FloatArray(model.windowFrames * 2)
+            c.synthesize(buffer, gain, output)
+            return output
+        }
+    }
+}
+
+@UnstableApi
+class VocalAudioProcessor : AudioProcessor {
+    private var format = AudioProcessor.AudioFormat.NOT_SET
+    private var passthrough = true
+    private val lock = Object()
+    private val ringSize = 1 shl 21
+    private val orig = FloatArray(ringSize * 2)
+    private val vocal = FloatArray(ringSize * 2)
+    private val weight = FloatArray(ringSize)
+    private var inTotal = 0L
+    private var outTotal = 0L
+    private var finalized = 0L
+    private var nextWindow = 0L
+    private var generation = 0L
+    private var endOfStream = false
+    private var worker: Thread? = null
+    private var outBuffer: ByteBuffer = EMPTY
+    @Volatile private var failed = false
+    @Volatile private var stopped = false
+
+    override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        format = inputAudioFormat
+        passthrough = inputAudioFormat.channelCount !in 1..2 ||
+            (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
+                inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) ||
+            inputAudioFormat.sampleRate !in 22050..192000
+        stopped = false
+        flush()
+        return inputAudioFormat
+    }
+
+    override fun isActive(): Boolean = format != AudioProcessor.AudioFormat.NOT_SET
+
+    private fun separating(): Boolean {
+        if (passthrough || failed) return false
+        val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return false
+        VocalSeparation.init(ctx)
+        return VocalSeparation.enabled &&
+            VocalSeparation.vocalGain != VocalSeparation.accompGain &&
+            VocalSeparation.appliedModel(ctx) != null
+    }
+
+    private fun windowInputFrames(model: VocalModel): Long =
+        (model.windowFrames.toDouble() * format.sampleRate / 44100.0).roundToInt().toLong()
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val bytesPerFrame = format.channelCount * if (format.encoding == C.ENCODING_PCM_FLOAT) 4 else 2
+        if (bytesPerFrame <= 0) return
+        val frames = inputBuffer.remaining() / bytesPerFrame
+        synchronized(lock) {
+            for (i in 0 until frames) {
+                val idx = ((inTotal + i) % ringSize).toInt() * 2
+                var l: Float
+                var r: Float
+                if (format.encoding == C.ENCODING_PCM_FLOAT) {
+                    l = inputBuffer.float
+                    r = if (format.channelCount == 2) inputBuffer.float else l
+                } else {
+                    l = inputBuffer.short / 32768f
+                    r = if (format.channelCount == 2) inputBuffer.short / 32768f else l
+                }
+                orig[idx] = l; orig[idx + 1] = r
+                vocal[idx] = 0f; vocal[idx + 1] = 0f
+                weight[((inTotal + i) % ringSize).toInt()] = 0f
+            }
+            inTotal += frames
+            if (separating()) ensureWorker()
+            lock.notifyAll()
+        }
+    }
+
+    private fun ensureWorker() {
+        if (worker?.isAlive == true) return
+        worker = Thread {
+            while (true) {
+                var job: Triple<Long, Long, VocalModel>? = null
+                synchronized(lock) {
+                    while (job == null) {
+                        if (stopped || !separating()) return@Thread
+                        val ctx = AppContextHolder.context
+                        val model = VocalSeparation.appliedModel(ctx) ?: return@Thread
+                        val win = windowInputFrames(model)
+                        val advance = win / 2
+                        if (nextWindow < outTotal - advance) {
+                            nextWindow = outTotal - advance
+                            if (finalized < outTotal) finalized = outTotal
+                        }
+                        if (nextWindow + win <= inTotal) {
+                            job = Triple(nextWindow, generation, model)
+                        } else {
+                            try { lock.wait(200) } catch (_: InterruptedException) { return@Thread }
+                        }
+                    }
+                }
+                val (start, gen, model) = job!!
+                try {
+                    val win = windowInputFrames(model)
+                    val stereo = FloatArray(model.windowFrames * 2)
+                    synchronized(lock) {
+                        for (i in 0 until model.windowFrames) {
+                            val pos = start + i.toDouble() * win / model.windowFrames
+                            val base = pos.toLong()
+                            val frac = (pos - base).toFloat()
+                            val a = (base % ringSize).toInt() * 2
+                            val b = ((base + 1) % ringSize).toInt() * 2
+                            stereo[i * 2] = orig[a] * (1 - frac) + orig[b] * frac
+                            stereo[i * 2 + 1] = orig[a + 1] * (1 - frac) + orig[b + 1] * frac
+                        }
+                    }
+                    val separated = VocalEngine.separate(AppContextHolder.context, model, stereo)
+                    synchronized(lock) {
+                        if (gen == generation) {
+                            for (j in 0 until win.toInt()) {
+                                val frame = start + j
+                                if (frame < outTotal) continue
+                                val pos = j.toDouble() * model.windowFrames / win
+                                val base = pos.toInt().coerceAtMost(model.windowFrames - 2)
+                                val frac = (pos - base).toFloat()
+                                val w = sin(PI * j / win).let { (it * it).toFloat() }
+                                val idx = (frame % ringSize).toInt() * 2
+                                vocal[idx] += (separated[base * 2] * (1 - frac) + separated[(base + 1) * 2] * frac) * w
+                                vocal[idx + 1] += (separated[base * 2 + 1] * (1 - frac) + separated[(base + 1) * 2 + 1] * frac) * w
+                                weight[(frame % ringSize).toInt()] += w
+                            }
+                            val advance = win / 2
+                            nextWindow = start + advance
+                            if (finalized < start + advance) finalized = start + advance
+                            VocalSeparation.status = ""
+                        }
+                        lock.notifyAll()
+                    }
+                } catch (e: Throwable) {
+                    failed = true
+                    VocalSeparation.status = "人声分离失败，已播放原声：${e.message ?: e.javaClass.simpleName}"
+                    synchronized(lock) { finalized = inTotal; lock.notifyAll() }
+                    return@Thread
+                }
+            }
+        }.apply { isDaemon = true; name = "vocal-separation"; start() }
+    }
+
+    override fun queueEndOfStream() {
+        synchronized(lock) { endOfStream = true; lock.notifyAll() }
+    }
+
+    override fun getOutput(): ByteBuffer {
+        if (outBuffer.hasRemaining()) return outBuffer
+        synchronized(lock) {
+            val sep = separating()
+            var available = if (sep) min(inTotal, finalized) else inTotal
+            if (sep) {
+                val ctx = AppContextHolder.context
+                val model = VocalSeparation.appliedModel(ctx)
+                if (model != null) {
+                    val win = windowInputFrames(model)
+                    if (inTotal - outTotal > win + win / 2 && available <= outTotal) {
+                        available = inTotal - win
+                    }
+                }
+            }
+            if (endOfStream) available = inTotal
+            val frames = min(available - outTotal, 8192L).toInt()
+            if (frames <= 0) return EMPTY
+            val bytesPerFrame = format.channelCount * if (format.encoding == C.ENCODING_PCM_FLOAT) 4 else 2
+            val buffer = ByteBuffer.allocateDirect(frames * bytesPerFrame).order(ByteOrder.nativeOrder())
+            val vocalGain = VocalSeparation.vocalGain
+            val accompGain = VocalSeparation.accompGain
+            for (i in 0 until frames) {
+                val frame = outTotal + i
+                val idx = (frame % ringSize).toInt() * 2
+                val w = weight[(frame % ringSize).toInt()]
+                var l = orig[idx]
+                var r = orig[idx + 1]
+                if (sep && w > 0.05f) {
+                    val vl = vocal[idx] / w
+                    val vr = vocal[idx + 1] / w
+                    l = accompGain * l + (vocalGain - accompGain) * vl
+                    r = accompGain * r + (vocalGain - accompGain) * vr
+                } else if (VocalSeparation.enabled && vocalGain == accompGain) {
+                    l *= vocalGain; r *= vocalGain
+                }
+                if (format.encoding == C.ENCODING_PCM_FLOAT) {
+                    buffer.putFloat(l.coerceIn(-1f, 1f))
+                    if (format.channelCount == 2) buffer.putFloat(r.coerceIn(-1f, 1f))
+                } else {
+                    buffer.putShort((l.coerceIn(-1f, 1f) * 32767f).roundToInt().toShort())
+                    if (format.channelCount == 2) buffer.putShort((r.coerceIn(-1f, 1f) * 32767f).roundToInt().toShort())
+                }
+            }
+            outTotal += frames
+            buffer.flip()
+            outBuffer = buffer
+            lock.notifyAll()
+            return outBuffer
+        }
+    }
+
+    override fun isEnded(): Boolean = synchronized(lock) {
+        endOfStream && outTotal >= inTotal && !outBuffer.hasRemaining()
+    }
+
+    override fun flush() {
+        synchronized(lock) {
+            inTotal = 0; outTotal = 0; finalized = 0; nextWindow = 0
+            endOfStream = false
+            failed = false
+            generation++
+            outBuffer = EMPTY
+            lock.notifyAll()
+        }
+    }
+
+    override fun reset() {
+        stopped = true
+        flush()
+        format = AudioProcessor.AudioFormat.NOT_SET
+    }
+
+    companion object {
+        private val EMPTY: ByteBuffer = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder())
+    }
+}
