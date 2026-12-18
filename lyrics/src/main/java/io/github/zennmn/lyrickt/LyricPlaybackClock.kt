@@ -53,7 +53,7 @@ internal class LyricPlaybackClock {
             positionMs < lastSampleMs - BACKWARD_JITTER_MS
         if (backward && backwardCandidateAtMs == Long.MIN_VALUE) backwardCandidateAtMs = nowMs
         if (!backward || discontinuity || playStateChanged) backwardCandidateAtMs = Long.MIN_VALUE
-        val holdSingleBackwardSample = backward && !discontinuity && backwardCandidateAtMs != Long.MIN_VALUE &&
+        val holdSingleBackwardSample = playing && backward && !discontinuity && backwardCandidateAtMs != Long.MIN_VALUE &&
             nowMs - backwardCandidateAtMs < BACKWARD_CONFIRM_MS
         val confirmedBackward = backward && !discontinuity && !holdSingleBackwardSample
         val stationary = lastSampleMs != Long.MIN_VALUE && positionMs == lastSampleMs
@@ -124,7 +124,8 @@ internal class LyricPlaybackClock {
             return projected
         }
         // Pausing must not redraw a frame that the play clock has already passed.
-        if (!playing && lastDispatchedMs != Long.MIN_VALUE) {
+        if (!playing && lastDispatchedMs != Long.MIN_VALUE &&
+            lastDispatchedMs - projected <= BACKWARD_JITTER_MS) {
             val output = maxOf(projected, lastDispatchedMs)
             lastOutputMs = if (lastOutputMs == Long.MIN_VALUE) output else maxOf(lastOutputMs, output)
             return output
