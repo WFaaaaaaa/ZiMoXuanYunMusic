@@ -333,10 +333,15 @@ object LxPluginEngine {
             if (qualitys != null) {
                 for (i in 0 until qualitys.length()) declared.add(qualitys.optString(i))
             }
+            val qualityRank = listOf("128k", "320k", "flac", "flac24bit")
+            val preferRank = qualityRank.indexOf(preferQuality).takeIf { it >= 0 } ?: 1
             val quality = when {
                 declared.contains(preferQuality) -> preferQuality
-                declared.contains("320k") -> "320k"
-                declared.isNotEmpty() -> declared.first()
+                declared.isNotEmpty() -> declared
+                    .filter { qualityRank.indexOf(it) in 0..preferRank }
+                    .maxByOrNull { qualityRank.indexOf(it) }
+                    ?: declared.minByOrNull { qualityRank.indexOf(it).takeIf { r -> r >= 0 } ?: Int.MAX_VALUE }
+                    ?: declared.first()
                 else -> preferQuality
             }
             val cleanInfo = JSONObject(musicInfo.toString())
