@@ -1288,50 +1288,66 @@ object StatusBarLyricsOverlay {
     private var currentText: String = ""
     private var currentWidthPx: Int = 0
     private var currentTextSizeSp: Float = 13f
-    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var scrollOffsetPx = 0
+    private var currentColorArgb: Int = Int.MIN_VALUE
+    private var currentXDp: Float = Float.NaN
+    private var currentYDp: Float = Float.NaN
+    private var scrollOffsetPx = 0f
     private var scrollMaxPx = 0
-    private var scrollHoldTicks = 0
-    private val scrollRunnable = object : Runnable {
-        override fun run() {
+    private var scrollStartNanos = 0L
+    private var scrollResetAtNanos = 0L
+    private var scrollCallbackPosted = false
+    private val scrollCallback = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            scrollCallbackPosted = false
             val view = textView ?: return
             if (scrollMaxPx <= 0) return
-            if (scrollHoldTicks > 0) {
-                scrollHoldTicks--
-            } else {
-                scrollOffsetPx += 2
-                if (scrollOffsetPx >= scrollMaxPx) {
-                    scrollOffsetPx = scrollMaxPx
-                    scrollHoldTicks = 60
-                    view.scrollTo(scrollOffsetPx, 0)
-                    handler.postDelayed({
-                        scrollOffsetPx = 0
-                        scrollHoldTicks = 40
-                        textView?.scrollTo(0, 0)
-                        handler.postDelayed(this, 30L)
-                    }, 900L)
-                    return
+            if (scrollResetAtNanos > 0L) {
+                if (frameTimeNanos >= scrollResetAtNanos) {
+                    scrollResetAtNanos = 0L
+                    scrollOffsetPx = 0f
+                    scrollStartNanos = frameTimeNanos + 1_200_000_000L
+                    view.scrollTo(0, 0)
                 }
-                view.scrollTo(scrollOffsetPx, 0)
+            } else if (frameTimeNanos >= scrollStartNanos) {
+                val elapsedSeconds = (frameTimeNanos - scrollStartNanos) / 1_000_000_000f
+                scrollOffsetPx = elapsedSeconds * 67f
+                if (scrollOffsetPx >= scrollMaxPx) {
+                    scrollOffsetPx = scrollMaxPx.toFloat()
+                    scrollResetAtNanos = frameTimeNanos + 900_000_000L
+                }
+                view.scrollTo(scrollOffsetPx.toInt(), 0)
             }
-            handler.postDelayed(this, 30L)
+            postScrollCallback()
+        }
+    }
+
+    private fun postScrollCallback() {
+        if (!scrollCallbackPosted && scrollMaxPx > 0) {
+            scrollCallbackPosted = true
+            android.view.Choreographer.getInstance().postFrameCallback(scrollCallback)
         }
     }
 
     private fun stopScroll() {
-        handler.removeCallbacks(scrollRunnable)
-        scrollOffsetPx = 0
+        android.view.Choreographer.getInstance().removeFrameCallback(scrollCallback)
+        scrollCallbackPosted = false
+        scrollOffsetPx = 0f
         scrollMaxPx = 0
-        scrollHoldTicks = 0
+        scrollStartNanos = 0L
+        scrollResetAtNanos = 0L
         textView?.scrollTo(0, 0)
     }
 
     fun show(context: Context, text: String, colorArgb: Int, xDp: Float, yDp: Float, widthDp: Float, textSizeSp: Float = 13f) {
         if (!AndroidSettings.canDrawOverlays(context)) return
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
         val density = context.resources.displayMetrics.density
         val widthPx = (widthDp * density).toInt().coerceAtLeast(1)
-        val view = textView ?: android.widget.TextView(context.applicationContext).apply {
+        val existing = textView
+        if (existing != null && existing.parent != null && text == currentText && widthPx == currentWidthPx &&
+            textSizeSp == currentTextSizeSp && colorArgb == currentColorArgb && xDp == currentXDp && yDp == currentYDp
+        ) return
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+        val view = existing ?: android.widget.TextView(context.applicationContext).apply {
             textSize = 13f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             maxLines = 1
@@ -1353,13 +1369,18 @@ object StatusBarLyricsOverlay {
             currentText = text
             view.text = text
         }
-        view.setTextColor(colorArgb)
-        val measuredTextPx = view.paint.measureText(text)
-        val availableTextPx = widthPx - view.paddingLeft - view.paddingRight
-        view.gravity = if (measuredTextPx > availableTextPx) {
-            android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-        } else {
-            android.view.Gravity.CENTER
+        if (colorArgb != currentColorArgb) {
+            currentColorArgb = colorArgb
+            view.setTextColor(colorArgb)
+        }
+        if (textChanged || widthChanged || sizeChanged) {
+            val measuredTextPx = view.paint.measureText(text)
+            val availableTextPx = widthPx - view.paddingLeft - view.paddingRight
+            view.gravity = if (measuredTextPx > availableTextPx) {
+                android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+            } else {
+                android.view.Gravity.CENTER
+            }
         }
         val lp = params ?: android.view.WindowManager.LayoutParams(
             widthPx,
@@ -1375,6 +1396,8 @@ object StatusBarLyricsOverlay {
         lp.gravity = android.view.Gravity.TOP or android.view.Gravity.START
         lp.x = (xDp * density).toInt()
         lp.y = (yDp * density).toInt()
+        currentXDp = xDp
+        currentYDp = yDp
         runCatching {
             if (view.parent == null) wm.addView(view, lp) else wm.updateViewLayout(view, lp)
         }
@@ -1385,8 +1408,8 @@ object StatusBarLyricsOverlay {
             val availablePx = widthPx - view.paddingLeft - view.paddingRight
             scrollMaxPx = (textWidthPx - availablePx).coerceAtLeast(0)
             if (scrollMaxPx > 0) {
-                scrollHoldTicks = 40
-                handler.postDelayed(scrollRunnable, 30L)
+                scrollStartNanos = System.nanoTime() + 1_200_000_000L
+                postScrollCallback()
             }
         }
     }
@@ -1396,6 +1419,9 @@ object StatusBarLyricsOverlay {
         currentText = ""
         currentWidthPx = 0
         currentTextSizeSp = 13f
+        currentColorArgb = Int.MIN_VALUE
+        currentXDp = Float.NaN
+        currentYDp = Float.NaN
         val view = textView ?: return
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
         runCatching { if (view.parent != null) wm.removeView(view) }
@@ -2941,7 +2967,7 @@ fun ZYMusicApp() {
         engine.manualQualityOverride = false
     }
     var flowBackground by remember { mutableStateOf(prefs.getBoolean("flow_background", true)) }
-    var flowTone by remember { mutableStateOf(prefs.getString("flow_tone", "light") ?: "light") }
+    var flowTone by remember { mutableStateOf(prefs.getString("flow_tone", "dark") ?: "dark") }
     var capsuleTint by remember { mutableStateOf(prefs.getBoolean("capsule_tint", false)) }
     var floatingBottomBar by remember { mutableStateOf(prefs.getBoolean("floating_bottom_bar", false)) }
     var statusLyricsEnabled by remember { mutableStateOf(prefs.getBoolean("status_lyrics_enabled", false)) }
@@ -8839,7 +8865,7 @@ fun SettingsScreen(
     dataSaver: Boolean = false,
     flowBackground: Boolean = true,
     onFlowBackgroundChange: (Boolean) -> Unit = {},
-    flowTone: String = "light",
+    flowTone: String = "dark",
     onFlowToneChange: (String) -> Unit = {},
     capsuleTint: Boolean = false,
     onCapsuleTintChange: (Boolean) -> Unit = {},
@@ -10272,7 +10298,7 @@ private fun BeautySettingsContent(
     onThemeColorChange: (String) -> Unit,
     flowBackground: Boolean = true,
     onFlowBackgroundChange: (Boolean) -> Unit = {},
-    flowTone: String = "light",
+    flowTone: String = "dark",
     onFlowToneChange: (String) -> Unit = {},
     capsuleTint: Boolean = false,
     onCapsuleTintChange: (Boolean) -> Unit = {},
@@ -10659,7 +10685,7 @@ private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: (
     }
     var thanksOpen by remember { mutableStateOf(false) }
     val thanksContext = LocalContext.current
-    SectionTitle("致谢")
+    Spacer(Modifier.height(12.dp))
     Surface(
         color = CardBg, shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth().clickable { thanksOpen = true }
@@ -10697,22 +10723,17 @@ private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: (
                             Triple("松果 SONG", "GPL-3.0", "https://github.com/SongTuT666/Songguo-SONG"),
                             Triple("AuraPlayer", "AGPL-3.0", "https://coldp.github.io/Aura.Player/#motion"),
                             Triple("LyricKt", "AGPL-3.0", "https://github.com/Zennmn/LyricKt"),
-                            Triple("Apple Music-like Lyrics", "AGPL-3.0", "https://github.com/amll-dev/applemusic-like-lyrics"),
                             Triple("Bili_Play_Android", "未声明", "https://github.com/soda-rx/Bili_Play_Android"),
                             Triple("otter-music", "未声明", "https://github.com/DJChanahCJD/otter-music"),
                             Triple("yieyu-music-app", "未声明", "https://github.com/Yieyuqwqs/yieyu-music-app"),
-                            Triple("洛雪音乐 LX Music", "Apache-2.0", "https://github.com/lyswhut/lx-music-mobile"),
-                            Triple("Jetpack Compose", "Apache-2.0", "https://developer.android.com/jetpack/compose"),
-                            Triple("Material Design 3", "Apache-2.0", "https://m3.material.io"),
-                            Triple("AndroidX Media3", "Apache-2.0", "https://github.com/androidx/media"),
-                            Triple("ZXing", "Apache-2.0", "https://github.com/zxing/zxing"),
-                            Triple("Kotlin", "Apache-2.0", "https://kotlinlang.org"),
-                            Triple("bezier-easing", "MIT", "https://github.com/gre/bezier-easing")
+                            Triple("暮光音乐", "", "")
                         ).forEach { (name, license, url) ->
                             Row(
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    runCatching { thanksContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                                }.padding(vertical = 11.dp),
+                                modifier = Modifier.fillMaxWidth().then(
+                                    if (url.isBlank()) Modifier else Modifier.clickable {
+                                        runCatching { thanksContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                    }
+                                ).padding(vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -12909,7 +12930,7 @@ fun NowPlayingScreen(
     active: Boolean = true,
     expansion: Float = 1f,
     flowBackground: Boolean = true,
-    flowTone: String = "light",
+    flowTone: String = "dark",
     engine: PlayerEngine,
     qqCookie: String = "",
     cookie: String,
