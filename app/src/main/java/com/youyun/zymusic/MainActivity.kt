@@ -295,6 +295,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -12572,24 +12573,228 @@ fun QrLoginDialog(onDismiss: () -> Unit, onSuccess: (String) -> Unit, onToast: (
 }
 
 @Composable
-fun TileCoverBackground(engine: PlayerEngine, modifier: Modifier = Modifier) {
-    val covers = remember(engine.queue, engine.currentCover) {
-        (listOf(engine.currentCover) + engine.queue.map { it.coverUrl }).filter { it.isNotBlank() }.distinct().ifEmpty { listOf("") }
+fun TileCoverWall(
+    engine: PlayerEngine,
+    enabled: Boolean,
+    onOpenLyrics: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val items = if (engine.queue.isEmpty()) {
+        listOf(QueueItem(engine.currentTitle, engine.currentArtist, coverUrl = engine.currentCover))
+    } else engine.queue
+    val count = items.size
+    val stride = remember(count) {
+        if (count <= 2) 1 else (2 until count).firstOrNull { java.math.BigInteger.valueOf(it.toLong()).gcd(java.math.BigInteger.valueOf(count.toLong())).toInt() == 1 } ?: 1
     }
-    BoxWithConstraints(modifier.background(Color.Black)) {
-        val cols = 4
-        val cell = maxWidth / cols
-        val rows = kotlin.math.ceil((maxHeight / cell).toDouble()).toInt().coerceAtLeast(1)
-        Column(Modifier.fillMaxSize()) {
-            repeat(rows) { r ->
-                Row(Modifier.fillMaxWidth().height(cell)) {
-                    repeat(cols) { c ->
-                        CoverImage(covers[(r * cols + c) % covers.size], Modifier.weight(1f).fillMaxHeight())
+    var anchorIndex by remember { mutableIntStateOf(engine.index.coerceIn(0, (count - 1).coerceAtLeast(0))) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    var selecting by remember { mutableStateOf(false) }
+    var armed by remember { mutableStateOf(false) }
+    var dwellProgress by remember { mutableFloatStateOf(0f) }
+    var settleTargetX by remember { mutableFloatStateOf(0f) }
+    var settleTargetY by remember { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf(false) }
+    var cellPx by remember { mutableFloatStateOf(1f) }
+    var focusX by remember { mutableFloatStateOf(0f) }
+    var focusY by remember { mutableFloatStateOf(0f) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+
+    LaunchedEffect(engine.index, count) {
+        if (!dragging && !selecting && engine.queue.isNotEmpty()) {
+            anchorIndex = engine.index.coerceIn(0, count - 1)
+            panX = 0f
+            panY = 0f
+        }
+    }
+    LaunchedEffect(settling) {
+        if (settling) {
+            val startX = panX
+            val startY = panY
+            val progress = Animatable(0f)
+            progress.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 300f)) {
+                panX = startX + (settleTargetX - startX) * value
+                panY = startY + (settleTargetY - startY) * value
+            }
+            panX = settleTargetX
+            panY = settleTargetY
+            if (selecting) {
+                anchorIndex = ((anchorIndex - kotlin.math.round(settleTargetX / cellPx).toInt() - kotlin.math.round(settleTargetY / cellPx).toInt() * stride) % count + count) % count
+                panX = 0f
+                panY = 0f
+                if (engine.queue.isNotEmpty() && anchorIndex != engine.index) engine.playAt(anchorIndex)
+                selecting = false
+            }
+            settling = false
+        }
+    }
+
+    val candidateCol = if (cellPx > 1f) kotlin.math.round(-panX / cellPx).toInt() else 0
+    val candidateRow = if (cellPx > 1f) kotlin.math.round(-panY / cellPx).toInt() else 0
+    val candidateIndex = ((anchorIndex + candidateCol + candidateRow * stride) % count + count) % count
+    val candidateDistance = if (cellPx > 1f) {
+        kotlin.math.hypot(panX + candidateCol * cellPx, panY + candidateRow * cellPx) / cellPx
+    } else 1f
+    val candidateWithin = candidateDistance <= 0.36f
+
+    val latestCandidateIndex by rememberUpdatedState(candidateIndex)
+    val latestCandidateCol by rememberUpdatedState(candidateCol)
+    val latestCandidateRow by rememberUpdatedState(candidateRow)
+    val latestArmed by rememberUpdatedState(armed)
+    val latestCellPx by rememberUpdatedState(cellPx)
+    val latestFocusX by rememberUpdatedState(focusX)
+    val latestFocusY by rememberUpdatedState(focusY)
+
+    LaunchedEffect(candidateIndex, dragging, candidateWithin) {
+        armed = false
+        dwellProgress = 0f
+        if (dragging && candidateWithin && candidateIndex != engine.index && engine.queue.isNotEmpty()) {
+            val steps = 40
+            for (step in 1..steps) {
+                delay(50)
+                dwellProgress = step.toFloat() / steps
+            }
+            armed = true
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier.background(Color.Black)
+            .then(
+                if (enabled) Modifier
+                    .pointerInput(count, anchorIndex) {
+                        detectTapGestures { offset ->
+                            if (kotlin.math.hypot(offset.x - latestFocusX, offset.y - latestFocusY) <= latestCellPx * 0.92f) onOpenLyrics()
+                        }
                     }
+                    .pointerInput(count, anchorIndex) {
+                        detectDragGestures(
+                            onDragStart = {
+                                settling = false
+                                dragging = true
+                            },
+                            onDragEnd = {
+                                dragging = false
+                                if (latestArmed && latestCandidateIndex != engine.index && engine.queue.isNotEmpty()) {
+                                    selecting = true
+                                    settleTargetX = -latestCandidateCol * latestCellPx
+                                    settleTargetY = -latestCandidateRow * latestCellPx
+                                } else {
+                                    settleTargetX = 0f
+                                    settleTargetY = 0f
+                                }
+                                armed = false
+                                dwellProgress = 0f
+                                settling = true
+                            },
+                            onDragCancel = {
+                                dragging = false
+                                armed = false
+                                dwellProgress = 0f
+                                settleTargetX = 0f
+                                settleTargetY = 0f
+                                settling = true
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                panX += dragAmount.x
+                                panY += dragAmount.y
+                            }
+                        )
+                    }
+                else Modifier
+            )
+    ) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val cell = maxWidth / 4f
+        val widthPx = with(density) { maxWidth.toPx() }
+        val heightPx = with(density) { maxHeight.toPx() }
+        val cellValuePx = with(density) { cell.toPx() }
+        val focusValueX = widthPx / 2f
+        val focusValueY = heightPx * 0.34f
+        LaunchedEffect(cellValuePx, focusValueX, focusValueY) {
+            cellPx = cellValuePx
+            focusX = focusValueX
+            focusY = focusValueY
+        }
+        val minCol = kotlin.math.floor((-focusValueX - panX) / cellValuePx).toInt() - 1
+        val maxCol = kotlin.math.ceil((widthPx - focusValueX - panX) / cellValuePx).toInt() + 1
+        val minRow = kotlin.math.floor((-focusValueY - panY) / cellValuePx).toInt() - 1
+        val maxRow = kotlin.math.ceil((heightPx - focusValueY - panY) / cellValuePx).toInt() + 1
+        for (row in minRow..maxRow) {
+            for (col in minCol..maxCol) {
+                val itemIndex = ((anchorIndex + col + row * stride) % count + count) % count
+                val centerX = focusValueX + col * cellValuePx + panX
+                val centerY = focusValueY + row * cellValuePx + panY
+                val distanceCells = kotlin.math.hypot(centerX - focusValueX, centerY - focusValueY) / cellValuePx
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset((centerX - cellValuePx / 2f).toInt(), (centerY - cellValuePx / 2f).toInt()) }
+                        .size(cell)
+                ) {
+                    CoverImage(items[itemIndex].coverUrl, Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = (distanceCells * 0.11f).coerceIn(0f, 0.48f))))
                 }
             }
         }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.18f), Color.Black.copy(alpha = 0.42f), Color.Black.copy(alpha = 0.72f)))))
+        val proximity = (1f - candidateDistance / 0.36f).coerceIn(0f, 1f)
+        val centerScale = if (!dragging && candidateIndex == engine.index) 1.83f else 1f + 0.83f * maxOf(proximity, dwellProgress)
+        val centerSize = cell * centerScale
+        val centerXPx = focusValueX + candidateCol * cellValuePx + panX
+        val centerYPx = focusValueY + candidateRow * cellValuePx + panY
+        val centerSizePx = with(density) { centerSize.toPx() }
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            shadowElevation = 18.dp,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .offset { IntOffset((centerXPx - centerSizePx / 2f).toInt(), (centerYPx - centerSizePx / 2f).toInt()) }
+                .size(centerSize)
+        ) {
+            CoverImage(items[candidateIndex].coverUrl, Modifier.fillMaxSize(), large = true)
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.30f),
+                    0.22f to Color.Transparent,
+                    0.55f to Color.Black.copy(alpha = 0.18f),
+                    0.78f to Color.Black.copy(alpha = 0.72f),
+                    1f to Color.Black.copy(alpha = 0.88f)
+                )
+            )
+        )
+        if (dragging && candidateWithin && candidateIndex != engine.index) {
+            Column(
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = maxHeight * 0.34f - cell * 1.28f),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Canvas(Modifier.size(34.dp)) {
+                    drawCircle(color = Color.White.copy(alpha = 0.35f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
+                    drawArc(
+                        color = if (armed) Color(0xFF8AB4F8) else Color.White,
+                        startAngle = -90f,
+                        sweepAngle = 360f * dwellProgress,
+                        useCenter = false,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (armed) "松手切换" else "拖到中间停留切换",
+                    color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    items[candidateIndex].title,
+                    color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 32.dp)
+                )
+            }
+        }
     }
 }
 
@@ -13516,7 +13721,7 @@ fun NowPlayingScreen(
             }
             }
             var coverSwipeX by remember { mutableFloatStateOf(0f) }
-            Surface(
+            if (!tileStyle || morph > 0.01f) Surface(
                 shape = RoundedCornerShape(28.dp + (12.dp - 28.dp) * morph),
                 modifier = Modifier
                     .offset(
@@ -13855,7 +14060,7 @@ fun NowPlayingScreen(
             )
         ) {
             if (tileStyle) {
-                TileCoverBackground(engine, Modifier.fillMaxSize().alpha(expansion))
+                TileCoverWall(engine, enabled = !showLyrics && expansion > 0.95f, onOpenLyrics = { showLyrics = true }, modifier = Modifier.fillMaxSize().alpha(expansion * if (showLyrics) 0.35f else 1f))
             }
             if (flow && !posterStyle && !md3Style && !tileStyle) {
                 FlowCoverBackground(
