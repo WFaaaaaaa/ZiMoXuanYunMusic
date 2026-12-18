@@ -133,6 +133,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.infiniteRepeatable
@@ -1184,9 +1186,12 @@ object ImageCache {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
-    fun cached(url: String): Bitmap? = memory.get(url)
+    private val loadLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
-    fun load(context: Context, url: String, large: Boolean = false, noCache: Boolean = false): Bitmap? = runCatching {
+    fun cached(url: String, large: Boolean = false, small: Boolean = false): Bitmap? =
+        memory.get(if (large) url + "#large" else if (small) url + "#small" else url)
+
+    fun load(context: Context, url: String, large: Boolean = false, noCache: Boolean = false, small: Boolean = false): Bitmap? = runCatching {
         if (noCache) {
             val bust = url + (if (url.contains("?")) "&" else "?") + "_t=" + System.currentTimeMillis()
             val conn = java.net.URL(bust).openConnection() as java.net.HttpURLConnection
@@ -1194,31 +1199,43 @@ object ImageCache {
             conn.readTimeout = 10000
             conn.useCaches = false
             conn.setRequestProperty("Cache-Control", "no-cache")
-            conn.inputStream.use { decodeSampled(it.readBytes(), large) }
-        } else loadInternal(context, url, large)
+            conn.inputStream.use { decodeSampled(it.readBytes(), large, small) }
+        } else loadInternal(context, url, large, small)
     }.getOrNull()
 
-    private fun loadInternal(context: Context, url: String, large: Boolean = false): Bitmap? {
-        val cacheKey = if (large) url + "#large" else url
+    private fun loadInternal(context: Context, url: String, large: Boolean = false, small: Boolean = false): Bitmap? {
+        val cacheKey = if (large) url + "#large" else if (small) url + "#small" else url
         memory.get(cacheKey)?.let { return it }
+        val lock = loadLocks.computeIfAbsent(cacheKey) { Any() }
+        try {
+            synchronized(lock) {
+                memory.get(cacheKey)?.let { return it }
+                return loadInternalLocked(context, url, large, small, cacheKey)
+            }
+        } finally {
+            loadLocks.remove(cacheKey, lock)
+        }
+    }
+
+    private fun loadInternalLocked(context: Context, url: String, large: Boolean, small: Boolean, cacheKey: String): Bitmap? {
         val dir = File(context.cacheDir, "image_cache").apply { mkdirs() }
         val name = MessageDigest.getInstance("MD5").digest(cacheKey.toByteArray())
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val file = File(dir, name)
         val bitmap = if (url.startsWith("/") && File(url).exists()) {
-            decodeSampled(File(url).readBytes(), large)
+            decodeSampled(File(url).readBytes(), large, small)
         } else if (file.exists() && file.length() > 0) {
-            decodeSampled(file.readBytes(), large)
+            decodeSampled(file.readBytes(), large, small)
         } else {
             runCatching {
-                val conn = java.net.URL(thumbnailUrl(url, large)).openConnection() as java.net.HttpURLConnection
+                val conn = java.net.URL(thumbnailUrl(url, large, small)).openConnection() as java.net.HttpURLConnection
                 conn.connectTimeout = 10000
                 conn.readTimeout = 10000
                 conn.setRequestProperty("Referer", "https://music.163.com/")
                 conn.inputStream.use { input ->
                     val bytes = input.readBytes()
                     runCatching { file.writeBytes(bytes) }
-                    decodeSampled(bytes, large)
+                    decodeSampled(bytes, large, small)
                 }
             }.getOrNull()
         }
@@ -1226,22 +1243,23 @@ object ImageCache {
         return bitmap
     }
 
-    private fun thumbnailUrl(url: String, large: Boolean = false): String {
+    private fun thumbnailUrl(url: String, large: Boolean = false, small: Boolean = false): String {
         if (url.contains("music.126.net")) {
             val base = url.substringBefore("?param=").substringBefore("&param=")
-            val size = if (large) "1000y1000" else "400y400"
+            val size = if (large) "1000y1000" else if (small) "200y200" else "400y400"
             return base + if (base.contains("?")) "&param=$size" else "?param=$size"
         }
-        if (large && url.contains("y.gtimg.cn")) {
-            return url.replace(Regex("R[0-9]+x[0-9]+"), "R800x800")
+        if (url.contains("y.gtimg.cn")) {
+            if (large) return url.replace(Regex("R[0-9]+x[0-9]+"), "R800x800")
+            if (small) return url.replace(Regex("R[0-9]+x[0-9]+"), "R150x150")
         }
         return url
     }
 
-    private fun decodeSampled(bytes: ByteArray, large: Boolean = false): Bitmap? {
+    private fun decodeSampled(bytes: ByteArray, large: Boolean = false, small: Boolean = false): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val maxSide = if (large) 1280 else 640
+        val maxSide = if (large) 1280 else if (small) 256 else 640
         var sample = 1
         while (bounds.outWidth / sample > maxSide || bounds.outHeight / sample > maxSide) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
@@ -3436,14 +3454,21 @@ fun ZYMusicApp() {
         }
     }
     val floatingBackdropLayer = rememberGraphicsLayer()
+    val floatingBackdropTopPx = remember { mutableFloatStateOf(0f) }
+    val floatingBackdropEnabled = floatingBottomBar && Build.VERSION.SDK_INT >= 31
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         Column(modifier = Modifier.fillMaxSize()
-            .then(if (floatingBottomBar) Modifier.drawWithContent {
-                floatingBackdropLayer.record {
-                    drawRect(Paper)
-                    this@drawWithContent.drawContent()
+            .then(if (floatingBackdropEnabled) Modifier.drawWithContent {
+                val stripPx = minOf(size.height, 180.dp.toPx())
+                val topPx = size.height - stripPx
+                if (floatingBackdropTopPx.floatValue != topPx) floatingBackdropTopPx.floatValue = topPx
+                floatingBackdropLayer.record(size = IntSize(size.width.toInt().coerceAtLeast(1), stripPx.toInt().coerceAtLeast(1))) {
+                    translate(top = -topPx) {
+                        drawRect(Paper, topLeft = Offset(0f, topPx), size = androidx.compose.ui.geometry.Size(size.width, stripPx))
+                        this@drawWithContent.drawContent()
+                    }
                 }
-                drawLayer(floatingBackdropLayer)
+                drawContent()
             } else Modifier)
             .padding(top = statusBarPadding, bottom = if (floatingBottomBar) 0.dp else navBarPadding)) {
             Box(modifier = Modifier.weight(1f)) {
@@ -3555,6 +3580,7 @@ fun ZYMusicApp() {
                 hasSong = engine.currentTitle.isNotBlank(),
                 playing = engine.playing,
                 backdropLayer = floatingBackdropLayer,
+                backdropTopPx = floatingBackdropTopPx.floatValue,
                 onSelect = {
                     tab = it
                     if (!playerInStack) routeStack.clear()
@@ -3600,9 +3626,14 @@ fun ZYMusicApp() {
                 modifier = Modifier.fillMaxSize()
                     .alpha(if (isTop || (routeStack.lastOrNull() is AppRoute.Player && routeIndex == routeStack.lastIndex - 1)) 1f else 0f)
                     .zIndex(if (route is AppRoute.Player) 10f else 0f)
-                    .then(if (floatingBottomBar && route !is AppRoute.Player && (isTop || (routeStack.lastOrNull() is AppRoute.Player && routeIndex == routeStack.lastIndex - 1))) Modifier.drawWithContent {
-                        floatingBackdropLayer.record { this@drawWithContent.drawContent() }
-                        drawLayer(floatingBackdropLayer)
+                    .then(if (floatingBackdropEnabled && route !is AppRoute.Player && (isTop || (routeStack.lastOrNull() is AppRoute.Player && routeIndex == routeStack.lastIndex - 1))) Modifier.drawWithContent {
+                        val stripPx = minOf(size.height, 180.dp.toPx())
+                        val topPx = size.height - stripPx
+                        if (floatingBackdropTopPx.floatValue != topPx) floatingBackdropTopPx.floatValue = topPx
+                        floatingBackdropLayer.record(size = IntSize(size.width.toInt().coerceAtLeast(1), stripPx.toInt().coerceAtLeast(1))) {
+                            translate(top = -topPx) { this@drawWithContent.drawContent() }
+                        }
+                        drawContent()
                     } else Modifier)
             ) {
               if (route is AppRoute.Player) {
@@ -4430,6 +4461,7 @@ fun FloatingBottomNav(
     hasSong: Boolean,
     playing: Boolean,
     backdropLayer: androidx.compose.ui.graphics.layer.GraphicsLayer,
+    backdropTopPx: Float = 0f,
     onSelect: (Int) -> Unit,
     onVinylClick: () -> Unit,
     onCoverExpandDrag: (Float) -> Unit = {},
@@ -4454,7 +4486,7 @@ fun FloatingBottomNav(
                     .blur(24.dp)
             ) {
                 drawContext.canvas.save()
-                drawContext.canvas.translate(-(barOffset.x - blurInsetPx), -(barOffset.y - blurInsetPx))
+                drawContext.canvas.translate(-(barOffset.x - blurInsetPx), -(barOffset.y - blurInsetPx - backdropTopPx))
                 drawLayer(backdropLayer)
                 drawContext.canvas.restore()
             }
@@ -12479,12 +12511,12 @@ private fun landscapeGeom(
 }
 
 @Composable
-fun CoverImage(url: String, modifier: Modifier = Modifier, large: Boolean = false, noCache: Boolean = false) {
+fun CoverImage(url: String, modifier: Modifier = Modifier, large: Boolean = false, noCache: Boolean = false, small: Boolean = false) {
     val context = LocalContext.current
-    var bitmap by remember(url, large, noCache) { mutableStateOf(if (large || noCache) null else ImageCache.cached(url)) }
-    LaunchedEffect(url, large, noCache) {
+    var bitmap by remember(url, large, noCache, small) { mutableStateOf(if (large || noCache) null else ImageCache.cached(url, large, small)) }
+    LaunchedEffect(url, large, noCache, small) {
         if (url.isNotBlank() && bitmap == null) {
-            bitmap = withContext(Dispatchers.IO) { ImageCache.load(context.applicationContext, url, large, noCache) }
+            bitmap = withContext(Dispatchers.IO) { ImageCache.load(context.applicationContext, url, large, noCache, small) }
         }
     }
     val bmp = bitmap
@@ -12714,25 +12746,40 @@ fun TileCoverWall(
             focusX = focusValueX
             focusY = focusValueY
         }
-        val minCol = kotlin.math.floor((-focusValueX - panX) / cellValuePx).toInt() - 1
-        val maxCol = kotlin.math.ceil((widthPx - focusValueX - panX) / cellValuePx).toInt() + 1
-        val minRow = kotlin.math.floor((-focusValueY - panY) / cellValuePx).toInt() - 1
-        val maxRow = kotlin.math.ceil((heightPx - focusValueY - panY) / cellValuePx).toInt() + 1
-        for (row in minRow..maxRow) {
-            for (col in minCol..maxCol) {
-                val itemIndex = ((anchorIndex + col + row * stride) % count + count) % count
-                val centerX = focusValueX + col * cellValuePx + panX
-                val centerY = focusValueY + row * cellValuePx + panY
-                val distanceCells = kotlin.math.hypot(centerX - focusValueX, centerY - focusValueY) / cellValuePx
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset((centerX - cellValuePx / 2f).toInt(), (centerY - cellValuePx / 2f).toInt()) }
-                        .size(cell)
-                ) {
-                    CoverImage(items[itemIndex].coverUrl, Modifier.fillMaxSize())
-                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = (distanceCells * 0.08f).coerceIn(0f, 0.40f))))
-                    if (itemIndex == engine.index && engine.queue.isNotEmpty()) {
-                        Box(Modifier.fillMaxSize().border(2.dp, Color.White.copy(alpha = 0.85f)))
+        val cellOffsetX by remember(cellValuePx) {
+            derivedStateOf { kotlin.math.floor(panXState.floatValue / cellValuePx).toInt() }
+        }
+        val cellOffsetY by remember(cellValuePx) {
+            derivedStateOf { kotlin.math.floor(panYState.floatValue / cellValuePx).toInt() }
+        }
+        val panIntX = cellOffsetX * cellValuePx
+        val panIntY = cellOffsetY * cellValuePx
+        val minCol = kotlin.math.floor((-focusValueX - panIntX) / cellValuePx).toInt() - 1
+        val maxCol = kotlin.math.ceil((widthPx - focusValueX - panIntX) / cellValuePx).toInt() + 1
+        val minRow = kotlin.math.floor((-focusValueY - panIntY) / cellValuePx).toInt() - 1
+        val maxRow = kotlin.math.ceil((heightPx - focusValueY - panIntY) / cellValuePx).toInt() + 1
+        Box(
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                translationX = panXState.floatValue - cellOffsetX * cellValuePx
+                translationY = panYState.floatValue - cellOffsetY * cellValuePx
+            }
+        ) {
+            for (row in minRow..maxRow) {
+                for (col in minCol..maxCol) {
+                    val itemIndex = ((anchorIndex + col + row * stride) % count + count) % count
+                    val centerX = focusValueX + col * cellValuePx + panIntX
+                    val centerY = focusValueY + row * cellValuePx + panIntY
+                    val distanceCells = kotlin.math.hypot(centerX - focusValueX, centerY - focusValueY) / cellValuePx
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset((centerX - cellValuePx / 2f).toInt(), (centerY - cellValuePx / 2f).toInt()) }
+                            .size(cell)
+                    ) {
+                        CoverImage(items[itemIndex].coverUrl, Modifier.fillMaxSize(), small = true)
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = (distanceCells * 0.08f).coerceIn(0f, 0.40f))))
+                        if (itemIndex == engine.index && engine.queue.isNotEmpty()) {
+                            Box(Modifier.fillMaxSize().border(2.dp, Color.White.copy(alpha = 0.85f)))
+                        }
                     }
                 }
             }
@@ -12748,18 +12795,32 @@ fun TileCoverWall(
                 )
             )
         )
-        val centerCol = kotlin.math.round(-panX / cellValuePx).toInt()
-        val centerRow = kotlin.math.round(-panY / cellValuePx).toInt()
-        val centerItemIndex = ((anchorIndex + centerCol + centerRow * stride) % count + count) % count
-        val centerTileX = focusValueX + centerCol * cellValuePx + panX
-        val centerTileY = focusValueY + centerRow * cellValuePx + panY
-        val centerDistCells = kotlin.math.hypot(centerTileX - focusValueX, centerTileY - focusValueY) / cellValuePx
-        val centerScale = 1f + 0.83f * (1f - (centerDistCells / 0.7071f)).coerceIn(0f, 1f)
-        val centerSizePx = cellValuePx * centerScale
+        val centerItemIndex by remember(anchorIndex, count, stride, cellValuePx) {
+            derivedStateOf {
+                val cCol = kotlin.math.round(-panXState.floatValue / cellValuePx).toInt()
+                val cRow = kotlin.math.round(-panYState.floatValue / cellValuePx).toInt()
+                ((anchorIndex + cCol + cRow * stride) % count + count) % count
+            }
+        }
         Box(
             modifier = Modifier
-                .offset { IntOffset((centerTileX - centerSizePx / 2f).toInt(), (centerTileY - centerSizePx / 2f).toInt()) }
-                .size(cell * centerScale)
+                .size(cell * 1.83f)
+                .graphicsLayer {
+                    val px = panXState.floatValue
+                    val py = panYState.floatValue
+                    val cCol = kotlin.math.round(-px / cellValuePx).toInt()
+                    val cRow = kotlin.math.round(-py / cellValuePx).toInt()
+                    val tileX = focusValueX + cCol * cellValuePx + px
+                    val tileY = focusValueY + cRow * cellValuePx + py
+                    val distCells = kotlin.math.hypot(tileX - focusValueX, tileY - focusValueY) / cellValuePx
+                    val scale = 1f + 0.83f * (1f - (distCells / 0.7071f)).coerceIn(0f, 1f)
+                    val fixedPx = cellValuePx * 1.83f
+                    translationX = tileX - fixedPx / 2f
+                    translationY = tileY - fixedPx / 2f
+                    scaleX = scale / 1.83f
+                    scaleY = scale / 1.83f
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                }
                 .shadow(24.dp, RoundedCornerShape(12.dp), clip = false)
                 .clip(RoundedCornerShape(12.dp))
                 .border(2.dp, Color.White.copy(alpha = 0.90f), RoundedCornerShape(12.dp))
@@ -14027,11 +14088,12 @@ fun NowPlayingScreen(
         }
     }
 
-    val tileWallAlpha by animateFloatAsState(
+    val tileWallAlphaState = animateFloatAsState(
         if (tileStyle && tileWallActive) 1f else 0f,
         tween(650, easing = FastOutSlowInEasing),
         label = "tile-wall-alpha"
     )
+    val tileWallAlpha by tileWallAlphaState
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
         Box(
             modifier = Modifier.fillMaxSize().background(
@@ -14046,7 +14108,7 @@ fun NowPlayingScreen(
                 )
             )
         ) {
-            if (tileStyle) {
+            if (tileStyle && (tileWallActive || tileWallAlpha > 0.01f)) {
                 TileCoverWall(
                     engine,
                     enabled = !showLyrics && !showQueue && expansion > 0.95f,
@@ -14056,7 +14118,7 @@ fun NowPlayingScreen(
                     interactTick = tileInteractTick,
                     externalDragging = tileExternalDragging,
                     onIdleReturn = { tileWallActive = false },
-                    modifier = Modifier.fillMaxSize().alpha(expansion * tileWallAlpha)
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = expansion * tileWallAlphaState.value }
                 )
             }
             if (flow && !posterStyle && !md3Style && (!tileStyle || tileWallAlpha < 0.99f)) {
@@ -14064,7 +14126,7 @@ fun NowPlayingScreen(
                     coverUrl = engine.currentCover,
                     playing = engine.playing,
                     active = active,
-                    modifier = Modifier.fillMaxSize().alpha(expansion * if (tileStyle) 1f - tileWallAlpha else 1f)
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = expansion * if (tileStyle) 1f - tileWallAlphaState.value else 1f }
                 )
             }
             val playerStatusPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -14256,7 +14318,7 @@ fun NowPlayingScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .offset(y = coverTop + largeCoverSize + 22.dp)
-                                .alpha((1f - morph) * if (tileStyle) 1f - tileWallAlpha else 1f),
+                                .graphicsLayer { alpha = (1f - morph) * if (tileStyle) 1f - tileWallAlphaState.value else 1f },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -14291,14 +14353,15 @@ fun NowPlayingScreen(
                         shadowElevation = if (tileStyle && tileWallActive) 0.dp else 10.dp,
                         modifier = Modifier
                             .size(largeCoverSize)
-                            .graphicsLayer(
-                                scaleX = coverScale * if (tileStyle) 0.94f + 0.06f * (1f - tileWallAlpha) else 1f,
-                                scaleY = coverScale * if (tileStyle) 0.94f + 0.06f * (1f - tileWallAlpha) else 1f,
-                                translationX = coverTranslationX + if (tileStyle) with(density) { largeCoverSize.toPx() } * 0.03f * tileWallAlpha else 0f,
-                                translationY = coverTranslationY + if (tileStyle) with(density) { largeCoverSize.toPx() } * 0.03f * tileWallAlpha else 0f,
-                                transformOrigin = TransformOrigin(0f, 0f),
-                                alpha = if (tileStyle) 1f - tileWallAlpha else 1f
-                            )
+                            .graphicsLayer {
+                                val wallAlpha = if (tileStyle) tileWallAlphaState.value else 0f
+                                scaleX = coverScale * if (tileStyle) 0.94f + 0.06f * (1f - wallAlpha) else 1f
+                                scaleY = coverScale * if (tileStyle) 0.94f + 0.06f * (1f - wallAlpha) else 1f
+                                translationX = coverTranslationX + if (tileStyle) with(density) { largeCoverSize.toPx() } * 0.03f * wallAlpha else 0f
+                                translationY = coverTranslationY + if (tileStyle) with(density) { largeCoverSize.toPx() } * 0.03f * wallAlpha else 0f
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                alpha = if (tileStyle) 1f - wallAlpha else 1f
+                            }
                             .then(
                                 if (tileStyle && !tileWallActive && !showLyrics && !showQueue) Modifier.pointerInput(Unit) {
                                     detectDragGestures(
