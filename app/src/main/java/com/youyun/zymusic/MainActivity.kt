@@ -3427,7 +3427,10 @@ fun ZYMusicApp() {
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         Column(modifier = Modifier.fillMaxSize()
             .then(if (floatingBottomBar) Modifier.drawWithContent {
-                floatingBackdropLayer.record { this@drawWithContent.drawContent() }
+                floatingBackdropLayer.record {
+                    drawRect(Paper)
+                    this@drawWithContent.drawContent()
+                }
                 drawLayer(floatingBackdropLayer)
             } else Modifier)
             .padding(top = statusBarPadding, bottom = if (floatingBottomBar) 0.dp else navBarPadding)) {
@@ -4413,7 +4416,6 @@ fun FloatingBottomNav(
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth().height(56.dp)
             .onGloballyPositioned { barOffset = it.positionInRoot() }
-            .shadow(12.dp, shape, clip = false)
             .clip(shape)
     ) {
         if (Build.VERSION.SDK_INT >= 31) {
