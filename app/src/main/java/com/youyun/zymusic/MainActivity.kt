@@ -54,6 +54,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.VolumeDown
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -14478,7 +14480,7 @@ fun NowPlayingScreen(
                         CoverImage(engine.currentCover, Modifier.fillMaxSize())
                     }
 
-                Column(modifier = Modifier.fillMaxWidth().height(236.dp).align(Alignment.BottomCenter)) {
+                Column(modifier = Modifier.fillMaxWidth().height(if (!tileStyle || !tileWallActive) 284.dp else 236.dp).align(Alignment.BottomCenter)) {
                 AnimatedVisibility(
                     visible = !showLyrics || lyricsControlsVisible,
                     enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 },
@@ -14587,6 +14589,10 @@ fun NowPlayingScreen(
                             modifier = Modifier.size(30.dp)
                         )
                     }
+                }
+                if (!tileStyle || !tileWallActive) {
+                    Spacer(Modifier.height(10.dp))
+                    PlayerVolumeRow(flow = flow, iconColor = playerIconDimColor)
                 }
                 Spacer(Modifier.height(6.dp))
             }
@@ -15589,6 +15595,52 @@ private fun AppleMusicProgress(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PlayerVolumeRow(flow: Boolean, iconColor: Color) {
+    val context = LocalContext.current
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    var fraction by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (!dragging) {
+                val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                fraction = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+            }
+            delay(500)
+        }
+    }
+    fun applyVolume(value: Float) {
+        fraction = value.coerceIn(0f, 1f)
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        runCatching {
+            audioManager.setStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                kotlin.math.round(fraction * max).toInt().coerceIn(0, max),
+                0
+            )
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Filled.VolumeDown, contentDescription = "音量", tint = iconColor, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Box(modifier = Modifier.weight(1f)) {
+            AppleMusicProgress(
+                flow = flow,
+                progress = fraction,
+                dragging = dragging,
+                onDrag = { dragging = true; applyVolume(it) },
+                onFinished = { dragging = false }
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Icon(Icons.Filled.VolumeUp, contentDescription = null, tint = iconColor, modifier = Modifier.size(22.dp))
     }
 }
 
