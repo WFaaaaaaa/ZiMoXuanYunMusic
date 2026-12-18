@@ -21,8 +21,8 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.AudioFocusRequest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -56,8 +56,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.QueueMusic
-import androidx.compose.material.icons.filled.VolumeDown
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -9071,7 +9069,7 @@ fun SettingsScreen(
                                 }
                             }
                             Spacer(Modifier.height(6.dp))
-                            Text("约 7.6MB，人声分离必需，不占安装包体积。卸载后人声分离不可用，模型文件保留。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                            Text("约 11.9MB（含依赖库），CPU 人声分离必需，不占安装包体积。卸载后 CPU 分离不可用，模型文件保留。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
                             if (VocalSeparation.runtimeDownloading) {
                                 Spacer(Modifier.height(12.dp))
                                 LinearProgressIndicator(
@@ -9123,6 +9121,7 @@ fun SettingsScreen(
                         val applied = VocalSeparation.appliedModelId == model.id && downloaded
                         val (available, availableNote) = VocalSeparation.modelAvailable(context, model)
                         val downloading = VocalSeparation.downloadingId == model.id
+                        val runtimeOk = if (model.tier == "npu") VocalSeparation.npuRuntimeInstalled else VocalSeparation.runtimeInstalled
                         Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(18.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -9154,9 +9153,9 @@ fun SettingsScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     if (!downloaded) {
                                         Surface(
-                                            color = if (available && VocalSeparation.runtimeInstalled && VocalSeparation.downloadingId.isEmpty()) VinylOrange else ChipBg,
+                                            color = if (available && runtimeOk && VocalSeparation.downloadingId.isEmpty()) VinylOrange else ChipBg,
                                             shape = RoundedCornerShape(999.dp),
-                                            modifier = Modifier.weight(1f).clickable(enabled = available && VocalSeparation.runtimeInstalled && VocalSeparation.downloadingId.isEmpty()) {
+                                            modifier = Modifier.weight(1f).clickable(enabled = available && runtimeOk && VocalSeparation.downloadingId.isEmpty()) {
                                                 VocalSeparation.download(context, model) { error ->
                                                     scope.launch {
                                                         if (error.isBlank()) {
@@ -9168,8 +9167,8 @@ fun SettingsScreen(
                                             }
                                         ) {
                                             Text(
-                                                if (downloading) "下载中" else if (!VocalSeparation.runtimeInstalled) "先安装运行库" else "下载并应用",
-                                                color = if (available && VocalSeparation.runtimeInstalled) Color.White else Muted,
+                                                if (downloading) "下载中" else if (!runtimeOk) "先安装运行库" else "下载并应用",
+                                                color = if (available && runtimeOk) Color.White else Muted,
                                                 fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                                                 modifier = Modifier.padding(vertical = 12.dp)
                                             )
@@ -9203,11 +9202,60 @@ fun SettingsScreen(
                     }
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(18.dp)) {
-                            Text("NPU 模型", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("NPU 运行库", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                if (VocalSeparation.npuRuntimeInstalled) {
+                                    Surface(color = VinylOrange, shape = RoundedCornerShape(999.dp)) {
+                                        Text("已安装", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(6.dp))
-                            Text("约 200MB，骁龙 Hexagon 专用，安卓 12 以上。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                            Text("约 2MB，骁龙 Hexagon 专用，安卓 12 以上。装好后下载上方 NPU 模型即可用 NPU 分离，卸载后 NPU 分离不可用，模型文件保留。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
                             Spacer(Modifier.height(4.dp))
                             Text(VocalSeparation.npuNote(), color = Muted, fontSize = 12.sp)
+                            if (VocalSeparation.npuRuntimeDownloading) {
+                                Spacer(Modifier.height(12.dp))
+                                LinearProgressIndicator(
+                                    progress = { VocalSeparation.npuRuntimeProgress },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = VinylOrange
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text("下载中 ${(VocalSeparation.npuRuntimeProgress * 100).roundToInt()}%", color = Muted, fontSize = 12.sp)
+                            }
+                            if (VocalSeparation.npuArchitecture() != null) {
+                                Spacer(Modifier.height(14.dp))
+                                if (VocalSeparation.npuRuntimeInstalled) {
+                                    Surface(
+                                        color = ChipBg, shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            VocalSeparation.uninstallNpuRuntime(context)
+                                            onToast("NPU 运行库已卸载")
+                                        }
+                                    ) {
+                                        Text("卸载 NPU 运行库", color = Color(0xFFE5484D), fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 12.dp))
+                                    }
+                                } else {
+                                    Surface(
+                                        color = if (VocalSeparation.npuRuntimeDownloading) ChipBg else VinylOrange,
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier.fillMaxWidth().clickable(enabled = !VocalSeparation.npuRuntimeDownloading) {
+                                            VocalSeparation.downloadNpuRuntime(context) { error ->
+                                                scope.launch {
+                                                    onToast(if (error.isBlank()) "NPU 运行库已安装，可以下载 NPU 模型了" else error)
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Text(
+                                            if (VocalSeparation.npuRuntimeDownloading) "下载中" else "下载 NPU 运行库",
+                                            color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 12.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     Spacer(Modifier.height(14.dp))
@@ -14494,8 +14542,8 @@ fun NowPlayingScreen(
                     } else if (md3Style) {
                         Md3PlayerLayout()
                     } else {
-                    val largeCoverSize = minOf(maxWidth, (maxHeight - 392.dp).coerceAtLeast(180.dp))
-                    val coverTop = (maxHeight - 386.dp - largeCoverSize).coerceAtLeast(8.dp)
+                    val largeCoverSize = minOf(maxWidth, (maxHeight - 360.dp).coerceAtLeast(180.dp))
+                    val coverTop = (maxHeight - 354.dp - largeCoverSize).coerceAtLeast(8.dp)
                     val density = androidx.compose.ui.platform.LocalDensity.current
                     val morphScale = (56f / largeCoverSize.value) * morph + (1f - morph)
                     val pauseFactor = 1f - (1f - pauseScale) * (1f - morph)
@@ -14665,7 +14713,7 @@ fun NowPlayingScreen(
                         CoverImage(engine.currentCover, Modifier.fillMaxSize())
                     }
 
-                Column(modifier = Modifier.fillMaxWidth().height(if (!tileStyle || !tileWallActive) 300.dp else 236.dp).align(Alignment.BottomCenter)) {
+                Column(modifier = Modifier.fillMaxWidth().height(if (!tileStyle || !tileWallActive) 284.dp else 236.dp).align(Alignment.BottomCenter)) {
                 AnimatedVisibility(
                     visible = !showLyrics || lyricsControlsVisible,
                     enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 },
@@ -14737,10 +14785,6 @@ fun NowPlayingScreen(
                     IconButton(onClick = { lyricsControlsTick++; engine.next() }, modifier = Modifier.size(64.dp)) {
                         Icon(painterResource(R.drawable.ic_player_next), contentDescription = "下一首", tint = playerIconColor, modifier = Modifier.size(44.dp))
                     }
-                }
-                if (!tileStyle || !tileWallActive) {
-                    Spacer(Modifier.height(12.dp))
-                    PlayerVolumeRow(flow = flow, iconColor = playerIconDimColor)
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(
@@ -15004,9 +15048,9 @@ fun NowPlayingScreen(
                                     }
                                 }
                                 Spacer(Modifier.height(10.dp))
-                                if (appliedModel == null || !VocalSeparation.runtimeInstalled) {
+                                if (appliedModel == null || !VocalSeparation.appliedRuntimeInstalled(context)) {
                                     Text(
-                                        if (!VocalSeparation.runtimeInstalled)
+                                        if (!VocalSeparation.appliedRuntimeInstalled(context))
                                             "还没有安装推理运行库。先到设置-模型下载运行库，再下载并应用模型，回来就能调节人声和伴奏。"
                                         else
                                             "还没有可用的人声分离模型。先到设置-模型下载并应用一个模型，回来就能调节人声和伴奏。",
@@ -15020,7 +15064,7 @@ fun NowPlayingScreen(
                                         }
                                     ) {
                                         Text(
-                                            if (!VocalSeparation.runtimeInstalled) "去安装运行库" else "去下载模型", color = Color.White, fontSize = 16.sp,
+                                            if (!VocalSeparation.appliedRuntimeInstalled(context)) "去安装运行库" else "去下载模型", color = Color.White, fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                                             modifier = Modifier.padding(vertical = 14.dp)
                                         )
@@ -15904,52 +15948,6 @@ private fun AppleMusicProgress(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun PlayerVolumeRow(flow: Boolean, iconColor: Color) {
-    val context = LocalContext.current
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    var fraction by remember { mutableFloatStateOf(0f) }
-    var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            if (!dragging) {
-                val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                fraction = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
-            }
-            delay(500)
-        }
-    }
-    fun applyVolume(value: Float) {
-        fraction = value.coerceIn(0f, 1f)
-        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        runCatching {
-            audioManager.setStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                kotlin.math.round(fraction * max).toInt().coerceIn(0, max),
-                0
-            )
-        }
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(Icons.Filled.VolumeDown, contentDescription = "音量", tint = iconColor, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(12.dp))
-        Box(modifier = Modifier.weight(1f)) {
-            AppleMusicProgress(
-                flow = flow,
-                progress = fraction,
-                dragging = dragging,
-                onDrag = { dragging = true; applyVolume(it) },
-                onFinished = { dragging = false }
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Icon(Icons.Filled.VolumeUp, contentDescription = null, tint = iconColor, modifier = Modifier.size(22.dp))
     }
 }
 

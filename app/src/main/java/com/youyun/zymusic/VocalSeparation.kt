@@ -59,6 +59,11 @@ object VocalSeparation {
             "nvs-p-v4", "极致模型", "ultra", "nvs-p-v4.pte", 109215552L,
             "3308408247610e8c73da6eaa558ad5363163280e8b5a128ef0c7100f6e18bc6c",
             2048, 441, 1024, 768, 315, "约 104MB，分离更干净，运算量大得多，低端机可能跟不上"
+        ),
+        VocalModel(
+            "nvs-p-v4-npu", "NPU 模型", "npu", "nvs-p-v4-f16.gguf", 210359392L,
+            "1a0b8b02fb561d4843c178f84d561bb21731f938b36370660ba7b2e467f0bdb3",
+            2048, 441, 1024, 768, 340, "约 201MB，极致模型权重，骁龙 Hexagon NPU 计算，安卓 12 以上，省电且快"
         )
     )
 
@@ -72,6 +77,9 @@ object VocalSeparation {
     var runtimeInstalled by mutableStateOf(false)
     var runtimeDownloading by mutableStateOf(false)
     var runtimeProgress by mutableFloatStateOf(0f)
+    var npuRuntimeInstalled by mutableStateOf(false)
+    var npuRuntimeDownloading by mutableStateOf(false)
+    var npuRuntimeProgress by mutableFloatStateOf(0f)
     @Volatile var resetSignal = 0
     private var initialized = false
 
@@ -84,6 +92,7 @@ object VocalSeparation {
         accompGain = prefs.getFloat("accomp_gain", 1f)
         appliedModelId = prefs.getString("vocal_model", "") ?: ""
         runtimeInstalled = isRuntimeInstalled(context)
+        npuRuntimeInstalled = isNpuRuntimeInstalled(context)
     }
 
     private fun prefs(context: Context) =
@@ -115,6 +124,7 @@ object VocalSeparation {
     fun apply(context: Context, model: VocalModel) {
         init(context); appliedModelId = model.id
         prefs(context).edit().putString("vocal_model", model.id).apply()
+        File(runtimeDir(context), "npu-attempts").delete()
         VocalEngine.resetModel()
         resetSignal++
     }
@@ -127,9 +137,75 @@ object VocalSeparation {
 
     fun runtimeDir(context: Context): File = File(context.filesDir, "vocal-runtime")
     fun runtimeFile(context: Context): File = File(runtimeDir(context), "libexecutorch.so")
-    fun isRuntimeInstalled(context: Context): Boolean {
-        val f = runtimeFile(context)
-        return f.isFile && f.length() > 1000000L
+    fun runtimeLib(context: Context, name: String): File = File(runtimeDir(context), name)
+    fun isRuntimeInstalled(context: Context): Boolean =
+        runtimeFile(context).let { it.isFile && it.length() > 1000000L } &&
+            runtimeLib(context, "libc++_shared.so").let { it.isFile && it.length() > 500000L } &&
+            runtimeLib(context, "libfbjni.so").let { it.isFile && it.length() > 50000L }
+
+    fun appliedRuntimeInstalled(context: Context): Boolean {
+        val model = appliedModel(context) ?: return runtimeInstalled
+        return if (model.tier == "npu") npuRuntimeInstalled else runtimeInstalled
+    }
+
+    private const val FBJNI_URL =
+        "https://repo1.maven.org/maven2/com/facebook/fbjni/fbjni/0.7.0/fbjni-0.7.0.aar"
+    private const val FBJNI_SHA256 =
+        "7e319ae110ac5e5ef18904170aea5c3e753e915d196699d7fd39d36c8e1dfe36"
+    private const val FBJNI_SIZE = 4349156L
+
+    private fun downloadVerified(url: String, size: Long, sha256: String, dest: File, base: Float, span: Float, progress: (Float) -> Unit) {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 20000
+        conn.readTimeout = 60000
+        conn.setRequestProperty("User-Agent", "ZYMusic")
+        conn.instanceFollowRedirects = true
+        if (conn.responseCode !in 200..299) throw IllegalStateException("下载失败 HTTP ${conn.responseCode}")
+        conn.inputStream.use { input ->
+            dest.outputStream().use { output ->
+                val buf = ByteArray(1 shl 16)
+                var done = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    output.write(buf, 0, n)
+                    done += n
+                    progress(base + span * (done.toFloat() / size).coerceIn(0f, 1f))
+                }
+            }
+        }
+        if (dest.length() != size) throw IllegalStateException("文件大小不对，请重试")
+        val digest = MessageDigest.getInstance("SHA-256")
+        dest.inputStream().use { input ->
+            val buf = ByteArray(1 shl 16)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        if (digest.digest().joinToString("") { "%02x".format(it) } != sha256) {
+            dest.delete()
+            throw IllegalStateException("文件校验不通过，请重试")
+        }
+    }
+
+    private fun extractEntry(zipFile: File, entryName: String, target: File): Boolean {
+        val tmp = File(target.parentFile, target.name + ".part")
+        var found = false
+        ZipInputStream(zipFile.inputStream()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.name == entryName) {
+                    tmp.outputStream().use { zip.copyTo(it) }
+                    found = true
+                    break
+                }
+            }
+        }
+        if (!found || tmp.length() == 0L) { tmp.delete(); return false }
+        if (target.exists()) target.delete()
+        return tmp.renameTo(target)
     }
 
     fun downloadRuntime(context: Context, onDone: (String) -> Unit) {
@@ -142,57 +218,18 @@ object VocalSeparation {
                 val abi = Build.SUPPORTED_ABIS.firstOrNull { it == "arm64-v8a" || it == "x86_64" }
                     ?: throw IllegalStateException("当前设备架构不支持运行库")
                 runtimeDir(context).mkdirs()
+                val total = (RUNTIME_SIZE + FBJNI_SIZE).toFloat()
                 val aar = File(runtimeDir(context), "runtime.aar.part")
-                val conn = URL(RUNTIME_URL).openConnection() as HttpURLConnection
-                conn.connectTimeout = 20000
-                conn.readTimeout = 60000
-                conn.setRequestProperty("User-Agent", "ZYMusic")
-                conn.instanceFollowRedirects = true
-                if (conn.responseCode !in 200..299) throw IllegalStateException("下载失败 HTTP ${conn.responseCode}")
-                conn.inputStream.use { input ->
-                    aar.outputStream().use { output ->
-                        val buf = ByteArray(1 shl 16)
-                        var done = 0L
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            output.write(buf, 0, n)
-                            done += n
-                            runtimeProgress = (done.toFloat() / RUNTIME_SIZE).coerceIn(0f, 1f)
-                        }
-                    }
-                }
-                if (aar.length() != RUNTIME_SIZE) throw IllegalStateException("运行库大小不对，请重试")
-                val digest = MessageDigest.getInstance("SHA-256")
-                aar.inputStream().use { input ->
-                    val buf = ByteArray(1 shl 16)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        digest.update(buf, 0, n)
-                    }
-                }
-                if (digest.digest().joinToString("") { "%02x".format(it) } != RUNTIME_SHA256) {
-                    aar.delete()
-                    throw IllegalStateException("运行库校验不通过，请重试")
-                }
-                val tmp = File(runtimeDir(context), "libexecutorch.so.part")
-                var found = false
-                ZipInputStream(aar.inputStream()).use { zip ->
-                    while (true) {
-                        val entry = zip.nextEntry ?: break
-                        if (entry.name == "jni/$abi/libexecutorch.so") {
-                            tmp.outputStream().use { zip.copyTo(it) }
-                            found = true
-                            break
-                        }
-                    }
-                }
+                downloadVerified(RUNTIME_URL, RUNTIME_SIZE, RUNTIME_SHA256, aar, 0f, RUNTIME_SIZE / total) { runtimeProgress = it }
+                val okMain = extractEntry(aar, "jni/$abi/libexecutorch.so", runtimeFile(context))
                 aar.delete()
-                if (!found || tmp.length() < 1000000L) throw IllegalStateException("运行库解压失败")
-                val target = runtimeFile(context)
-                if (target.exists()) target.delete()
-                if (!tmp.renameTo(target)) throw IllegalStateException("保存运行库失败")
+                if (!okMain) throw IllegalStateException("运行库解压失败")
+                val fbjni = File(runtimeDir(context), "fbjni.aar.part")
+                downloadVerified(FBJNI_URL, FBJNI_SIZE, FBJNI_SHA256, fbjni, RUNTIME_SIZE / total, FBJNI_SIZE / total) { runtimeProgress = it }
+                val okCpp = extractEntry(fbjni, "jni/$abi/libc++_shared.so", runtimeLib(context, "libc++_shared.so"))
+                val okFbjni = extractEntry(fbjni, "jni/$abi/libfbjni.so", runtimeLib(context, "libfbjni.so"))
+                fbjni.delete()
+                if (!okCpp || !okFbjni) throw IllegalStateException("依赖库解压失败")
                 runtimeInstalled = true
                 status = ""
                 resetSignal++
@@ -236,20 +273,91 @@ object VocalSeparation {
         Build.SUPPORTED_ABIS.any { it == "arm64-v8a" || it == "x86_64" }
 
     fun modelAvailable(context: Context, model: VocalModel): Pair<Boolean, String> {
+        if (model.tier == "npu") {
+            val arch = npuArchitecture() ?: return false to npuNote()
+            if (totalRamGb(context) < 5.5) return false to "内存不足，NPU 模型需要约 6GB 以上内存"
+            return true to "当前设备可用，Hexagon $arch"
+        }
         if (!cpuSupported()) return false to "当前设备架构不支持"
         if (model.tier == "ultra" && totalRamGb(context) < 5.5)
             return false to "内存不足，极致模型需要约 6GB 以上内存"
         return true to if (model.tier == "standard") "当前设备可用" else "当前设备可用，运算量大"
     }
 
+    private val npuArchitectures = mapOf(
+        "SM8550" to "v73", "SM8650" to "v75", "SM8750" to "v79", "SM8850" to "v81"
+    )
+    private val npuPackages = mapOf(
+        "v73" to Triple("nvs-npu-2-v73.zip", 2050782L, "168f6ff8b4535962320dce36c2f6e140694fd99942e7c8e0199fa44b79c6c1fe"),
+        "v75" to Triple("nvs-npu-2-v75.zip", 2054754L, "366896499357f31b81fc5a5dd111f9f840ee595948dff3f940fcb6297f9d7df7"),
+        "v79" to Triple("nvs-npu-2-v79.zip", 2048695L, "a7553f011382ba70548855a157b07b07eaca2ba42f1b7b48f24aa44a535271b6"),
+        "v81" to Triple("nvs-npu-2-v81.zip", 2064824L, "9d6fd2e44b5788d81a74a80b146174e17ea0d65fa3ca53e5d9df10a01497f9ae")
+    )
+
+    fun npuArchitecture(): String? {
+        if (Build.VERSION.SDK_INT < 31) return null
+        if (Build.SUPPORTED_ABIS.firstOrNull() != "arm64-v8a") return null
+        return npuArchitectures[Build.SOC_MODEL ?: ""]
+    }
+
     fun npuNote(): String {
-        val soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL ?: "" else Build.HARDWARE ?: ""
-        val snapdragon = soc.startsWith("SM8", true) || soc.startsWith("SM7", true)
+        val arch = npuArchitecture()
         return when {
             Build.VERSION.SDK_INT < 31 -> "NPU 版需要安卓 12 以上，当前设备不可用"
-            !snapdragon -> "NPU 版只支持骁龙 Hexagon，当前设备不可用"
-            else -> "NPU 版运行库暂未内置，先用 CPU 模型"
+            arch == null -> "NPU 版只支持骁龙 8 Gen 2 以上 Hexagon，当前设备不可用"
+            npuRuntimeInstalled -> "Hexagon $arch，NPU 运行库已安装"
+            else -> "Hexagon $arch，先安装 NPU 运行库再下载模型"
         }
+    }
+
+    fun npuRuntimeDir(context: Context): File = File(context.filesDir, "vocal-npu-runtime")
+    fun isNpuRuntimeInstalled(context: Context): Boolean {
+        val arch = npuArchitecture() ?: return false
+        val dir = npuRuntimeDir(context)
+        return File(dir, "libnvsnpu.so").let { it.isFile && it.length() > 1000000L } &&
+            File(dir, "libggml-htp-$arch.so").let { it.isFile && it.length() > 1000000L }
+    }
+
+    fun downloadNpuRuntime(context: Context, onDone: (String) -> Unit) {
+        if (npuRuntimeDownloading) return
+        val arch = npuArchitecture()
+        if (arch == null) { onDone(npuNote()); return }
+        npuRuntimeDownloading = true
+        npuRuntimeProgress = 0f
+        Thread {
+            var error = ""
+            try {
+                val (fileName, size, sha) = npuPackages[arch]!!
+                npuRuntimeDir(context).mkdirs()
+                val zip = File(npuRuntimeDir(context), "npu.zip.part")
+                downloadVerified(RELEASE_BASE + fileName, size, sha, zip, 0f, 1f) { npuRuntimeProgress = it }
+                val okMain = extractEntry(zip, "libnvsnpu.so", File(npuRuntimeDir(context), "libnvsnpu.so"))
+                val okHtp = extractEntry(zip, "libggml-htp-$arch.so", File(npuRuntimeDir(context), "libggml-htp-$arch.so"))
+                zip.delete()
+                if (!okMain || !okHtp) throw IllegalStateException("NPU 运行库解压失败")
+                npuRuntimeInstalled = true
+                status = ""
+                resetSignal++
+            } catch (e: Exception) {
+                error = e.message ?: "NPU 运行库下载失败"
+            }
+            npuRuntimeDownloading = false
+            npuRuntimeProgress = 0f
+            onDone(error)
+        }.apply { isDaemon = true }.start()
+    }
+
+    fun uninstallNpuRuntime(context: Context) {
+        init(context)
+        VocalEngine.resetModel()
+        npuRuntimeDir(context).deleteRecursively()
+        npuRuntimeInstalled = false
+        if (appliedModel(context)?.tier == "npu") {
+            enabled = false
+            prefs(context).edit().putBoolean("vocal_enabled", false).apply()
+        }
+        status = "NPU 运行库已卸载"
+        resetSignal++
     }
 
     fun download(context: Context, model: VocalModel, onDone: (String) -> Unit) {
@@ -455,7 +563,10 @@ private class SpectrumCodec(private val model: VocalModel) {
 
 object VocalEngine {
     @Volatile private var runtimeLoaded = false
+    @Volatile private var npuRuntimeLoaded = false
     @Volatile private var module: Module? = null
+    @Volatile private var npuHandle = 0L
+    @Volatile private var npuProven = false
     @Volatile private var codec: SpectrumCodec? = null
     @Volatile private var loadedPath = ""
     private val lock = Any()
@@ -463,17 +574,21 @@ object VocalEngine {
     fun resetModel() {
         synchronized(lock) {
             runCatching { module?.destroy() }
-            module = null; codec = null; loadedPath = ""
+            if (npuHandle != 0L) runCatching { moe.ouom.neriplayer.core.player.karaoke.engine.NpuVocalNativeBridge.close(npuHandle) }
+            module = null; codec = null; loadedPath = ""; npuHandle = 0L; npuProven = false
         }
     }
 
     fun separate(context: Context, model: VocalModel, stereo: FloatArray): FloatArray {
+        if (model.tier == "npu") return separateNpu(context, model, stereo)
         synchronized(lock) {
             val file = VocalSeparation.modelFile(context, model)
             if (loadedPath != file.absolutePath || module == null) {
                 if (!VocalSeparation.isRuntimeInstalled(context))
                     throw IllegalStateException("运行库未安装，请到设置-模型安装运行库")
                 if (!runtimeLoaded) {
+                    System.load(VocalSeparation.runtimeLib(context, "libc++_shared.so").absolutePath)
+                    System.load(VocalSeparation.runtimeLib(context, "libfbjni.so").absolutePath)
                     System.load(VocalSeparation.runtimeFile(context).absolutePath)
                     runtimeLoaded = true
                 }
@@ -497,6 +612,53 @@ object VocalEngine {
                     .also { tensor.copyDataInto(it) }
             val output = FloatArray(model.windowFrames * 2)
             c.synthesize(buffer, gain, output)
+            return output
+        }
+    }
+
+    private fun separateNpu(context: Context, model: VocalModel, stereo: FloatArray): FloatArray {
+        synchronized(lock) {
+            val file = VocalSeparation.modelFile(context, model)
+            if (loadedPath != file.absolutePath || npuHandle == 0L) {
+                if (!VocalSeparation.isNpuRuntimeInstalled(context))
+                    throw IllegalStateException("NPU 运行库未安装，请到设置-模型安装 NPU 运行库")
+                val guard = File(VocalSeparation.runtimeDir(context), "npu-attempts")
+                val attempts = runCatching { guard.readText().trim().toIntOrNull() ?: 0 }.getOrDefault(0)
+                if (attempts >= 2)
+                    throw IllegalStateException("NPU 上次异常已停用，重新应用 NPU 模型可重试，或换 CPU 模型")
+                if (!npuRuntimeLoaded) {
+                    System.load(File(VocalSeparation.npuRuntimeDir(context), "libnvsnpu.so").absolutePath)
+                    npuRuntimeLoaded = true
+                }
+                runCatching { module?.destroy() }; module = null
+                if (npuHandle != 0L) runCatching { moe.ouom.neriplayer.core.player.karaoke.engine.NpuVocalNativeBridge.close(npuHandle) }
+                guard.parentFile?.mkdirs()
+                guard.writeText((attempts + 1).toString())
+                val handle = moe.ouom.neriplayer.core.player.karaoke.engine.NpuVocalNativeBridge.open(
+                    VocalSeparation.npuRuntimeDir(context), file, model.bins, model.frames
+                )
+                if (handle == 0L) {
+                    guard.delete()
+                    throw IllegalStateException("NPU 打开失败，已播放原声，可换 CPU 模型")
+                }
+                npuHandle = handle
+                npuProven = false
+                codec = SpectrumCodec(model)
+                loadedPath = file.absolutePath
+            }
+            val c = codec!!
+            val gain = c.analyze(stereo)
+            val estimate = ByteBuffer.allocateDirect(4 * model.bins * model.frames * 4)
+                .order(ByteOrder.nativeOrder()).asFloatBuffer()
+            check(moe.ouom.neriplayer.core.player.karaoke.engine.NpuVocalNativeBridge.run(npuHandle, c.spectrum, estimate)) {
+                "NPU 推理失败，已播放原声，可换 CPU 模型"
+            }
+            if (!npuProven) {
+                npuProven = true
+                File(VocalSeparation.runtimeDir(context), "npu-attempts").delete()
+            }
+            val output = FloatArray(model.windowFrames * 2)
+            c.synthesize(estimate, gain, output)
             return output
         }
     }
@@ -542,10 +704,11 @@ class VocalAudioProcessor : AudioProcessor {
         if (passthrough || failed || tooSlow) return false
         val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return false
         VocalSeparation.init(ctx)
-        return VocalSeparation.runtimeInstalled &&
+        val model = VocalSeparation.appliedModel(ctx) ?: return false
+        val runtimeOk = if (model.tier == "npu") VocalSeparation.npuRuntimeInstalled else VocalSeparation.runtimeInstalled
+        return runtimeOk &&
             VocalSeparation.enabled &&
-            VocalSeparation.vocalGain != VocalSeparation.accompGain &&
-            VocalSeparation.appliedModel(ctx) != null
+            VocalSeparation.vocalGain != VocalSeparation.accompGain
     }
 
     private fun windowInputFrames(model: VocalModel): Long =

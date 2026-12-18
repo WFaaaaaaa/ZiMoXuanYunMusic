@@ -18,7 +18,7 @@ android {
         applicationId 'com.youyun.zymusic'
         minSdk 29
         targetSdk 36
-        versionCode 132
+        versionCode 133
         versionName '1.0.0'
     }
 
@@ -72,6 +72,8 @@ android {
         }
         jniLibs {
             excludes += '**/libexecutorch.so'
+            excludes += '**/libc++_shared.so'
+            excludes += '**/libfbjni.so'
         }
     }
 

@@ -4,3 +4,5 @@
 
 -keep class org.pytorch.executorch.** { *; }
 -keep class com.facebook.** { *; }
+
+-keep class moe.ouom.neriplayer.core.player.karaoke.engine.NpuVocalNativeBridge { *; }
