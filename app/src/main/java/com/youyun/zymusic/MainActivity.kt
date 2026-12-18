@@ -12576,7 +12576,12 @@ fun QrLoginDialog(onDismiss: () -> Unit, onSuccess: (String) -> Unit, onToast: (
 fun TileCoverWall(
     engine: PlayerEngine,
     enabled: Boolean,
-    onOpenLyrics: () -> Unit,
+    wallActive: Boolean,
+    panXState: androidx.compose.runtime.MutableFloatState,
+    panYState: androidx.compose.runtime.MutableFloatState,
+    interactTick: Int,
+    externalDragging: Boolean,
+    onIdleReturn: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val items = if (engine.queue.isEmpty()) {
@@ -12587,116 +12592,87 @@ fun TileCoverWall(
         if (count <= 2) 1 else (2 until count).firstOrNull { java.math.BigInteger.valueOf(it.toLong()).gcd(java.math.BigInteger.valueOf(count.toLong())).toInt() == 1 } ?: 1
     }
     var anchorIndex by remember { mutableIntStateOf(engine.index.coerceIn(0, (count - 1).coerceAtLeast(0))) }
-    var panX by remember { mutableFloatStateOf(0f) }
-    var panY by remember { mutableFloatStateOf(0f) }
+    var panX by panXState
+    var panY by panYState
     var dragging by remember { mutableStateOf(false) }
-    var selecting by remember { mutableStateOf(false) }
-    var armed by remember { mutableStateOf(false) }
-    var dwellProgress by remember { mutableFloatStateOf(0f) }
-    var settleTargetX by remember { mutableFloatStateOf(0f) }
-    var settleTargetY by remember { mutableFloatStateOf(0f) }
-    var settling by remember { mutableStateOf(false) }
+    var localTick by remember { mutableIntStateOf(0) }
+    var returning by remember { mutableStateOf(false) }
     var cellPx by remember { mutableFloatStateOf(1f) }
     var focusX by remember { mutableFloatStateOf(0f) }
     var focusY by remember { mutableFloatStateOf(0f) }
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var ignoreIndexChange by remember { mutableStateOf(false) }
 
     LaunchedEffect(engine.index, count) {
-        if (!dragging && !selecting && engine.queue.isNotEmpty()) {
+        if (ignoreIndexChange) {
+            ignoreIndexChange = false
+        } else if (!dragging && !wallActive && engine.queue.isNotEmpty()) {
             anchorIndex = engine.index.coerceIn(0, count - 1)
             panX = 0f
             panY = 0f
         }
     }
-    LaunchedEffect(settling) {
-        if (settling) {
-            val startX = panX
-            val startY = panY
-            val progress = Animatable(0f)
-            progress.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 300f)) {
-                panX = startX + (settleTargetX - startX) * value
-                panY = startY + (settleTargetY - startY) * value
-            }
-            panX = settleTargetX
-            panY = settleTargetY
-            if (selecting) {
-                anchorIndex = ((anchorIndex - kotlin.math.round(settleTargetX / cellPx).toInt() - kotlin.math.round(settleTargetY / cellPx).toInt() * stride) % count + count) % count
+    LaunchedEffect(wallActive, dragging, externalDragging, interactTick, localTick, enabled) {
+        if (wallActive && enabled && !dragging && !externalDragging) {
+            delay(3000)
+            if (cellPx > 1f && engine.queue.isNotEmpty()) {
+                val delta = ((engine.index - anchorIndex) % count + count) % count
+                var bestX = panX
+                var bestY = panY
+                var bestDist = Float.MAX_VALUE
+                for (row in -count..count) {
+                    val baseCol = delta - row * stride
+                    for (k in -2..2) {
+                        val col = baseCol + k * count
+                        val tx = -col * cellPx
+                        val ty = -row * cellPx
+                        val d = kotlin.math.hypot(tx - panX, ty - panY)
+                        if (d < bestDist) { bestDist = d; bestX = tx; bestY = ty }
+                    }
+                }
+                if (bestDist > 1f) {
+                    returning = true
+                    val startX = panX
+                    val startY = panY
+                    val progress = Animatable(0f)
+                    progress.animateTo(1f, tween(520, easing = FastOutSlowInEasing)) {
+                        panX = startX + (bestX - startX) * value
+                        panY = startY + (bestY - startY) * value
+                    }
+                    panX = bestX
+                    panY = bestY
+                    returning = false
+                }
+                anchorIndex = engine.index.coerceIn(0, count - 1)
                 panX = 0f
                 panY = 0f
-                if (engine.queue.isNotEmpty() && anchorIndex != engine.index) engine.playAt(anchorIndex)
-                selecting = false
             }
-            settling = false
-        }
-    }
-
-    val candidateCol = if (cellPx > 1f) kotlin.math.round(-panX / cellPx).toInt() else 0
-    val candidateRow = if (cellPx > 1f) kotlin.math.round(-panY / cellPx).toInt() else 0
-    val candidateIndex = ((anchorIndex + candidateCol + candidateRow * stride) % count + count) % count
-    val candidateDistance = if (cellPx > 1f) {
-        kotlin.math.hypot(panX + candidateCol * cellPx, panY + candidateRow * cellPx) / cellPx
-    } else 1f
-    val candidateWithin = candidateDistance <= 0.36f
-
-    val latestCandidateIndex by rememberUpdatedState(candidateIndex)
-    val latestCandidateCol by rememberUpdatedState(candidateCol)
-    val latestCandidateRow by rememberUpdatedState(candidateRow)
-    val latestArmed by rememberUpdatedState(armed)
-    val latestCellPx by rememberUpdatedState(cellPx)
-    val latestFocusX by rememberUpdatedState(focusX)
-    val latestFocusY by rememberUpdatedState(focusY)
-
-    LaunchedEffect(candidateIndex, dragging, candidateWithin) {
-        armed = false
-        dwellProgress = 0f
-        if (dragging && candidateWithin && candidateIndex != engine.index && engine.queue.isNotEmpty()) {
-            val steps = 40
-            for (step in 1..steps) {
-                delay(50)
-                dwellProgress = step.toFloat() / steps
-            }
-            armed = true
-            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            onIdleReturn()
         }
     }
 
     BoxWithConstraints(
         modifier = modifier.background(Color.Black)
             .then(
-                if (enabled) Modifier
+                if (enabled && wallActive) Modifier
                     .pointerInput(count, anchorIndex) {
                         detectTapGestures { offset ->
-                            if (kotlin.math.hypot(offset.x - latestFocusX, offset.y - latestFocusY) <= latestCellPx * 0.92f) onOpenLyrics()
+                            if (cellPx > 1f && engine.queue.isNotEmpty()) {
+                                val col = kotlin.math.round((offset.x - focusX - panX) / cellPx).toInt()
+                                val row = kotlin.math.round((offset.y - focusY - panY) / cellPx).toInt()
+                                val idx = ((anchorIndex + col + row * stride) % count + count) % count
+                                localTick++
+                                if (idx != engine.index) {
+                                    ignoreIndexChange = true
+                                    engine.playAt(idx)
+                                }
+                            }
                         }
                     }
                     .pointerInput(count, anchorIndex) {
                         detectDragGestures(
-                            onDragStart = {
-                                settling = false
-                                dragging = true
-                            },
-                            onDragEnd = {
-                                dragging = false
-                                if (latestArmed && latestCandidateIndex != engine.index && engine.queue.isNotEmpty()) {
-                                    selecting = true
-                                    settleTargetX = -latestCandidateCol * latestCellPx
-                                    settleTargetY = -latestCandidateRow * latestCellPx
-                                } else {
-                                    settleTargetX = 0f
-                                    settleTargetY = 0f
-                                }
-                                armed = false
-                                dwellProgress = 0f
-                                settling = true
-                            },
-                            onDragCancel = {
-                                dragging = false
-                                armed = false
-                                dwellProgress = 0f
-                                settleTargetX = 0f
-                                settleTargetY = 0f
-                                settling = true
-                            },
+                            onDragStart = { dragging = true },
+                            onDragEnd = { dragging = false; localTick++ },
+                            onDragCancel = { dragging = false; localTick++ },
                             onDrag = { change, dragAmount ->
                                 change.consume()
                                 panX += dragAmount.x
@@ -12735,25 +12711,12 @@ fun TileCoverWall(
                         .size(cell)
                 ) {
                     CoverImage(items[itemIndex].coverUrl, Modifier.fillMaxSize())
-                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = (distanceCells * 0.11f).coerceIn(0f, 0.48f))))
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = (distanceCells * 0.08f).coerceIn(0f, 0.40f))))
+                    if (itemIndex == engine.index && engine.queue.isNotEmpty()) {
+                        Box(Modifier.fillMaxSize().border(2.dp, Color.White.copy(alpha = 0.85f)))
+                    }
                 }
             }
-        }
-        val proximity = (1f - candidateDistance / 0.36f).coerceIn(0f, 1f)
-        val centerScale = if (!dragging && candidateIndex == engine.index) 1.83f else 1f + 0.83f * maxOf(proximity, dwellProgress)
-        val centerSize = cell * centerScale
-        val centerXPx = focusValueX + candidateCol * cellValuePx + panX
-        val centerYPx = focusValueY + candidateRow * cellValuePx + panY
-        val centerSizePx = with(density) { centerSize.toPx() }
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            shadowElevation = 18.dp,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .offset { IntOffset((centerXPx - centerSizePx / 2f).toInt(), (centerYPx - centerSizePx / 2f).toInt()) }
-                .size(centerSize)
-        ) {
-            CoverImage(items[candidateIndex].coverUrl, Modifier.fillMaxSize(), large = true)
         }
         Box(
             Modifier.fillMaxSize().background(
@@ -12766,35 +12729,6 @@ fun TileCoverWall(
                 )
             )
         )
-        if (dragging && candidateWithin && candidateIndex != engine.index) {
-            Column(
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = maxHeight * 0.34f - cell * 1.28f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Canvas(Modifier.size(34.dp)) {
-                    drawCircle(color = Color.White.copy(alpha = 0.35f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
-                    drawArc(
-                        color = if (armed) Color(0xFF8AB4F8) else Color.White,
-                        startAngle = -90f,
-                        sweepAngle = 360f * dwellProgress,
-                        useCenter = false,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    if (armed) "松手切换" else "拖到中间停留切换",
-                    color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    items[candidateIndex].title,
-                    color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 32.dp)
-                )
-            }
-        }
     }
 }
 
@@ -12846,7 +12780,18 @@ fun NowPlayingScreen(
     val posterStyle = playerStyle == "poster"
     val md3Style = playerStyle == "md3"
     val tileStyle = playerStyle == "tile"
-    val flow = flowBackground || posterStyle || md3Style || tileStyle
+    var tileWallActive by remember { mutableStateOf(false) }
+    var tileInteractTick by remember { mutableIntStateOf(0) }
+    var tileExternalDragging by remember { mutableStateOf(false) }
+    val tilePanXState = remember { mutableFloatStateOf(0f) }
+    val tilePanYState = remember { mutableFloatStateOf(0f) }
+    val flow = flowBackground || posterStyle || md3Style || (tileStyle && tileWallActive)
+    LaunchedEffect(tileStyle, active) {
+        if (tileStyle && active) { tileWallActive = true; tileInteractTick++ }
+    }
+    LaunchedEffect(showLyrics, showQueue) {
+        if (showLyrics || showQueue) tileWallActive = false
+    }
     val coverPalette = rememberCoverPalette(engine.currentCover)
     val playerTitleColor = if (flow) Color.White else Ink
     val playerSubColor = if (flow) Color.White.copy(alpha = 0.65f) else Muted
@@ -14048,7 +13993,7 @@ fun NowPlayingScreen(
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
         Box(
             modifier = Modifier.fillMaxSize().background(
-                if (md3Style || posterStyle || tileStyle) Brush.verticalGradient(
+                if (md3Style || posterStyle || (tileStyle && tileWallActive)) Brush.verticalGradient(
                     listOf(coverPalette.vibrant.copy(alpha = expansion), coverPalette.vibrant.copy(alpha = expansion))
                 )
                 else if (flow) Brush.verticalGradient(
@@ -14060,9 +14005,20 @@ fun NowPlayingScreen(
             )
         ) {
             if (tileStyle) {
-                TileCoverWall(engine, enabled = !showLyrics && expansion > 0.95f, onOpenLyrics = { showLyrics = true }, modifier = Modifier.fillMaxSize().alpha(expansion * if (showLyrics) 0.35f else 1f))
+                val tileWallAlpha by animateFloatAsState(if (tileWallActive) 1f else 0f, tween(420), label = "tile-wall-alpha")
+                TileCoverWall(
+                    engine,
+                    enabled = !showLyrics && !showQueue && expansion > 0.95f,
+                    wallActive = tileWallActive,
+                    panXState = tilePanXState,
+                    panYState = tilePanYState,
+                    interactTick = tileInteractTick,
+                    externalDragging = tileExternalDragging,
+                    onIdleReturn = { tileWallActive = false },
+                    modifier = Modifier.fillMaxSize().alpha(expansion * tileWallAlpha)
+                )
             }
-            if (flow && !posterStyle && !md3Style && !tileStyle) {
+            if (flow && !posterStyle && !md3Style && (!tileStyle || !tileWallActive)) {
                 FlowCoverBackground(
                     coverUrl = engine.currentCover,
                     playing = engine.playing,
@@ -14120,7 +14076,7 @@ fun NowPlayingScreen(
             }
             val playerLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
                 android.content.res.Configuration.ORIENTATION_LANDSCAPE
-            val posterPortrait = (posterStyle || md3Style || tileStyle) && !playerLandscape
+            val posterPortrait = (posterStyle || md3Style) && !playerLandscape
             Column(
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer { alpha = chromeAlpha }
@@ -14148,7 +14104,7 @@ fun NowPlayingScreen(
                         }
                     } else if (posterStyle) {
                         PosterPlayerLayout()
-                    } else if (md3Style || tileStyle) {
+                    } else if (md3Style) {
                         Md3PlayerLayout()
                     } else {
                     val largeCoverSize = minOf(maxWidth, (maxHeight - 360.dp).coerceAtLeast(180.dp))
@@ -14259,7 +14215,7 @@ fun NowPlayingScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .offset(y = coverTop + largeCoverSize + 22.dp)
-                                .alpha(1f - morph),
+                                .alpha((1f - morph) * if (tileStyle && tileWallActive) 0f else 1f),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -14291,7 +14247,7 @@ fun NowPlayingScreen(
 
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        shadowElevation = 10.dp,
+                        shadowElevation = if (tileStyle && tileWallActive) 0.dp else 10.dp,
                         modifier = Modifier
                             .size(largeCoverSize)
                             .graphicsLayer(
@@ -14299,9 +14255,24 @@ fun NowPlayingScreen(
                                 scaleY = coverScale,
                                 translationX = coverTranslationX,
                                 translationY = coverTranslationY,
-                                transformOrigin = TransformOrigin(0f, 0f)
+                                transformOrigin = TransformOrigin(0f, 0f),
+                                alpha = if (tileStyle && tileWallActive) 0f else 1f
                             )
-                            .clickable { if (showQueue) showQueue = false else showLyrics = !showLyrics }
+                            .then(
+                                if (tileStyle && !showLyrics && !showQueue) Modifier.pointerInput(Unit) {
+                                    detectDragGestures(
+                                        onDragStart = { tileWallActive = true; tileExternalDragging = true },
+                                        onDragEnd = { tileExternalDragging = false; tileInteractTick++ },
+                                        onDragCancel = { tileExternalDragging = false; tileInteractTick++ },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            tilePanXState.floatValue += dragAmount.x
+                                            tilePanYState.floatValue += dragAmount.y
+                                        }
+                                    )
+                                } else Modifier
+                            )
+                            .clickable(enabled = !(tileStyle && tileWallActive)) { if (showQueue) showQueue = false else showLyrics = !showLyrics }
                     ) {
                         CoverImage(engine.currentCover, Modifier.fillMaxSize())
                     }
