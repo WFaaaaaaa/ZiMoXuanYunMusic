@@ -66,9 +66,17 @@ fun FlowCoverBackground(
     coverUrl: String,
     playing: Boolean,
     active: Boolean,
+    lightTone: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val palette = rememberCoverPalette(coverUrl)
+    val rawPalette = rememberCoverPalette(coverUrl)
+    val palette = if (lightTone) FlowPalette(
+        base = lighten(rawPalette.base, 0.42f),
+        orb0 = lighten(rawPalette.orb0, 0.30f),
+        orb1 = lighten(rawPalette.orb1, 0.30f),
+        orb2 = lighten(rawPalette.orb2, 0.30f),
+        vibrant = rawPalette.vibrant
+    ) else rawPalette
     val spec = tween<Color>(1000)
     val base by animateColorAsState(palette.base, spec, label = "flow-base")
     val orb0 by animateColorAsState(palette.orb0, spec, label = "flow-orb0")
@@ -114,7 +122,8 @@ fun FlowCoverBackground(
         }
         drawRect(
             brush = Brush.verticalGradient(
-                listOf(Color.Black.copy(alpha = 0.18f), Color.Transparent, Color.Black.copy(alpha = 0.28f))
+                if (lightTone) listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.Black.copy(alpha = 0.10f))
+                else listOf(Color.Black.copy(alpha = 0.18f), Color.Transparent, Color.Black.copy(alpha = 0.28f))
             )
         )
     }
@@ -243,5 +252,12 @@ private fun vibrantTone(color: Color): Color {
     val hsv = hsvOf(color)
     hsv[1] = (hsv[1] * 1.25f).coerceIn(0.45f, 0.95f)
     hsv[2] = hsv[2].coerceIn(0.30f, 0.52f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+private fun lighten(color: Color, amount: Float): Color {
+    val hsv = hsvOf(color)
+    hsv[1] = (hsv[1] * 1.08f).coerceAtMost(0.95f)
+    hsv[2] = (hsv[2] + (1f - hsv[2]) * amount).coerceIn(0f, 0.92f)
     return Color(android.graphics.Color.HSVToColor(hsv))
 }

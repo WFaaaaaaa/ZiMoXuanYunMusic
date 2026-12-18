@@ -2941,6 +2941,7 @@ fun ZYMusicApp() {
         engine.manualQualityOverride = false
     }
     var flowBackground by remember { mutableStateOf(prefs.getBoolean("flow_background", true)) }
+    var flowTone by remember { mutableStateOf(prefs.getString("flow_tone", "light") ?: "light") }
     var capsuleTint by remember { mutableStateOf(prefs.getBoolean("capsule_tint", false)) }
     var floatingBottomBar by remember { mutableStateOf(prefs.getBoolean("floating_bottom_bar", false)) }
     var statusLyricsEnabled by remember { mutableStateOf(prefs.getBoolean("status_lyrics_enabled", false)) }
@@ -3679,6 +3680,7 @@ fun ZYMusicApp() {
                         active = isTop,
                         expansion = e,
                         flowBackground = flowBackground,
+                        flowTone = flowTone,
                         engine = engine,
                         qqCookie = qqCookie,
                         cookie = cookie,
@@ -3991,6 +3993,11 @@ fun ZYMusicApp() {
                                 flowBackground = value
                                 prefs.edit().putBoolean("flow_background", value).apply()
                             },
+                            flowTone = flowTone,
+                            onFlowToneChange = { value ->
+                                flowTone = value
+                                prefs.edit().putString("flow_tone", value).apply()
+                            },
                             capsuleTint = capsuleTint,
                             onCapsuleTintChange = { value ->
                                 capsuleTint = value
@@ -4200,6 +4207,7 @@ fun ZYMusicApp() {
                         AppRoute.Player -> NowPlayingScreen(
                             active = isTop,
                             flowBackground = flowBackground,
+                            flowTone = flowTone,
                             engine = engine,
                             qqCookie = qqCookie,
                             cookie = cookie,
@@ -8831,6 +8839,8 @@ fun SettingsScreen(
     dataSaver: Boolean = false,
     flowBackground: Boolean = true,
     onFlowBackgroundChange: (Boolean) -> Unit = {},
+    flowTone: String = "light",
+    onFlowToneChange: (String) -> Unit = {},
     capsuleTint: Boolean = false,
     onCapsuleTintChange: (Boolean) -> Unit = {},
     floatingBottomBar: Boolean = false,
@@ -9231,6 +9241,8 @@ fun SettingsScreen(
                         onThemeColorChange = onThemeColorChange,
                         flowBackground = flowBackground,
                         onFlowBackgroundChange = onFlowBackgroundChange,
+                        flowTone = flowTone,
+                        onFlowToneChange = onFlowToneChange,
                         capsuleTint = capsuleTint,
                         onCapsuleTintChange = onCapsuleTintChange,
                         onToast = onToast
@@ -10260,6 +10272,8 @@ private fun BeautySettingsContent(
     onThemeColorChange: (String) -> Unit,
     flowBackground: Boolean = true,
     onFlowBackgroundChange: (Boolean) -> Unit = {},
+    flowTone: String = "light",
+    onFlowToneChange: (String) -> Unit = {},
     capsuleTint: Boolean = false,
     onCapsuleTintChange: (Boolean) -> Unit = {},
     onToast: (String) -> Unit
@@ -10348,6 +10362,33 @@ private fun BeautySettingsContent(
             }
             SettingsSwitchLine("悬浮底部栏", floatingBottomBar) { onFloatingBottomBarChange(it) }
             SettingsSwitchLine("播放界面背景流光", flowBackground) { onFlowBackgroundChange(it) }
+            var flowToneMenuOpen by remember { mutableStateOf(false) }
+            Box {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { flowToneMenuOpen = true }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("流光背景颜色", color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text(if (flowTone == "dark") "偏暗" else "偏白", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+                }
+                Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                    ZyDropdownMenu(expanded = flowToneMenuOpen, onDismissRequest = { flowToneMenuOpen = false }) {
+                        listOf(Triple("light", "偏白", Icons.Filled.LightMode), Triple("dark", "偏暗", Icons.Filled.DarkMode)).forEach { (value, label, icon) ->
+                            ZyDropdownMenuItem(
+                                text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                                leadingIcon = { Icon(icon, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
+                                trailingIcon = if (flowTone == value) {
+                                    { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                onClick = { flowToneMenuOpen = false; onFlowToneChange(value) }
+                            )
+                        }
+                    }
+                }
+            }
             SettingsSwitchLine("音乐胶囊背景取色", capsuleTint) { onCapsuleTintChange(it) }
             SettingsSwitchLine("莫奈取色", monetEnabled) { enabled ->
                 onMonetChange(enabled)
@@ -10616,58 +10657,74 @@ private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: (
             Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
         }
     }
-    SectionTitle("功能亮点")
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
-            listOf(
-                "网易云 / QQ 音乐扫码登录，歌单与收藏同步",
-                "官方、插件、内置三种播放音源自由切换",
-                "逐字歌词、翻译歌词与状态栏歌词",
-                "封面取色流光背景与横屏歌词界面",
-                "私人雷达、每日推荐与综合搜索",
-                "均衡器、音效预设与多种音质选择",
-                "悬浮音乐胶囊、媒体通知与锁屏控制"
-            ).forEach { feature ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier.size(7.dp).clip(CircleShape).background(VinylOrange)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(feature, color = Ink, fontSize = 14.sp)
-                }
+    var thanksOpen by remember { mutableStateOf(false) }
+    val thanksContext = LocalContext.current
+    SectionTitle("致谢")
+    Surface(
+        color = CardBg, shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth().clickable { thanksOpen = true }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Outlined.LibraryMusic, contentDescription = "致谢", tint = VinylOrange, modifier = Modifier.size(23.dp))
             }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("开源项目致谢", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Spacer(Modifier.height(3.dp))
+                Text("感谢参考与使用的开源项目", color = Muted, fontSize = 13.sp)
+            }
+            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
         }
     }
-    SectionTitle("致谢")
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Text(
-                "感谢以下开源组件与项目提供的能力：",
-                color = Muted, fontSize = 13.sp
-            )
-            Spacer(Modifier.height(12.dp))
-            listOf(
-                "Accompanist Lyrics UI" to "逐字歌词渲染",
-                "Jetpack Compose" to "界面框架",
-                "Material Design 3" to "设计组件与图标",
-                "ZXing" to "二维码生成"
-            ).forEach { (name, description) ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text(description, color = Muted, fontSize = 12.sp)
+    if (thanksOpen) {
+        ZyDialog(onDismissRequest = { thanksOpen = false }) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 22.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("致谢", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp).clickable { thanksOpen = false })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Column(modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                        listOf(
+                            Triple("松果 SONG", "GPL-3.0", "https://github.com/SongTuT666/Songguo-SONG"),
+                            Triple("AuraPlayer", "AGPL-3.0", "https://coldp.github.io/Aura.Player/#motion"),
+                            Triple("LyricKt", "AGPL-3.0", "https://github.com/Zennmn/LyricKt"),
+                            Triple("Apple Music-like Lyrics", "AGPL-3.0", "https://github.com/amll-dev/applemusic-like-lyrics"),
+                            Triple("Bili_Play_Android", "未声明", "https://github.com/soda-rx/Bili_Play_Android"),
+                            Triple("otter-music", "未声明", "https://github.com/DJChanahCJD/otter-music"),
+                            Triple("yieyu-music-app", "未声明", "https://github.com/Yieyuqwqs/yieyu-music-app"),
+                            Triple("洛雪音乐 LX Music", "Apache-2.0", "https://github.com/lyswhut/lx-music-mobile"),
+                            Triple("Jetpack Compose", "Apache-2.0", "https://developer.android.com/jetpack/compose"),
+                            Triple("Material Design 3", "Apache-2.0", "https://m3.material.io"),
+                            Triple("AndroidX Media3", "Apache-2.0", "https://github.com/androidx/media"),
+                            Triple("ZXing", "Apache-2.0", "https://github.com/zxing/zxing"),
+                            Triple("Kotlin", "Apache-2.0", "https://kotlinlang.org"),
+                            Triple("bezier-easing", "MIT", "https://github.com/gre/bezier-easing")
+                        ).forEach { (name, license, url) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    runCatching { thanksContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                }.padding(vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                Spacer(Modifier.width(12.dp))
+                                Text(license, color = Muted, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("音乐内容与账号权益归各音乐平台所有，请遵守各平台服务条款。", color = Muted, fontSize = 12.sp)
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "音乐内容与账号权益归各音乐平台所有，请遵守各平台服务条款。",
-                color = Muted, fontSize = 12.sp
-            )
         }
     }
     Spacer(Modifier.height(24.dp))
@@ -12836,6 +12893,7 @@ fun NowPlayingScreen(
     active: Boolean = true,
     expansion: Float = 1f,
     flowBackground: Boolean = true,
+    flowTone: String = "light",
     engine: PlayerEngine,
     qqCookie: String = "",
     cookie: String,
@@ -12884,6 +12942,7 @@ fun NowPlayingScreen(
     val tilePanXState = remember { mutableFloatStateOf(0f) }
     val tilePanYState = remember { mutableFloatStateOf(0f) }
     val flow = flowBackground || posterStyle || md3Style || (tileStyle && tileWallActive)
+    val flowLight = flowBackground && flowTone != "dark" && !posterStyle && !md3Style && !(tileStyle && tileWallActive)
     LaunchedEffect(tileStyle, active) {
         if (tileStyle && active) { tileWallActive = true; tileInteractTick++ }
     }
@@ -12904,7 +12963,7 @@ fun NowPlayingScreen(
         lyricMainMode = playerPrefs.getString("lyric_main_mode", "original") ?: "original"
         playerStyle = playerPrefs.getString("player_style", "classic") ?: "classic"
     }
-    DisposableEffect(flow, active) {
+    DisposableEffect(flow, flowLight, active) {
         val activity = context as? android.app.Activity
         if (activity != null && active) {
             val controller = WindowInsetsControllerCompat(activity.window, activity.window.decorView)
@@ -14101,7 +14160,7 @@ fun NowPlayingScreen(
                     listOf(coverPalette.vibrant.copy(alpha = expansion), coverPalette.vibrant.copy(alpha = expansion))
                 )
                 else if (flow) Brush.verticalGradient(
-                    listOf(Color(0xFF101216).copy(alpha = expansion), Color(0xFF101216).copy(alpha = expansion))
+                    listOf((if (flowTone != "dark") Color(0xFFF4F6FB) else Color(0xFF101216)).copy(alpha = expansion), (if (flowTone != "dark") Color(0xFFF4F6FB) else Color(0xFF101216)).copy(alpha = expansion))
                 )
                 else Brush.verticalGradient(
                     listOf(ChipBg.copy(alpha = expansion), Paper.copy(alpha = expansion), CardBg.copy(alpha = expansion))
@@ -14126,6 +14185,7 @@ fun NowPlayingScreen(
                     coverUrl = engine.currentCover,
                     playing = engine.playing,
                     active = active,
+                    lightTone = flowTone != "dark",
                     modifier = Modifier.fillMaxSize().graphicsLayer { alpha = expansion * if (tileStyle) 1f - tileWallAlphaState.value else 1f }
                 )
             }
