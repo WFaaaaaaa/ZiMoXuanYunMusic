@@ -83,6 +83,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Extension
@@ -10848,6 +10850,39 @@ private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: (
         )
     }
     Spacer(Modifier.height(22.dp))
+    val aboutContext = LocalContext.current
+    listOf(
+        Triple(Icons.Outlined.Code, "GitHub", "https://github.com/Xiao-youyu/ZYMusic"),
+        Triple(Icons.Outlined.Language, "官网", "https://zymusic.cv")
+    ).forEachIndexed { index, (icon, title, url) ->
+        if (index > 0) Spacer(Modifier.height(12.dp))
+        Surface(
+            color = CardBg, shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth().clickable {
+                runCatching { aboutContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = title, tint = VinylOrange, modifier = Modifier.size(23.dp))
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Spacer(Modifier.height(3.dp))
+                    Text(url.removePrefix("https://"), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
     Surface(
         color = CardBg, shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth().clickable { onSpecialThanks() }
@@ -10973,6 +11008,22 @@ private fun SpecialThanksContent() {
                 role = "提交 APP 漏洞",
                 avatarUrl = "https://q1.qlogo.cn/g?b=qq&nk=3973245992&s=640",
                 x = 235f, y = 255f
+            ),
+            ThanksPerson(
+                name = "不会取名的屑星",
+                github = null,
+                roleLabel = "贡献",
+                role = "软件功能测试",
+                avatarUrl = "https://q1.qlogo.cn/g?b=qq&nk=2283851332&s=640",
+                x = 105f, y = 410f
+            ),
+            ThanksPerson(
+                name = "是风风呀",
+                github = null,
+                roleLabel = "贡献",
+                role = "APP 宣传/推广",
+                avatarUrl = "https://q1.qlogo.cn/g?b=qq&nk=2311764723&s=640",
+                x = 285f, y = 500f
             )
         )
     }
@@ -14498,8 +14549,8 @@ fun NowPlayingScreen(
                     } else if (md3Style) {
                         Md3PlayerLayout()
                     } else {
-                    val largeCoverSize = minOf(maxWidth, (maxHeight - 360.dp).coerceAtLeast(180.dp))
-                    val coverTop = (maxHeight - 354.dp - largeCoverSize).coerceAtLeast(8.dp)
+                    val largeCoverSize = minOf(maxWidth, (maxHeight - 312.dp).coerceAtLeast(180.dp))
+                    val coverTop = (maxHeight - 306.dp - largeCoverSize).coerceAtLeast(8.dp)
                     val density = androidx.compose.ui.platform.LocalDensity.current
                     val morphScale = (56f / largeCoverSize.value) * morph + (1f - morph)
                     val pauseFactor = 1f - (1f - pauseScale) * (1f - morph)
@@ -14669,7 +14720,7 @@ fun NowPlayingScreen(
                         CoverImage(engine.currentCover, Modifier.fillMaxSize())
                     }
 
-                Column(modifier = Modifier.fillMaxWidth().height(if (!tileStyle || !tileWallActive) 284.dp else 236.dp).align(Alignment.BottomCenter)) {
+                Column(modifier = Modifier.fillMaxWidth().height(236.dp).align(Alignment.BottomCenter)) {
                 AnimatedVisibility(
                     visible = !showLyrics || lyricsControlsVisible,
                     enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 },
