@@ -9056,10 +9056,65 @@ fun SettingsScreen(
                     VocalSeparation.init(context)
                     SectionTitle("人声分离模型")
                     Text(
-                        "模型在本机运行，不上传音频。当前设备可用的排在前面，下载后点应用，再到播放页三点抽屉里调节人声和伴奏。",
+                        "模型在本机运行，不上传音频。先安装推理运行库，再下载模型；当前设备可用的排在前面，下载后点应用，再到播放页三点抽屉里调节人声和伴奏。",
                         color = Muted, fontSize = 13.sp, lineHeight = 20.sp
                     )
                     Spacer(Modifier.height(14.dp))
+                    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(18.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("推理运行库", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                if (VocalSeparation.runtimeInstalled) {
+                                    Surface(color = VinylOrange, shape = RoundedCornerShape(999.dp)) {
+                                        Text("已安装", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text("约 7.6MB，人声分离必需，不占安装包体积。卸载后人声分离不可用，模型文件保留。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                            if (VocalSeparation.runtimeDownloading) {
+                                Spacer(Modifier.height(12.dp))
+                                LinearProgressIndicator(
+                                    progress = { VocalSeparation.runtimeProgress },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = VinylOrange
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text("下载中 ${(VocalSeparation.runtimeProgress * 100).roundToInt()}%", color = Muted, fontSize = 12.sp)
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            if (VocalSeparation.runtimeInstalled) {
+                                Surface(
+                                    color = ChipBg, shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        VocalSeparation.uninstallRuntime(context)
+                                        onToast("运行库已卸载")
+                                    }
+                                ) {
+                                    Text("卸载运行库", color = Color(0xFFE5484D), fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 12.dp))
+                                }
+                            } else {
+                                Surface(
+                                    color = if (VocalSeparation.runtimeDownloading) ChipBg else VinylOrange,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !VocalSeparation.runtimeDownloading) {
+                                        VocalSeparation.downloadRuntime(context) { error ->
+                                            scope.launch {
+                                                onToast(if (error.isBlank()) "运行库已安装，可以下载模型了" else error)
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        if (VocalSeparation.runtimeDownloading) "下载中" else "下载运行库",
+                                        color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                     val sortedModels = VocalSeparation.models.sortedByDescending {
                         VocalSeparation.modelAvailable(context, it).first
                     }
@@ -9099,9 +9154,9 @@ fun SettingsScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     if (!downloaded) {
                                         Surface(
-                                            color = if (available && VocalSeparation.downloadingId.isEmpty()) VinylOrange else ChipBg,
+                                            color = if (available && VocalSeparation.runtimeInstalled && VocalSeparation.downloadingId.isEmpty()) VinylOrange else ChipBg,
                                             shape = RoundedCornerShape(999.dp),
-                                            modifier = Modifier.weight(1f).clickable(enabled = available && VocalSeparation.downloadingId.isEmpty()) {
+                                            modifier = Modifier.weight(1f).clickable(enabled = available && VocalSeparation.runtimeInstalled && VocalSeparation.downloadingId.isEmpty()) {
                                                 VocalSeparation.download(context, model) { error ->
                                                     scope.launch {
                                                         if (error.isBlank()) {
@@ -9113,8 +9168,8 @@ fun SettingsScreen(
                                             }
                                         ) {
                                             Text(
-                                                if (downloading) "下载中" else "下载并应用",
-                                                color = if (available) Color.White else Muted,
+                                                if (downloading) "下载中" else if (!VocalSeparation.runtimeInstalled) "先安装运行库" else "下载并应用",
+                                                color = if (available && VocalSeparation.runtimeInstalled) Color.White else Muted,
                                                 fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                                                 modifier = Modifier.padding(vertical = 12.dp)
                                             )
@@ -14949,9 +15004,12 @@ fun NowPlayingScreen(
                                     }
                                 }
                                 Spacer(Modifier.height(10.dp))
-                                if (appliedModel == null) {
+                                if (appliedModel == null || !VocalSeparation.runtimeInstalled) {
                                     Text(
-                                        "还没有可用的人声分离模型。先到设置-模型下载并应用一个模型，回来就能调节人声和伴奏。",
+                                        if (!VocalSeparation.runtimeInstalled)
+                                            "还没有安装推理运行库。先到设置-模型下载运行库，再下载并应用模型，回来就能调节人声和伴奏。"
+                                        else
+                                            "还没有可用的人声分离模型。先到设置-模型下载并应用一个模型，回来就能调节人声和伴奏。",
                                         color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp, lineHeight = 21.sp
                                     )
                                     Spacer(Modifier.height(18.dp))
@@ -14962,7 +15020,7 @@ fun NowPlayingScreen(
                                         }
                                     ) {
                                         Text(
-                                            "去下载模型", color = Color.White, fontSize = 16.sp,
+                                            if (!VocalSeparation.runtimeInstalled) "去安装运行库" else "去下载模型", color = Color.White, fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                                             modifier = Modifier.padding(vertical = 14.dp)
                                         )

@@ -20,6 +20,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.security.MessageDigest
+import java.util.zip.ZipInputStream
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -68,6 +69,10 @@ object VocalSeparation {
     var status by mutableStateOf("")
     var downloadingId by mutableStateOf("")
     var downloadProgress by mutableFloatStateOf(0f)
+    var runtimeInstalled by mutableStateOf(false)
+    var runtimeDownloading by mutableStateOf(false)
+    var runtimeProgress by mutableFloatStateOf(0f)
+    @Volatile var resetSignal = 0
     private var initialized = false
 
     fun init(context: Context) {
@@ -78,6 +83,7 @@ object VocalSeparation {
         vocalGain = prefs.getFloat("vocal_gain", 1f)
         accompGain = prefs.getFloat("accomp_gain", 1f)
         appliedModelId = prefs.getString("vocal_model", "") ?: ""
+        runtimeInstalled = isRuntimeInstalled(context)
     }
 
     private fun prefs(context: Context) =
@@ -85,6 +91,7 @@ object VocalSeparation {
 
     fun setEnabled(context: Context, value: Boolean) {
         init(context); enabled = value
+        if (value) resetSignal++
         prefs(context).edit().putBoolean("vocal_enabled", value).apply()
     }
 
@@ -106,9 +113,107 @@ object VocalSeparation {
     }
 
     fun apply(context: Context, model: VocalModel) {
-        init(context); appliedModelId = model.id; status = ""
+        init(context); appliedModelId = model.id
         prefs(context).edit().putString("vocal_model", model.id).apply()
         VocalEngine.resetModel()
+        resetSignal++
+    }
+
+    private const val RUNTIME_URL =
+        "https://repo1.maven.org/maven2/org/pytorch/executorch-android/1.5.1/executorch-android-1.5.1.aar"
+    private const val RUNTIME_SHA256 =
+        "d67d39eb51e00c996162e1d9898519a622918b20e4e18ea479f5fee4fe920e72"
+    private const val RUNTIME_SIZE = 7584141L
+
+    fun runtimeDir(context: Context): File = File(context.filesDir, "vocal-runtime")
+    fun runtimeFile(context: Context): File = File(runtimeDir(context), "libexecutorch.so")
+    fun isRuntimeInstalled(context: Context): Boolean {
+        val f = runtimeFile(context)
+        return f.isFile && f.length() > 1000000L
+    }
+
+    fun downloadRuntime(context: Context, onDone: (String) -> Unit) {
+        if (runtimeDownloading) return
+        runtimeDownloading = true
+        runtimeProgress = 0f
+        Thread {
+            var error = ""
+            try {
+                val abi = Build.SUPPORTED_ABIS.firstOrNull { it == "arm64-v8a" || it == "x86_64" }
+                    ?: throw IllegalStateException("当前设备架构不支持运行库")
+                runtimeDir(context).mkdirs()
+                val aar = File(runtimeDir(context), "runtime.aar.part")
+                val conn = URL(RUNTIME_URL).openConnection() as HttpURLConnection
+                conn.connectTimeout = 20000
+                conn.readTimeout = 60000
+                conn.setRequestProperty("User-Agent", "ZYMusic")
+                conn.instanceFollowRedirects = true
+                if (conn.responseCode !in 200..299) throw IllegalStateException("下载失败 HTTP ${conn.responseCode}")
+                conn.inputStream.use { input ->
+                    aar.outputStream().use { output ->
+                        val buf = ByteArray(1 shl 16)
+                        var done = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            output.write(buf, 0, n)
+                            done += n
+                            runtimeProgress = (done.toFloat() / RUNTIME_SIZE).coerceIn(0f, 1f)
+                        }
+                    }
+                }
+                if (aar.length() != RUNTIME_SIZE) throw IllegalStateException("运行库大小不对，请重试")
+                val digest = MessageDigest.getInstance("SHA-256")
+                aar.inputStream().use { input ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        digest.update(buf, 0, n)
+                    }
+                }
+                if (digest.digest().joinToString("") { "%02x".format(it) } != RUNTIME_SHA256) {
+                    aar.delete()
+                    throw IllegalStateException("运行库校验不通过，请重试")
+                }
+                val tmp = File(runtimeDir(context), "libexecutorch.so.part")
+                var found = false
+                ZipInputStream(aar.inputStream()).use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        if (entry.name == "jni/$abi/libexecutorch.so") {
+                            tmp.outputStream().use { zip.copyTo(it) }
+                            found = true
+                            break
+                        }
+                    }
+                }
+                aar.delete()
+                if (!found || tmp.length() < 1000000L) throw IllegalStateException("运行库解压失败")
+                val target = runtimeFile(context)
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) throw IllegalStateException("保存运行库失败")
+                runtimeInstalled = true
+                status = ""
+                resetSignal++
+            } catch (e: Exception) {
+                error = e.message ?: "运行库下载失败"
+            }
+            runtimeDownloading = false
+            runtimeProgress = 0f
+            onDone(error)
+        }.apply { isDaemon = true }.start()
+    }
+
+    fun uninstallRuntime(context: Context) {
+        init(context)
+        VocalEngine.resetModel()
+        runtimeDir(context).deleteRecursively()
+        runtimeInstalled = false
+        enabled = false
+        prefs(context).edit().putBoolean("vocal_enabled", false).apply()
+        status = "运行库已卸载"
+        resetSignal++
     }
 
     fun delete(context: Context, model: VocalModel) {
@@ -349,6 +454,7 @@ private class SpectrumCodec(private val model: VocalModel) {
 }
 
 object VocalEngine {
+    @Volatile private var runtimeLoaded = false
     @Volatile private var module: Module? = null
     @Volatile private var codec: SpectrumCodec? = null
     @Volatile private var loadedPath = ""
@@ -365,6 +471,12 @@ object VocalEngine {
         synchronized(lock) {
             val file = VocalSeparation.modelFile(context, model)
             if (loadedPath != file.absolutePath || module == null) {
+                if (!VocalSeparation.isRuntimeInstalled(context))
+                    throw IllegalStateException("运行库未安装，请到设置-模型安装运行库")
+                if (!runtimeLoaded) {
+                    System.load(VocalSeparation.runtimeFile(context).absolutePath)
+                    runtimeLoaded = true
+                }
                 runCatching { module?.destroy() }
                 val threads = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4)
                 val loaded = Module.load(file.absolutePath, Module.LOAD_MODE_MMAP, threads)
@@ -408,7 +520,10 @@ class VocalAudioProcessor : AudioProcessor {
     private var worker: Thread? = null
     private var outBuffer: ByteBuffer = EMPTY
     @Volatile private var failed = false
+    @Volatile private var tooSlow = false
     @Volatile private var stopped = false
+    private var lastResetSignal = -1
+    private var waitStartMs = 0L
 
     override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         format = inputAudioFormat
@@ -424,10 +539,11 @@ class VocalAudioProcessor : AudioProcessor {
     override fun isActive(): Boolean = format != AudioProcessor.AudioFormat.NOT_SET
 
     private fun separating(): Boolean {
-        if (passthrough || failed) return false
+        if (passthrough || failed || tooSlow) return false
         val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return false
         VocalSeparation.init(ctx)
-        return VocalSeparation.enabled &&
+        return VocalSeparation.runtimeInstalled &&
+            VocalSeparation.enabled &&
             VocalSeparation.vocalGain != VocalSeparation.accompGain &&
             VocalSeparation.appliedModel(ctx) != null
     }
@@ -440,6 +556,14 @@ class VocalAudioProcessor : AudioProcessor {
         if (bytesPerFrame <= 0) return
         val frames = inputBuffer.remaining() / bytesPerFrame
         synchronized(lock) {
+            if (lastResetSignal != VocalSeparation.resetSignal) {
+                lastResetSignal = VocalSeparation.resetSignal
+                failed = false
+                tooSlow = false
+                waitStartMs = 0L
+                finalized = outTotal
+                nextWindow = outTotal
+            }
             for (i in 0 until frames) {
                 val idx = ((inTotal + i) % ringSize).toInt() * 2
                 var l: Float
@@ -472,7 +596,7 @@ class VocalAudioProcessor : AudioProcessor {
                         val ctx = AppContextHolder.context
                         val model = VocalSeparation.appliedModel(ctx) ?: return@Thread
                         val win = windowInputFrames(model)
-                        val advance = win / 2
+                        val advance = win * 3 / 4
                         if (nextWindow < outTotal - advance) {
                             nextWindow = outTotal - advance
                             if (finalized < outTotal) finalized = outTotal
@@ -514,7 +638,7 @@ class VocalAudioProcessor : AudioProcessor {
                                 vocal[idx + 1] += (separated[base * 2 + 1] * (1 - frac) + separated[(base + 1) * 2 + 1] * frac) * w
                                 weight[(frame % ringSize).toInt()] += w
                             }
-                            val advance = win / 2
+                            val advance = win * 3 / 4
                             nextWindow = start + advance
                             if (finalized < start + advance) finalized = start + advance
                             VocalSeparation.status = ""
@@ -540,15 +664,24 @@ class VocalAudioProcessor : AudioProcessor {
         synchronized(lock) {
             val sep = separating()
             var available = if (sep) min(inTotal, finalized) else inTotal
-            if (sep) {
-                val ctx = AppContextHolder.context
-                val model = VocalSeparation.appliedModel(ctx)
-                if (model != null) {
-                    val win = windowInputFrames(model)
-                    if (inTotal - outTotal > win + win / 2 && available <= outTotal) {
-                        available = inTotal - win
+            if (sep && available <= outTotal && !endOfStream) {
+                if (inTotal - outTotal > ringSize * 3L / 4) {
+                    tooSlow = true
+                    VocalSeparation.status = "推理跟不上，已播放原声，建议换标准模型或关闭人声分离"
+                    available = inTotal
+                } else {
+                    val now = System.currentTimeMillis()
+                    if (waitStartMs == 0L) {
+                        waitStartMs = now
+                        VocalSeparation.status = "人声分离缓冲中，稍等几秒"
+                    } else if (now - waitStartMs > 25000) {
+                        tooSlow = true
+                        VocalSeparation.status = "推理跟不上，已播放原声，建议换标准模型或关闭人声分离"
+                        available = inTotal
                     }
                 }
+            } else if (available > outTotal) {
+                waitStartMs = 0L
             }
             if (endOfStream) available = inTotal
             val frames = min(available - outTotal, 8192L).toInt()
@@ -596,6 +729,8 @@ class VocalAudioProcessor : AudioProcessor {
             inTotal = 0; outTotal = 0; finalized = 0; nextWindow = 0
             endOfStream = false
             failed = false
+            tooSlow = false
+            waitStartMs = 0L
             generation++
             outBuffer = EMPTY
             lock.notifyAll()
