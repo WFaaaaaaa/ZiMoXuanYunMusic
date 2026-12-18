@@ -12645,6 +12645,10 @@ fun TileCoverWall(
                 anchorIndex = engine.index.coerceIn(0, count - 1)
                 panX = 0f
                 panY = 0f
+            } else {
+                anchorIndex = 0
+                panX = 0f
+                panY = 0f
             }
             onIdleReturn()
         }
@@ -14121,7 +14125,7 @@ fun NowPlayingScreen(
                         (coverTop * (1f - morph) + 6.dp * morph).toPx()
                     } + pauseCenterOffset
 
-                    if (true) {
+                    if (morph > 0.01f) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .padding(start = 68.dp)
@@ -14154,7 +14158,7 @@ fun NowPlayingScreen(
                             MoreMenu()
                         }
 
-                        Box(
+                        if (morph > 0.01f) Box(
                             modifier = Modifier.fillMaxSize()
                                 .padding(top = 82.dp, bottom = lyricsBottomPadding)
                                 .offset(y = (26 * (1f - morph)).dp)
@@ -14211,7 +14215,7 @@ fun NowPlayingScreen(
                         }
                     }
 
-                    if (true) {
+                    if (!(tileStyle && tileWallActive)) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .offset(y = coverTop + largeCoverSize + 22.dp)
@@ -14272,7 +14276,7 @@ fun NowPlayingScreen(
                                     )
                                 } else Modifier
                             )
-                            .clickable(enabled = !(tileStyle && tileWallActive)) { if (showQueue) showQueue = false else showLyrics = !showLyrics }
+                            .then(if (tileStyle && tileWallActive) Modifier else Modifier.clickable { if (showQueue) showQueue = false else showLyrics = !showLyrics })
                     ) {
                         CoverImage(engine.currentCover, Modifier.fillMaxSize())
                     }

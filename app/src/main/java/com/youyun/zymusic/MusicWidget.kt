@@ -11,11 +11,13 @@ import android.os.Build
 import android.widget.RemoteViews
 
 object MusicWidget {
+    private val updateGeneration = java.util.concurrent.atomic.AtomicInteger(0)
     const val ACTION_TOGGLE = "com.youyun.zymusic.widget.TOGGLE"
     const val ACTION_NEXT = "com.youyun.zymusic.widget.NEXT"
     const val ACTION_PREV = "com.youyun.zymusic.widget.PREV"
 
     fun update(context: Context, title: String, artist: String, cover: String, playing: Boolean) {
+        val generation = updateGeneration.incrementAndGet()
         runCatching {
             context.getSharedPreferences("zymusic", Context.MODE_PRIVATE).edit()
                 .putString("widget_title", title)
@@ -33,7 +35,7 @@ object MusicWidget {
             if (cover.isNotBlank() && bitmap == null) {
                 Thread {
                     val loaded = runCatching { ImageCache.load(context.applicationContext, cover) }.getOrNull()
-                    if (loaded != null) {
+                    if (loaded != null && generation == updateGeneration.get()) {
                         val scaled = scaleBitmap(loaded)
                         targets.forEach { (id, layout) ->
                             manager.updateAppWidget(id, buildViews(context, title, artist, playing, scaled, layout))
