@@ -11045,10 +11045,40 @@ fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -
                     Spacer(Modifier.height(14.dp))
                     Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
-                            Text(
-                                if (myIndex >= 0) "你排在第 " + (myIndex + 1) + " 名" else "暂未上榜",
-                                color = Muted, fontSize = 13.sp
-                            )
+                            val myItem = items.getOrNull(myIndex)
+                            val myAvatar = myItem?.avatar?.ifBlank { prefs.getString("zy_avatar", "") ?: "" }
+                                ?: (prefs.getString("zy_avatar", "") ?: "")
+                            val myDisplayName = myItem?.name ?: myName.ifBlank { "我" }
+                            Surface(color = ChipBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (myAvatar.isNotBlank()) {
+                                        CoverImage(myAvatar, Modifier.size(58.dp).clip(CircleShape), small = true)
+                                    } else {
+                                        Box(Modifier.size(58.dp).clip(CircleShape).background(CardBg), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Filled.Person, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(30.dp))
+                                        }
+                                    }
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(myDisplayName,
+                                            color = if (myItem?.isPro == true || prefs.getBoolean("zy_pro", false)) Color(0xFFC9821E) else Ink,
+                                            fontWeight = FontWeight.Bold, fontSize = 17.sp,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(if (myItem != null) rankValue(myItem) else "听歌后上榜",
+                                            color = Muted, fontSize = 13.sp, maxLines = 1)
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(if (myIndex >= 0) "第 " + (myIndex + 1) + " 名" else "暂未上榜",
+                                            color = VinylOrange, fontWeight = FontWeight.Bold,
+                                            fontSize = if (myIndex >= 0) 22.sp else 17.sp, maxLines = 1)
+                                        Text("我的排名", color = Muted, fontSize = 11.sp)
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(12.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                 Surface(color = ChipBg, shape = RoundedCornerShape(999.dp),
