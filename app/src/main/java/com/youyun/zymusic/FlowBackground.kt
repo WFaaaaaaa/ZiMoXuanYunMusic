@@ -15,9 +15,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
@@ -70,13 +78,7 @@ fun FlowCoverBackground(
     modifier: Modifier = Modifier
 ) {
     val rawPalette = rememberCoverPalette(coverUrl)
-    val palette = if (lightTone) FlowPalette(
-        base = lighten(rawPalette.base, 0.42f),
-        orb0 = lighten(rawPalette.orb0, 0.30f),
-        orb1 = lighten(rawPalette.orb1, 0.30f),
-        orb2 = lighten(rawPalette.orb2, 0.30f),
-        vibrant = rawPalette.vibrant
-    ) else rawPalette
+    val palette = tonedFlowPalette(rawPalette, lightTone)
     val spec = tween<Color>(1000)
     val base by animateColorAsState(palette.base, spec, label = "flow-base")
     val orb0 by animateColorAsState(palette.orb0, spec, label = "flow-orb0")
@@ -97,36 +99,72 @@ fun FlowCoverBackground(
     }
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        drawRect(base)
-        val radius = max(size.width * 0.85f, size.height * 0.55f)
-        val centers = listOf(
-            Offset(size.width * (0.22f + 0.25f * sin(phase)), size.height * (0.25f + 0.18f * cos(phase))),
-            Offset(size.width * (0.78f + 0.20f * cos(phase)), size.height * (0.50f + 0.30f * sin(phase))),
-            Offset(size.width * (0.38f + 0.28f * cos(phase)), size.height * (0.85f + 0.18f * sin(phase)))
-        )
-        val orbs = listOf(orb0, orb1, orb2)
-        centers.forEachIndexed { index, center ->
-            val orb = orbs[index]
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0f to orb.copy(alpha = 0.72f),
-                    0.35f to orb.copy(alpha = 0.50f),
-                    0.70f to orb.copy(alpha = 0.16f),
-                    1f to Color.Transparent,
-                    center = center,
-                    radius = radius
-                ),
-                radius = radius,
-                center = center
-            )
-        }
-        drawRect(
-            brush = Brush.verticalGradient(
-                if (lightTone) listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.Black.copy(alpha = 0.10f))
-                else listOf(Color.Black.copy(alpha = 0.18f), Color.Transparent, Color.Black.copy(alpha = 0.28f))
-            )
+        drawFlowCover(
+            FlowPalette(base = base, orb0 = orb0, orb1 = orb1, orb2 = orb2, vibrant = palette.vibrant),
+            lightTone,
+            phase
         )
     }
+}
+
+internal fun tonedFlowPalette(rawPalette: FlowPalette, lightTone: Boolean): FlowPalette =
+    if (lightTone) FlowPalette(
+        base = lighten(rawPalette.base, 0.42f),
+        orb0 = lighten(rawPalette.orb0, 0.30f),
+        orb1 = lighten(rawPalette.orb1, 0.30f),
+        orb2 = lighten(rawPalette.orb2, 0.30f),
+        vibrant = rawPalette.vibrant
+    ) else rawPalette
+
+internal fun DrawScope.drawFlowCover(palette: FlowPalette, lightTone: Boolean, phase: Float) {
+    drawRect(palette.base)
+    val radius = max(size.width * 0.85f, size.height * 0.55f)
+    val centers = listOf(
+        Offset(size.width * (0.22f + 0.25f * sin(phase)), size.height * (0.25f + 0.18f * cos(phase))),
+        Offset(size.width * (0.78f + 0.20f * cos(phase)), size.height * (0.50f + 0.30f * sin(phase))),
+        Offset(size.width * (0.38f + 0.28f * cos(phase)), size.height * (0.85f + 0.18f * sin(phase)))
+    )
+    val orbs = listOf(palette.orb0, palette.orb1, palette.orb2)
+    centers.forEachIndexed { index, center ->
+        val orb = orbs[index]
+        drawCircle(
+            brush = Brush.radialGradient(
+                0f to orb.copy(alpha = 0.72f),
+                0.35f to orb.copy(alpha = 0.50f),
+                0.70f to orb.copy(alpha = 0.16f),
+                1f to Color.Transparent,
+                center = center,
+                radius = radius
+            ),
+            radius = radius,
+            center = center
+        )
+    }
+    drawRect(
+        brush = Brush.verticalGradient(
+            if (lightTone) listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.Black.copy(alpha = 0.10f))
+            else listOf(Color.Black.copy(alpha = 0.18f), Color.Transparent, Color.Black.copy(alpha = 0.28f))
+        )
+    )
+}
+
+internal fun renderFlowCoverBitmap(
+    palette: FlowPalette,
+    lightTone: Boolean,
+    width: Int,
+    height: Int,
+    phase: Float = 0.9f
+): Bitmap {
+    val image = ImageBitmap(width, height)
+    CanvasDrawScope().draw(
+        Density(1f),
+        LayoutDirection.Ltr,
+        Canvas(image),
+        Size(width.toFloat(), height.toFloat())
+    ) {
+        drawFlowCover(tonedFlowPalette(palette, lightTone), lightTone, phase)
+    }
+    return image.asAndroidBitmap()
 }
 
 private fun extractPalette(bitmap: Bitmap): FlowPalette? {

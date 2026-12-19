@@ -15416,50 +15416,17 @@ private fun buildLyricShareImage(
     title: String,
     artist: String,
     coverUrl: String,
-    palette: FlowPalette
+    palette: FlowPalette,
+    lightTone: Boolean
 ): File {
     val width = 1080
     val height = 1350
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bitmap)
-    fun argb(color: Color, alpha: Int = 255): Int =
-        android.graphics.Color.argb(alpha, (color.red * 255).toInt(), (color.green * 255).toInt(), (color.blue * 255).toInt())
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    paint.shader = android.graphics.LinearGradient(
-        0f, 0f, width.toFloat(), height.toFloat(),
-        intArrayOf(argb(palette.base), argb(palette.orb0), argb(palette.vibrant), argb(palette.orb2)),
-        floatArrayOf(0f, 0.38f, 0.72f, 1f), android.graphics.Shader.TileMode.CLAMP
-    )
-    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-    paint.shader = null
+    val flowBitmap = renderFlowCoverBitmap(palette, lightTone, width, height)
+    canvas.drawBitmap(flowBitmap, 0f, 0f, paint)
     val cover = if (coverUrl.isNotBlank()) ImageCache.load(context, coverUrl, large = true) else null
-    if (cover != null) {
-        val scale = maxOf(width.toFloat() / cover.width, height.toFloat() / cover.height) * 1.15f
-        val dw = cover.width * scale
-        val dh = cover.height * scale
-        paint.alpha = 120
-        canvas.drawBitmap(cover, null, android.graphics.RectF((width - dw) / 2f, (height - dh) / 2f, (width + dw) / 2f, (height + dh) / 2f), paint)
-        paint.alpha = 255
-    }
-    listOf(
-        Triple(palette.orb0, 140f, 200f), Triple(palette.orb2, 960f, 380f),
-        Triple(palette.orb1, 780f, 940f), Triple(palette.vibrant, 240f, 1120f),
-        Triple(palette.orb0, 540f, 620f)
-    ).forEach { (color, cx, cy) ->
-        paint.shader = android.graphics.RadialGradient(
-            cx, cy, 620f, argb(color, 190), argb(color, 0), android.graphics.Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(cx, cy, 620f, paint)
-    }
-    paint.shader = android.graphics.LinearGradient(
-        0f, height * 0.25f, width.toFloat(), height * 0.85f,
-        intArrayOf(argb(palette.orb1, 0), argb(palette.orb1, 90), argb(palette.orb2, 0)),
-        null, android.graphics.Shader.TileMode.CLAMP
-    )
-    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-    paint.shader = null
-    paint.color = android.graphics.Color.argb(46, 0, 0, 0)
-    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
     val textPaint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     textPaint.color = android.graphics.Color.WHITE
     textPaint.typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
@@ -17344,7 +17311,8 @@ fun NowPlayingScreen(
                                                 buildLyricShareImage(
                                                     shareContext.applicationContext, lines,
                                                     engine.currentTitle, engine.currentArtist,
-                                                    engine.currentCover, coverPalette
+                                                    engine.currentCover, coverPalette,
+                                                    flowTone != "dark"
                                                 )
                                             }.getOrNull()
                                         }
