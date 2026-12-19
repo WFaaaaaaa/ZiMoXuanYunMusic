@@ -1780,15 +1780,6 @@ class PlayerEngine {
             "wantPlaying" to wantPlaying, "attemptWantPlaying" to attemptWantPlaying,
             "webSource" to webSource, "dlnaActive" to dlnaActive)
     }
-    fun ignoreExternalPause(source: String): Boolean {
-        val elapsed = System.currentTimeMillis() - autoAdvanceReadyAtMs
-        if (autoAdvanceReadyAtMs <= 0L || elapsed !in 0..5000L) return false
-        AppLog.event(AppLog.PLAY, "playback_pause_ignored", "source" to source,
-            "attempt" to attemptId, "title" to currentTitle,
-            "elapsedSinceReadyMs" to elapsed, "playing" to playing,
-            "wantPlaying" to wantPlaying, "attemptWantPlaying" to attemptWantPlaying)
-        return true
-    }
     var sleepTimerMinutes by mutableIntStateOf(0)
     var sleepTimerEndMs by mutableLongStateOf(0L)
     private var sleepTimerJob: Job? = null
@@ -2005,14 +1996,14 @@ class PlayerEngine {
     }
 
     private var lastPublishedKey = ""
-    fun updateMediaService() {
+    fun updateMediaService(buffering: Boolean = false) {
         val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return
         val effectivePlaying = playing || (attemptAutoAdvance && wantPlaying && attemptWantPlaying)
         MusicWidget.update(ctx, currentTitle, currentArtist, currentCover, effectivePlaying)
         if (currentTitle.isBlank()) return
         val publishKey = listOf(
             currentTitle, currentArtist, currentAlbum, currentCover,
-            effectivePlaying.toString(), durationMs.toString(),
+            effectivePlaying.toString(), buffering.toString(), durationMs.toString(),
             (positionMs / 5000L).toString()
         ).joinToString("|")
         if (publishKey == lastPublishedKey) return
@@ -2025,6 +2016,7 @@ class PlayerEngine {
                 .putExtra("album", currentAlbum)
                 .putExtra("cover", currentCover)
                 .putExtra("playing", effectivePlaying)
+                .putExtra("buffering", buffering)
                 .putExtra("position", positionMs)
                 .putExtra("duration", durationMs)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
@@ -2639,6 +2631,17 @@ class PlayerEngine {
         val attempt = beginAttempt(item, resumePositionMs, wantPlaying)
         inFlightPlayKey = playKey
         inFlightAttempt = attempt
+        if (wantPlaying) {
+            index = i
+            currentTitle = item.title
+            currentArtist = item.artist
+            currentCover = item.coverUrl
+            currentAlbum = item.album
+            positionMs = resumePositionMs.coerceAtLeast(0)
+            if (resumePositionMs <= 0) durationMs = item.durationMs.coerceAtLeast(0)
+            lastPublishedKey = ""
+            updateMediaService(buffering = true)
+        }
         if (item.source == "apple" || item.source == "youtube" || item.source == "spotify") {
             if (item.extraId.isBlank()) {
                 failureReported = true
@@ -3326,7 +3329,10 @@ class PlaybackService : Service() {
     private var coverUrl = ""
     private var coverBitmap: Bitmap? = null
     private var playing = false
+    private var buffering = false
     private var positionMs = 0L
+    private var statePositionMs = 0L
+    private var stateElapsedMs = 0L
     private var durationMs = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -3371,6 +3377,7 @@ class PlaybackService : Service() {
                 album = intent?.getStringExtra("album").orEmpty()
                 val newCover = intent?.getStringExtra("cover").orEmpty()
                 playing = intent?.getBooleanExtra("playing", playing) ?: playing
+                buffering = intent?.getBooleanExtra("buffering", false) ?: false
                 positionMs = intent?.getLongExtra("position", positionMs) ?: positionMs
                 durationMs = intent?.getLongExtra("duration", durationMs) ?: durationMs
                 if (newCover != coverUrl) {
@@ -3381,7 +3388,7 @@ class PlaybackService : Service() {
                             val bmp = runCatching { ImageCache.load(applicationContext, newCover) }.getOrNull()
                             if (bmp != null && coverUrl == newCover) {
                                 coverBitmap = bmp
-                                android.os.Handler(mainLooper).post { publish() }
+                                android.os.Handler(mainLooper).post { publishMetadataOnly() }
                             }
                         }.start()
                     }
@@ -3390,6 +3397,32 @@ class PlaybackService : Service() {
         }
         publish()
         return START_STICKY
+    }
+
+    private fun publishMetadataOnly() {
+        val session = mediaSession ?: return
+        val metadata = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+            .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, "$title|$artist|$album")
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, artist)
+        coverBitmap?.let {
+            metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
+            metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, it)
+        }
+        session.setMetadata(metadata.build())
+        AppLog.event(AppLog.PLAY, "media_publish", "state" to "metadata_only",
+            "title" to title, "positionMs" to extrapolatedPosition())
+    }
+
+    private fun extrapolatedPosition(): Long {
+        if (!playing || buffering || stateElapsedMs <= 0L) return positionMs
+        val elapsed = android.os.SystemClock.elapsedRealtime() - stateElapsedMs
+        val pos = statePositionMs + elapsed.coerceAtLeast(0L)
+        return if (durationMs > 0) pos.coerceAtMost(durationMs) else pos
     }
 
     private fun publish() {
@@ -3414,13 +3447,26 @@ class PlaybackService : Service() {
                     PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO
             )
             .setState(
-                if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                when {
+                    buffering -> PlaybackState.STATE_BUFFERING
+                    playing -> PlaybackState.STATE_PLAYING
+                    else -> PlaybackState.STATE_PAUSED
+                },
                 positionMs,
-                if (playing) 1f else 0f,
+                if (playing && !buffering) 1f else 0f,
                 android.os.SystemClock.elapsedRealtime()
             )
             .build()
         session.setPlaybackState(state)
+        statePositionMs = positionMs
+        stateElapsedMs = android.os.SystemClock.elapsedRealtime()
+        AppLog.event(AppLog.PLAY, "media_publish",
+            "state" to when {
+                buffering -> "buffering"
+                playing -> "playing"
+                else -> "paused"
+            },
+            "title" to title, "positionMs" to positionMs, "durationMs" to durationMs)
 
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
