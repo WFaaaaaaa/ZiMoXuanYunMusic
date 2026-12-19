@@ -1073,11 +1073,7 @@ private fun encodeResultSources(selected: List<String>): String {
 private fun resultSourceLabel(musicSource: String): String {
     if (musicSource == "both" || musicSource == "builtin") return "结果 综合"
     val selected = resultSources(musicSource)
-    if (selected.size > 2) {
-        val numerals = listOf("零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二", "十三", "十四")
-        val count = numerals.getOrElse(selected.size) { selected.size.toString() }
-        return "结果 · 共${count}个平台"
-    }
+    if (selected.size > 2) return "结果 · 共${selected.size}个"
     return "结果 " + selected.joinToString("+") { platformLabel(it) }
 }
 

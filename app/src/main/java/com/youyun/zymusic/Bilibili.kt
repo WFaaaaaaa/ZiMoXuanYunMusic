@@ -480,6 +480,13 @@ object Bilibili {
     }
 
     private fun hubTrackList(root: JSONObject, vararg keys: String): List<NeteaseTrack> {
+        val dataArray = root.optJSONArray("data")
+        if (dataArray != null) {
+            val list = (0 until dataArray.length()).mapNotNull { i ->
+                dataArray.optJSONObject(i)?.let { hubTrackFrom(it) }
+            }
+            if (list.isNotEmpty()) return list.distinctBy { it.extraId }
+        }
         val data = root.optJSONObject("data")
         for (key in keys) {
             val arr = data?.optJSONArray(key) ?: root.optJSONArray(key) ?: continue
@@ -574,11 +581,19 @@ object Bilibili {
             }
             extraId.startsWith("hub:ranking:") -> {
                 val rid = extraId.substringAfterLast(":").toIntOrNull() ?: 3
-                val root = runCatching {
-                    getJson("https://api.bilibili.com/x/web-interface/ranking/v2?rid=$rid&type=all")
-                }.getOrNull() ?: return@runCatching emptyList()
-                if (root.optInt("code") != 0) return@runCatching emptyList()
-                hubTrackList(root, "list", "items")
+                val urls = listOf(
+                    "https://api.bilibili.com/x/web-interface/ranking/v2?rid=$rid&type=all",
+                    "https://api.bilibili.com/x/web-interface/ranking/region?rid=$rid&day=3",
+                    "https://api.bilibili.com/x/web-interface/newlist?rid=$rid&pn=1&ps=50&type=0"
+                )
+                var result = emptyList<NeteaseTrack>()
+                for (url in urls) {
+                    val root = runCatching { getJson(url) }.getOrNull() ?: continue
+                    if (root.optInt("code") != 0) continue
+                    result = hubTrackList(root, "list", "items", "archives")
+                    if (result.isNotEmpty()) break
+                }
+                result
             }
             extraId.startsWith("hub:season:") -> {
                 val parts = extraId.split(":")
