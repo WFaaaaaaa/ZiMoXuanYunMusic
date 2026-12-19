@@ -15697,7 +15697,7 @@ fun NowPlayingScreen(
                     if (!(tileStyle && tileWallActive)) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
-                                .offset(y = coverTop + largeCoverSize + 22.dp)
+                                .offset(y = coverTop + largeCoverSize + 36.dp)
                                 .graphicsLayer { alpha = (1f - morph) * if (tileStyle) 1f - tileWallAlphaState.value else 1f },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
