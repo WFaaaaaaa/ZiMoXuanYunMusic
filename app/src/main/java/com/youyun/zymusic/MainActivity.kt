@@ -1739,6 +1739,7 @@ class PlayerEngine {
         queueVersion++
         when {
             queue.isEmpty() -> {
+                logPauseSource("queue_empty_remove")
                 index = -1
                 stopDlnaForLocalPlayback()
                 WebPlayer.stop()
@@ -1774,6 +1775,15 @@ class PlayerEngine {
     var currentPlayUrl by mutableStateOf("")
     var dlnaActive by mutableStateOf(false)
     var dlnaDeviceName by mutableStateOf("")
+    fun logPauseSource(source: String) {
+        val p = player
+        AppLog.event(AppLog.PLAY, "playback_pause_request", "source" to source,
+            "attempt" to attemptId, "title" to currentTitle,
+            "isPlaying" to (p?.isPlaying ?: false), "playWhenReady" to (p?.playWhenReady ?: false),
+            "playbackState" to (p?.playbackState ?: -1), "playing" to playing,
+            "wantPlaying" to wantPlaying, "attemptWantPlaying" to attemptWantPlaying,
+            "webSource" to webSource, "dlnaActive" to dlnaActive)
+    }
     var sleepTimerMinutes by mutableIntStateOf(0)
     var sleepTimerEndMs by mutableLongStateOf(0L)
     private var sleepTimerJob: Job? = null
@@ -1790,6 +1800,7 @@ class PlayerEngine {
         sleepTimerEndMs = System.currentTimeMillis() + minutes * 60_000L
         sleepTimerJob = scope?.launch {
             delay(minutes * 60_000L)
+            logPauseSource("sleep_timer")
             if (dlnaActive) {
                 dlnaPositionBaseMs = dlnaPositionNow()
                 dlnaPlaying = false
@@ -1895,6 +1906,7 @@ class PlayerEngine {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
                 pauseOnHeadsetDisconnect && (player?.isPlaying == true || (webSource.isNotBlank() && playing))
             ) {
+                logPauseSource("headset_disconnect")
                 pausedByInterrupt = false
                 if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
                 playing = false
@@ -1915,6 +1927,7 @@ class PlayerEngine {
                         pausedByInterrupt = true
                         focusPausedAttempt = attemptId
                     }
+                    logPauseSource("audio_focus_loss")
                     AppLog.event(AppLog.PLAY, "audio_focus_loss", "change" to change,
                         "attempt" to attemptId, "wantPlaying" to wantPlaying,
                         "attemptWantPlaying" to attemptWantPlaying)
@@ -1925,6 +1938,7 @@ class PlayerEngine {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 if (resumeAfterInterrupt) {
                     if (player?.isPlaying == true || player?.playWhenReady == true || (webSource.isNotBlank() && playing)) {
+                        logPauseSource("audio_focus_duck_pause")
                         pausedByInterrupt = true
                         focusPausedAttempt = attemptId
                         if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
@@ -2045,9 +2059,13 @@ class PlayerEngine {
         PlaybackService.commandHandler = { action, seekPos ->
             scope.launch(Dispatchers.Main) {
                 when (action) {
-                    PlaybackService.ACTION_PLAY -> if (!playing) toggle()
-                    PlaybackService.ACTION_PAUSE -> if (playing) toggle()
-                    PlaybackService.ACTION_TOGGLE -> toggle()
+                    PlaybackService.ACTION_PLAY -> if (!playing) toggle("action_play")
+                    PlaybackService.ACTION_PAUSE -> { logPauseSource("action_pause"); if (playing) toggle("action_pause") }
+                    PlaybackService.ACTION_SESSION_PAUSE -> { logPauseSource("media_session_on_pause"); if (playing) toggle("media_session_on_pause") }
+                    PlaybackService.ACTION_SESSION_STOP -> { logPauseSource("media_session_on_stop"); if (playing) toggle("media_session_on_stop") }
+                    PlaybackService.ACTION_TOGGLE -> toggle("action_toggle")
+                    PlaybackService.ACTION_NOTIFICATION_TOGGLE -> toggle("notification_toggle")
+                    PlaybackService.ACTION_WIDGET_TOGGLE -> toggle("widget_toggle")
                     PlaybackService.ACTION_NEXT -> next()
                     PlaybackService.ACTION_PREV -> previous()
                     PlaybackService.ACTION_SEEK -> { seekTo(seekPos); updateMediaService() }
@@ -2466,6 +2484,7 @@ class PlayerEngine {
         }
         val item = attemptItem
         if (item == null || item.localUri != null) {
+            logPauseSource("failure_local_or_no_item")
             failureReported = true
             wantPlaying = false
             attemptWantPlaying = false
@@ -2530,6 +2549,7 @@ class PlayerEngine {
                     if (attempt == attemptId) startPlayer(attemptOfficialUrl!!, attempt, attemptResumeMs)
                 }
             } else {
+                logPauseSource("failure_fallback_exhausted")
                 failureReported = true
                 wantPlaying = false
             attemptWantPlaying = false
@@ -2654,6 +2674,7 @@ class PlayerEngine {
                         "reason" to "already_playing")
                     return@launch
                 }
+                logPauseSource("failure_no_url")
                 failureReported = true
                 started = false
                 wantPlaying = false
@@ -2918,6 +2939,7 @@ class PlayerEngine {
                         startedAttempt = attempt
                         pendingError = null
                         if (startPausedOnce && !attemptWantPlaying) {
+                            logPauseSource("start_paused_once")
                             startPausedOnce = false
                             wantPlaying = false
                             attemptWantPlaying = false
@@ -3113,8 +3135,9 @@ class PlayerEngine {
         }
     }
 
-    fun toggle() {
+    fun toggle(source: String = "ui") {
         if (dlnaActive) {
+            if (dlnaPlaying) logPauseSource("toggle_dlna:" + source)
             controlDlna(if (dlnaPlaying) "Pause" else "Play") { ok ->
                 if (!ok) onError?.invoke("DLNA 设备没有响应")
             }
@@ -3123,6 +3146,7 @@ class PlayerEngine {
         if (webSource.isNotBlank()) {
             val item = queue.getOrNull(index)
             if (playing) {
+                logPauseSource("toggle_web:" + source)
                 pausedByInterrupt = false
                 wantPlaying = false
                 attemptWantPlaying = false
@@ -3147,6 +3171,7 @@ class PlayerEngine {
         }
         fadeJob?.cancel()
         if (p.isPlaying || p.playWhenReady) {
+            logPauseSource("toggle:" + source)
             pausedByInterrupt = false
             wantPlaying = false
             attemptWantPlaying = false
@@ -3260,6 +3285,10 @@ class PlaybackService : Service() {
         const val ACTION_PLAY = "com.youyun.zymusic.action.PLAY"
         const val ACTION_PAUSE = "com.youyun.zymusic.action.PAUSE"
         const val ACTION_TOGGLE = "com.youyun.zymusic.action.TOGGLE"
+        const val ACTION_SESSION_PAUSE = "com.youyun.zymusic.action.SESSION_PAUSE"
+        const val ACTION_SESSION_STOP = "com.youyun.zymusic.action.SESSION_STOP"
+        const val ACTION_NOTIFICATION_TOGGLE = "com.youyun.zymusic.action.NOTIFICATION_TOGGLE"
+        const val ACTION_WIDGET_TOGGLE = "com.youyun.zymusic.action.WIDGET_TOGGLE"
         const val ACTION_NEXT = "com.youyun.zymusic.action.NEXT"
         const val ACTION_PREV = "com.youyun.zymusic.action.PREV"
         const val ACTION_SEEK = "com.youyun.zymusic.action.SEEK"
@@ -3283,11 +3312,11 @@ class PlaybackService : Service() {
         val session = MediaSession(this, "ZYMusicSession")
         session.setCallback(object : MediaSession.Callback() {
             override fun onPlay() { commandHandler?.invoke(ACTION_PLAY, 0L) }
-            override fun onPause() { commandHandler?.invoke(ACTION_PAUSE, 0L) }
+            override fun onPause() { commandHandler?.invoke(ACTION_SESSION_PAUSE, 0L) }
             override fun onSkipToNext() { commandHandler?.invoke(ACTION_NEXT, 0L) }
             override fun onSkipToPrevious() { commandHandler?.invoke(ACTION_PREV, 0L) }
             override fun onSeekTo(pos: Long) { commandHandler?.invoke(ACTION_SEEK, pos) }
-            override fun onStop() { commandHandler?.invoke(ACTION_PAUSE, 0L) }
+            override fun onStop() { commandHandler?.invoke(ACTION_SESSION_STOP, 0L) }
         })
         session.setFlags(
             MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
@@ -3298,7 +3327,7 @@ class PlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_PLAY, ACTION_PAUSE, ACTION_TOGGLE, ACTION_NEXT, ACTION_PREV -> {
+            ACTION_PLAY, ACTION_PAUSE, ACTION_TOGGLE, ACTION_NOTIFICATION_TOGGLE, ACTION_WIDGET_TOGGLE, ACTION_NEXT, ACTION_PREV -> {
                 commandHandler?.invoke(intent.action!!, 0L)
                 return START_STICKY
             }
@@ -3394,7 +3423,7 @@ class PlaybackService : Service() {
                         this, if (playing) R.drawable.ic_notif_pause else R.drawable.ic_notif_play
                     ),
                     if (playing) "暂停" else "播放",
-                    actionIntent(ACTION_TOGGLE, 2)
+                    actionIntent(ACTION_NOTIFICATION_TOGGLE, 2)
                 ).build()
             )
             .addAction(

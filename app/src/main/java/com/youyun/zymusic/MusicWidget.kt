@@ -154,7 +154,7 @@ open class MusicWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val command = when (intent.action) {
-            MusicWidget.ACTION_TOGGLE -> PlaybackService.ACTION_TOGGLE
+            MusicWidget.ACTION_TOGGLE -> PlaybackService.ACTION_WIDGET_TOGGLE
             MusicWidget.ACTION_NEXT -> PlaybackService.ACTION_NEXT
             MusicWidget.ACTION_PREV -> PlaybackService.ACTION_PREV
             else -> null
