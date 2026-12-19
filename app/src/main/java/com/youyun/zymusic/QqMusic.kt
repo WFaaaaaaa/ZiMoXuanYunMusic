@@ -14,7 +14,7 @@ data class QqSession(val cookie: String, val uin: String, val nickname: String, 
 
 data class QqProfile(val nickname: String, val avatarUrl: String, val vip: Boolean, val uin: String)
 
-data class QqPlayResult(val url: String?, val error: String = "", val qualityLabel: String = "QQ音乐")
+data class QqPlayResult(val url: String?, val error: String = "", val qualityLabel: String = "QQ音乐", val trialUrl: String? = null)
 
 sealed class QqQrState {
     object Waiting : QqQrState()
@@ -694,6 +694,7 @@ object QqMusic {
             .replace("http://", "https://")
         var firstResult = -1
         var firstTip = ""
+        var trialUrl: String? = null
         for (i in 0 until infos.length()) {
             val info = infos.optJSONObject(i) ?: continue
             if (firstResult < 0) {
@@ -703,6 +704,7 @@ object QqMusic {
             val purl = info.optString("purl")
             if (purl.isNotBlank() && (info.optString("tips").contains("试听") || purl.contains("trial", true))) {
                 firstTip = "QQ 音乐当前只能试听，已切换内置音源"
+                if (trialUrl == null) trialUrl = if (purl.startsWith("http")) purl else sip + purl
                 continue
             }
             if (purl.isNotBlank()) {
@@ -716,7 +718,7 @@ object QqMusic {
             firstResult == 104003 -> "这首歌需要绿钻会员或受版权限制（result=104003）"
             else -> "QQ 音乐没有返回播放地址（retcode=${data.optInt("retcode")}，result=$firstResult）"
         }
-        return QqPlayResult(null, "QQ 音乐无法播放：$reason")
+        return QqPlayResult(null, "QQ 音乐无法播放：$reason", trialUrl = trialUrl)
     }
 
     fun fetchLyrics(mid: String, cookie: String?): List<Netease.LyricLine> {

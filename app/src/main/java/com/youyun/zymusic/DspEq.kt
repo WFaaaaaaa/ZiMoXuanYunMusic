@@ -9,6 +9,8 @@ import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.abs
+import kotlin.math.tanh
 
 object DspEqState {
     val frequencies = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
@@ -16,6 +18,24 @@ object DspEqState {
     @Volatile var enabled: Boolean = false
     @Volatile var gains: List<Int> = List(10) { 0 }
     @Volatile var version: Int = 0
+    @Volatile var stereoWidth: Int = 100
+    @Volatile var crossfeed: Int = 0
+    @Volatile var harmonic: Int = 0
+    @Volatile var compressor: Int = 0
+    @Volatile var balance: Int = 0
+    @Volatile var preamp: Int = 0
+
+    fun applyExtras(width: Int, cross: Int, harm: Int, comp: Int, bal: Int, pre: Int) {
+        stereoWidth = width.coerceIn(0, 200)
+        crossfeed = cross.coerceIn(0, 100)
+        harmonic = harm.coerceIn(0, 100)
+        compressor = comp.coerceIn(0, 100)
+        balance = bal.coerceIn(-100, 100)
+        preamp = pre.coerceIn(-12, 12)
+        version++
+    }
+    fun extrasActive(): Boolean = stereoWidth != 100 || crossfeed > 0 || harmonic > 0 ||
+        compressor > 0 || balance != 0 || preamp != 0
 
     val presets: List<Triple<String, String, List<Int>>> = listOf(
         Triple("original", "原声", listOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
@@ -50,6 +70,9 @@ class DspEqAudioProcessor : AudioProcessor {
     private var coeffs: Array<DoubleArray> = emptyArray()
     private var stateL: Array<DoubleArray> = emptyArray()
     private var stateR: Array<DoubleArray> = emptyArray()
+    private var crossL = 0.0
+    private var crossR = 0.0
+    private var compEnv = 0.0
 
     override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         format = inputAudioFormat
@@ -104,7 +127,7 @@ class DspEqAudioProcessor : AudioProcessor {
             outBuffer = inputBuffer
             return
         }
-        if (!DspEqState.enabled || DspEqState.gains.all { it == 0 }) {
+        if (!DspEqState.enabled || (DspEqState.gains.all { it == 0 } && !DspEqState.extrasActive())) {
             outBuffer = inputBuffer
             return
         }
@@ -122,8 +145,47 @@ class DspEqAudioProcessor : AudioProcessor {
                 l = inputBuffer.short / 32768.0
                 r = if (format.channelCount == 2) inputBuffer.short / 32768.0 else l
             }
-            l = process(l * preGain, stateL).coerceIn(-1.0, 1.0)
-            r = process(r * preGain, stateR).coerceIn(-1.0, 1.0)
+            val pre = preGain * 10.0.pow(DspEqState.preamp / 20.0)
+            l = process(l * pre, stateL)
+            r = process(r * pre, stateR)
+            if (format.channelCount == 2) {
+                val width = DspEqState.stereoWidth / 100.0
+                val mid = (l + r) / 2.0
+                val side = (l - r) / 2.0 * width
+                l = mid + side
+                r = mid - side
+                val cross = DspEqState.crossfeed / 100.0
+                if (cross > 0) {
+                    val alpha = 0.08
+                    crossL += alpha * (r - crossL)
+                    crossR += alpha * (l - crossR)
+                    l += crossL * cross * 0.45
+                    r += crossR * cross * 0.45
+                }
+                val bal = DspEqState.balance / 100.0
+                if (bal > 0) l *= (1.0 - bal * 0.7) else if (bal < 0) r *= (1.0 + bal * 0.7)
+            }
+            val harm = DspEqState.harmonic / 100.0
+            if (harm > 0) {
+                val drive = 1.0 + harm * 2.5
+                l = l * (1.0 - harm * 0.55) + tanh(l * drive) / drive * harm * 0.9
+                r = r * (1.0 - harm * 0.55) + tanh(r * drive) / drive * harm * 0.9
+            }
+            val comp = DspEqState.compressor / 100.0
+            if (comp > 0) {
+                val level = maxOf(abs(l), abs(r))
+                val coeff = if (level > compEnv) 0.02 else 0.0008
+                compEnv += coeff * (level - compEnv)
+                val threshold = 0.85 - comp * 0.45
+                if (compEnv > threshold) {
+                    val over = compEnv - threshold
+                    val gain = (threshold + over * (1.0 - comp * 0.75)) / compEnv
+                    l *= gain
+                    r *= gain
+                }
+            }
+            l = l.coerceIn(-1.0, 1.0)
+            r = r.coerceIn(-1.0, 1.0)
             if (format.encoding == C.ENCODING_PCM_FLOAT) {
                 buffer.putFloat(l.toFloat())
                 if (format.channelCount == 2) buffer.putFloat(r.toFloat())
@@ -153,6 +215,9 @@ class DspEqAudioProcessor : AudioProcessor {
         outBuffer = EMPTY
         stateL = Array(10) { DoubleArray(4) }
         stateR = Array(10) { DoubleArray(4) }
+        crossL = 0.0
+        crossR = 0.0
+        compEnv = 0.0
     }
 
     override fun reset() {

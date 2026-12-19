@@ -220,6 +220,45 @@ object AppleMusic {
         return out
     }
 
+    fun dynamicCoverUrl(context: Context, title: String, artist: String, album: String): String? {
+        val cachePrefs = context.getSharedPreferences("dynamic_cover_cache", Context.MODE_PRIVATE)
+        val cacheKey = (artist.trim().lowercase() + "|" + album.ifBlank { title }.trim().lowercase())
+        cachePrefs.getString(cacheKey, null)?.let { return it.ifBlank { null } }
+        val queries = listOf(
+            listOf(artist, album).filter { it.isNotBlank() }.joinToString(" "),
+            listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
+        ).filter { it.isNotBlank() }.distinct()
+        fun norm(v: String): String = v.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+        var found: String? = null
+        outer@ for (query in queries) {
+            val albums = runCatching {
+                searchResults(context, query, "albums").obj("albums")?.arr("data")?.objects().orEmpty()
+            }.getOrDefault(emptyList())
+            val sorted = albums.sortedByDescending { row ->
+                val attrs = row.obj("attributes") ?: return@sortedByDescending -1
+                var score = 0
+                if (album.isNotBlank() && norm(attrs.optString("name")) == norm(album)) score += 4
+                if (artist.isNotBlank() && norm(attrs.optString("artistName")).contains(norm(artist).take(6))) score += 3
+                if (album.isNotBlank() && norm(attrs.optString("name")).contains(norm(album).take(6))) score += 2
+                score
+            }
+            for (row in sorted.take(5)) {
+                val albumId = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val detail = runCatching {
+                    catalog(context, "albums/$albumId?extend=editorialVideo")
+                }.getOrNull() ?: continue
+                val attrs = detail.arr("data").objects().firstOrNull()?.obj("attributes") ?: continue
+                val video = attrs.obj("editorialVideo") ?: continue
+                for (key in listOf("motionDetailSquare", "motionDetailTall", "motionSquareVideo1x1", "motionTallVideo3x4")) {
+                    val url = video.obj(key)?.optString("video").orEmpty()
+                    if (url.isNotBlank()) { found = url; break@outer }
+                }
+            }
+        }
+        cachePrefs.edit().putString(cacheKey, found.orEmpty()).apply()
+        return found
+    }
+
     fun albumTracks(context: Context, albumId: String): List<NeteaseTrack> =
         pagedTracks(context, "/v1/catalog/${storefront(context)}/albums/$albumId/tracks?limit=100", false)
 

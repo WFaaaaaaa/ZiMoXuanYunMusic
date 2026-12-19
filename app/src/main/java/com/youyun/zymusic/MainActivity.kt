@@ -193,6 +193,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -655,7 +657,8 @@ data class QueueItem(
     val qqMediaMid: String = "",
     val source: String = "netease",
     val extraId: String = "",
-    val lyricsText: String = ""
+    val lyricsText: String = "",
+    val durationMs: Long = 0L
 )
 
 data class SavedTrack(
@@ -668,7 +671,8 @@ data class SavedTrack(
     val qqMid: String = "",
     val qqMediaMid: String = "",
     val source: String = "netease",
-    val extraId: String = ""
+    val extraId: String = "",
+    val durationMs: Long = 0L
 ) {
     fun key(): String = when {
         extraId.isNotBlank() -> "$source:$extraId"
@@ -686,7 +690,8 @@ data class SavedTrack(
         qqMid = qqMid,
         qqMediaMid = qqMediaMid,
         source = source,
-        extraId = extraId
+        extraId = extraId,
+        durationMs = durationMs
     )
 }
 
@@ -696,7 +701,7 @@ private fun NeteaseTrack.toQueueItem(): QueueItem = QueueItem(
     neteaseId = if (source == "netease") id else null,
     coverUrl = coverUrl, album = album,
     qqMid = qqMid, qqMediaMid = qqMediaMid,
-    source = source, extraId = extraId
+    source = source, extraId = extraId, durationMs = durationMs
 )
 
 private fun QueueItem.toSavedTrack(): SavedTrack = SavedTrack(
@@ -709,7 +714,8 @@ private fun QueueItem.toSavedTrack(): SavedTrack = SavedTrack(
     qqMid = qqMid,
     qqMediaMid = qqMediaMid,
     source = source,
-    extraId = extraId
+    extraId = extraId,
+    durationMs = durationMs
 )
 
 private fun loadSavedTracks(prefs: android.content.SharedPreferences, key: String): MutableList<SavedTrack> {
@@ -729,7 +735,8 @@ private fun loadSavedTracks(prefs: android.content.SharedPreferences, key: Strin
                 qqMid = item.optString("qqMid"),
                 qqMediaMid = item.optString("qqMediaMid"),
                 source = item.optString("source").ifBlank { "netease" },
-                extraId = item.optString("extraId")
+                extraId = item.optString("extraId"),
+                durationMs = item.optLong("durationMs")
             )
         }.filter { it.title.isNotBlank() }.toMutableList()
     }.getOrDefault(mutableListOf())
@@ -750,6 +757,7 @@ private fun saveSavedTracks(prefs: android.content.SharedPreferences, key: Strin
                 .put("qqMediaMid", track.qqMediaMid)
                 .put("source", track.source)
                 .put("extraId", track.extraId)
+                .put("durationMs", track.durationMs)
         )
     }
     prefs.edit().putString(key, arr.toString()).apply()
@@ -1108,7 +1116,7 @@ object DownloadManager {
             track.source == "bilibili" ->
                 runCatching { Bilibili.playUrl(track.extraId).first }.getOrNull()
             track.source == "netease" && track.id > 0 ->
-                runCatching { Netease.fetchSongUrl(track.id, neteaseCookie.ifBlank { null }, "exhigh")?.first }.getOrNull()
+                runCatching { Netease.fetchSongUrl(track.id, neteaseCookie.ifBlank { null }, "exhigh")?.takeIf { it.second != "trial" }?.first }.getOrNull()
             track.source == "kugou" ->
                 runCatching { Platforms.kugouPlayUrl(track.extraId).first }.getOrNull()
             track.source == "kuwo" ->
@@ -1575,6 +1583,13 @@ class PlayerEngine {
     private var attemptItem: QueueItem? = null
     private var attemptResumeMs = 0L
     private var attemptBuiltin: BuiltinPlayResult? = null
+    private data class PreloadedUrl(
+        val url: String, val quality: String, val kind: String,
+        val builtin: BuiltinPlayResult? = null, val soda: SodaStream? = null,
+        val bili: Boolean = false, val at: Long = System.currentTimeMillis()
+    )
+    private val preloadCache = mutableMapOf<String, PreloadedUrl>()
+    private var preloadJob: kotlinx.coroutines.Job? = null
     private val attemptTried = mutableSetOf<String>()
     private var fallbackInProgress = false
     private var pendingError: String? = null
@@ -1587,6 +1602,7 @@ class PlayerEngine {
         set(value) {
             if (field != value) {
                 field = value
+                preloadCache.clear()
                 BuiltinSource.clearCaches()
             }
         }
@@ -1755,7 +1771,8 @@ class PlayerEngine {
     var effectPreset: String = "original"
     var eqMode: String = "system"
     var dspEqGains: List<Int> = List(10) { 0 }
-    var fadeSec: Int = 3
+    var dspExtras: List<Int> = listOf(100, 0, 0, 0, 0, 0)
+    var fadeSec: Int = 0
     private var fadeJob: kotlinx.coroutines.Job? = null
     private var attemptOfficialUrl: String? = null
     private var attemptPreviewChecked: Boolean = false
@@ -1828,18 +1845,21 @@ class PlayerEngine {
                         playing = p.isPlaying
                         if (p.isPlaying && !attemptPreviewChecked && attemptOfficialUrl != null &&
                             attemptBuiltin == null && durationMs in 5000..32000 &&
+                            (attemptItem?.durationMs ?: 0L) > 45000L &&
+                            durationMs < (attemptItem?.durationMs ?: Long.MAX_VALUE) * 3 / 5 &&
                             "builtin" !in attemptTried && attemptItem?.localUri == null
                         ) {
                             attemptPreviewChecked = true
                             started = false
                             failureReported = false
                             handlePlaybackFailure(attemptId)
-                        } else if (p.isPlaying && fadeSec > 0 && fadeJob?.isActive != true && !ducked && durationMs > 12000) {
-                            val fadeMs = fadeSec * 1000L
+                        } else if (p.isPlaying && fadeSec > 0 && fadeJob?.isActive != true && !ducked && durationMs > 0) {
+                            val fadeMs = minOf(fadeSec * 1000L, (durationMs / 2).coerceAtLeast(1L))
                             val remaining = (durationMs - positionMs).coerceAtLeast(0)
                             val target = when {
-                                remaining in 1..fadeMs -> (remaining.toFloat() / fadeMs).coerceIn(0.08f, 1f)
+                                remaining in 1..fadeMs && positionMs >= fadeMs / 2 -> (remaining.toFloat() / fadeMs).coerceIn(0.08f, 1f)
                                 positionMs in 0 until (fadeMs / 2) -> (positionMs.toFloat() / (fadeMs / 2f)).coerceIn(0.25f, 1f)
+                                remaining in 1..fadeMs -> (remaining.toFloat() / fadeMs).coerceIn(0.08f, 1f)
                                 else -> 1f
                             }
                             if (kotlin.math.abs(p.volume - target) > 0.03f) p.volume = target
@@ -2075,12 +2095,29 @@ class PlayerEngine {
             requestFocus()
             WebPlayer.play(AppContextHolder.context, item.source, item.extraId, resumePositionMs)
             updateMediaService()
+            preloadNext(i)
             return
         }
         scope?.launch {
             var failureMessage: String? = null
+            val preloaded = takePreloaded(item)
             val source: Any? = when {
                 item.localUri != null -> item.localUri
+                preloaded != null -> {
+                    if (attempt == attemptId) {
+                        qualityLabel = preloaded.quality
+                        attemptBuiltin = preloaded.builtin
+                        pendingSoda = preloaded.soda
+                        pendingBiliUrl = if (preloaded.bili) preloaded.url else null
+                        attemptTried.add(preloaded.kind)
+                        if (preloaded.kind == "official" || preloaded.kind == "trial") {
+                            attemptOfficialUrl = preloaded.url
+                            if (preloaded.kind == "trial") attemptPreviewChecked = true
+                        }
+                        if (preloaded.builtin?.kind == "backup") attemptTried.add("backup")
+                    }
+                    preloaded.url
+                }
                 item.qqMid.isNotBlank() || item.neteaseId != null || item.extraId.isNotBlank() ->
                     resolvePlayUrl(item, attempt) { failureMessage = it }
                 else -> {
@@ -2110,10 +2147,101 @@ class PlayerEngine {
                 positionMs = resumePositionMs.coerceAtLeast(0)
                 if (resumePositionMs <= 0) durationMs = 0
                 startPlayer(source, attempt, resumePositionMs)
+                preloadNext(i)
             }
         }
     }
 
+    private fun preloadKey(item: QueueItem): String {
+        val prefs = runCatching { AppContextHolder.context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }.getOrNull()
+        return listOf(item.source, item.neteaseId?.toString().orEmpty(), item.qqMid, item.extraId,
+            item.title, item.artist, playSource,
+            prefs?.getString("netease_quality", "").orEmpty(),
+            prefs?.getString("qq_quality", "").orEmpty(),
+            prefs?.getString("plugin_quality", "").orEmpty(),
+            gdBr().toString()).joinToString("|")
+    }
+
+    private fun takePreloaded(item: QueueItem): PreloadedUrl? {
+        val key = preloadKey(item)
+        val hit = preloadCache.remove(key) ?: return null
+        return if (System.currentTimeMillis() - hit.at < 10 * 60_000L) hit else null
+    }
+
+    private fun preloadNext(fromIndex: Int) {
+        if (queue.size < 2 || shuffle || repeatOne) return
+        val nextItem = queue.getOrNull((fromIndex + 1) % queue.size) ?: return
+        if (nextItem.localUri != null || nextItem.source in listOf("apple", "youtube", "spotify")) return
+        val key = preloadKey(nextItem)
+        val cached = preloadCache[key]
+        if (cached != null && System.currentTimeMillis() - cached.at < 10 * 60_000L) return
+        preloadJob?.cancel()
+        preloadJob = scope?.launch(Dispatchers.IO) {
+            val resolved = runCatching { resolvePreload(nextItem) }.getOrNull() ?: return@launch
+            if (queue.any { preloadKey(it) == key }) preloadCache[key] = resolved
+        }
+    }
+
+    private suspend fun resolvePreload(item: QueueItem): PreloadedUrl? {
+        val (platform, songId) = platformAndId(item)
+        var trial: PreloadedUrl? = null
+        suspend fun official(): PreloadedUrl? {
+            when (platform) {
+                "bilibili" -> {
+                    val result = Bilibili.playUrl(item.extraId)
+                    if (!result.first.isNullOrBlank()) return PreloadedUrl(result.first!!, result.second, "official", bili = true)
+                }
+                "soda" -> {
+                    val result = Platforms.sodaResolve(item.extraId)
+                    val stream = result.first ?: return null
+                    if (stream.preview) {
+                        trial = PreloadedUrl(stream.url, "试听", "trial", soda = stream)
+                        return null
+                    }
+                    return PreloadedUrl(stream.url, result.second, "official", soda = stream)
+                }
+                "kugou", "kuwo" -> {
+                    val result = if (platform == "kuwo") Platforms.kuwoPlayUrl(item.extraId)
+                        else Platforms.kugouPlayUrl(item.extraId)
+                    if (!result.first.isNullOrBlank()) return PreloadedUrl(result.first!!, result.second, "official")
+                }
+                "qq" -> {
+                    val result = onNeedQqUrl?.invoke(item.qqMid, item.qqMediaMid)
+                    if (!result?.url.isNullOrBlank()) return PreloadedUrl(result!!.url!!, result.qualityLabel, "official")
+                    if (!result?.trialUrl.isNullOrBlank()) trial = PreloadedUrl(result!!.trialUrl!!, "试听", "trial")
+                }
+                else -> {
+                    val id = item.neteaseId ?: return null
+                    val resolved = onNeedUrl?.invoke(id)
+                    if (!resolved?.first.isNullOrBlank()) {
+                        if (resolved!!.second == "trial") {
+                            trial = PreloadedUrl(resolved.first, "试听", "trial")
+                        } else {
+                            val label = Netease.qualityLevels.firstOrNull { it.first == resolved.second }?.second.orEmpty()
+                            return PreloadedUrl(resolved.first, label, "official")
+                        }
+                    }
+                }
+            }
+            return null
+        }
+        suspend fun builtin(): PreloadedUrl? {
+            val result = BuiltinSource.fetchSongUrl(platform, songId, item.title, item.artist, item.album, gdBr())
+            val url = result.url
+            return if (url.isNullOrBlank()) null else PreloadedUrl(url, result.qualityLabel, "builtin", builtin = result)
+        }
+        suspend fun plugin(): PreloadedUrl? {
+            val result = onNeedPluginUrl?.invoke(item)
+            val url = result?.url
+            return if (url.isNullOrBlank()) null
+                else PreloadedUrl(url, result.qualityLabel.ifBlank { "插件" }, "plugin")
+        }
+        return when (playSource) {
+            "plugin" -> plugin() ?: official() ?: builtin()
+            "builtin" -> builtin() ?: official() ?: plugin()
+            else -> official() ?: builtin() ?: plugin()
+        } ?: trial
+    }
 
     private suspend fun resolvePlayUrl(item: QueueItem, attempt: Int, excludeBuiltin: Boolean = false, onFailure: (String) -> Unit): String? {
         pendingSoda = null
@@ -2125,6 +2253,7 @@ class PlayerEngine {
         }
         val songId = when { platform == "qq" -> item.qqMid; platform == "netease" -> item.neteaseId.toString(); else -> item.extraId }
         var officialError = ""
+        var trialUrl: String? = null
         var builtinError = ""
         var pluginError = ""
         suspend fun official(): String? {
@@ -2146,6 +2275,8 @@ class PlayerEngine {
                     if (stream == null) { officialError = result.second; return null }
                     if (stream.preview) {
                         officialError = "汽水音乐当前只能试听，已切换内置音源"
+                        trialUrl = stream.url
+                        if (attempt == attemptId) pendingSoda = stream
                         return null
                     }
                     if (attempt == attemptId) {
@@ -2172,6 +2303,7 @@ class PlayerEngine {
                 if (url.isNullOrBlank()) {
                     officialError = result?.error?.ifBlank { null }
                         ?: "QQ 音乐拿不到播放地址，请在设置-音源登录 QQ 音乐后重试"
+                    trialUrl = result?.trialUrl
                     return null
                 }
                 if (attempt == attemptId) {
@@ -2182,8 +2314,9 @@ class PlayerEngine {
             }
             val resolved = withContext(Dispatchers.IO) { onNeedUrl?.invoke(item.neteaseId!!) }
             val url = resolved?.first
-            if (url.isNullOrBlank()) {
-                officialError = "网易云拿不到播放地址，可能需要 VIP 或版权受限"
+            if (url.isNullOrBlank() || resolved?.second == "trial") {
+                officialError = "网易云当前只能试听，已切换内置音源"
+                if (!url.isNullOrBlank()) trialUrl = url
                 return null
             }
             if (attempt == attemptId) {
@@ -2227,6 +2360,12 @@ class PlayerEngine {
             "plugin" -> plugin() ?: official() ?: builtin()
             "builtin" -> builtin() ?: official() ?: plugin()
             else -> official() ?: builtin() ?: plugin()
+        }
+        if (url == null && !trialUrl.isNullOrBlank() && attempt == attemptId) {
+            qualityLabel = "试听"
+            attemptOfficialUrl = trialUrl
+            attemptPreviewChecked = true
+            return trialUrl
         }
         if (url == null) {
             val parts = when (playSource) {
@@ -2370,6 +2509,11 @@ class PlayerEngine {
         applyEffect()
     }
 
+    fun updateDspExtras(extras: List<Int>) {
+        dspExtras = extras
+        applyEffect()
+    }
+
     private fun applyEffect() {
         if (eqMode == "dsp") {
             runCatching {
@@ -2380,7 +2524,12 @@ class PlayerEngine {
             }
             val gains = if (effectPreset == "custom") dspEqGains
                 else DspEqState.presets.firstOrNull { it.first == effectPreset }?.third ?: List(10) { 0 }
-            DspEqState.apply(effectPreset != "original", gains)
+            DspEqState.applyExtras(
+                dspExtras.getOrElse(0) { 100 }, dspExtras.getOrElse(1) { 0 },
+                dspExtras.getOrElse(2) { 0 }, dspExtras.getOrElse(3) { 0 },
+                dspExtras.getOrElse(4) { 0 }, dspExtras.getOrElse(5) { 0 }
+            )
+            DspEqState.apply(effectPreset != "original" || DspEqState.extrasActive(), gains)
             return
         }
         DspEqState.apply(false, List(10) { 0 })
@@ -3058,7 +3207,14 @@ fun ZYMusicApp() {
                 .let { if (it.size == 10) it else List(10) { 0 } }
         )
     }
-    var fadeSec by remember { mutableIntStateOf(prefs.getInt("fade_duration_sec", 3)) }
+    var fadeSec by remember { mutableIntStateOf(prefs.getInt("fade_duration_sec", 0)) }
+    var eqExtras by remember {
+        mutableStateOf(
+            (prefs.getString("eq_extras", "") ?: "").split(",").mapNotNull { it.trim().toIntOrNull() }
+                .let { if (it.size == 6) it else listOf(100, 0, 0, 0, 0, 0) }
+        )
+    }
+    var dynamicCoverEnabled by remember { mutableStateOf(prefs.getBoolean("dynamic_cover_enabled", false)) }
     var qqCookie by remember { mutableStateOf(prefs.getString("qq_cookie", "") ?: "") }
     var qqNickname by remember { mutableStateOf(prefs.getString("qq_nickname", "") ?: "") }
     var kugouCookie by remember { mutableStateOf(prefs.getString("kugou_cookie", "") ?: "") }
@@ -3522,6 +3678,7 @@ fun ZYMusicApp() {
         engine.eqMode = eqMode
         engine.dspEqGains = dspGains
         engine.fadeSec = fadeSec
+        engine.dspExtras = eqExtras
         engine.updateEqMode(eqMode)
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "standard" else quality) }
         engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "qq96" else qqQuality) }
@@ -3983,25 +4140,31 @@ fun ZYMusicApp() {
                         qqQuality = qqQuality,
                         pluginQuality = pluginQuality,
                         onQualityChange = { q ->
+                            val changed = quality != q
                             quality = q
                             prefs.edit().putString("netease_quality", q).apply()
                             engine.manualQualityOverride = true
-                            if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
+                            val cur = engine.queue.getOrNull(engine.index)
+                            if (changed && engine.playing && cur != null && cur.qqMid.isBlank() && cur.source == "netease") engine.playAt(engine.index, engine.positionMs)
                         },
                         onQqQualityChange = { q ->
+                            val changed = qqQuality != q
                             qqQuality = q
                             prefs.edit().putString("qq_quality", q).apply()
                             engine.manualQualityOverride = true
-                            if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
+                            val cur = engine.queue.getOrNull(engine.index)
+                            if (changed && engine.playing && cur != null && cur.qqMid.isNotBlank()) engine.playAt(engine.index, engine.positionMs)
                         },
                         onPluginQualityChange = { q ->
+                            val changed = pluginQuality != q
                             pluginQuality = q
                             prefs.edit().putString("plugin_quality", q).apply()
                             engine.manualQualityOverride = true
-                            if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
+                            if (changed && engine.playing && engine.playSource == "plugin" && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                         },
                         onToast = { toast = it },
                         onClose = { popRoute() },
+                        dynamicCoverEnabled = dynamicCoverEnabled,
                         onHandleDrag = { fraction ->
                             playerGestureActive = true
                             scope.launch { playerExpansion.snapTo(fraction.coerceIn(0f, 1f)) }
@@ -4224,6 +4387,44 @@ fun ZYMusicApp() {
                                 collectedPlaylists.clear(); collectedPlaylists.addAll(loadCollectedPlaylists(prefs))
                                 syncedPlatformPlaylists.clear(); syncedPlatformPlaylists.addAll(loadCollectedPlaylists(prefs, "synced_platform_playlists"))
                             },
+                            onSyncApplied = {
+                                cookie = prefs.getString("netease_cookie", "") ?: ""
+                                qqCookie = prefs.getString("qq_cookie", "") ?: ""
+                                qqNickname = prefs.getString("qq_nickname", "") ?: ""
+                                kugouCookie = prefs.getString("kugou_cookie", "") ?: ""
+                                sodaCookie = prefs.getString("soda_cookie", "") ?: ""
+                                kuwoCookie = prefs.getString("kuwo_cookie", "") ?: ""
+                                biliCookie = prefs.getString("bilibili_cookie", "") ?: ""
+                                biliNickname = prefs.getString("bilibili_nickname", "") ?: ""
+                                quality = prefs.getString("netease_quality", "lossless") ?: "lossless"
+                                qqQuality = prefs.getString("qq_quality", "qqflac") ?: "qqflac"
+                                pluginQuality = prefs.getString("plugin_quality", "320k") ?: "320k"
+                                fadeSec = prefs.getInt("fade_duration_sec", 0)
+                                engine.fadeSec = fadeSec
+                                effect = prefs.getString("audio_effect", "original") ?: "original"
+                                eqMode = prefs.getString("eq_mode", "system") ?: "system"
+                                eqGains = (prefs.getString("eq_custom_gains", "0,0,0,0,0") ?: "0,0,0,0,0")
+                                    .split(",").mapNotNull { it.trim().toIntOrNull() }
+                                    .let { if (it.size == 5) it else listOf(0, 0, 0, 0, 0) }
+                                dspGains = (prefs.getString("eq_dsp_gains", "") ?: "")
+                                    .split(",").mapNotNull { it.trim().toIntOrNull() }
+                                    .let { if (it.size == 10) it else List(10) { 0 } }
+                                engine.effectPreset = effect
+                                engine.customEqGains = eqGains
+                                engine.dspEqGains = dspGains
+                                engine.updateEqMode(eqMode)
+                                playSource = prefs.getString("play_source", "official") ?: "official"
+                                engine.playSource = playSource
+                                dataSaver = prefs.getBoolean("data_saver", false)
+                                engine.dataSaver = dataSaver
+                                dynamicCoverEnabled = prefs.getBoolean("dynamic_cover_enabled", false)
+                                Platforms.kugouCookie = kugouCookie
+                                Platforms.sodaCookie = sodaCookie
+                                if (cookie.isNotBlank()) loadAccount()
+                                if (qqCookie.isNotBlank()) loadQqAccount()
+                                if (biliCookie.isNotBlank()) loadBiliAccount()
+                                loadRecommended()
+                            },
                             onBack = { popRoute() },
                             onAvatarPicked = { uri ->
                                 scope.launch {
@@ -4246,17 +4447,21 @@ fun ZYMusicApp() {
                             quality = quality,
                             effect = effect,
                             onQualityChange = { q ->
+                                val changed = quality != q
                                 quality = q
                                 prefs.edit().putString("netease_quality", q).apply()
                                 engine.manualQualityOverride = true
-                                if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
+                                val cur = engine.queue.getOrNull(engine.index)
+                                if (changed && engine.playing && cur != null && cur.qqMid.isBlank() && cur.source == "netease") engine.playAt(engine.index, engine.positionMs)
                             },
                             qqQuality = qqQuality,
                             onQqQualityChange = { q ->
+                                val changed = qqQuality != q
                                 qqQuality = q
                                 prefs.edit().putString("qq_quality", q).apply()
                                 engine.manualQualityOverride = true
-                                if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
+                                val cur = engine.queue.getOrNull(engine.index)
+                                if (changed && engine.playing && cur != null && cur.qqMid.isNotBlank()) engine.playAt(engine.index, engine.positionMs)
                             },
                             onEffectChange = { value ->
                                 effect = value
@@ -4270,6 +4475,17 @@ fun ZYMusicApp() {
                                 engine.updateEqMode(mode)
                             },
                             dspGains = dspGains,
+                            eqExtras = eqExtras,
+                            onEqExtrasChange = { extras ->
+                                eqExtras = extras
+                                prefs.edit().putString("eq_extras", extras.joinToString(",")).apply()
+                                engine.updateDspExtras(extras)
+                            },
+                            dynamicCoverEnabled = dynamicCoverEnabled,
+                            onDynamicCoverChange = { enabled ->
+                                dynamicCoverEnabled = enabled
+                                prefs.edit().putBoolean("dynamic_cover_enabled", enabled).apply()
+                            },
                             onDspEqChange = { gains ->
                                 dspGains = gains
                                 effect = "custom"
@@ -4279,10 +4495,11 @@ fun ZYMusicApp() {
                             },
                             pluginQuality = pluginQuality,
                             onPluginQualityChange = { q ->
+                                val changed = pluginQuality != q
                                 pluginQuality = q
                                 prefs.edit().putString("plugin_quality", q).apply()
                                 engine.manualQualityOverride = true
-                                if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
+                                if (changed && engine.playing && engine.playSource == "plugin" && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                             },
                             fadeSec = fadeSec,
                             onFadeChange = { sec ->
@@ -4543,25 +4760,31 @@ fun ZYMusicApp() {
                         qqQuality = qqQuality,
                         pluginQuality = pluginQuality,
                         onQualityChange = { q ->
+                            val changed = quality != q
                             quality = q
                             prefs.edit().putString("netease_quality", q).apply()
                             engine.manualQualityOverride = true
-                            if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
+                            val cur = engine.queue.getOrNull(engine.index)
+                            if (changed && engine.playing && cur != null && cur.qqMid.isBlank() && cur.source == "netease") engine.playAt(engine.index, engine.positionMs)
                         },
                         onQqQualityChange = { q ->
+                            val changed = qqQuality != q
                             qqQuality = q
                             prefs.edit().putString("qq_quality", q).apply()
                             engine.manualQualityOverride = true
-                            if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
+                            val cur = engine.queue.getOrNull(engine.index)
+                            if (changed && engine.playing && cur != null && cur.qqMid.isNotBlank()) engine.playAt(engine.index, engine.positionMs)
                         },
                         onPluginQualityChange = { q ->
+                            val changed = pluginQuality != q
                             pluginQuality = q
                             prefs.edit().putString("plugin_quality", q).apply()
                             engine.manualQualityOverride = true
-                            if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
+                            if (changed && engine.playing && engine.playSource == "plugin" && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                         },
                             onToast = { toast = it },
                             onClose = { popRoute() },
+                            dynamicCoverEnabled = dynamicCoverEnabled,
                             onGoModels = { push(AppRoute.Settings("models")) }
                         )
                     }
@@ -5753,8 +5976,8 @@ fun HomeScreen(
                 BoxWithConstraints {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        modifier = Modifier.width(maxWidth + 40.dp).offset(x = (-20).dp)
+                        contentPadding = PaddingValues(start = 20.dp, end = 0.dp),
+                        modifier = Modifier.requiredWidth(maxWidth + 40.dp).offset(x = (-20).dp)
                     ) {
                     items(
                         featured,
@@ -8499,7 +8722,7 @@ fun MineScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Text("ZYMusic v1.0.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("ZYMusic v1.1.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -8511,6 +8734,7 @@ fun UserCenterScreen(
     zyName: String, zyAvatar: String, zyEmail: String, zyCreated: String, zyToken: String, zyPro: Boolean = false,
     platformPlaylists: List<NeteasePlaylist> = emptyList(),
     onPlaylistsSynced: () -> Unit = {},
+    onSyncApplied: () -> Unit = {},
     onBack: () -> Unit, onAvatarPicked: (Uri) -> Unit,
     onUserUpdated: (JSONObject) -> Unit, onToast: (String) -> Unit
 ) {
@@ -8748,34 +8972,55 @@ fun UserCenterScreen(
             val labels = listOf("歌单数据", "软件设置", "听歌时长", "插件本体", "平台登录")
             val done = mutableListOf<String>()
             runCatching {
-                labels.forEachIndexed { idx, label ->
+                var fullSettings: JSONObject? = null
+                if (upload) {
+                    val playlists = withContext(Dispatchers.IO) { collectPlaylists() }
+                    val plugins = withContext(Dispatchers.IO) { collectPluginScripts() }
+                    val accounts = collectAccounts()
+                    val hasPlaylists = listOf("favorite_tracks", "collected_playlists", "custom_playlist_names")
+                        .any { playlists.optString(it).let { v -> v.isNotBlank() && v != "[]" } } ||
+                        (playlists.optJSONObject("custom_tracks")?.length() ?: 0) > 0 ||
+                        (playlists.optString("platform_playlists").let { it.isNotBlank() && it != "[]" })
+                    val hasAccounts = listOf("netease_cookie", "qq_cookie", "kugou_cookie", "kuwo_cookie",
+                        "soda_cookie", "bilibili_cookie").any { accounts.optString(it).isNotBlank() } ||
+                        (accounts.optJSONObject("spotify")?.length() ?: 0) > 0 ||
+                        (accounts.optJSONObject("web_cookies")?.length() ?: 0) > 0
+                    if (!hasPlaylists && plugins.length() == 0 && !hasAccounts) {
+                        throw IllegalStateException("本机暂无可同步数据，已取消上传，避免覆盖云端")
+                    }
+                    fullSettings = collectSettings().put("_plugins_full", plugins).put("_accounts", accounts)
                     withContext(Dispatchers.IO) {
-                        when (idx) {
-                            0 -> if (upload) zyApiJson("backup/playlists", zyToken, JSONObject().put("data", collectPlaylists()))
-                                 else zyApiJson("backup/playlists", zyToken).optJSONObject("data")?.let { applyPlaylists(it) }
-                            1 -> if (upload) zyApiJson("backup/settings", zyToken, JSONObject().put("data", collectSettings()))
-                                 else zyApiJson("backup/settings", zyToken).optJSONObject("data")?.let { applySettings(it) }
-                            2 -> if (upload) zyApiJson("backup/listening", zyToken, JSONObject().put("data", PlayStats.exportJson(centerPrefs)))
-                                 else zyApiJson("backup/listening", zyToken).optJSONObject("data")?.let { PlayStats.importMerge(centerPrefs, it) }
-                            3 -> {
-                                if (upload) zyApiJson("backup/settings", zyToken,
-                                    JSONObject().put("data", collectSettings().put("_plugins_full", collectPluginScripts())
-                                        .put("_accounts", collectAccounts())))
-                                else zyApiJson("backup/settings", zyToken).optJSONObject("data")
+                        zyApiJson("backup/playlists", zyToken, JSONObject().put("data", playlists))
+                    }
+                    done.add(labels[0]); syncItems = done.toList(); syncProgress = 1f / labels.size
+                    withContext(Dispatchers.IO) {
+                        zyApiJson("backup/settings", zyToken, JSONObject().put("data", fullSettings))
+                    }
+                    done.add(labels[1]); syncItems = done.toList(); syncProgress = 2f / labels.size
+                    withContext(Dispatchers.IO) {
+                        zyApiJson("backup/listening", zyToken, JSONObject().put("data", PlayStats.exportJson(centerPrefs)))
+                    }
+                    done.add(labels[2]); syncItems = done.toList(); syncProgress = 3f / labels.size
+                    done.add(labels[3]); syncItems = done.toList(); syncProgress = 4f / labels.size
+                    done.add(labels[4]); syncItems = done.toList(); syncProgress = 1f
+                } else {
+                    labels.forEachIndexed { idx, label ->
+                        withContext(Dispatchers.IO) {
+                            when (idx) {
+                                0 -> zyApiJson("backup/playlists", zyToken).optJSONObject("data")?.let { applyPlaylists(it) }
+                                1 -> zyApiJson("backup/settings", zyToken).optJSONObject("data")?.let { applySettings(it) }
+                                2 -> zyApiJson("backup/listening", zyToken).optJSONObject("data")?.let { PlayStats.importMerge(centerPrefs, it) }
+                                3 -> zyApiJson("backup/settings", zyToken).optJSONObject("data")
                                     ?.optJSONArray("_plugins_full")?.let { applyPluginScripts(it) }
-                            }
-                            else -> {
-                                if (upload) zyApiJson("backup/settings", zyToken,
-                                    JSONObject().put("data", collectSettings().put("_plugins_full", collectPluginScripts())
-                                        .put("_accounts", collectAccounts())))
-                                else zyApiJson("backup/settings", zyToken).optJSONObject("data")
+                                else -> zyApiJson("backup/settings", zyToken).optJSONObject("data")
                                     ?.optJSONObject("_accounts")?.let { applyAccounts(it) }
                             }
                         }
+                        done.add(label)
+                        syncItems = done.toList()
+                        syncProgress = (idx + 1).toFloat() / labels.size
                     }
-                    done.add(label)
-                    syncItems = done.toList()
-                    syncProgress = (idx + 1).toFloat() / labels.size
+                    onSyncApplied()
                 }
             }.onSuccess { syncDone = true; onToast(if (upload) "已上传至云端" else "已获取到本地") }
              .onFailure { syncDone = true; onToast(it.message ?: "同步失败") }
@@ -9649,9 +9894,13 @@ fun SettingsScreen(
     onEqModeChange: (String) -> Unit = {},
     dspGains: List<Int> = List(10) { 0 },
     onDspEqChange: (List<Int>) -> Unit = {},
+    eqExtras: List<Int> = listOf(100, 0, 0, 0, 0, 0),
+    onEqExtrasChange: (List<Int>) -> Unit = {},
+    dynamicCoverEnabled: Boolean = false,
+    onDynamicCoverChange: (Boolean) -> Unit = {},
     pluginQuality: String = "320k",
     onPluginQualityChange: (String) -> Unit = {},
-    fadeSec: Int = 3,
+    fadeSec: Int = 0,
     onFadeChange: (Int) -> Unit = {},
     onClearHistory: () -> Unit,
     onClearRecent: () -> Unit,
@@ -9808,7 +10057,7 @@ fun SettingsScreen(
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                         Column {
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "音质", Netease.qualityLevels.firstOrNull { it.first == quality }?.second ?: quality) { settingsPage = "quality" }
-                            SettingsEntryRow(Icons.Outlined.GraphicEq, "均衡器", effects.firstOrNull { it.first == effect }?.second ?: effect) { settingsPage = "equalizer" }
+                            SettingsEntryRow(Icons.Outlined.GraphicEq, "均衡器", DspEqState.presets.firstOrNull { it.first == effect }?.second ?: effects.firstOrNull { it.first == effect }?.second ?: "原声") { settingsPage = "equalizer" }
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
                             SettingsEntryRow(Icons.Outlined.MusicNote, "状态栏歌词", if (statusLyricsEnabled) "已开启" else "已关闭") { settingsPage = "statuslyrics" }
@@ -10188,8 +10437,11 @@ fun SettingsScreen(
                 if (page == "equalizer") {
                     EqualizerSettingsContent(
                         eqMode = eqMode, onEqModeChange = onEqModeChange,
+                        effect = effect, onEffectChange = onEffectChange,
                         eqGains = eqGains, onEqChange = onEqChange,
-                        dspGains = dspGains, onDspEqChange = onDspEqChange
+                        dspGains = dspGains, onDspEqChange = onDspEqChange,
+                        eqExtras = eqExtras, onEqExtrasChange = onEqExtrasChange,
+                        onToast = onToast
                     )
                 }
                 if (page == "playback") {
@@ -10203,6 +10455,8 @@ fun SettingsScreen(
                         dataSaver = dataSaver,
                         fadeSec = fadeSec,
                         onFadeChange = onFadeChange,
+                        dynamicCoverEnabled = dynamicCoverEnabled,
+                        onDynamicCoverChange = onDynamicCoverChange,
                         onChange = onPlaybackSettingChange,
                         onToast = onToast
                     )
@@ -10991,11 +11245,17 @@ private fun QualityPlatformCard(
 private fun EqualizerSettingsContent(
     eqMode: String = "system",
     onEqModeChange: (String) -> Unit = {},
+    effect: String = "original",
+    onEffectChange: (String) -> Unit = {},
     eqGains: List<Int>,
     onEqChange: (List<Int>) -> Unit,
     dspGains: List<Int> = List(10) { 0 },
-    onDspEqChange: (List<Int>) -> Unit = {}
+    onDspEqChange: (List<Int>) -> Unit = {},
+    eqExtras: List<Int> = listOf(100, 0, 0, 0, 0, 0),
+    onEqExtrasChange: (List<Int>) -> Unit = {},
+    onToast: (String) -> Unit = {}
 ) {
+    val clipboard = LocalClipboardManager.current
     SectionTitle("均衡器引擎")
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
         listOf(
@@ -11029,13 +11289,99 @@ private fun EqualizerSettingsContent(
     Spacer(Modifier.height(16.dp))
     val dsp = eqMode == "dsp"
     val frequencies = if (dsp) DspEqState.frequencyLabels else listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
-    val gains = if (dsp) dspGains else eqGains
     val range = if (dsp) 12 else 15
+    val presetGains: List<Int> = if (dsp) {
+        if (effect == "custom") dspGains
+        else DspEqState.presets.firstOrNull { it.first == effect }?.third ?: List(10) { 0 }
+    } else when (effect) {
+        "custom" -> eqGains
+        "pop" -> listOf(2, 4, 6, 4, 2)
+        "rock" -> listOf(6, 3, -1, 3, 6)
+        "classical" -> listOf(4, 3, 1, 3, 5)
+        "vocal" -> listOf(-2, 2, 6, 5, 1)
+        "bass" -> listOf(8, 6, 2, 0, -1)
+        "original" -> listOf(0, 0, 0, 0, 0)
+        else -> DspEqState.presets.firstOrNull { it.first == effect }?.third
+            ?.let { g -> listOf(g[1], g[3], g[5], g[7], g[9]) } ?: listOf(0, 0, 0, 0, 0)
+    }
+    val gains = List(frequencies.size) { presetGains.getOrElse(it) { 0 } }
+    val presetName = DspEqState.presets.firstOrNull { it.first == effect }?.second ?: "原声"
     SectionTitle(if (dsp) "自研 DSP 均衡器" else "系统均衡器")
-    Text("拖动滑杆实时调音，手动调节后音效自动切到自定义。", color = Muted, fontSize = 12.sp)
-    Spacer(Modifier.height(12.dp))
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+    Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(presetName, color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(if (dsp) "10 频段 · ±12dB" else "5 频段 · ±15dB", color = Muted, fontSize = 12.sp)
+                }
+                TextButton(onClick = {
+                    if (dsp) onDspEqChange(List(10) { 0 }) else onEqChange(listOf(0, 0, 0, 0, 0))
+                }) { Text("重置为平直", color = VinylOrange) }
+            }
+            Spacer(Modifier.height(8.dp))
+            Canvas(modifier = Modifier.fillMaxWidth().height(110.dp)) {
+                val w = size.width
+                val h = size.height
+                val midY = h / 2f
+                for (i in -2..2) {
+                    val y = midY + i * h / 6f
+                    drawLine(
+                        color = if (i == 0) VinylOrange.copy(alpha = 0.45f) else Muted.copy(alpha = 0.16f),
+                        start = Offset(0f, y), end = Offset(w, y), strokeWidth = 1.5f
+                    )
+                }
+                val points = gains.mapIndexed { index, gain ->
+                    Offset(
+                        x = if (gains.size == 1) w / 2f else w * index / (gains.size - 1),
+                        y = midY - gain.toFloat() / range * (h / 2f - 10f)
+                    )
+                }
+                val path = androidx.compose.ui.graphics.Path()
+                points.forEachIndexed { index, point ->
+                    if (index == 0) path.moveTo(point.x, point.y)
+                    else {
+                        val prev = points[index - 1]
+                        val cx = (prev.x + point.x) / 2f
+                        path.cubicTo(cx, prev.y, cx, point.y, point.x, point.y)
+                    }
+                }
+                val fillPath = androidx.compose.ui.graphics.Path().apply {
+                    addPath(path)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                drawPath(fillPath, color = VinylOrange.copy(alpha = 0.13f))
+                drawPath(path, color = VinylOrange, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4f))
+                points.forEach { point ->
+                    drawCircle(color = VinylOrange, radius = 7f, center = point)
+                    drawCircle(color = Color.White, radius = 3.5f, center = point)
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth()) {
+                frequencies.forEach { label ->
+                    Text(label, color = Muted, fontSize = 10.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f))
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val presets = if (dsp) DspEqState.presets.map { it.first to it.second }
+                    else listOf("original" to "原声", "pop" to "流行", "rock" to "摇滚",
+                        "classical" to "古典", "vocal" to "人声", "bass" to "重低音", "custom" to "自定义")
+                items(presets, key = { it.first }) { (value, label) ->
+                    val selected = effect == value
+                    Surface(
+                        color = if (selected) VinylOrange else ChipBg,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.clickable { onEffectChange(value) }
+                    ) {
+                        Text(label, color = if (selected) Color.White else Ink, fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
             frequencies.forEachIndexed { index, label ->
                 val value = gains.getOrElse(index) { 0 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -11044,7 +11390,6 @@ private fun EqualizerSettingsContent(
                         value = value.toFloat(),
                         onValueChange = { v ->
                             val next = gains.toMutableList()
-                            while (next.size < frequencies.size) next.add(0)
                             next[index] = v.toInt().coerceIn(-range, range)
                             if (dsp) onDspEqChange(next) else onEqChange(next)
                         },
@@ -11060,13 +11405,69 @@ private fun EqualizerSettingsContent(
                     )
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            TextButton(onClick = {
-                if (dsp) onDspEqChange(List(10) { 0 }) else onEqChange(listOf(0, 0, 0, 0, 0))
-            }) {
-                Text("重置为平直", color = VinylOrange)
+        }
+    }
+    if (dsp) {
+        Spacer(Modifier.height(16.dp))
+        SectionTitle("音场与动态")
+        Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                val extraRows = listOf(
+                    Triple(0, "立体声宽度", 0..200),
+                    Triple(1, "低域交叉馈送", 0..100),
+                    Triple(2, "谐波染色", 0..100),
+                    Triple(3, "动态压缩", 0..100),
+                    Triple(4, "左右平衡", -100..100),
+                    Triple(5, "前级增益", -12..12)
+                )
+                extraRows.forEach { (index, label, valueRange) ->
+                    val defaults = listOf(100, 0, 0, 0, 0, 0)
+                    val value = eqExtras.getOrElse(index) { defaults[index] }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, color = Ink, fontSize = 13.sp, modifier = Modifier.width(86.dp))
+                        Slider(
+                            value = value.toFloat(),
+                            onValueChange = { v ->
+                                val next = List(6) { eqExtras.getOrElse(it) { defaults[it] } }.toMutableList()
+                                next[index] = v.toInt().coerceIn(valueRange.first, valueRange.last)
+                                onEqExtrasChange(next)
+                            },
+                            valueRange = valueRange.first.toFloat()..valueRange.last.toFloat(),
+                            colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            when (index) {
+                                0 -> value.toString() + "%"
+                                4 -> if (value == 0) "居中" else if (value < 0) "左" + (-value) else "右" + value
+                                5 -> (if (value > 0) "+" else "") + value + "dB"
+                                else -> value.toString() + "%"
+                            },
+                            color = Muted, fontSize = 12.sp, modifier = Modifier.width(48.dp),
+                            textAlign = TextAlign.End
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { onEqExtrasChange(listOf(100, 0, 0, 0, 0, 0)) }) {
+                        Text("重置音场", color = VinylOrange)
+                    }
+                    TextButton(onClick = {
+                        val json = JSONObject()
+                            .put("preset", effect)
+                            .put("gains", JSONArray(gains))
+                            .put("extras", JSONArray(eqExtras))
+                            .toString()
+                        clipboard.setText(AnnotatedString(json))
+                        onToast("均衡器预设已复制")
+                    }) { Text("复制预设 JSON", color = VinylOrange) }
+                }
             }
         }
+    } else {
+        Spacer(Modifier.height(12.dp))
+        Text("立体声宽度、低域交叉馈送、谐波染色和动态压缩在自研 DSP 引擎里可用。",
+            color = Muted, fontSize = 12.sp)
     }
 }
 
@@ -11135,8 +11536,10 @@ private fun PlaybackSettingsContent(
     pauseOnHeadsetDisconnect: Boolean = true,
     dataReminder: Boolean = true,
     dataSaver: Boolean = false,
-    fadeSec: Int = 3,
+    fadeSec: Int = 0,
     onFadeChange: (Int) -> Unit = {},
+    dynamicCoverEnabled: Boolean = false,
+    onDynamicCoverChange: (Boolean) -> Unit = {},
     onChange: (String, Boolean) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -11196,7 +11599,6 @@ private fun PlaybackSettingsContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("切歌淡入淡出", color = Ink, fontSize = 15.sp)
-                        Text("歌曲开头淡入、结尾淡出，暂停恢复也平滑过渡", color = Muted, fontSize = 12.sp)
                     }
                     Text(if (fadeSec <= 0) "关闭" else fadeSec.toString() + " 秒", color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.width(4.dp))
@@ -11218,6 +11620,10 @@ private fun PlaybackSettingsContent(
                 }
             }
         }
+    }
+    Spacer(Modifier.height(16.dp))
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        SettingsSwitchLine("动态封面", dynamicCoverEnabled) { onDynamicCoverChange(it) }
     }
     Spacer(Modifier.height(16.dp))
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
@@ -13063,15 +13469,12 @@ private fun SodaWebLoginDialog(
     val context = LocalContext.current
     var status by remember { mutableStateOf("正在生成汽水音乐登录二维码…") }
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var douyinQrBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var useDouyinQr by remember { mutableStateOf(false) }
     var showManualCookie by remember { mutableStateOf(false) }
     var manualCookie by remember { mutableStateOf("") }
     val sodaScope = rememberCoroutineScope()
     var round by remember { mutableIntStateOf(0) }
     LaunchedEffect(round) {
         qrBitmap = null
-        douyinQrBitmap = null
         status = "正在生成汽水音乐登录二维码…"
         val ticket = runCatching {
             withContext(Dispatchers.IO) { SodaPassport.createQr(context) { stage -> status = stage } }
@@ -13080,9 +13483,7 @@ private fun SodaWebLoginDialog(
             null
         } ?: return@LaunchedEffect
         qrBitmap = runCatching { makeQrBitmap(ticket.scanUrl) }.getOrNull()
-        douyinQrBitmap = ticket.douyinScanUrl.takeIf { it.isNotBlank() && it != ticket.scanUrl }
-            ?.let { runCatching { makeQrBitmap(it) }.getOrNull() }
-        status = if (useDouyinQr && douyinQrBitmap != null) "请用抖音 App 扫码登录" else "请用汽水音乐 App 扫码登录"
+        status = "请用汽水音乐 App 扫码登录"
         val deadline = System.currentTimeMillis() + 4 * 60_000L
         while (System.currentTimeMillis() < deadline) {
             delay(2600)
@@ -13124,7 +13525,7 @@ private fun SodaWebLoginDialog(
                 }
                 Spacer(Modifier.height(16.dp))
                 Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
-                    val image = if (useDouyinQr) douyinQrBitmap ?: qrBitmap else qrBitmap
+                    val image = qrBitmap
                     if (image != null) {
                         Image(bitmap = image.asImageBitmap(), contentDescription = "汽水登录二维码", modifier = Modifier.fillMaxSize())
                     } else {
@@ -13133,19 +13534,6 @@ private fun SodaWebLoginDialog(
                 }
                 Spacer(Modifier.height(16.dp))
                 Text(status, color = Muted, fontSize = 13.sp)
-                if (douyinQrBitmap != null) {
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ZyDialogButton("汽水扫码", primary = !useDouyinQr, modifier = Modifier.weight(1f)) {
-                            useDouyinQr = false
-                            status = "请用汽水音乐 App 扫码登录"
-                        }
-                        ZyDialogButton("抖音扫码", primary = useDouyinQr, modifier = Modifier.weight(1f)) {
-                            useDouyinQr = true
-                            status = "请用抖音 App 扫码登录"
-                        }
-                    }
-                }
                 Spacer(Modifier.height(12.dp))
                 ZyDialogButton("刷新二维码", primary = true, modifier = Modifier.fillMaxWidth()) { round++ }
                 Spacer(Modifier.height(10.dp))
@@ -14567,6 +14955,7 @@ fun NowPlayingScreen(
     onPluginQualityChange: (String) -> Unit = {},
     onToast: (String) -> Unit,
     onClose: () -> Unit,
+    dynamicCoverEnabled: Boolean = false,
     onGoModels: () -> Unit = {},
     onHandleDrag: (Float) -> Unit = {},
     onHandleRelease: (Float) -> Unit = {}
@@ -14619,6 +15008,54 @@ fun NowPlayingScreen(
     val playerCircleBg = if (flow) Color.White.copy(alpha = 0.12f) else ChipBg
     val context = LocalContext.current
     val playerPrefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    var dynamicCoverUrl by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(dynamicCoverEnabled, engine.currentTitle, engine.currentArtist, engine.currentAlbum) {
+        dynamicCoverUrl = null
+        if (!dynamicCoverEnabled || engine.currentTitle.isBlank()) return@LaunchedEffect
+        val title = engine.currentTitle
+        val artist = engine.currentArtist
+        val album = engine.currentAlbum
+        val url = withContext(Dispatchers.IO) {
+            runCatching { AppleMusic.dynamicCoverUrl(context.applicationContext, title, artist, album) }.getOrNull()
+        }
+        if (engine.currentTitle == title && engine.currentArtist == artist) dynamicCoverUrl = url
+    }
+    @Composable
+    fun PlayerCover(modifier: Modifier, large: Boolean = false) {
+        val url = dynamicCoverUrl
+        if (dynamicCoverEnabled && !url.isNullOrBlank()) {
+            Box(modifier = modifier.clip(RoundedCornerShape(0.dp))) {
+                CoverImage(engine.currentCover, Modifier.fillMaxSize(), large = large)
+                AndroidView(
+                    factory = { ctx ->
+                        android.widget.VideoView(ctx).apply {
+                            setVideoPath(url)
+                            setOnPreparedListener { mp ->
+                                mp.isLooping = true
+                                mp.setVolume(0f, 0f)
+                                start()
+                            }
+                            setOnErrorListener { _, _, _ -> true }
+                        }
+                    },
+                    update = { view ->
+                        if (view.tag != url) {
+                            view.tag = url
+                            view.setVideoPath(url)
+                            view.setOnPreparedListener { mp ->
+                                mp.isLooping = true
+                                mp.setVolume(0f, 0f)
+                                view.start()
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        } else {
+            CoverImage(engine.currentCover, modifier, large = large)
+        }
+    }
     LaunchedEffect(Unit) {
         lyricAlign = playerPrefs.getString("lyric_align", "left") ?: "left"
         lyricFontScale = playerPrefs.getFloat("lyric_font_scale", 1f)
@@ -14845,7 +15282,7 @@ fun NowPlayingScreen(
         val nextTitle = engine.queue.getOrNull(engine.index + 1)?.title.orEmpty()
         BoxWithConstraints(modifier = Modifier.fillMaxSize().background(baseColor)) {
             val coverHeight = maxHeight * 0.47f
-            CoverImage(engine.currentCover, Modifier.fillMaxWidth().height(coverHeight).offset { androidx.compose.ui.unit.IntOffset(0, swipeOffsetY.toInt()) }, large = true)
+            PlayerCover(Modifier.fillMaxWidth().height(coverHeight).offset { androidx.compose.ui.unit.IntOffset(0, swipeOffsetY.toInt()) }, large = true)
             Box(
                 modifier = Modifier.fillMaxWidth().height(coverHeight).offset { androidx.compose.ui.unit.IntOffset(0, swipeOffsetY.toInt()) }.background(
                     Brush.verticalGradient(
@@ -15509,7 +15946,7 @@ fun NowPlayingScreen(
                         )
                     }
             ) {
-                CoverImage(engine.currentCover, Modifier.fillMaxSize())
+                PlayerCover(Modifier.fillMaxSize())
             }
         }
     }
@@ -15687,7 +16124,7 @@ fun NowPlayingScreen(
                     .graphicsLayer(scaleX = pauseScale, scaleY = pauseScale)
                     .clickable { if (showQueue) showQueue = false else showLyrics = true }
             ) {
-                CoverImage(engine.currentCover, Modifier.fillMaxSize())
+                PlayerCover(Modifier.fillMaxSize())
             }
             if (!showQueue) Row(
                 modifier = Modifier.offset(x = geom.rightPaneX, y = geom.controlStackTop + 12.dp)
@@ -16101,7 +16538,7 @@ fun NowPlayingScreen(
                             )
                             .then(if (tileStyle && tileWallActive) Modifier else Modifier.clickable { if (showQueue) showQueue = false else showLyrics = !showLyrics })
                     ) {
-                        CoverImage(engine.currentCover, Modifier.fillMaxSize())
+                        PlayerCover(Modifier.fillMaxSize())
                     }
 
                 Column(modifier = Modifier.fillMaxWidth().height(236.dp).align(Alignment.BottomCenter)) {
@@ -16994,9 +17431,6 @@ fun NowPlayingScreen(
                                                 isPlugin -> onPluginQualityChange(option.value)
                                                 isQq && !isBuiltin -> onQqQualityChange(option.value)
                                                 !isBuiltin && !isLocal -> onQualityChange(option.value)
-                                            }
-                                            if (engine.playing && engine.index in engine.queue.indices && !isBuiltin && !isLocal) {
-                                                engine.playAt(engine.index, engine.positionMs)
                                             }
                                             onToast("已切换到${option.label}")
                                         }
