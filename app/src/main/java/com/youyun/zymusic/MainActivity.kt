@@ -1741,6 +1741,9 @@ class PlayerEngine {
     var playing by mutableStateOf(false)
     var wantPlaying by mutableStateOf(false)
         private set
+    private var attemptWantPlaying: Boolean = false
+    private var focusHeld: Boolean = false
+    private var focusPausedAttempt: Int = -1
     private var lastPlayKey: String = ""
     private var lastPlayAtMs: Long = 0L
     private var inFlightPlayKey: String = ""
@@ -1777,6 +1780,7 @@ class PlayerEngine {
                 scope?.launch(Dispatchers.IO) { Dlna.control("Pause") }
             } else if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
             wantPlaying = false
+            attemptWantPlaying = false
             playing = false
             sleepTimerMinutes = 0
             sleepTimerEndMs = 0L
@@ -1889,10 +1893,15 @@ class PlayerEngine {
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS -> {
+                focusHeld = false
                 if (player?.isPlaying == true || player?.playWhenReady == true || (webSource.isNotBlank() && playing)) {
                     if (resumeAfterInterrupt && change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                         pausedByInterrupt = true
+                        focusPausedAttempt = attemptId
                     }
+                    AppLog.event(AppLog.PLAY, "audio_focus_loss", "change" to change,
+                        "attempt" to attemptId, "wantPlaying" to wantPlaying,
+                        "attemptWantPlaying" to attemptWantPlaying)
                     if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
                     playing = false
                 }
@@ -1901,6 +1910,7 @@ class PlayerEngine {
                 if (resumeAfterInterrupt) {
                     if (player?.isPlaying == true || player?.playWhenReady == true || (webSource.isNotBlank() && playing)) {
                         pausedByInterrupt = true
+                        focusPausedAttempt = attemptId
                         if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
                         playing = false
                     }
@@ -1910,12 +1920,14 @@ class PlayerEngine {
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
+                focusHeld = true
                 if (ducked) {
                     ducked = false
                     runCatching { player?.volume = 1f }
                 }
-                if (pausedByInterrupt && resumeAfterInterrupt && wantPlaying && !dlnaActive) {
+                if (pausedByInterrupt && resumeAfterInterrupt && wantPlaying && attemptWantPlaying && !dlnaActive) {
                     pausedByInterrupt = false
+                    focusPausedAttempt = -1
                     runCatching {
                         checkResumeMobileData()
                         val item = queue.getOrNull(index)
@@ -1933,7 +1945,7 @@ class PlayerEngine {
     }
 
     private fun requestFocus() {
-        if (simultaneousPlay) return
+        if (simultaneousPlay || focusHeld) return
         val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return
         val am = audioManager ?: (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).also { audioManager = it }
         val attrs = AudioAttributes.Builder()
@@ -1946,7 +1958,9 @@ class PlayerEngine {
             .setWillPauseWhenDucked(resumeAfterInterrupt)
             .build()
         focusRequest = request
-        runCatching { am.requestAudioFocus(request) }
+        focusHeld = true
+        val result = runCatching { am.requestAudioFocus(request) }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focusHeld = false
     }
 
     fun updateMediaService() {
@@ -2009,7 +2023,7 @@ class PlayerEngine {
         }
         WebPlayer.onEnded = {
             if (webSource.isNotBlank()) {
-                if (repeatOne) playAt(index) else next()
+                if (repeatOne) playAt(index, forcePlay = true) else next(autoAdvance = true)
             }
         }
         PlaybackService.commandHandler = { action, seekPos ->
@@ -2052,7 +2066,7 @@ class PlayerEngine {
                         dlnaEndedAttempt != attemptId
                     ) {
                         dlnaEndedAttempt = attemptId
-                        if (repeatOne) playAt(index) else next()
+                        if (repeatOne) playAt(index, forcePlay = true) else next(autoAdvance = true)
                     }
                 }
                 val p = player
@@ -2331,9 +2345,11 @@ class PlayerEngine {
         started = false
     }
 
-    private fun beginAttempt(item: QueueItem? = null, resumePositionMs: Long = 0L): Int {
+    private fun beginAttempt(item: QueueItem? = null, resumePositionMs: Long = 0L,
+                             wantPlayingAttempt: Boolean = wantPlaying): Int {
         attemptId++
         val attempt = attemptId
+        attemptWantPlaying = wantPlayingAttempt
         attemptStartedAt = 0L
         attemptRequestedAt = System.currentTimeMillis()
         attemptItem = item
@@ -2359,7 +2375,23 @@ class PlayerEngine {
                     p != null && (p.isPlaying || (wantPlaying && p.playWhenReady &&
                         p.playbackState == Player.STATE_READY))
                 }.getOrDefault(false)
+                val readyButPaused = runCatching {
+                    val p = player
+                    p != null && attemptWantPlaying && wantPlaying &&
+                        p.playbackState == Player.STATE_READY && !p.isPlaying
+                }.getOrDefault(false)
                 if (actuallyPlaying) {
+                    started = true
+                    playing = true
+                } else if (readyButPaused) {
+                    AppLog.event(AppLog.PLAY, "playback_resume_nudge", "title" to currentTitle,
+                        "attempt" to attempt, "reason" to "timeout_ready_paused",
+                        "isPlaying" to (player?.isPlaying ?: false),
+                        "playWhenReady" to (player?.playWhenReady ?: false),
+                        "playbackState" to (player?.playbackState ?: -1),
+                        "wantPlaying" to wantPlaying, "attemptWantPlaying" to attemptWantPlaying)
+                    requestFocus()
+                    runCatching { player?.play() }
                     started = true
                     playing = true
                 } else {
@@ -2403,10 +2435,24 @@ class PlayerEngine {
             playing = true
             return
         }
+        if (livePlayer != null && attemptWantPlaying && wantPlaying &&
+            livePlayer.playbackState == Player.STATE_READY && !livePlayer.isPlaying) {
+            AppLog.event(AppLog.PLAY, "playback_resume_nudge", "title" to currentTitle,
+                "attempt" to attempt, "reason" to "failure_ready_paused",
+                "isPlaying" to livePlayer.isPlaying, "playWhenReady" to livePlayer.playWhenReady,
+                "playbackState" to livePlayer.playbackState,
+                "wantPlaying" to wantPlaying, "attemptWantPlaying" to attemptWantPlaying)
+            requestFocus()
+            runCatching { livePlayer.play() }
+            started = true
+            playing = true
+            return
+        }
         val item = attemptItem
         if (item == null || item.localUri != null) {
             failureReported = true
             wantPlaying = false
+            attemptWantPlaying = false
             playing = false
             onError?.invoke(pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
             return
@@ -2470,6 +2516,7 @@ class PlayerEngine {
             } else {
                 failureReported = true
                 wantPlaying = false
+            attemptWantPlaying = false
                 playing = false
                 onError?.invoke(failureMessage ?: pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
             }
@@ -2482,7 +2529,7 @@ class PlayerEngine {
         if (attemptStartedAt > 0) handlePlaybackFailure(attempt)
     }
 
-    fun playAt(i: Int, resumePositionMs: Long = 0L) {
+    fun playAt(i: Int, resumePositionMs: Long = 0L, forcePlay: Boolean = false) {
         if (i !in queue.indices) return
         val item = queue[i]
         val playKey = listOf(item.source, item.neteaseId?.toString().orEmpty(), item.qqMid,
@@ -2505,7 +2552,7 @@ class PlayerEngine {
                 "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs), "reason" to "in_flight")
             return
         }
-        if (resumePositionMs <= 0L && playKey == lastPlayKey && nowMs - lastPlayAtMs < 3000L &&
+        if (!forcePlay && resumePositionMs <= 0L && playKey == lastPlayKey && nowMs - lastPlayAtMs < 3000L &&
             !(failureReported && !started)
         ) {
             AppLog.event(AppLog.PLAY, "play_request_deduped", "title" to item.title,
@@ -2514,7 +2561,8 @@ class PlayerEngine {
         }
         lastPlayKey = playKey
         lastPlayAtMs = nowMs
-        wantPlaying = !startPausedOnce
+        if (forcePlay) startPausedOnce = false
+        wantPlaying = forcePlay || !startPausedOnce
         if (resumePositionMs <= 0L) {
             AppLog.event(AppLog.PLAY, "play_request", "title" to item.title,
                 "artist" to item.artist, "source" to item.source, "playSource" to playSource,
@@ -2532,7 +2580,7 @@ class PlayerEngine {
                 dataReminded = false
             }
         }
-        val attempt = beginAttempt(item, resumePositionMs)
+        val attempt = beginAttempt(item, resumePositionMs, wantPlaying)
         inFlightPlayKey = playKey
         inFlightAttempt = attempt
         if (item.source == "apple" || item.source == "youtube" || item.source == "spotify") {
@@ -2593,6 +2641,7 @@ class PlayerEngine {
                 failureReported = true
                 started = false
                 wantPlaying = false
+            attemptWantPlaying = false
                 playing = false
                 onError?.invoke(failureMessage ?: "播放失败，拿不到播放地址")
                 return@launch
@@ -2847,26 +2896,72 @@ class PlayerEngine {
                         started = true
                         startedAttempt = attempt
                         pendingError = null
-                        if (startPausedOnce) {
+                        if (startPausedOnce && !attemptWantPlaying) {
                             startPausedOnce = false
                             wantPlaying = false
+                            attemptWantPlaying = false
                             runCatching { mp.pause() }
                             playing = false
-                        } else if (wantPlaying) {
+                        } else if (attemptWantPlaying) {
+                            startPausedOnce = false
+                            wantPlaying = true
                             requestFocus()
                             if (!mp.playWhenReady || !mp.isPlaying) runCatching { mp.play() }
                             playing = true
+                            scope?.launch {
+                                for (delayMs in listOf(350L, 1000L)) {
+                                    delay(delayMs)
+                                    if (attempt != attemptId || player !== mp) break
+                                    if (!attemptWantPlaying || !wantPlaying || dlnaActive) break
+                                    if (mp.playbackState == Player.STATE_READY && !mp.isPlaying) {
+                                        AppLog.event(AppLog.PLAY, "playback_resume_nudge",
+                                            "title" to currentTitle, "attempt" to attempt,
+                                            "reason" to "ready_verify", "delayMs" to delayMs,
+                                            "isPlaying" to mp.isPlaying,
+                                            "playWhenReady" to mp.playWhenReady,
+                                            "playbackState" to mp.playbackState,
+                                            "wantPlaying" to wantPlaying,
+                                            "attemptWantPlaying" to attemptWantPlaying)
+                                        requestFocus()
+                                        runCatching { mp.play() }
+                                        playing = true
+                                    }
+                                }
+                            }
                         } else {
                             playing = mp.isPlaying
                         }
                         AppLog.event(AppLog.PLAY, "playback_ready",
                             "title" to currentTitle, "qualityLabel" to qualityLabel,
                             "durationMs" to durationMs, "resumeMs" to resumePositionMs,
+                            "attempt" to attempt, "isPlaying" to mp.isPlaying,
+                            "playWhenReady" to mp.playWhenReady,
+                            "playbackState" to mp.playbackState,
+                            "wantPlaying" to wantPlaying,
+                            "attemptWantPlaying" to attemptWantPlaying,
                             "prepareElapsedMs" to (System.currentTimeMillis() - attemptStartedAt),
                             "totalElapsedMs" to (System.currentTimeMillis() - attemptRequestedAt))
                         updateMediaService()
                     } else if (state == Player.STATE_ENDED) {
-                        if (repeatOne) playAt(index) else next()
+                        AppLog.event(AppLog.PLAY, "playback_ended", "title" to currentTitle,
+                            "attempt" to attempt, "isPlaying" to mp.isPlaying,
+                            "playWhenReady" to mp.playWhenReady, "wantPlaying" to wantPlaying,
+                            "attemptWantPlaying" to attemptWantPlaying)
+                        if (repeatOne) playAt(index, forcePlay = true) else next(autoAdvance = true)
+                    }
+                }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (attempt != attemptId) return
+                    AppLog.event(AppLog.PLAY, "playback_is_playing_changed",
+                        "title" to currentTitle, "attempt" to attempt,
+                        "isPlaying" to isPlaying, "playWhenReady" to mp.playWhenReady,
+                        "playbackState" to mp.playbackState, "wantPlaying" to wantPlaying,
+                        "attemptWantPlaying" to attemptWantPlaying)
+                    if (isPlaying) {
+                        started = true
+                        playing = true
+                    } else if (!attemptWantPlaying || !wantPlaying) {
+                        playing = false
                     }
                 }
                 override fun onPlayerError(error: PlaybackException) {
@@ -2903,7 +2998,7 @@ class PlayerEngine {
                 mp.setMediaItem(MediaItem.fromUri(uri))
             }
             mp.prepare()
-            mp.playWhenReady = wantPlaying && !startPausedOnce
+            mp.playWhenReady = attemptWantPlaying && !startPausedOnce
             armPlaybackTimeout(attempt)
         }.onFailure { error ->
             AppLog.error(AppLog.PLAY, "player_start_failed", error,
@@ -3009,10 +3104,12 @@ class PlayerEngine {
             if (playing) {
                 pausedByInterrupt = false
                 wantPlaying = false
+                attemptWantPlaying = false
                 WebPlayer.pause()
                 playing = false
             } else if (item != null) {
                 wantPlaying = true
+                attemptWantPlaying = true
                 requestFocus()
                 checkResumeMobileData()
                 WebPlayer.resume(AppContextHolder.context, webSource, item.extraId, positionMs)
@@ -3031,6 +3128,7 @@ class PlayerEngine {
         if (p.isPlaying || p.playWhenReady) {
             pausedByInterrupt = false
             wantPlaying = false
+            attemptWantPlaying = false
             playing = false
             updateMediaService()
             if (fadeSec > 0) {
@@ -3047,6 +3145,7 @@ class PlayerEngine {
         } else {
             runCatching {
                 wantPlaying = true
+                attemptWantPlaying = true
                 requestFocus()
                 checkResumeMobileData()
                 if (fadeSec > 0) p.volume = 0.05f
@@ -3069,20 +3168,25 @@ class PlayerEngine {
         }
     }
 
-    fun next() {
+    fun next(autoAdvance: Boolean = false) {
         if (queue.isEmpty()) return
+        if (autoAdvance) {
+            wantPlaying = true
+            attemptWantPlaying = true
+            startPausedOnce = false
+        }
         if (shuffle && queue.size > 1) {
             var target = index
             while (target == index) target = queue.indices.random()
-            playAt(target)
+            playAt(target, forcePlay = true)
         } else {
-            playAt((index + 1) % queue.size)
+            playAt((index + 1) % queue.size, forcePlay = true)
         }
     }
 
     fun previous() {
         if (queue.isEmpty()) return
-        playAt((index - 1 + queue.size) % queue.size)
+        playAt((index - 1 + queue.size) % queue.size, forcePlay = true)
     }
 
     fun seekTo(ms: Long) {
