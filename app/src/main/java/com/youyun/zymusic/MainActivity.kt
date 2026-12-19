@@ -4088,6 +4088,15 @@ fun ZYMusicApp() {
                         onToast = { toast = it },
                         onClose = { popRoute() },
                         dynamicCoverEnabled = dynamicCoverEnabled,
+                        playSource = playSource,
+                        onPlaySourceChange = { source ->
+                            val changed = playSource != source
+                            playSource = source
+                            engine.playSource = source
+                            prefs.edit().putString("play_source", source).apply()
+                            val cur = engine.queue.getOrNull(engine.index)
+                            if (changed && engine.playing && cur != null && cur.localUri == null && cur.source !in listOf("local", "apple", "youtube", "spotify")) engine.playAt(engine.index, engine.positionMs)
+                        },
                         onHandleDrag = { fraction ->
                             playerGestureActive = true
                             scope.launch { playerExpansion.snapTo(fraction.coerceIn(0f, 1f)) }
@@ -4709,6 +4718,15 @@ fun ZYMusicApp() {
                             onToast = { toast = it },
                             onClose = { popRoute() },
                             dynamicCoverEnabled = dynamicCoverEnabled,
+                        playSource = playSource,
+                        onPlaySourceChange = { source ->
+                            val changed = playSource != source
+                            playSource = source
+                            engine.playSource = source
+                            prefs.edit().putString("play_source", source).apply()
+                            val cur = engine.queue.getOrNull(engine.index)
+                            if (changed && engine.playing && cur != null && cur.localUri == null && cur.source !in listOf("local", "apple", "youtube", "spotify")) engine.playAt(engine.index, engine.positionMs)
+                        },
                             onGoModels = { push(AppRoute.Settings("models")) }
                         )
                     }
@@ -15158,6 +15176,8 @@ fun NowPlayingScreen(
     onToast: (String) -> Unit,
     onClose: () -> Unit,
     dynamicCoverEnabled: Boolean = false,
+    playSource: String = "official",
+    onPlaySourceChange: (String) -> Unit = {},
     onGoModels: () -> Unit = {},
     onHandleDrag: (Float) -> Unit = {},
     onHandleRelease: (Float) -> Unit = {}
@@ -15174,6 +15194,7 @@ fun NowPlayingScreen(
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showThemeSheet by rememberSaveable { mutableStateOf(false) }
     var showVocalSheet by rememberSaveable { mutableStateOf(false) }
+    var showSourceSheet by rememberSaveable { mutableStateOf(false) }
     var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
     var playerStyle by rememberSaveable { mutableStateOf("classic") }
     var lyricAlign by rememberSaveable { mutableStateOf("left") }
@@ -16887,19 +16908,20 @@ fun NowPlayingScreen(
                 }
 
 
-            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet) {
+            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet) {
                 val moreSheetPage = when {
                     showThemeSheet -> "theme"
                     showLyricSheet -> "lyric"
                     showTimerSheet -> "timer"
                     showAddToSheet -> "add"
                     showVocalSheet -> "vocal"
+                    showSourceSheet -> "source"
                     else -> "more"
                 }
                 ModalBottomSheet(
                     onDismissRequest = {
                         showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
-                        showTimerSheet = false; showAddToSheet = false; showVocalSheet = false
+                        showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false
                     },
                     containerColor = Color(0xFF1B1B1D),
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -17389,6 +17411,58 @@ fun NowPlayingScreen(
                         }
 
                             }
+                            "source" -> {
+                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { showSourceSheet = false }) {
+                                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                    Text("播放音源", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { showSourceSheet = false; showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(24.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    "决定播放地址从哪里获取，切换后当前歌曲立即按新音源重新获取。",
+                                    color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                listOf(
+                                    Triple("official", "官方", "用你登录的账号获取播放地址，拿不到时依次用内置、插件兜底"),
+                                    Triple("builtin", "内置音源", "优先内置音源（主），拿不到时用内置音源（备），再依次用官方、插件兜底"),
+                                    Triple("plugin", "插件", "优先用你安装的洛雪插件获取播放地址，拿不到时依次用官方、内置兜底")
+                                ).forEach { (value, label, description) ->
+                                    val selected = playSource == value
+                                    Surface(
+                                        color = if (selected) Color(0xFF2C2C2E) else Color.Transparent,
+                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            if (!selected) onPlaySourceChange(value)
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(label, color = Color.White, fontSize = 16.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                                                Spacer(Modifier.height(3.dp))
+                                                Text(description, color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp, lineHeight = 17.sp)
+                                            }
+                                            Spacer(Modifier.width(12.dp))
+                                            Icon(
+                                                if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                                contentDescription = if (selected) "已选择" else null,
+                                                tint = if (selected) VinylOrange else Color.White.copy(alpha = 0.45f)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                            }
+
+                            }
                             else -> {
                         val item = engine.queue.getOrNull(engine.index)
                         val isLocalSong = item?.localUri != null || item?.source == "local"
@@ -17487,6 +17561,21 @@ fun NowPlayingScreen(
                                     Spacer(Modifier.width(18.dp))
                                     Text("播放页主题", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
                                     Text(when { posterStyle -> "海报"; md3Style -> "MD3"; tileStyle -> "平铺封面"; else -> "经典" }, color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
+                                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        showSourceSheet = true
+                                    }.padding(vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Outlined.LibraryMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(18.dp))
+                                    Text("播放音源", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Text(
+                                        when (playSource) { "plugin" -> "插件"; "builtin" -> "内置音源"; else -> "官方" },
+                                        color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp
+                                    )
                                     Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
                                 }
                                 Row(
