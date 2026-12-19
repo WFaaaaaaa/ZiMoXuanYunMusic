@@ -4310,7 +4310,7 @@ fun ZYMusicApp() {
                             }
                         )
                         AppRoute.Stats -> PlayStatsScreen(onBack = { popRoute() })
-                        AppRoute.Rank -> PlayRankScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it })
+                        AppRoute.Rank -> PlayRankScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it }, onOpenStats = { push(AppRoute.Stats) })
                         AppRoute.Downloads -> DownloadManagerScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it })
                         AppRoute.UserCenter -> UserCenterScreen(
                             zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyCreated = zyCreated, zyToken = zyToken, zyPro = zyPro,
@@ -9648,7 +9648,7 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
 private data class RankItem(val userId: Int, val name: String, val avatar: String, val isPro: Boolean, val plays: Int, val seconds: Long)
 
 @Composable
-fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -> Unit = {}) {
+fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -> Unit = {}, onOpenStats: () -> Unit = {}) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
     var period by remember { mutableStateOf("day") }
@@ -9691,125 +9691,176 @@ fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -
             kotlinx.coroutines.delay(180000)
         }
     }
+    val myName = prefs.getString("zy_name", "") ?: ""
+    val myIndex = items.indexOfFirst { myName.isNotBlank() && it.name == myName }
+    fun rankValue(item: RankItem): String =
+        if (metric == "seconds") formatListenDuration(item.seconds) else item.plays.toString() + " 次"
     Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
         LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
             item {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) {
-                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
+                    Surface(color = CardBg, shape = CircleShape, modifier = Modifier.size(42.dp).clickable { onBack() }) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(26.dp))
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("播放排行", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("听歌排行榜", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
                         Text(
-                            if (localFallback) "听歌排行榜 · 服务器暂未连接，显示本机数据"
-                            else "听歌排行榜 · 每 3 分钟自动刷新" + if (updatedAt.isNotBlank()) " · 更新于 " + updatedAt else "",
-                            color = Muted, fontSize = 12.sp
+                            if (localFallback) "服务器暂未连接，显示本机数据"
+                            else "每 3 分钟自动刷新" + if (updatedAt.isNotBlank()) " · 更新于 " + updatedAt else "",
+                            color = Muted, fontSize = 11.sp
                         )
                     }
-                    IconButton(onClick = { refreshTick++ }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "刷新排行", tint = Ink)
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("day" to "每日", "week" to "每周", "month" to "每月", "all" to "总榜").forEach { (value, label) ->
-                        val selected = period == value
-                        Surface(
-                            color = if (selected) VinylOrange else ChipBg,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.weight(1f).clickable { period = value }
-                        ) {
-                            Text(label, color = if (selected) Color.White else Ink, fontSize = 14.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 9.dp))
+                    Surface(color = CardBg, shape = CircleShape, modifier = Modifier.size(42.dp).clickable { refreshTick++ }) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "刷新排行", tint = Ink, modifier = Modifier.size(21.dp))
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("seconds" to "听歌时长榜", "plays" to "听歌次数榜").forEach { (value, label) ->
-                        val selected = metric == value
-                        Surface(
-                            color = if (selected) SoftBlue else CardBg,
-                            shape = RoundedCornerShape(16.dp),
-                            border = if (selected) BorderStroke(1.5.dp, VinylOrange) else BorderStroke(1.dp, Muted.copy(alpha = 0.14f)),
-                            modifier = Modifier.weight(1f).clickable { metric = value }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
+                Spacer(Modifier.height(18.dp))
+                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.padding(4.dp)) {
+                        listOf("day" to "日榜", "week" to "周榜", "month" to "月榜", "all" to "总榜").forEach { (value, label) ->
+                            val selected = period == value
+                            Surface(
+                                color = if (selected) CardBg else Color.Transparent,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f).clickable { period = value }
                             ) {
-                                Icon(if (value == "plays") Icons.Filled.PlayArrow else Icons.Filled.Schedule,
-                                    contentDescription = null, tint = if (selected) VinylOrange else Muted,
-                                    modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(label, color = Ink, fontSize = 14.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                                Text(label, color = if (selected) Ink else Muted, fontSize = 14.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 9.dp))
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(18.dp))
                 if (loading) {
                     Text("正在加载排行…", color = Muted, fontSize = 14.sp)
                     Spacer(Modifier.height(16.dp))
                 } else if (items.isEmpty()) {
                     EmptyText("这个榜单还没有数据，登录后听几首歌再来看看")
                     Spacer(Modifier.height(16.dp))
-                }
-            }
-            items(items.size) { index ->
-                val item = items[index]
-                Surface(
-                    color = if (index < 3) SoftBlue else CardBg, shape = RoundedCornerShape(20.dp),
-                    border = if (index == 0) BorderStroke(1.5.dp, VinylOrange) else null,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.width(38.dp), contentAlignment = Alignment.Center) {
-                            if (index < 3) {
-                                Icon(Icons.Filled.EmojiEvents, contentDescription = "第" + (index + 1) + "名",
-                                    tint = when (index) { 0 -> Color(0xFFE8A317); 1 -> Color(0xFF9AA3B2); else -> Color(0xFFC47B4A) },
-                                    modifier = Modifier.size(26.dp))
-                            } else {
-                                Text((index + 1).toString(), color = Muted, fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp, textAlign = TextAlign.Center)
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom, modifier = Modifier.fillMaxWidth()) {
+                        listOf(1, 0, 2).forEach { idx ->
+                            val item = items.getOrNull(idx)
+                            val first = idx == 0
+                            Surface(
+                                color = if (first) SoftBlue else CardBg,
+                                shape = RoundedCornerShape(24.dp),
+                                border = if (first) BorderStroke(1.5.dp, VinylOrange) else BorderStroke(1.dp, Muted.copy(alpha = 0.12f)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = if (first) 20.dp else 16.dp)
+                                ) {
+                                    Text("0" + (idx + 1), color = if (first) VinylOrange else Muted,
+                                        fontSize = if (first) 22.sp else 19.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(10.dp))
+                                    if (item != null && item.avatar.isNotBlank()) {
+                                        CoverImage(item.avatar, Modifier.size(if (first) 76.dp else 64.dp).clip(CircleShape), small = true)
+                                    } else {
+                                        Box(Modifier.size(if (first) 76.dp else 64.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Filled.Person, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(30.dp))
+                                        }
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(item?.name ?: "虚位以待", color = Ink, fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(if (item != null) rankValue(item) else "—",
+                                        color = if (first) VinylOrange else Ink, fontWeight = FontWeight.Bold,
+                                        fontSize = if (first) 16.sp else 14.sp, maxLines = 1)
+                                }
                             }
                         }
-                        if (item.avatar.isNotBlank()) {
-                            CoverImage(item.avatar, Modifier.size(50.dp).clip(CircleShape), small = true)
-                        } else {
-                            Box(Modifier.size(50.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Person, contentDescription = null, tint = VinylOrange)
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(item.name, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
-                                if (item.isPro) {
-                                    Spacer(Modifier.width(6.dp))
-                                    Surface(color = Color(0xFFF3D9A4), shape = RoundedCornerShape(6.dp)) {
-                                        Text("Pro", color = Color(0xFF8A6414), fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+                            Text(
+                                if (myIndex >= 0) "你排在第 " + (myIndex + 1) + " 名" else "暂未上榜",
+                                color = Muted, fontSize = 13.sp
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.weight(1f).clickable { onOpenStats() }) {
+                                    Row(modifier = Modifier.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center) {
+                                        Text("查看统计", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.weight(1f).clickable { metric = if (metric == "seconds") "plays" else "seconds" }) {
+                                    Row(modifier = Modifier.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center) {
+                                        Text(if (metric == "seconds") "时长榜" else "次数榜", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "切换榜单", tint = Muted, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
-                            Text(
-                                if (metric == "seconds") item.plays.toString() + " 次播放" else "听了 " + formatListenDuration(item.seconds),
-                                color = Muted, fontSize = 12.sp, maxLines = 1
-                            )
                         }
-                        Text(
-                            if (metric == "seconds") formatListenDuration(item.seconds) else item.plays.toString() + " 次",
-                            color = if (index < 3) VinylOrange else Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp
-                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
+            }
+            if (items.size > 3) {
+                item {
+                    Surface(color = CardBg, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), modifier = Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.height(6.dp))
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                items(items.size - 3) { i ->
+                    val index = i + 3
+                    val item = items[index]
+                    val last = index == items.lastIndex
+                    Surface(
+                        color = CardBg,
+                        shape = if (last) RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp) else RoundedCornerShape(0.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column {
+                            Row(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (index + 1 < 10) "0" + (index + 1) else (index + 1).toString(),
+                                    color = Muted, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                                    modifier = Modifier.width(36.dp))
+                                if (item.avatar.isNotBlank()) {
+                                    CoverImage(item.avatar, Modifier.size(52.dp).clip(CircleShape), small = true)
+                                } else {
+                                    Box(Modifier.size(52.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.Person, contentDescription = null, tint = VinylOrange)
+                                    }
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(item.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    if (item.isPro) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(color = Color(0xFFF3D9A4), shape = RoundedCornerShape(6.dp)) {
+                                            Text("Pro", color = Color(0xFF8A6414), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                        }
+                                    }
+                                }
+                                Text(rankValue(item), color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+                            }
+                            if (!last) {
+                                Box(Modifier.fillMaxWidth().padding(start = 122.dp, end = 18.dp).height(1.dp).background(Muted.copy(alpha = 0.10f)))
+                            } else {
+                                Spacer(Modifier.height(6.dp))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
