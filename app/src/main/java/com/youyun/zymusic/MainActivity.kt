@@ -2834,7 +2834,7 @@ fun SectionTitle(title: String, action: String = "", onAction: (() -> Unit)? = n
 fun PlaylistGridCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
     Column(modifier = Modifier.clickable { onClick() }) {
         Box {
-            CoverImage(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)))
+            CoverImage(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)), small = true)
             Row(
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -3304,41 +3304,56 @@ fun ZYMusicApp() {
         saveCollectedPlaylists(prefs, collectedPlaylists)
     }
 
+    var recommendedGeneration by remember { mutableIntStateOf(0) }
     fun loadRecommended() {
+        val generation = ++recommendedGeneration
         recommendedLoading = true
-        scope.launch {
-            val selected = resultSources(musicSource)
-            val perSource = withContext(Dispatchers.IO) {
-                selected.map { source ->
-                    async {
-                        runCatching {
-                            when (source) {
-                                "qq" -> QqMusic.homeSections(qqCookie.ifBlank { null })
-                                "kugou" -> Platforms.kugouHomeSections()
-                                "kuwo" -> Platforms.kuwoHomeSections()
-                                "soda" -> Platforms.sodaHomeSections()
-                                "bilibili" -> Bilibili.homeSections()
-                                "apple" -> AppleMusic.homeSections()
-                                "youtube" -> YouTubeMusic.homeSections()
-                                "spotify" -> Spotify.homeSections(context)
-                                else -> Netease.homeSections(cookie.ifBlank { null })
-                            }
-                        }.getOrDefault(emptyList())
-                    }
-                }.map { it.await() }
-            }
-            val sections = perSource.flatten()
-                .map { (title, list) -> title to list.distinctBy { it.source + ":" + it.id + ":" + it.extraId } }
-                .filter { it.second.isNotEmpty() }
-            if (sections.isNotEmpty()) {
-                homeSections.clear()
-                homeSections.addAll(sections)
-                val flat = sections.flatMap { it.second }
-                    .distinctBy { it.source + ":" + it.id + ":" + it.extraId }
-                recommended.clear()
-                recommended.addAll(flat)
-            }
+        val selected = resultSources(musicSource)
+        if (selected.isEmpty()) {
             recommendedLoading = false
+            return
+        }
+        var cleared = false
+        var remaining = selected.size
+        selected.forEach { source ->
+            scope.launch {
+                val clean = withContext(Dispatchers.IO) {
+                    runCatching {
+                        when (source) {
+                            "qq" -> QqMusic.homeSections(qqCookie.ifBlank { null })
+                            "kugou" -> Platforms.kugouHomeSections()
+                            "kuwo" -> Platforms.kuwoHomeSections()
+                            "soda" -> Platforms.sodaHomeSections()
+                            "bilibili" -> Bilibili.homeSections()
+                            "apple" -> AppleMusic.homeSections()
+                            "youtube" -> YouTubeMusic.homeSections()
+                            "spotify" -> Spotify.homeSections(context)
+                            else -> Netease.homeSections(cookie.ifBlank { null })
+                        }
+                    }.getOrDefault(emptyList())
+                }.map { (title, list) ->
+                    title to list.distinctBy { it.source + ":" + it.id + ":" + it.extraId }.take(12)
+                }.filter { it.second.isNotEmpty() }
+                if (generation == recommendedGeneration) {
+                    if (clean.isNotEmpty()) {
+                        if (!cleared) {
+                            homeSections.clear()
+                            recommended.clear()
+                            cleared = true
+                        }
+                        clean.forEach { section ->
+                            if (homeSections.none { it.first == section.first }) homeSections.add(section)
+                        }
+                        val existing = recommended.mapTo(HashSet()) { it.source + ":" + it.id + ":" + it.extraId }
+                        recommended.addAll(
+                            clean.flatMap { it.second }
+                                .filter { existing.add(it.source + ":" + it.id + ":" + it.extraId) }
+                        )
+                    }
+                    remaining--
+                    if (remaining <= 0) recommendedLoading = false
+                }
+            }
         }
     }
     LaunchedEffect(musicSource, pluginQuality) { loadRecommended() }
@@ -5166,16 +5181,86 @@ private fun HomeFilterChip(label: String, selected: Boolean, onClick: () -> Unit
             color = if (selected) Color.White else Ink,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
         )
     }
 }
 
+private fun homeSectionKind(title: String): String = when {
+    title.contains("排行榜") || title.contains("榜单") || title.contains("音乐区排行") -> "chart"
+    title.contains("每日") || title.contains("私人") || title.contains("常听") ||
+        title.contains("我的") || title.contains("收藏") || title.contains("稍后") ||
+        title.contains("订阅") || title.contains("资料库") -> "personal"
+    title.contains("推荐") || title.contains("精选") || title.contains("发现") ||
+        title.contains("浏览") || title.contains("Mix") || title.contains("探索") ||
+        title.contains("主题") -> "featured"
+    else -> "category"
+}
+
+private fun homeShortTitle(title: String): String =
+    title.substringAfter("·").trim().ifBlank { title }
+
+private fun interleavePlaylists(
+    sections: List<Pair<String, List<NeteasePlaylist>>>,
+    limit: Int
+): List<NeteasePlaylist> {
+    val out = mutableListOf<NeteasePlaylist>()
+    val seen = HashSet<String>()
+    var index = 0
+    while (out.size < limit) {
+        var added = false
+        for ((_, list) in sections) {
+            val item = list.getOrNull(index) ?: continue
+            added = true
+            if (seen.add(item.source + ":" + item.id + ":" + item.extraId)) {
+                out.add(item)
+                if (out.size >= limit) break
+            }
+        }
+        if (!added) break
+        index++
+    }
+    return out
+}
+
 @Composable
-private fun HomePlaylistCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
-    Column(modifier = Modifier.width(128.dp).clickable { onClick() }) {
+private fun HomeSectionTitle(title: String, subtitle: String = "", onMore: (() -> Unit)? = null) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Ink)
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (onMore != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clickable { onMore() }.padding(vertical = 6.dp)
+            ) {
+                Text("查看更多", color = Muted, fontSize = 13.sp)
+                Icon(Icons.Filled.ChevronRight, contentDescription = "查看更多", tint = Muted, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomePlaylistCard(playlist: NeteasePlaylist, widthDp: Int = 128, onClick: () -> Unit) {
+    Column(
+        modifier = (if (widthDp > 0) Modifier.width(widthDp.dp) else Modifier.fillMaxWidth())
+            .clickable { onClick() }
+    ) {
         Box {
-            CoverImage(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)))
+            CoverImage(
+                playlist.coverUrl,
+                Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)),
+                small = true
+            )
             Surface(
                 color = Color.Black.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(8.dp),
@@ -5183,7 +5268,7 @@ private fun HomePlaylistCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
             ) {
                 Text(
                     platformLabel(playlist.source),
-                    color = Color.White, fontSize = 10.sp,
+                    color = Color.White, fontSize = 10.sp, maxLines = 1,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
@@ -5193,13 +5278,122 @@ private fun HomePlaylistCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                 Text(
-                    if (playlist.playCount > 0) formatCount(playlist.playCount) else if (playlist.trackCount > 0) "${playlist.trackCount}首" else "",
-                    color = Color.White, fontSize = 11.sp
+                    if (playlist.playCount > 0) formatCount(playlist.playCount)
+                    else if (playlist.trackCount > 0) "${playlist.trackCount}首" else "",
+                    color = Color.White, fontSize = 11.sp, maxLines = 1
                 )
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text(playlist.name, fontSize = 13.sp, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(36.dp))
+        Text(
+            playlist.name, fontSize = 13.sp, color = Ink, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.height(36.dp)
+        )
+    }
+}
+
+@Composable
+private fun HomeWideCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.width(232.dp).height(148.dp)
+            .clip(RoundedCornerShape(20.dp)).clickable { onClick() }
+    ) {
+        CoverImage(playlist.coverUrl, Modifier.fillMaxSize())
+        Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                )
+            )
+        )
+        Surface(
+            color = Color.White.copy(alpha = 0.88f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
+        ) {
+            Text(
+                platformLabel(playlist.source),
+                color = Color(0xFF1B2340), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+        Column(modifier = Modifier.align(Alignment.BottomStart).padding(14.dp)) {
+            Text(
+                playlist.name, color = Color.White, fontSize = 16.sp,
+                fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                if (playlist.playCount > 0) "${formatCount(playlist.playCount)} 次播放"
+                else if (playlist.trackCount > 0) "${playlist.trackCount} 首" else platformLabel(playlist.source),
+                color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp, maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeCompactRow(playlist: NeteasePlaylist, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() }.padding(6.dp)
+    ) {
+        CoverImage(
+            playlist.coverUrl,
+            Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
+            small = true
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                playlist.name, color = Ink, fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                platformLabel(playlist.source) +
+                    if (playlist.trackCount > 0) " · ${playlist.trackCount}首" else "",
+                color = Muted, fontSize = 12.sp, maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeRankRow(rank: Int, playlist: NeteasePlaylist, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() }.padding(horizontal = 8.dp, vertical = 7.dp)
+    ) {
+        Text(
+            rank.toString(),
+            color = if (rank <= 3) VinylOrange else Muted,
+            fontSize = if (rank <= 3) 20.sp else 16.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(30.dp)
+        )
+        CoverImage(
+            playlist.coverUrl,
+            Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+            small = true
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                playlist.name, color = Ink, fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                platformLabel(playlist.source) +
+                    if (playlist.playCount > 0) " · ${formatCount(playlist.playCount)} 次播放"
+                    else if (playlist.trackCount > 0) " · ${playlist.trackCount}首" else "",
+                color = Muted, fontSize = 12.sp, maxLines = 1
+            )
+        }
+        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -5217,7 +5411,40 @@ fun HomeScreen(
     onMorePlaylists: () -> Unit,
     onRadar: () -> Unit = {}
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
+    var platformFilter by remember { mutableStateOf("all") }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    val sectionSnapshot = sections.toList()
+    val presentSources = remember(sectionSnapshot) {
+        resultSourceOrder.filter { src ->
+            sectionSnapshot.any { sec -> sec.second.any { it.source == src } }
+        }
+    }
+    val grouped = remember(sectionSnapshot, platformFilter) {
+        val filtered = if (platformFilter == "all") sectionSnapshot
+        else sectionSnapshot.map { (title, list) ->
+            title to list.filter { it.source == platformFilter }
+        }.filter { it.second.isNotEmpty() }
+        filtered.groupBy { homeSectionKind(it.first) }
+    }
+    val personal = interleavePlaylists(grouped["personal"].orEmpty(), 8)
+    val featured = interleavePlaylists(grouped["featured"].orEmpty(), 10)
+        .ifEmpty { if (platformFilter == "all") recommended.take(10) else emptyList() }
+    val charts = interleavePlaylists(grouped["chart"].orEmpty(), 6)
+    val categories = grouped["category"].orEmpty()
+    val activeCategory = categories.firstOrNull { it.first == selectedCategory }
+        ?: categories.firstOrNull()
+    val extraSections = remember(sectionSnapshot, platformFilter) {
+        if (platformFilter == "all") emptyList()
+        else sectionSnapshot
+            .map { (title, list) -> title to list.filter { it.source == platformFilter } }
+            .filter { it.second.isNotEmpty() && homeSectionKind(it.first) == "featured" }
+            .drop(1)
+            .take(3)
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        contentPadding = PaddingValues(bottom = 96.dp)
+    ) {
         item {
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -5381,68 +5608,112 @@ fun HomeScreen(
             }
             Spacer(Modifier.height(4.dp))
         }
-        item {
-            var platformFilter by remember { mutableStateOf("all") }
-            val presentSources = remember(sections) {
-                resultSourceOrder.filter { src -> sections.any { sec -> sec.second.any { it.source == src } } }
-            }
-            val visibleSections = remember(sections, platformFilter) {
-                if (platformFilter == "all") sections
-                else sections.map { (title, list) -> title to list.filter { it.source == platformFilter } }
-                    .filter { it.second.isNotEmpty() }
-            }
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
-                    Box(Modifier.size(width = 4.dp, height = 18.dp).clip(RoundedCornerShape(2.dp)).background(VinylOrange))
-                    Spacer(Modifier.width(8.dp))
-                    Text("发现歌单", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Ink, modifier = Modifier.weight(1f))
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onMorePlaylists() }.padding(vertical = 6.dp)) {
-                        Text("查看更多", color = Muted, fontSize = 13.sp)
-                        Icon(Icons.Filled.ChevronRight, contentDescription = "查看更多", tint = Muted, modifier = Modifier.size(18.dp))
+
+        if (presentSources.size > 1) {
+            item(key = "home-platform-filter") {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 18.dp)
+                ) {
+                    item {
+                        HomeFilterChip("全部平台", platformFilter == "all") { platformFilter = "all" }
+                    }
+                    items(presentSources, key = { it }) { src ->
+                        HomeFilterChip(platformLabel(src), platformFilter == src) { platformFilter = src }
                     }
                 }
-                if (presentSources.size > 1) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-                        item {
-                            HomeFilterChip("全部", platformFilter == "all") { platformFilter = "all" }
-                        }
-                        items(presentSources) { src ->
-                            HomeFilterChip(platformLabel(src), platformFilter == src) { platformFilter = src }
-                        }
-                    }
-                }
-                when {
-                    visibleSections.isNotEmpty() -> {
-                        visibleSections.forEach { (title, list) ->
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp)) {
-                                Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${list.size} 个", color = Muted, fontSize = 12.sp)
-                            }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(list.take(20), key = { it.source + ":" + it.id + ":" + it.extraId }) { playlist ->
-                                    HomePlaylistCard(playlist) { onPlaylist(playlist) }
-                                }
-                            }
-                        }
-                    }
-                    sectionsLoading || recommended.isEmpty() -> {
-                        Text("歌单加载中…", color = Muted, modifier = Modifier.padding(vertical = 16.dp))
-                    }
-                    else -> {
-                        val rows = recommended.take(9).chunked(3)
-                        rows.forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 14.dp)) {
+            }
+        }
+        if (personal.isNotEmpty()) {
+            item(key = "home-personal") {
+                HomeSectionTitle("为你准备", "每日推荐、我的歌单与收藏")
+                Surface(color = CardBg, shape = RoundedCornerShape(20.dp)) {
+                    Column(modifier = Modifier.padding(8.dp)) {
+                        personal.chunked(2).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 row.forEach { playlist ->
-                                    Box(modifier = Modifier.weight(1f)) { PlaylistGridCard(playlist) { onPlaylist(playlist) } }
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        HomeCompactRow(playlist) { onPlaylist(playlist) }
+                                    }
                                 }
-                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }
                 }
             }
         }
-        item { Spacer(Modifier.height(16.dp)) }
+        if (featured.isNotEmpty()) {
+            item(key = "home-featured") {
+                HomeSectionTitle("精选推荐", "各平台编辑精选与热门歌单", onMorePlaylists)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(
+                        featured,
+                        key = { it.source + ":" + it.id + ":" + it.extraId }
+                    ) { playlist ->
+                        HomeWideCard(playlist) { onPlaylist(playlist) }
+                    }
+                }
+            }
+        }
+        if (charts.isNotEmpty()) {
+            item(key = "home-charts") {
+                HomeSectionTitle("排行榜", "现在大家都在听什么")
+                Surface(color = CardBg, shape = RoundedCornerShape(20.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        charts.forEachIndexed { index, playlist ->
+                            HomeRankRow(index + 1, playlist) { onPlaylist(playlist) }
+                        }
+                    }
+                }
+            }
+        }
+        if (categories.isNotEmpty() && activeCategory != null) {
+            item(key = "home-categories") {
+                HomeSectionTitle("按心情选歌单", "风格、场景与流派分类")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(categories, key = { index, item -> index.toString() + "-" + item.first }) { _, (title, _) ->
+                        HomeFilterChip(
+                            homeShortTitle(title),
+                            activeCategory.first == title
+                        ) { selectedCategory = title }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                activeCategory.second.take(9).chunked(3).forEach { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    ) {
+                        row.forEach { playlist ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                HomePlaylistCard(playlist, widthDp = 0) { onPlaylist(playlist) }
+                            }
+                        }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+        itemsIndexed(extraSections, key = { index, item -> "extra-" + index + "-" + item.first }) { _, (title, list) ->
+            HomeSectionTitle(homeShortTitle(title), platformLabel(list.first().source))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(
+                    list.take(10),
+                    key = { it.source + ":" + it.id + ":" + it.extraId }
+                ) { playlist ->
+                    HomePlaylistCard(playlist) { onPlaylist(playlist) }
+                }
+            }
+        }
+        if (sectionSnapshot.isEmpty()) {
+            item(key = "home-loading") {
+                if (sectionsLoading || recommended.isEmpty()) {
+                    Text("歌单加载中…", color = Muted, modifier = Modifier.padding(vertical = 24.dp))
+                }
+            }
+        }
+        item(key = "home-bottom") { Spacer(Modifier.height(20.dp)) }
     }
 }
 
