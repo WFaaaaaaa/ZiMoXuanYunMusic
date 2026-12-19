@@ -18,7 +18,7 @@ android {
         applicationId 'com.youyun.zymusic'
         minSdk 29
         targetSdk 36
-        versionCode 174
+        versionCode 175
         versionName '1.1.0'
     }
 
@@ -118,6 +118,7 @@ if (embedTvApkEnabled) {
 
 dependencies {
     implementation 'androidx.core:core-ktx:1.16.0'
+    implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'androidx.activity:activity-compose:1.11.0'
     implementation 'androidx.compose.ui:ui:1.9.3'
     implementation 'androidx.compose.foundation:foundation:1.9.3'

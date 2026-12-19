@@ -14819,6 +14819,7 @@ private fun SourceSettingsContent(
             cookieUrl = "https://music.youtube.com",
             cookieNames = listOf("SAPISID", "__Secure-3PAPISID"),
             userAgent = YouTubeMusic.UA,
+            googleLogin = true,
             onDismiss = { showYoutubeWeb = false },
             onSuccess = {
                 showYoutubeWeb = false
@@ -15535,6 +15536,7 @@ private fun SpotifyGuideDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
     var clientId by remember { mutableStateOf(Spotify.clientId(context)) }
     var status by remember { mutableStateOf("") }
     var showOAuth by remember { mutableStateOf(false) }
@@ -15596,6 +15598,24 @@ private fun SpotifyGuideDialog(
                         Text(step, color = Ink, fontSize = 14.sp, lineHeight = 21.sp)
                         Spacer(Modifier.height(10.dp))
                     }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CardBg)
+                            .clickable {
+                                clipboard.setText(AnnotatedString(Spotify.REDIRECT_URI))
+                                onToast("回调地址已复制")
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("回调地址（点按复制）", color = Muted, fontSize = 12.sp)
+                            Text(Spotify.REDIRECT_URI, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Text("复制", color = VinylOrange, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(14.dp))
                     if (exampleBitmap != null) {
                         Image(
                             bitmap = exampleBitmap.asImageBitmap(),
@@ -15715,6 +15735,24 @@ private fun SpotifyOAuthDialog(
     }
 }
 
+
+private fun applyGoogleLoginWebView(view: android.webkit.WebView) {
+    val defaultUa = android.webkit.WebSettings.getDefaultUserAgent(view.context)
+    view.settings.userAgentString = defaultUa
+        .replace("; wv", "")
+        .replace(Regex("Version/\\d+\\.\\d+ "), "")
+    runCatching {
+        if (androidx.webkit.WebViewFeature.isFeatureSupported(
+                androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST
+            )
+        ) {
+            androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(
+                view.settings, emptySet()
+            )
+        }
+    }
+}
+
 @Composable
 private fun WebPlatformLoginDialog(
     title: String,
@@ -15722,6 +15760,7 @@ private fun WebPlatformLoginDialog(
     cookieUrl: String,
     cookieNames: List<String>,
     userAgent: String,
+    googleLogin: Boolean = false,
     onDismiss: () -> Unit,
     onSuccess: () -> Unit
 ) {
@@ -15780,6 +15819,7 @@ private fun WebPlatformLoginDialog(
                                 settings.javaScriptCanOpenWindowsAutomatically = true
                                 settings.setSupportMultipleWindows(true)
                                 settings.userAgentString = userAgent
+                                if (googleLogin) applyGoogleLoginWebView(this)
                                 settings.useWideViewPort = true
                                 settings.loadWithOverviewMode = true
                                 settings.setSupportZoom(true)
@@ -15807,6 +15847,7 @@ private fun WebPlatformLoginDialog(
                                             settings.javaScriptEnabled = true
                                             settings.domStorageEnabled = true
                                             settings.userAgentString = userAgent
+                                            if (googleLogin) applyGoogleLoginWebView(this)
                                             cookieManager.setAcceptThirdPartyCookies(this, true)
                                             webViewClient = object : android.webkit.WebViewClient() {
                                                 override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
