@@ -1923,6 +1923,7 @@ class PlayerEngine {
     }
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
+    private var focusRequestDuck: Boolean? = null
     private var pausedByInterrupt = false
     private var ducked = false
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
@@ -1989,21 +1990,33 @@ class PlayerEngine {
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
-        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(attrs)
-            .setOnAudioFocusChangeListener(focusListener)
-            .setWillPauseWhenDucked(resumeAfterInterrupt)
-            .build()
-        focusRequest = request
+        val request = focusRequest?.takeIf { focusRequestDuck == resumeAfterInterrupt }
+            ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setOnAudioFocusChangeListener(focusListener)
+                .setWillPauseWhenDucked(resumeAfterInterrupt)
+                .build().also {
+                    focusRequest = it
+                    focusRequestDuck = resumeAfterInterrupt
+                }
         focusHeld = true
         val result = runCatching { am.requestAudioFocus(request) }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
         if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focusHeld = false
     }
 
+    private var lastPublishedKey = ""
     fun updateMediaService() {
         val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return
-        MusicWidget.update(ctx, currentTitle, currentArtist, currentCover, playing)
+        val effectivePlaying = playing || (attemptAutoAdvance && wantPlaying && attemptWantPlaying)
+        MusicWidget.update(ctx, currentTitle, currentArtist, currentCover, effectivePlaying)
         if (currentTitle.isBlank()) return
+        val publishKey = listOf(
+            currentTitle, currentArtist, currentAlbum, currentCover,
+            effectivePlaying.toString(), durationMs.toString(),
+            (positionMs / 5000L).toString()
+        ).joinToString("|")
+        if (publishKey == lastPublishedKey) return
+        lastPublishedKey = publishKey
         runCatching {
             val intent = Intent(ctx, PlaybackService::class.java)
                 .setAction(PlaybackService.ACTION_UPDATE)
@@ -2011,7 +2024,7 @@ class PlayerEngine {
                 .putExtra("artist", currentArtist)
                 .putExtra("album", currentAlbum)
                 .putExtra("cover", currentCover)
-                .putExtra("playing", playing)
+                .putExtra("playing", effectivePlaying)
                 .putExtra("position", positionMs)
                 .putExtra("duration", durationMs)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
@@ -2068,8 +2081,8 @@ class PlayerEngine {
                 when (action) {
                     PlaybackService.ACTION_PLAY -> if (!playing) toggle("action_play")
                     PlaybackService.ACTION_PAUSE -> { logPauseSource("action_pause"); if (playing) toggle("action_pause") }
-                    PlaybackService.ACTION_SESSION_PAUSE -> { logPauseSource("media_session_on_pause"); if (playing && !ignoreExternalPause("media_session_on_pause")) toggle("media_session_on_pause") }
-                    PlaybackService.ACTION_SESSION_STOP -> { logPauseSource("media_session_on_stop"); if (playing && !ignoreExternalPause("media_session_on_stop")) toggle("media_session_on_stop") }
+                    PlaybackService.ACTION_SESSION_PAUSE -> { logPauseSource("media_session_on_pause"); if (playing) toggle("media_session_on_pause") }
+                    PlaybackService.ACTION_SESSION_STOP -> { logPauseSource("media_session_on_stop"); if (playing) toggle("media_session_on_stop") }
                     PlaybackService.ACTION_TOGGLE -> toggle("action_toggle")
                     PlaybackService.ACTION_NOTIFICATION_TOGGLE -> toggle("notification_toggle")
                     PlaybackService.ACTION_WIDGET_TOGGLE -> toggle("widget_toggle")
@@ -3328,6 +3341,16 @@ class PlaybackService : Service() {
             override fun onSkipToPrevious() { commandHandler?.invoke(ACTION_PREV, 0L) }
             override fun onSeekTo(pos: Long) { commandHandler?.invoke(ACTION_SEEK, pos) }
             override fun onStop() { commandHandler?.invoke(ACTION_SESSION_STOP, 0L) }
+            override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                val keyEvent = mediaButtonIntent.getParcelableExtra<android.view.KeyEvent>(
+                    Intent.EXTRA_KEY_EVENT
+                )
+                AppLog.event(AppLog.PLAY, "media_button_event",
+                    "keyCode" to (keyEvent?.keyCode ?: -1),
+                    "action" to (keyEvent?.action ?: -1),
+                    "repeat" to (keyEvent?.repeatCount ?: -1))
+                return super.onMediaButtonEvent(mediaButtonIntent)
+            }
         })
         session.setFlags(
             MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
@@ -3376,6 +3399,9 @@ class PlaybackService : Service() {
             .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+            .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, "$title|$artist|$album")
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, artist)
         coverBitmap?.let {
             metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
             metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, it)
@@ -3390,7 +3416,8 @@ class PlaybackService : Service() {
             .setState(
                 if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
                 positionMs,
-                if (playing) 1f else 0f
+                if (playing) 1f else 0f,
+                android.os.SystemClock.elapsedRealtime()
             )
             .build()
         session.setPlaybackState(state)
