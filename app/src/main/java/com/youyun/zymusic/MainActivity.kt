@@ -1782,7 +1782,7 @@ class PlayerEngine {
     }
     fun ignoreExternalPause(source: String): Boolean {
         val elapsed = System.currentTimeMillis() - autoAdvanceReadyAtMs
-        if (autoAdvanceReadyAtMs <= 0L || elapsed !in 0..3000L) return false
+        if (autoAdvanceReadyAtMs <= 0L || elapsed !in 0..5000L) return false
         AppLog.event(AppLog.PLAY, "playback_pause_ignored", "source" to source,
             "attempt" to attemptId, "title" to currentTitle,
             "elapsedSinceReadyMs" to elapsed, "playing" to playing,
