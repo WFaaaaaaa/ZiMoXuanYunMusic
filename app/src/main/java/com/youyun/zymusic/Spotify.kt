@@ -16,7 +16,7 @@ object Spotify {
     const val REDIRECT_URI = "http://127.0.0.1:8989/login"
     private const val SCOPES =
         "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state " +
-            "user-library-read playlist-read-private playlist-read-collaborative"
+            "user-library-read user-top-read playlist-read-private playlist-read-collaborative"
     private const val API = "https://api.spotify.com/v1"
 
     class DeviceUnavailable : IOException("Spotify 播放设备不可用，请重试")
@@ -338,6 +338,81 @@ object Spotify {
     fun playlistTracks(context: Context, playlistId: String): List<NeteaseTrack> =
         pagedItems(context, "$API/playlists/$playlistId/items?limit=100&market=from_token")
             .mapNotNull { track(it.optJSONObject("track") ?: it.optJSONObject("item")) }
+
+    fun homeSections(context: Context): List<Pair<String, List<NeteasePlaylist>>> {
+        val sections = mutableListOf<Pair<String, List<NeteasePlaylist>>>()
+        runCatching {
+            val list = libraryPlaylists(context)
+            if (list.isNotEmpty()) sections.add("我的歌单" to list)
+        }
+        runCatching {
+            val entries = mutableListOf<NeteasePlaylist>()
+            runCatching {
+                val top = get(context, "$API/me/top/tracks?limit=20&time_range=medium_term")
+                    .arr("items").objects().mapNotNull { track(it) }
+                if (top.isNotEmpty()) {
+                    entries.add(
+                        NeteasePlaylist(
+                            id = hashId("hub:top-tracks"),
+                            name = "常听歌曲",
+                            coverUrl = top.first().coverUrl,
+                            trackCount = top.size,
+                            playCount = 0L,
+                            source = "spotify",
+                            extraId = "hub:top-tracks"
+                        )
+                    )
+                }
+            }
+            runCatching {
+                val artists = get(context, "$API/me/top/artists?limit=20&time_range=medium_term")
+                    .arr("items").objects()
+                val first = artists.firstOrNull()
+                if (first != null) {
+                    entries.add(
+                        NeteasePlaylist(
+                            id = hashId("hub:top-artists"),
+                            name = "常听歌手精选",
+                            coverUrl = imageOf(first),
+                            trackCount = artists.size,
+                            playCount = 0L,
+                            source = "spotify",
+                            extraId = "hub:top-artists"
+                        )
+                    )
+                }
+            }
+            if (entries.isNotEmpty()) sections.add("常听" to entries)
+        }
+        runCatching {
+            val merged = mutableListOf<NeteasePlaylist>()
+            for (term in listOf("Top Hits", "热歌", "Today's Top Hits")) {
+                runCatching { merged.addAll(searchPlaylists(context, term)) }
+                if (merged.distinctBy { it.extraId }.size >= 20) break
+            }
+            val list = merged.distinctBy { it.extraId }.take(20)
+            if (list.isNotEmpty()) sections.add("精选歌单" to list)
+        }
+        return sections
+    }
+
+    fun hubTracks(context: Context, extraId: String): List<NeteaseTrack> = runCatching {
+        when (extraId) {
+            "hub:top-tracks" ->
+                get(context, "$API/me/top/tracks?limit=50&time_range=medium_term")
+                    .arr("items").objects().mapNotNull { track(it) }
+                    .distinctBy { it.extraId }
+            "hub:top-artists" ->
+                get(context, "$API/me/top/artists?limit=5&time_range=medium_term")
+                    .arr("items").objects().flatMap { artist ->
+                        val artistId = artist.optString("id")
+                        if (artistId.isBlank()) emptyList()
+                        else runCatching { artistTopSongs(context, artistId) }
+                            .getOrDefault(emptyList())
+                    }.distinctBy { it.extraId }
+            else -> emptyList()
+        }
+    }.getOrDefault(emptyList())
 
     fun playOnDevice(context: Context, deviceId: String, trackId: String, positionMs: Long) {
         val body = JSONObject()

@@ -855,4 +855,227 @@ object QqMusic {
         }
         return list
     }
+
+    private fun parseHubPlaylist(item: JSONObject): NeteasePlaylist? {
+        val dissId = item.optLong(
+            "dissid",
+            item.optLong("dissId", item.optLong("id", item.optLong("content_id")))
+        )
+        val name = item.optString("dissname").ifBlank { item.optString("name") }
+            .ifBlank { item.optString("title") }
+        if (dissId <= 0 || name.isBlank()) return null
+        return NeteasePlaylist(
+            id = dissId,
+            name = name,
+            coverUrl = item.optString("imgurl").ifBlank { item.optString("imgUrl") }
+                .ifBlank { item.optString("cover") }.ifBlank { item.optString("logo") }
+                .replace("http://", "https://"),
+            trackCount = item.optInt("songnum", item.optInt("songNum", item.optInt("song_cnt"))),
+            playCount = item.optLong(
+                "listennum",
+                item.optLong("listen_num", item.optLong("listenNum"))
+            ),
+            source = "qq"
+        )
+    }
+
+    private fun parseHubTracks(arr: JSONArray?): List<NeteaseTrack> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val item = arr.optJSONObject(i) ?: return@mapNotNull null
+            val song = item.optJSONObject("songInfo") ?: item.optJSONObject("data") ?: item
+            val track = parseQqTrack(song)
+            if (track.qqMediaMid.isBlank()) {
+                track.copy(
+                    qqMediaMid = song.optString("strMediaMid")
+                        .ifBlank { song.optString("mediaMid") }
+                )
+            } else track
+        }.filter { it.qqMid.isNotBlank() && it.name.isNotBlank() }
+    }
+
+    private fun qqGetJson(url: String, cookie: String?): JSONObject {
+        val headers = mutableMapOf("Referer" to "https://y.qq.com/")
+        val safe = safeCookie(cookie)
+        if (safe.isNotBlank()) headers["Cookie"] = safe
+        val resp = request(url, headers = headers)
+        return runCatching { JSONObject(resp.body) }.getOrDefault(JSONObject())
+    }
+
+    fun homeSections(cookie: String?): List<Pair<String, List<NeteasePlaylist>>> {
+        val sections = mutableListOf<Pair<String, List<NeteasePlaylist>>>()
+        fun addSection(title: String, block: () -> List<NeteasePlaylist>) {
+            runCatching(block).getOrNull()?.takeIf { it.isNotEmpty() }
+                ?.let { sections.add(title to it) }
+        }
+        addSection("QQ音乐 · 排行榜") {
+            val root = musicu(
+                cookie, "musicToplist.ToplistInfoServer", "GetAll", JSONObject()
+            )
+            val data = root.optJSONObject("req")?.optJSONObject("data")
+            val list = mutableListOf<NeteasePlaylist>()
+            fun addTop(item: JSONObject) {
+                val topId = item.optInt(
+                    "topId",
+                    item.optInt("topid", item.optInt("id"))
+                )
+                val name = item.optString("title").ifBlank { item.optString("topTitle") }
+                    .ifBlank { item.optString("name") }
+                if (topId <= 0 || name.isBlank()) return
+                list.add(
+                    NeteasePlaylist(
+                        id = topId.toLong(),
+                        name = name,
+                        coverUrl = item.optString("picUrl")
+                            .ifBlank { item.optString("headPicUrl") }
+                            .ifBlank { item.optString("frontPicUrl") }
+                            .ifBlank { item.optString("musichallPicUrl") }
+                            .ifBlank { item.optString("cover") }
+                            .replace("http://", "https://"),
+                        trackCount = item.optJSONArray("song")?.length()
+                            ?: item.optInt("songNum", item.optInt("songnum")),
+                        playCount = item.optLong(
+                            "listenNum",
+                            item.optLong("listen_num", item.optLong("playCount"))
+                        ),
+                        source = "qq",
+                        extraId = "hub:toplist:$topId"
+                    )
+                )
+            }
+            val groups = data?.optJSONArray("group")
+            if (groups != null) {
+                for (i in 0 until groups.length()) {
+                    val group = groups.optJSONObject(i) ?: continue
+                    val tops = group.optJSONArray("toplist")
+                        ?: group.optJSONArray("topList")
+                        ?: group.optJSONArray("list")
+                        ?: continue
+                    for (j in 0 until tops.length()) {
+                        tops.optJSONObject(j)?.let(::addTop)
+                    }
+                }
+            }
+            if (list.isEmpty()) {
+                val tops = data?.optJSONArray("toplist")
+                    ?: data?.optJSONArray("topList")
+                    ?: data?.optJSONArray("list")
+                if (tops != null) {
+                    for (i in 0 until tops.length()) {
+                        tops.optJSONObject(i)?.let(::addTop)
+                    }
+                }
+            }
+            list.distinctBy { it.extraId }.take(20).ifEmpty {
+                listOf(
+                    62 to "飙升榜",
+                    26 to "热歌榜",
+                    27 to "新歌榜",
+                    4 to "流行指数榜",
+                    58 to "说唱榜",
+                    57 to "电音榜",
+                    60 to "抖音排行榜",
+                    3 to "欧美榜",
+                    16 to "韩国榜",
+                    17 to "日本榜"
+                ).map { (topId, name) ->
+                    NeteasePlaylist(
+                        id = topId.toLong(),
+                        name = name,
+                        coverUrl = "",
+                        trackCount = 0,
+                        playCount = 0,
+                        source = "qq",
+                        extraId = "hub:toplist:$topId"
+                    )
+                }
+            }
+        }
+        val wanted = listOf("华语", "流行", "摇滚", "民谣", "电子", "轻音乐", "说唱", "ACG", "欧美", "治愈")
+        val categoryIds = runCatching {
+            val root = qqGetJson(
+                "https://c.y.qq.com/splcloud/fcgi-bin/fcg_get_diss_tag_conf.fcg" +
+                    "?format=json&inCharset=utf8&outCharset=utf-8&notice=0" +
+                    "&platform=yqq.json&needNewCode=0&g_tk=5381&loginUin=0&hostUin=0",
+                cookie
+            )
+            val map = mutableMapOf<String, Int>()
+            val categories = root.optJSONObject("data")?.optJSONArray("categories")
+                ?: root.optJSONArray("categories")
+            if (categories != null) {
+                for (i in 0 until categories.length()) {
+                    val group = categories.optJSONObject(i) ?: continue
+                    val items = group.optJSONArray("items")
+                        ?: group.optJSONArray("categoryList")
+                        ?: group.optJSONArray("list")
+                        ?: continue
+                    for (j in 0 until items.length()) {
+                        val item = items.optJSONObject(j) ?: continue
+                        val categoryId = item.optInt("categoryId", item.optInt("id"))
+                        val name = item.optString("categoryName")
+                            .ifBlank { item.optString("name") }
+                        if (categoryId > 0 && name.isNotBlank()) map[name] = categoryId
+                    }
+                }
+            }
+            map
+        }.getOrDefault(emptyMap())
+        val picked = wanted.mapNotNull { name ->
+            categoryIds[name]?.let { name to it }
+        }.take(6)
+        if (picked.isNotEmpty()) {
+            picked.forEach { (name, categoryId) ->
+                addSection("QQ音乐 · $name") {
+                    val root = qqGetJson(
+                        "https://c.y.qq.com/splcloud/fcgi-bin/fcg_get_diss_by_tag.fcg" +
+                            "?picmid=1&g_tk=5381&loginUin=0&hostUin=0&format=json" +
+                            "&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json" +
+                            "&needNewCode=0&categoryId=$categoryId&sortId=5&sin=0&ein=19",
+                        cookie
+                    )
+                    val arr = root.optJSONObject("data")?.optJSONArray("list")
+                        ?: root.optJSONArray("list")
+                    if (arr == null) emptyList()
+                    else (0 until arr.length())
+                        .mapNotNull { arr.optJSONObject(it)?.let(::parseHubPlaylist) }
+                }
+            }
+        } else {
+            listOf("华语", "流行", "摇滚", "轻音乐").forEach { name ->
+                addSection("QQ音乐 · $name") { searchPlaylists(name, cookie).take(12) }
+            }
+        }
+        addSection("QQ音乐 · 推荐歌单") { fetchRecommendedPlaylists(cookie, 20) }
+        return sections
+    }
+
+    fun hubTracks(extraId: String, cookie: String?): List<NeteaseTrack> = runCatching {
+        val trimmed = extraId.trim()
+        if (!trimmed.startsWith("hub:toplist:")) return@runCatching emptyList<NeteaseTrack>()
+        val topId = trimmed.removePrefix("hub:toplist:").toIntOrNull()
+            ?: return@runCatching emptyList<NeteaseTrack>()
+        val root = runCatching {
+            musicu(
+                cookie, "musicToplist.ToplistInfoServer", "GetDetail",
+                JSONObject().put("topId", topId).put("offset", 0)
+                    .put("num", 100).put("period", "")
+            )
+        }.getOrNull()
+        val data = root?.optJSONObject("req")?.optJSONObject("data")
+        val arr = data?.optJSONArray("songInfoList")
+            ?: data?.optJSONArray("songList")
+            ?: data?.optJSONArray("list")
+        parseHubTracks(arr).ifEmpty {
+            val legacy = runCatching {
+                qqGetJson(
+                    "https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg" +
+                        "?topid=$topId&tpl=3&page=detail&type=top&song_begin=0&song_num=100" +
+                        "&g_tk=5381&format=json&inCharset=utf8&outCharset=utf-8&notice=0" +
+                        "&platform=yqq.json&needNewCode=0",
+                    cookie
+                )
+            }.getOrNull()
+            parseHubTracks(legacy?.optJSONArray("songlist"))
+        }
+    }.getOrDefault(emptyList())
 }

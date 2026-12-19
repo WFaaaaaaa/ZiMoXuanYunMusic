@@ -456,4 +456,165 @@ object Bilibili {
         }
         return emptyList()
     }
+
+    private fun hubTrackFrom(item: JSONObject): NeteaseTrack? {
+        val bvid = item.optString("bvid")
+        val title = item.optString("title").ifBlank { item.optString("name") }
+            .replace(Regex("<[^>]+>"), "").trim()
+        if (bvid.isBlank() || title.isBlank() || title == "已失效视频") return null
+        var pic = item.optString("pic").ifBlank { item.optString("cover") }
+        if (pic.startsWith("//")) pic = "https:$pic"
+        val duration = item.optLong("duration")
+        return NeteaseTrack(
+            id = 0L, name = title,
+            artists = item.optJSONObject("owner")?.optString("name").orEmpty()
+                .ifBlank { item.optJSONObject("upper")?.optString("name").orEmpty() }
+                .ifBlank { item.optString("author") }
+                .ifBlank { "哔哩哔哩" },
+            album = "哔哩哔哩",
+            coverUrl = pic.replace("http://", "https://"),
+            durationMs = if (duration in 1..99999) duration * 1000 else duration,
+            source = "bilibili", extraId = bvid
+        )
+    }
+
+    private fun hubTrackList(root: JSONObject, vararg keys: String): List<NeteaseTrack> {
+        val data = root.optJSONObject("data")
+        for (key in keys) {
+            val arr = data?.optJSONArray(key) ?: root.optJSONArray(key) ?: continue
+            val list = (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.let { hubTrackFrom(it) }
+            }
+            if (list.isNotEmpty()) return list.distinctBy { it.extraId }
+        }
+        return emptyList()
+    }
+
+    fun homeSections(): List<Pair<String, List<NeteasePlaylist>>> {
+        val sections = mutableListOf<Pair<String, List<NeteasePlaylist>>>()
+        val profile = runCatching { fetchProfile() }.getOrNull()
+        if (profile != null) {
+            runCatching {
+                val result = mutableListOf<NeteasePlaylist>()
+                var page = 1
+                while (page <= 5) {
+                    val root = runCatching {
+                        getJson("https://api.bilibili.com/x/v3/fav/folder/collected/list?pn=$page&ps=20&up_mid=" + profile.mid)
+                    }.getOrNull() ?: break
+                    if (root.optInt("code") != 0) break
+                    val list = root.optJSONObject("data")?.optJSONArray("list") ?: break
+                    if (list.length() == 0) break
+                    for (i in 0 until list.length()) {
+                        val item = list.optJSONObject(i) ?: continue
+                        val type = item.optInt("type")
+                        val seasonId = item.optLong("season_id").takeIf { it > 0 }
+                            ?: item.optLong("id")
+                        val isSeason = type == 21 || item.has("season_id")
+                        val title = item.optString("title").ifBlank { item.optString("name") }
+                        if (!isSeason || seasonId <= 0 || title.isBlank()) continue
+                        val mid = item.optJSONObject("upper")?.optLong("mid")?.takeIf { it > 0 }
+                            ?: item.optLong("mid").takeIf { it > 0 } ?: profile.mid
+                        result.add(
+                            NeteasePlaylist(
+                                id = seasonId, name = title,
+                                coverUrl = item.optString("cover").ifBlank { item.optString("pic") }
+                                    .replace("http://", "https://"),
+                                trackCount = item.optInt("media_count").takeIf { it > 0 }
+                                    ?: item.optInt("total"),
+                                playCount = 0L, subscribed = true, source = "bilibili",
+                                extraId = "hub:season:$mid:$seasonId"
+                            )
+                        )
+                    }
+                    if (list.length() < 20) break
+                    page++
+                }
+                val seasons = result.distinctBy { it.extraId }
+                if (seasons.isNotEmpty()) sections.add("哔哩哔哩 · 订阅合集" to seasons)
+            }
+            runCatching {
+                sections.add(
+                    "哔哩哔哩 · 稍后再看" to listOf(
+                        NeteasePlaylist(
+                            id = 0L, name = "稍后再看", coverUrl = "", trackCount = 0,
+                            playCount = 0L, source = "bilibili", extraId = "hub:watchlater"
+                        )
+                    )
+                )
+            }
+        }
+        runCatching {
+            val rankings = listOf(
+                3 to "音乐区排行", 28 to "原创音乐", 31 to "翻唱", 30 to "VOCALOID·UTAU",
+                194 to "电音", 59 to "演奏", 193 to "MV", 29 to "音乐现场"
+            ).map { (rid, name) ->
+                NeteasePlaylist(
+                    id = rid.toLong(), name = name, coverUrl = "", trackCount = 0,
+                    playCount = 0L, source = "bilibili", extraId = "hub:ranking:$rid"
+                )
+            }
+            sections.add("哔哩哔哩 · 音乐区排行" to rankings)
+        }
+        runCatching {
+            val folders = fetchFavFolders().filter { !it.subscribed }
+            if (folders.isNotEmpty()) sections.add("哔哩哔哩 · 我的收藏夹" to folders)
+        }
+        return sections.filter { it.second.isNotEmpty() }
+    }
+
+    fun hubTracks(extraId: String): List<NeteaseTrack> = runCatching {
+        when {
+            extraId == "hub:watchlater" -> {
+                val root = runCatching {
+                    getJson("https://api.bilibili.com/x/v2/history/toview/web")
+                }.getOrNull() ?: return@runCatching emptyList()
+                if (root.optInt("code") != 0) return@runCatching emptyList()
+                hubTrackList(root, "list", "to_view", "items")
+            }
+            extraId.startsWith("hub:ranking:") -> {
+                val rid = extraId.substringAfterLast(":").toIntOrNull() ?: 3
+                val root = runCatching {
+                    getJson("https://api.bilibili.com/x/web-interface/ranking/v2?rid=$rid&type=all")
+                }.getOrNull() ?: return@runCatching emptyList()
+                if (root.optInt("code") != 0) return@runCatching emptyList()
+                hubTrackList(root, "list", "items")
+            }
+            extraId.startsWith("hub:season:") -> {
+                val parts = extraId.split(":")
+                val mid = parts.getOrNull(2).orEmpty()
+                val seasonId = parts.getOrNull(3).orEmpty()
+                if (mid.isBlank() || seasonId.isBlank()) return@runCatching emptyList()
+                val result = mutableListOf<NeteaseTrack>()
+                var page = 1
+                while (page <= 5) {
+                    val root = runCatching {
+                        getJson(
+                            "https://api.bilibili.com/x/polymer/web-space/seasons_archives_list" +
+                                "?mid=$mid&season_id=$seasonId&sort_reverse=false&page_num=$page&page_size=100"
+                        )
+                    }.getOrNull() ?: break
+                    if (root.optInt("code") != 0) break
+                    val tracks = hubTrackList(root, "archives", "list", "items")
+                    if (tracks.isEmpty()) break
+                    result.addAll(tracks)
+                    val total = root.optJSONObject("data")?.optJSONObject("page")?.optInt("total") ?: 0
+                    if (tracks.size < 100 || (total > 0 && result.size >= total)) break
+                    page++
+                }
+                if (result.isNotEmpty()) return@runCatching result.distinctBy { it.extraId }
+                val fallbacks = listOf(
+                    "https://api.bilibili.com/x/space/season/list?mid=$mid&season_id=$seasonId&page_num=1&page_size=100",
+                    "https://api.bilibili.com/x/series/archives?mid=$mid&series_id=$seasonId&only_normal=true&sort=desc&pn=1&ps=100"
+                )
+                for (url in fallbacks) {
+                    val root = runCatching { getJson(url) }.getOrNull() ?: continue
+                    if (root.optInt("code") != 0) continue
+                    val tracks = hubTrackList(root, "archives", "list", "items")
+                    if (tracks.isNotEmpty()) return@runCatching tracks
+                }
+                emptyList()
+            }
+            else -> emptyList()
+        }
+    }.getOrDefault(emptyList())
 }

@@ -741,6 +741,549 @@ object Platforms {
         if (lines.isNotEmpty()) lines else parseLrc(content)
     }.getOrDefault(emptyList())
 
+    // ---------- 首页分区（酷狗 / 酷我 / 汽水） ----------
+    private fun jsonObjects(arr: org.json.JSONArray?): List<JSONObject> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+    }
+
+    private fun findObjectArray(root: JSONObject, vararg keys: String): List<JSONObject> {
+        for (key in keys) {
+            val list = jsonObjects(root.optJSONArray(key))
+            if (list.isNotEmpty()) return list
+        }
+        val data = root.optJSONObject("data")
+        if (data != null) {
+            for (key in keys) {
+                val list = jsonObjects(data.optJSONArray(key))
+                if (list.isNotEmpty()) return list
+            }
+            val nested = data.optJSONObject("data")
+            if (nested != null) {
+                for (key in keys) {
+                    val list = jsonObjects(nested.optJSONArray(key))
+                    if (list.isNotEmpty()) return list
+                }
+            }
+        }
+        val dataList = jsonObjects(root.optJSONArray("data"))
+        if (dataList.isNotEmpty()) return dataList
+        return emptyList()
+    }
+
+    private fun kugouPlaylistFrom(o: JSONObject): NeteasePlaylist? {
+        val id = o.optLong("specialid").takeIf { it > 0 }
+            ?: o.optLong("global_specialid").takeIf { it > 0 }
+            ?: o.optLong("id")
+        val name = o.optString("specialname").ifBlank { o.optString("name") }
+            .ifBlank { o.optString("title") }
+        if (id <= 0 || name.isBlank()) return null
+        return NeteasePlaylist(
+            id = id, name = name,
+            coverUrl = o.optString("imgurl").ifBlank { o.optString("img") }
+                .ifBlank { o.optString("cover") }.replace("{size}", "400")
+                .replace("http://", "https://"),
+            trackCount = o.optInt("songcount").takeIf { it > 0 }
+                ?: o.optInt("count").takeIf { it > 0 } ?: o.optInt("total"),
+            playCount = o.optLong("playcount").takeIf { it > 0 } ?: o.optLong("play_count"),
+            source = "kugou"
+        )
+    }
+
+    private fun kugouPlaylistList(urls: List<String>): List<NeteasePlaylist> {
+        for (url in urls) {
+            val list = runCatching {
+                findObjectArray(JSONObject(get(url)), "info", "list", "special_list", "specials")
+                    .mapNotNull { kugouPlaylistFrom(it) }.distinctBy { it.id }
+            }.getOrDefault(emptyList())
+            if (list.isNotEmpty()) return list
+        }
+        return emptyList()
+    }
+
+    fun kugouHomeSections(): List<Pair<String, List<NeteasePlaylist>>> {
+        val sections = mutableListOf<Pair<String, List<NeteasePlaylist>>>()
+        runCatching {
+            val urls = listOf(
+                "http://mobilecdn.kugou.com/api/v3/rank/list?format=json&with_res_tag=1",
+                "http://mobilecdn.kugou.com/api/v3/rank/list?format=json"
+            )
+            var ranks = emptyList<NeteasePlaylist>()
+            for (url in urls) {
+                ranks = runCatching {
+                    findObjectArray(JSONObject(get(url)), "info", "list", "rank_list")
+                        .mapNotNull { o ->
+                            val rankId = o.optLong("rankid").takeIf { it > 0 } ?: o.optLong("id")
+                            val name = o.optString("rankname").ifBlank { o.optString("name") }
+                                .ifBlank { o.optString("title") }
+                            if (rankId <= 0 || name.isBlank()) return@mapNotNull null
+                            NeteasePlaylist(
+                                id = rankId, name = name,
+                                coverUrl = o.optString("imgurl").ifBlank { o.optString("img") }
+                                    .ifBlank { o.optString("cover") }.replace("{size}", "400")
+                                    .replace("http://", "https://"),
+                                trackCount = o.optInt("songcount").takeIf { it > 0 } ?: o.optInt("count"),
+                                playCount = o.optLong("playcount"), source = "kugou",
+                                extraId = "hub:rank:$rankId"
+                            )
+                        }.distinctBy { it.extraId }
+                }.getOrDefault(emptyList())
+                if (ranks.isNotEmpty()) break
+            }
+            if (ranks.isNotEmpty()) sections.add("酷狗 · 排行榜" to ranks)
+        }
+        runCatching {
+            val tagUrls = listOf(
+                "http://mobilecdn.kugou.com/api/v3/tag/list?format=json&with_res_tag=1",
+                "http://mobilecdn.kugou.com/api/v3/tag/list?format=json",
+                "http://mobilecdn.kugou.com/api/v3/category/list?format=json"
+            )
+            var tags = emptyList<Pair<Long, String>>()
+            for (url in tagUrls) {
+                tags = runCatching {
+                    findObjectArray(JSONObject(get(url)), "info", "list", "tag_list", "tags")
+                        .flatMap { o ->
+                            val children = jsonObjects(o.optJSONArray("children"))
+                                .ifEmpty { jsonObjects(o.optJSONArray("list")) }
+                            if (children.isNotEmpty()) children else listOf(o)
+                        }
+                        .mapNotNull { o ->
+                            val tagId = o.optLong("tagid").takeIf { it > 0 }
+                                ?: o.optLong("categoryid").takeIf { it > 0 } ?: o.optLong("id")
+                            val name = o.optString("tagname").ifBlank { o.optString("name") }
+                                .ifBlank { o.optString("title") }
+                            if (tagId <= 0 || name.isBlank()) null else tagId to name
+                        }.distinctBy { it.first }
+                }.getOrDefault(emptyList())
+                if (tags.isNotEmpty()) break
+            }
+            var added = 0
+            for ((tagId, tagName) in tags.take(5)) {
+                val playlists = kugouPlaylistList(listOf(
+                    "http://mobilecdn.kugou.com/api/v3/tag/special?format=json&tagid=$tagId&page=1&pagesize=20",
+                    "http://mobilecdn.kugou.com/api/v3/special/tag?format=json&tagid=$tagId&page=1&pagesize=20",
+                    "http://mobilecdn.kugou.com/api/v3/category/special?format=json&categoryid=$tagId&page=1&pagesize=20"
+                ))
+                if (playlists.isNotEmpty()) {
+                    sections.add("酷狗 · $tagName" to playlists)
+                    added++
+                }
+            }
+            if (added == 0) {
+                for ((_, tagName) in tags.take(3)) {
+                    val playlists = runCatching { kugouSearchPlaylists(tagName) }
+                        .getOrDefault(emptyList())
+                    if (playlists.isNotEmpty()) sections.add("酷狗 · $tagName" to playlists)
+                }
+            }
+        }
+        runCatching {
+            val urls = listOf(
+                "http://mobilecdn.kugou.com/api/v3/theme/list?format=json&page=1&pagesize=20",
+                "http://mobilecdn.kugou.com/api/v3/special/theme?format=json&page=1&pagesize=20",
+                "http://mobilecdn.kugou.com/api/v3/theme/special?format=json&page=1&pagesize=20"
+            )
+            var themes = emptyList<NeteasePlaylist>()
+            for (url in urls) {
+                themes = runCatching {
+                    findObjectArray(JSONObject(get(url)), "info", "list", "theme_list", "themes")
+                        .mapNotNull { o ->
+                            kugouPlaylistFrom(o)?.let { return@mapNotNull it }
+                            val themeId = o.optLong("themeid").takeIf { it > 0 } ?: o.optLong("id")
+                            val name = o.optString("themename").ifBlank { o.optString("name") }
+                                .ifBlank { o.optString("title") }
+                            if (themeId <= 0 || name.isBlank()) return@mapNotNull null
+                            NeteasePlaylist(
+                                id = themeId, name = name,
+                                coverUrl = o.optString("imgurl").ifBlank { o.optString("img") }
+                                    .ifBlank { o.optString("theme_img") }
+                                    .ifBlank { o.optString("cover") }.replace("{size}", "400")
+                                    .replace("http://", "https://"),
+                                trackCount = o.optInt("songcount").takeIf { it > 0 } ?: o.optInt("count"),
+                                playCount = o.optLong("playcount"), source = "kugou",
+                                extraId = "hub:theme:$themeId"
+                            )
+                        }.distinctBy { it.extraId.ifBlank { it.id.toString() } }
+                }.getOrDefault(emptyList())
+                if (themes.isNotEmpty()) break
+            }
+            if (themes.isNotEmpty()) sections.add("酷狗 · 主题歌单" to themes)
+        }
+        runCatching {
+            var recommended = kugouPlaylistList(listOf(
+                "http://mobilecdn.kugou.com/api/v3/special/recommend?format=json&page=1&pagesize=30",
+                "http://mobilecdn.kugou.com/api/v3/recommend/special?format=json&page=1&pagesize=30",
+                "http://mobilecdn.kugou.com/api/v3/special/list?format=json&page=1&pagesize=30"
+            ))
+            if (recommended.isEmpty()) recommended = kugouRecommended()
+            if (recommended.isNotEmpty()) sections.add("酷狗 · 推荐歌单" to recommended)
+        }
+        return sections.filter { it.second.isNotEmpty() }
+    }
+
+    fun kugouHubTracks(extraId: String): List<NeteaseTrack> = runCatching {
+        when {
+            extraId.startsWith("hub:rank:") -> {
+                val rankId = extraId.substringAfterLast(":")
+                if (rankId.isBlank()) return@runCatching emptyList()
+                val urls = listOf(
+                    "http://mobilecdn.kugou.com/api/v3/rank/song?format=json&rankid=$rankId&page=1&pagesize=100&area_code=1&version=9108&with_res_tag=1",
+                    "http://mobilecdn.kugou.com/api/v3/rank/song?format=json&rankid=$rankId&page=1&pagesize=100&showtype=1"
+                )
+                for (url in urls) {
+                    val tracks = kugouInfoTracks(url)
+                    if (tracks.isNotEmpty()) return@runCatching tracks
+                }
+                emptyList()
+            }
+            extraId.startsWith("hub:theme:") -> {
+                val themeId = extraId.substringAfterLast(":")
+                if (themeId.isBlank()) return@runCatching emptyList()
+                val urls = listOf(
+                    "http://mobilecdn.kugou.com/api/v3/theme/song?format=json&themeid=$themeId&page=1&pagesize=100",
+                    "http://mobilecdn.kugou.com/api/v3/theme/song?format=json&id=$themeId&page=1&pagesize=100"
+                )
+                for (url in urls) {
+                    val tracks = kugouInfoTracks(url)
+                    if (tracks.isNotEmpty()) return@runCatching tracks
+                }
+                emptyList()
+            }
+            else -> emptyList()
+        }
+    }.getOrDefault(emptyList())
+
+    private fun kuwoHeaders(): Map<String, String> =
+        if (kuwoCookie.isNotBlank()) mapOf("Cookie" to kuwoCookie) else emptyMap()
+
+    private fun kuwoPlaylistFrom(o: JSONObject): NeteasePlaylist? {
+        val id = o.optString("id").toLongOrNull()?.takeIf { it > 0 }
+            ?: o.optString("pid").toLongOrNull()?.takeIf { it > 0 }
+            ?: o.optString("playlistid").toLongOrNull()
+            ?: o.optLong("id").takeIf { it > 0 }
+        val name = o.optString("name").ifBlank { o.optString("title") }
+        if (id == null || id <= 0 || name.isBlank()) return null
+        return NeteasePlaylist(
+            id = id, name = name,
+            coverUrl = o.optString("img").ifBlank { o.optString("pic") }
+                .ifBlank { o.optString("cover") }.replace("http://", "https://"),
+            trackCount = o.optString("total").toIntOrNull()?.takeIf { it > 0 }
+                ?: o.optString("songnum").toIntOrNull()?.takeIf { it > 0 }
+                ?: o.optString("musiccount").toIntOrNull() ?: o.optInt("total"),
+            playCount = o.optString("listencnt").toLongOrNull()?.takeIf { it > 0 }
+                ?: o.optString("playcnt").toLongOrNull()?.takeIf { it > 0 }
+                ?: o.optString("playcount").toLongOrNull() ?: o.optLong("listencnt"),
+            source = "kuwo"
+        )
+    }
+
+    private fun kuwoPlaylistList(urls: List<String>): List<NeteasePlaylist> {
+        for (url in urls) {
+            val list = runCatching {
+                findObjectArray(JSONObject(get(url, kuwoHeaders())), "data", "list", "playlists")
+                    .mapNotNull { kuwoPlaylistFrom(it) }.distinctBy { it.id }
+            }.getOrDefault(emptyList())
+            if (list.isNotEmpty()) return list
+        }
+        return emptyList()
+    }
+
+    fun kuwoHomeSections(): List<Pair<String, List<NeteasePlaylist>>> {
+        val sections = mutableListOf<Pair<String, List<NeteasePlaylist>>>()
+        runCatching {
+            val urls = listOf(
+                "https://wapi.kuwo.cn/api/pc/bang/bang/bangMenu?httpsStatus=1&reqId=zymusic",
+                "https://www.kuwo.cn/api/www/bang/bang/bangMenu?httpsStatus=1&reqId=zymusic"
+            )
+            var ranks = emptyList<NeteasePlaylist>()
+            for (url in urls) {
+                ranks = runCatching {
+                    val root = JSONObject(get(url, kuwoHeaders()))
+                    val groups = findObjectArray(root, "data", "list")
+                    val flat = groups.flatMap { o ->
+                        val children = jsonObjects(o.optJSONArray("list"))
+                            .ifEmpty { jsonObjects(o.optJSONArray("data")) }
+                        if (children.isNotEmpty()) children else listOf(o)
+                    }
+                    flat.mapNotNull { o ->
+                        val bangId = o.optString("sourceid").toLongOrNull()?.takeIf { it > 0 }
+                            ?: o.optString("bangid").toLongOrNull()?.takeIf { it > 0 }
+                            ?: o.optString("id").toLongOrNull()?.takeIf { it > 0 }
+                            ?: o.optLong("id").takeIf { it > 0 }
+                        val name = o.optString("name").ifBlank { o.optString("title") }
+                        if (bangId == null || name.isBlank()) return@mapNotNull null
+                        NeteasePlaylist(
+                            id = bangId, name = name,
+                            coverUrl = o.optString("pic").ifBlank { o.optString("img") }
+                                .ifBlank { o.optString("cover") }.replace("http://", "https://"),
+                            trackCount = o.optString("total").toIntOrNull() ?: o.optInt("total"),
+                            playCount = o.optString("listencnt").toLongOrNull() ?: 0L,
+                            source = "kuwo", extraId = "hub:rank:$bangId"
+                        )
+                    }.distinctBy { it.extraId }.take(30)
+                }.getOrDefault(emptyList())
+                if (ranks.isNotEmpty()) break
+            }
+            if (ranks.isEmpty()) {
+                ranks = listOf(93L to "酷我热歌榜", 17L to "酷我新歌榜", 16L to "酷我飙升榜")
+                    .map { (bangId, name) ->
+                        NeteasePlaylist(
+                            id = bangId, name = name, coverUrl = "", trackCount = 0,
+                            playCount = 0L, source = "kuwo", extraId = "hub:rank:$bangId"
+                        )
+                    }
+            }
+            if (ranks.isNotEmpty()) sections.add("酷我 · 排行榜" to ranks)
+        }
+        runCatching {
+            val tagUrls = listOf(
+                "https://wapi.kuwo.cn/api/pc/classify/playlist/getTagList?httpsStatus=1&reqId=zymusic",
+                "https://www.kuwo.cn/api/www/classify/playlist/getTagList?httpsStatus=1&reqId=zymusic"
+            )
+            var tags = emptyList<Pair<Long, String>>()
+            for (url in tagUrls) {
+                tags = runCatching {
+                    val root = JSONObject(get(url, kuwoHeaders()))
+                    findObjectArray(root, "data", "list")
+                        .flatMap { o ->
+                            val children = jsonObjects(o.optJSONArray("data"))
+                                .ifEmpty { jsonObjects(o.optJSONArray("list")) }
+                            if (children.isNotEmpty()) children else listOf(o)
+                        }
+                        .mapNotNull { o ->
+                            val tagId = o.optString("id").toLongOrNull()?.takeIf { it > 0 }
+                                ?: o.optLong("id").takeIf { it > 0 }
+                            val name = o.optString("name").ifBlank { o.optString("title") }
+                            if (tagId == null || name.isBlank()) null else tagId to name
+                        }.distinctBy { it.first }
+                }.getOrDefault(emptyList())
+                if (tags.isNotEmpty()) break
+            }
+            var added = 0
+            for ((tagId, tagName) in tags.take(5)) {
+                val playlists = kuwoPlaylistList(listOf(
+                    "https://wapi.kuwo.cn/api/pc/classify/playlist/getTagPlayList?id=$tagId&pn=1&rn=20&httpsStatus=1&reqId=zymusic",
+                    "https://www.kuwo.cn/api/www/classify/playlist/getTagPlayList?id=$tagId&pn=1&rn=20&httpsStatus=1&reqId=zymusic"
+                ))
+                if (playlists.isNotEmpty()) {
+                    sections.add("酷我 · $tagName" to playlists)
+                    added++
+                }
+            }
+            if (added == 0) {
+                val playlists = kuwoPlaylistList(listOf(
+                    "https://wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList?loginUid=0&loginSid=0&appUid=76039576&pn=1&rn=30&order=new"
+                ))
+                if (playlists.isNotEmpty()) sections.add("酷我 · 歌单分类" to playlists)
+            }
+        }
+        runCatching {
+            val recommended = kuwoRecommended()
+            if (recommended.isNotEmpty()) sections.add("酷我 · 推荐歌单" to recommended)
+        }
+        return sections.filter { it.second.isNotEmpty() }
+    }
+
+    fun kuwoHubTracks(extraId: String): List<NeteaseTrack> = runCatching {
+        if (!extraId.startsWith("hub:rank:")) return@runCatching emptyList()
+        val bangId = extraId.substringAfterLast(":")
+        if (bangId.isBlank()) return@runCatching emptyList()
+        val urls = listOf(
+            "https://wapi.kuwo.cn/api/pc/bang/bang/musicList?bangId=$bangId&pn=1&rn=100&httpsStatus=1&reqId=zymusic",
+            "https://www.kuwo.cn/api/www/bang/bang/musicList?bangId=$bangId&pn=1&rn=100&httpsStatus=1&reqId=zymusic"
+        )
+        for (url in urls) {
+            val tracks = runCatching {
+                val root = JSONObject(get(url, kuwoHeaders()))
+                findObjectArray(root, "musicList", "musiclist", "list", "data")
+                    .mapNotNull { o ->
+                        val rid = o.optString("rid").ifBlank { o.optString("id") }
+                            .ifBlank { o.optString("musicrid").substringAfter("_") }
+                        val name = o.optString("name").ifBlank { o.optString("title") }
+                        if (rid.isBlank() || rid == "0" || name.isBlank()) return@mapNotNull null
+                        val duration = o.optString("duration").toLongOrNull()
+                            ?: o.optLong("duration")
+                        NeteaseTrack(
+                            id = rid.toLongOrNull() ?: 0L, name = name,
+                            artists = o.optString("artist").ifBlank { "未知歌手" },
+                            album = o.optString("album"),
+                            coverUrl = o.optString("pic").ifBlank { o.optString("albumpic") }
+                                .replace("http://", "https://"),
+                            durationMs = if (duration in 1..9999) duration * 1000 else duration,
+                            source = "kuwo", extraId = rid
+                        )
+                    }.distinctBy { it.extraId }
+            }.getOrDefault(emptyList())
+            if (tracks.isNotEmpty()) return@runCatching tracks
+        }
+        bangId.toLongOrNull()?.let { kuwoPlaylistTracks(it) } ?: emptyList()
+    }.getOrDefault(emptyList())
+
+    private fun sodaHeaders(): Map<String, String> {
+        val headers = mutableMapOf(
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+            "Referer" to "https://www.qishui.com/"
+        )
+        if (sodaCookie.isNotBlank()) headers["Cookie"] = sodaCookie
+        return headers
+    }
+
+    private fun sodaCoverUrl(o: JSONObject): String =
+        o.optJSONObject("cover")?.optString("url").orEmpty()
+            .ifBlank { o.optString("cover_url") }
+            .ifBlank { o.optJSONObject("image")?.optString("url").orEmpty() }
+            .ifBlank { o.optString("image_url") }
+            .ifBlank { o.optString("pic_url") }
+            .ifBlank { o.optString("pic") }
+            .replace("http://", "https://")
+
+    private fun sodaPlaylistFrom(o: JSONObject): NeteasePlaylist? {
+        val playlist = o.optJSONObject("playlist") ?: o
+        val playlistId = playlist.optString("id").ifBlank { playlist.optString("playlist_id") }
+            .ifBlank { o.optString("playlist_id") }.ifBlank { o.optString("id") }
+        val name = playlist.optString("name").ifBlank { playlist.optString("title") }
+            .ifBlank { o.optString("name") }.ifBlank { o.optString("title") }
+        if (playlistId.isBlank() || name.isBlank()) return null
+        return NeteasePlaylist(
+            id = playlistId.toLongOrNull() ?: playlistId.hashCode().toLong(),
+            name = name,
+            coverUrl = sodaCoverUrl(playlist).ifBlank { sodaCoverUrl(o) },
+            trackCount = playlist.optInt("track_count").takeIf { it > 0 }
+                ?: playlist.optInt("song_count").takeIf { it > 0 }
+                ?: playlist.optInt("count"),
+            playCount = playlist.optLong("play_count").takeIf { it > 0 }
+                ?: playlist.optLong("playcount"),
+            source = "soda", extraId = playlistId
+        )
+    }
+
+    private fun sodaPlaylistList(urls: List<String>): List<NeteasePlaylist> {
+        for (url in urls) {
+            val list = runCatching {
+                val root = JSONObject(get(url, sodaHeaders()))
+                findObjectArray(
+                    root, "playlists", "playlist_list", "list", "items",
+                    "cards", "blocks", "collects", "favorites", "ranks", "charts"
+                ).mapNotNull { sodaPlaylistFrom(it) }.distinctBy { it.extraId }
+            }.getOrDefault(emptyList())
+            if (list.isNotEmpty()) return list
+        }
+        return emptyList()
+    }
+
+    private fun sodaTrackFrom(o: JSONObject): NeteaseTrack? {
+        val track = o.optJSONObject("track") ?: o
+        val trackId = track.optString("id").ifBlank { track.optString("track_id") }
+            .ifBlank { o.optString("track_id") }.ifBlank { o.optString("item_id") }
+        val name = track.optString("name").ifBlank { track.optString("title") }
+            .ifBlank { o.optString("name") }.ifBlank { o.optString("title") }
+        if (trackId.isBlank() || name.isBlank()) return null
+        val artistsArray = track.optJSONArray("artists")
+        val artists = if (artistsArray != null && artistsArray.length() > 0) {
+            (0 until artistsArray.length()).mapNotNull {
+                artistsArray.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() }
+            }.joinToString(" / ")
+        } else {
+            track.optJSONObject("author_info")?.optString("name").orEmpty()
+                .ifBlank { o.optJSONObject("author_info")?.optString("name").orEmpty() }
+                .ifBlank { track.optString("artist") }
+        }
+        val album = track.optJSONObject("album")
+        val duration = track.optLong("duration").takeIf { it > 0 } ?: o.optLong("duration")
+        return NeteaseTrack(
+            id = 0, name = name, artists = artists,
+            album = album?.optString("name").orEmpty().ifBlank { track.optString("album_name") },
+            coverUrl = album?.optJSONObject("cover")?.optString("url").orEmpty()
+                .ifBlank { sodaCoverUrl(track) }.ifBlank { sodaCoverUrl(o) },
+            durationMs = if (duration in 1..9999) duration * 1000 else duration,
+            source = "soda", extraId = trackId
+        )
+    }
+
+    fun sodaHomeSections(): List<Pair<String, List<NeteasePlaylist>>> {
+        val sections = mutableListOf<Pair<String, List<NeteasePlaylist>>>()
+        if (sodaCookie.isNotBlank()) {
+            runCatching {
+                val mine = sodaPlaylistList(listOf(
+                    "https://api.qishui.com/luna/pc/me/playlist?aid=386088&device_platform=web",
+                    "https://api.qishui.com/luna/pc/me/playlists?aid=386088&device_platform=web",
+                    "https://api.qishui.com/luna/me/playlist?aid=386088&device_platform=web",
+                    "https://api.qishui.com/luna/pc/user/playlist/list?aid=386088&device_platform=web"
+                ))
+                if (mine.isNotEmpty()) sections.add("汽水 · 我的歌单" to mine)
+            }
+            runCatching {
+                val collected = sodaPlaylistList(listOf(
+                    "https://api.qishui.com/luna/pc/me/collect/playlist?aid=386088&device_platform=web",
+                    "https://api.qishui.com/luna/pc/me/collect/playlists?aid=386088&device_platform=web",
+                    "https://api.qishui.com/luna/me/collect/playlist?aid=386088&device_platform=web",
+                    "https://api.qishui.com/luna/pc/collect/playlist/list?aid=386088&device_platform=web"
+                ))
+                if (collected.isNotEmpty()) sections.add("汽水 · 我的收藏" to collected)
+            }
+        }
+        runCatching {
+            val recommended = sodaPlaylistList(listOf(
+                "https://api.qishui.com/luna/pc/discover/playlist?aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/pc/discover/recommend?aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/discover/recommend?aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/pc/home/recommend?aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/pc/playlist/recommend?aid=386088&device_platform=web"
+            ))
+            if (recommended.isNotEmpty()) sections.add("汽水 · 发现页推荐歌单" to recommended)
+        }
+        runCatching {
+            val ranks = sodaPlaylistList(listOf(
+                "https://api.qishui.com/luna/pc/rank/list?aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/pc/discover/rank?aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/rank/playlist?aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/pc/chart/list?aid=386088&device_platform=web"
+            ))
+            if (ranks.isNotEmpty()) sections.add("汽水 · 榜单" to ranks)
+        }
+        return sections.filter { it.second.isNotEmpty() }
+    }
+
+    fun sodaSearchPlaylists(keyword: String): List<NeteasePlaylist> = runCatching {
+        if (keyword.isBlank()) return@runCatching emptyList()
+        sodaPlaylistList(listOf(
+            "https://api.qishui.com/luna/pc/search/playlist?q=${enc(keyword)}&aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/pc/search/playlist?keyword=${enc(keyword)}&aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/search/playlist?q=${enc(keyword)}&aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/pc/search?q=${enc(keyword)}&type=playlist&aid=386088&device_platform=web"
+        ))
+    }.getOrDefault(emptyList())
+
+    fun sodaPlaylistTracks(extraId: String): List<NeteaseTrack> = runCatching {
+        if (extraId.isBlank()) return@runCatching emptyList()
+        val playlistId = enc(extraId)
+        val urls = listOf(
+            "https://api.qishui.com/luna/pc/playlist/detail?playlist_id=$playlistId&aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/playlist/detail?playlist_id=$playlistId&aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/pc/playlist/track/list?playlist_id=$playlistId&aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/h5/playlist?playlist_id=$playlistId&aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/pc/playlist/detail?id=$playlistId&aid=386088&device_platform=web"
+        )
+        for (url in urls) {
+            val tracks = runCatching {
+                val root = JSONObject(get(url, sodaHeaders()))
+                val direct = findObjectArray(root, "tracks", "track_list", "songs", "items", "list")
+                    .mapNotNull { sodaTrackFrom(it) }
+                if (direct.isNotEmpty()) return@runCatching direct.distinctBy { it.extraId }
+                val playlist = root.optJSONObject("data")?.optJSONObject("playlist")
+                    ?: root.optJSONObject("playlist")
+                if (playlist != null) {
+                    return@runCatching findObjectArray(playlist, "tracks", "track_list", "songs", "items", "list")
+                        .mapNotNull { sodaTrackFrom(it) }.distinctBy { it.extraId }
+                }
+                emptyList()
+            }.getOrDefault(emptyList())
+            if (tracks.isNotEmpty()) return@runCatching tracks
+        }
+        emptyList()
+    }.getOrDefault(emptyList())
+
     fun parseLrc(lrc: String): List<Netease.LyricLine> {
         val regex = Regex("""\[(\d+):(\d+)(?:\.(\d+))?]""")
         return lrc.lines().mapNotNull { line ->

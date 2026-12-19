@@ -598,4 +598,145 @@ object Netease {
             arr.optJSONObject(it)?.optString("first")?.takeIf { word -> word.isNotBlank() }
         }
     }
+
+    private fun parseHubPlaylist(item: JSONObject): NeteasePlaylist? {
+        val id = item.optLong("id")
+        val name = item.optString("name")
+        if (id <= 0 || name.isBlank()) return null
+        return NeteasePlaylist(
+            id = id,
+            name = name,
+            coverUrl = item.optString("coverImgUrl").ifBlank { item.optString("picUrl") },
+            trackCount = item.optInt("trackCount"),
+            playCount = item.optLong("playCount", item.optLong("playcount")),
+            subscribed = item.optBoolean("subscribed"),
+            source = "netease"
+        )
+    }
+
+    private fun parseHubPlaylists(arr: JSONArray?, limit: Int): List<NeteasePlaylist> {
+        if (arr == null) return emptyList()
+        return (0 until minOf(arr.length(), limit))
+            .mapNotNull { arr.optJSONObject(it)?.let(::parseHubPlaylist) }
+    }
+
+    private fun parseHubTracks(arr: JSONArray?): List<NeteaseTrack> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length())
+            .mapNotNull { arr.optJSONObject(it)?.let(::parseTrack) }
+            .filter { it.id > 0 && it.name.isNotBlank() }
+    }
+
+    fun homeSections(cookie: String?): List<Pair<String, List<NeteasePlaylist>>> {
+        val sections = mutableListOf<Pair<String, List<NeteasePlaylist>>>()
+        fun addSection(title: String, block: () -> List<NeteasePlaylist>) {
+            runCatching(block).getOrNull()?.takeIf { it.isNotEmpty() }
+                ?.let { sections.add(title to it) }
+        }
+        addSection("网易云 · 排行榜") {
+            val json = getJson("https://music.163.com/api/toplist", cookie)
+            parseHubPlaylists(json.optJSONArray("list"), 20).ifEmpty {
+                val detail = getJson("https://music.163.com/api/toplist/detail", cookie)
+                parseHubPlaylists(detail.optJSONArray("list"), 20)
+            }
+        }
+        listOf("华语", "流行", "摇滚", "民谣", "电子", "轻音乐", "说唱", "ACG").forEach { cat ->
+            addSection("网易云 · $cat") {
+                val encoded = URLEncoder.encode(cat, "UTF-8")
+                val json = getJson(
+                    "https://music.163.com/api/playlist/list?cat=$encoded&order=hot&limit=12&offset=0",
+                    cookie
+                )
+                parseHubPlaylists(json.optJSONArray("playlists"), 12)
+            }
+        }
+        addSection("网易云 · 精品歌单") {
+            val encoded = URLEncoder.encode("全部", "UTF-8")
+            val json = getJson(
+                "https://music.163.com/api/playlist/highquality/list?cat=$encoded&limit=20&before=0",
+                cookie
+            )
+            parseHubPlaylists(json.optJSONArray("playlists"), 20)
+        }
+        if (!cookie.isNullOrBlank()) {
+            addSection("网易云 · 每日推荐歌单") {
+                val json = getJson("https://music.163.com/api/v1/discovery/recommend/resource", cookie)
+                parseHubPlaylists(json.optJSONArray("recommend"), 30).ifEmpty {
+                    val legacy = getJson("https://music.163.com/api/discovery/recommend/resource", cookie)
+                    parseHubPlaylists(legacy.optJSONArray("recommend"), 30)
+                }
+            }
+            runCatching {
+                val dailyTracks = runCatching { hubTracks("hub:daily-songs", cookie) }
+                    .getOrDefault(emptyList())
+                val fmTracks = runCatching { hubTracks("hub:fm", cookie) }
+                    .getOrDefault(emptyList())
+                sections.add(
+                    "网易云 · 每日推荐" to listOf(
+                        NeteasePlaylist(
+                            id = -1,
+                            name = "每日推荐歌曲",
+                            coverUrl = dailyTracks.firstOrNull()?.coverUrl.orEmpty(),
+                            trackCount = dailyTracks.size,
+                            playCount = 0,
+                            source = "netease",
+                            extraId = "hub:daily-songs"
+                        ),
+                        NeteasePlaylist(
+                            id = -2,
+                            name = "私人 FM",
+                            coverUrl = fmTracks.firstOrNull()?.coverUrl.orEmpty(),
+                            trackCount = fmTracks.size,
+                            playCount = 0,
+                            source = "netease",
+                            extraId = "hub:fm"
+                        )
+                    )
+                )
+            }
+        }
+        addSection("网易云 · 推荐歌单") { fetchRecommendedPlaylists(cookie, 20) }
+        return sections
+    }
+
+    fun hubTracks(extraId: String, cookie: String?): List<NeteaseTrack> = runCatching {
+        when (extraId.trim()) {
+            "hub:daily-songs" -> {
+                var result = emptyList<NeteaseTrack>()
+                val urls = listOf(
+                    "https://music.163.com/api/v3/discovery/recommend/songs",
+                    "https://music.163.com/api/v1/discovery/recommend/songs",
+                    "https://music.163.com/api/discovery/recommend/songs"
+                )
+                for (url in urls) {
+                    val json = runCatching { getJson(url, cookie) }.getOrNull() ?: continue
+                    val arr = json.optJSONObject("data")?.optJSONArray("dailySongs")
+                        ?: json.optJSONArray("recommend")
+                        ?: json.optJSONObject("data")?.optJSONArray("recommend")
+                        ?: json.optJSONArray("dailySongs")
+                        ?: json.optJSONArray("songs")
+                    result = parseHubTracks(arr)
+                    if (result.isNotEmpty()) break
+                }
+                result
+            }
+            "hub:fm" -> {
+                var result = emptyList<NeteaseTrack>()
+                val urls = listOf(
+                    "https://music.163.com/api/radio/get",
+                    "https://music.163.com/api/v1/radio/get"
+                )
+                for (url in urls) {
+                    val json = runCatching { getJson(url, cookie) }.getOrNull() ?: continue
+                    val arr = json.optJSONArray("data")
+                        ?: json.optJSONObject("data")?.optJSONArray("data")
+                        ?: json.optJSONArray("songs")
+                    result = parseHubTracks(arr)
+                    if (result.isNotEmpty()) break
+                }
+                result
+            }
+            else -> emptyList()
+        }
+    }.getOrDefault(emptyList())
 }

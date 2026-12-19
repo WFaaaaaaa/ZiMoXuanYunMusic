@@ -223,6 +223,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -3180,6 +3182,7 @@ fun ZYMusicApp() {
     val collectedPlaylists = remember { mutableStateListOf<NeteasePlaylist>().apply { addAll(loadCollectedPlaylists(prefs)) } }
     val syncedPlatformPlaylists = remember { mutableStateListOf<NeteasePlaylist>().apply { addAll(loadCollectedPlaylists(prefs, "synced_platform_playlists")) } }
     val recommended = remember { mutableStateListOf<NeteasePlaylist>() }
+    val homeSections = remember { mutableStateListOf<Pair<String, List<NeteasePlaylist>>>() }
     val recentTracks = remember { mutableStateListOf<SavedTrack>().apply { addAll(loadSavedTracks(prefs, "recent_tracks")) } }
     val favoriteTracks = remember { mutableStateListOf<SavedTrack>().apply { addAll(loadSavedTracks(prefs, "favorite_tracks")) } }
     var accountLoading by remember { mutableStateOf(false) }
@@ -3307,31 +3310,33 @@ fun ZYMusicApp() {
             val selected = resultSources(musicSource)
             val perSource = withContext(Dispatchers.IO) {
                 selected.map { source ->
-                    runCatching {
-                        when (source) {
-                            "qq" -> QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 30)
-                            "kugou" -> Platforms.kugouRecommended()
-                            "kuwo" -> Platforms.kuwoRecommended()
-                            "soda", "bilibili" -> emptyList()
-                            "apple" -> AppleMusic.libraryPlaylists()
-                            "youtube" -> YouTubeMusic.libraryPlaylists()
-                            "spotify" -> Spotify.libraryPlaylists(context)
-                            else -> Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 30)
-                        }
-                    }.getOrDefault(emptyList())
-                }
+                    async {
+                        runCatching {
+                            when (source) {
+                                "qq" -> QqMusic.homeSections(qqCookie.ifBlank { null })
+                                "kugou" -> Platforms.kugouHomeSections()
+                                "kuwo" -> Platforms.kuwoHomeSections()
+                                "soda" -> Platforms.sodaHomeSections()
+                                "bilibili" -> Bilibili.homeSections()
+                                "apple" -> AppleMusic.homeSections()
+                                "youtube" -> YouTubeMusic.homeSections()
+                                "spotify" -> Spotify.homeSections(context)
+                                else -> Netease.homeSections(cookie.ifBlank { null })
+                            }
+                        }.getOrDefault(emptyList())
+                    }
+                }.map { it.await() }
             }
-            val merged = mutableListOf<NeteasePlaylist>()
-            val maxSize = perSource.maxOfOrNull { it.size } ?: 0
-            for (i in 0 until maxSize) {
-                perSource.forEach { list -> list.getOrNull(i)?.let { merged.add(it) } }
-            }
-            val list = merged.distinctBy { it.source + ":" + it.id + ":" + it.extraId }
-            if (list.isNotEmpty()) {
+            val sections = perSource.flatten()
+                .map { (title, list) -> title to list.distinctBy { it.source + ":" + it.id + ":" + it.extraId } }
+                .filter { it.second.isNotEmpty() }
+            if (sections.isNotEmpty()) {
+                homeSections.clear()
+                homeSections.addAll(sections)
+                val flat = sections.flatMap { it.second }
+                    .distinctBy { it.source + ":" + it.id + ":" + it.extraId }
                 recommended.clear()
-                recommended.addAll(list)
-            } else if (selected.none { it in listOf("netease", "qq", "kugou", "kuwo") }) {
-                recommended.clear()
+                recommended.addAll(flat)
             }
             recommendedLoading = false
         }
@@ -3655,7 +3660,7 @@ fun ZYMusicApp() {
                 ) { currentTab ->
                     when (currentTab) {
                         0 -> HomeScreen(
-                            engine = engine, recommended = recommended,
+                            engine = engine, recommended = recommended, sections = homeSections, sectionsLoading = recommendedLoading,
                             onSearch = { push(AppRoute.Search(0)) },
                             onAlbums = { push(AppRoute.Search(2)) },
                             onLocal = { push(AppRoute.Local()) },
@@ -5148,10 +5153,62 @@ fun CapsulePlayer(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+
+@Composable
+private fun HomeFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        color = if (selected) VinylOrange else ChipBg,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Text(
+            label,
+            color = if (selected) Color.White else Ink,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+        )
+    }
+}
+
+@Composable
+private fun HomePlaylistCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
+    Column(modifier = Modifier.width(128.dp).clickable { onClick() }) {
+        Box {
+            CoverImage(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)))
+            Surface(
+                color = Color.Black.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
+            ) {
+                Text(
+                    platformLabel(playlist.source),
+                    color = Color.White, fontSize = 10.sp,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+            Row(
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Text(
+                    if (playlist.playCount > 0) formatCount(playlist.playCount) else if (playlist.trackCount > 0) "${playlist.trackCount}首" else "",
+                    color = Color.White, fontSize = 11.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(playlist.name, fontSize = 13.sp, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(36.dp))
+    }
+}
+
 @Composable
 fun HomeScreen(
     engine: PlayerEngine,
     recommended: List<NeteasePlaylist>,
+    sections: List<Pair<String, List<NeteasePlaylist>>> = emptyList(),
+    sectionsLoading: Boolean = false,
     onSearch: () -> Unit,
     onAlbums: () -> Unit,
     onLocal: () -> Unit,
@@ -5213,7 +5270,7 @@ fun HomeScreen(
                                 Text("在旋律中，遇见更好的自己", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
                                 Spacer(Modifier.height(12.dp))
                                 Surface(color = Color.White.copy(alpha = 0.28f), shape = RoundedCornerShape(16.dp)) {
-                                    Text("看看推荐歌单", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                                    Text("看看发现歌单", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                                 }
                             }
                             Icon(
@@ -5322,18 +5379,66 @@ fun HomeScreen(
                     }
                 }
             }
-            SectionTitle("推荐歌单", "查看更多", onMorePlaylists)
+            Spacer(Modifier.height(4.dp))
         }
-        if (recommended.isEmpty()) {
-            item { Text("推荐歌单加载中…", color = Muted, modifier = Modifier.padding(vertical = 16.dp)) }
-        } else {
-            val rows = recommended.take(9).chunked(3)
-            itemsIndexed(rows) { _, row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 14.dp)) {
-                    row.forEach { playlist ->
-                        Box(modifier = Modifier.weight(1f)) { PlaylistGridCard(playlist) { onPlaylist(playlist) } }
+        item {
+            var platformFilter by remember { mutableStateOf("all") }
+            val presentSources = remember(sections) {
+                resultSourceOrder.filter { src -> sections.any { sec -> sec.second.any { it.source == src } } }
+            }
+            val visibleSections = remember(sections, platformFilter) {
+                if (platformFilter == "all") sections
+                else sections.map { (title, list) -> title to list.filter { it.source == platformFilter } }
+                    .filter { it.second.isNotEmpty() }
+            }
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
+                    Box(Modifier.size(width = 4.dp, height = 18.dp).clip(RoundedCornerShape(2.dp)).background(VinylOrange))
+                    Spacer(Modifier.width(8.dp))
+                    Text("发现歌单", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Ink, modifier = Modifier.weight(1f))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onMorePlaylists() }.padding(vertical = 6.dp)) {
+                        Text("查看更多", color = Muted, fontSize = 13.sp)
+                        Icon(Icons.Filled.ChevronRight, contentDescription = "查看更多", tint = Muted, modifier = Modifier.size(18.dp))
                     }
-                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+                if (presentSources.size > 1) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                        item {
+                            HomeFilterChip("全部", platformFilter == "all") { platformFilter = "all" }
+                        }
+                        items(presentSources) { src ->
+                            HomeFilterChip(platformLabel(src), platformFilter == src) { platformFilter = src }
+                        }
+                    }
+                }
+                when {
+                    visibleSections.isNotEmpty() -> {
+                        visibleSections.forEach { (title, list) ->
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp)) {
+                                Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${list.size} 个", color = Muted, fontSize = 12.sp)
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(list.take(20), key = { it.source + ":" + it.id + ":" + it.extraId }) { playlist ->
+                                    HomePlaylistCard(playlist) { onPlaylist(playlist) }
+                                }
+                            }
+                        }
+                    }
+                    sectionsLoading || recommended.isEmpty() -> {
+                        Text("歌单加载中…", color = Muted, modifier = Modifier.padding(vertical = 16.dp))
+                    }
+                    else -> {
+                        val rows = recommended.take(9).chunked(3)
+                        rows.forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 14.dp)) {
+                                row.forEach { playlist ->
+                                    Box(modifier = Modifier.weight(1f)) { PlaylistGridCard(playlist) { onPlaylist(playlist) } }
+                                }
+                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -5458,14 +5563,15 @@ fun PlaylistsScreen(
             val list = runCatching {
                 withContext(Dispatchers.IO) {
                     when (playlist.source) {
-                        "qq" -> QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
-                        "kugou" -> Platforms.kugouPlaylistTracks(playlist.id)
-                        "kuwo" -> Platforms.kuwoPlaylistTracks(playlist.id)
-                        "bilibili" -> Bilibili.fetchFavTracks(playlist.id)
-                        "apple" -> AppleMusic.playlistTracks(context, playlist.extraId)
-                        "youtube" -> YouTubeMusic.playlistTracks(playlist.extraId)
-                        "spotify" -> Spotify.playlistTracks(context, playlist.extraId)
-                        else -> Netease.fetchPlaylistTracks(playlist.id, cookie)
+                        "qq" -> if (playlist.extraId.startsWith("hub:")) QqMusic.hubTracks(playlist.extraId, qqCookie.ifBlank { null }) else QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
+                        "kugou" -> if (playlist.extraId.startsWith("hub:")) Platforms.kugouHubTracks(playlist.extraId) else Platforms.kugouPlaylistTracks(playlist.id)
+                        "kuwo" -> if (playlist.extraId.startsWith("hub:")) Platforms.kuwoHubTracks(playlist.extraId) else Platforms.kuwoPlaylistTracks(playlist.id)
+                        "bilibili" -> if (playlist.extraId.startsWith("hub:")) Bilibili.hubTracks(playlist.extraId) else Bilibili.fetchFavTracks(playlist.id)
+                        "apple" -> if (playlist.extraId.startsWith("hub:")) AppleMusic.hubTracks(playlist.extraId) else AppleMusic.playlistTracks(context, playlist.extraId)
+                        "youtube" -> if (playlist.extraId.startsWith("hub:")) YouTubeMusic.hubTracks(playlist.extraId) else YouTubeMusic.playlistTracks(playlist.extraId)
+                        "spotify" -> if (playlist.extraId.startsWith("hub:")) Spotify.hubTracks(context, playlist.extraId) else Spotify.playlistTracks(context, playlist.extraId)
+                        "soda" -> Platforms.sodaPlaylistTracks(playlist.extraId)
+                        else -> if (playlist.extraId.startsWith("hub:")) Netease.hubTracks(playlist.extraId, cookie.ifBlank { null }) else Netease.fetchPlaylistTracks(playlist.id, cookie)
                     }
                 }
             }.getOrDefault(emptyList())
@@ -6586,14 +6692,15 @@ fun PlaylistDetailScreen(
             val list = if (tracksLoader != null) tracksLoader()
             else withContext(Dispatchers.IO) {
                 when (playlist.source) {
-                    "qq" -> QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
-                    "kugou" -> Platforms.kugouPlaylistTracks(playlist.id)
-                    "kuwo" -> Platforms.kuwoPlaylistTracks(playlist.id)
-                    "bilibili" -> Bilibili.fetchFavTracks(playlist.id)
-                    "apple" -> AppleMusic.playlistTracks(AppContextHolder.context, playlist.extraId)
-                    "youtube" -> YouTubeMusic.playlistTracks(playlist.extraId)
-                    "spotify" -> Spotify.playlistTracks(AppContextHolder.context, playlist.extraId)
-                    else -> Netease.fetchPlaylistTracks(playlist.id, cookie)
+                    "qq" -> if (playlist.extraId.startsWith("hub:")) QqMusic.hubTracks(playlist.extraId, qqCookie.ifBlank { null }) else QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
+                    "kugou" -> if (playlist.extraId.startsWith("hub:")) Platforms.kugouHubTracks(playlist.extraId) else Platforms.kugouPlaylistTracks(playlist.id)
+                    "kuwo" -> if (playlist.extraId.startsWith("hub:")) Platforms.kuwoHubTracks(playlist.extraId) else Platforms.kuwoPlaylistTracks(playlist.id)
+                    "bilibili" -> if (playlist.extraId.startsWith("hub:")) Bilibili.hubTracks(playlist.extraId) else Bilibili.fetchFavTracks(playlist.id)
+                    "apple" -> if (playlist.extraId.startsWith("hub:")) AppleMusic.hubTracks(playlist.extraId) else AppleMusic.playlistTracks(AppContextHolder.context, playlist.extraId)
+                    "youtube" -> if (playlist.extraId.startsWith("hub:")) YouTubeMusic.hubTracks(playlist.extraId) else YouTubeMusic.playlistTracks(playlist.extraId)
+                    "spotify" -> if (playlist.extraId.startsWith("hub:")) Spotify.hubTracks(AppContextHolder.context, playlist.extraId) else Spotify.playlistTracks(AppContextHolder.context, playlist.extraId)
+                    "soda" -> Platforms.sodaPlaylistTracks(playlist.extraId)
+                    else -> if (playlist.extraId.startsWith("hub:")) Netease.hubTracks(playlist.extraId, cookie.ifBlank { null }) else Netease.fetchPlaylistTracks(playlist.id, cookie)
                 }
             }
             tracks.clear()
@@ -7586,7 +7693,8 @@ fun SearchScreen(
                                     "apple" -> AppleMusic.searchPlaylists(context, word)
                                     "youtube" -> YouTubeMusic.searchPlaylists(word)
                                     "spotify" -> Spotify.searchPlaylists(context, word)
-                                    "soda", "bilibili" -> emptyList()
+                                    "soda" -> Platforms.sodaSearchPlaylists(word)
+                                    "bilibili" -> emptyList()
                                     else -> Netease.searchPlaylists(word, cookie.ifBlank { null })
                                 }
                             }.getOrDefault(emptyList())

@@ -254,6 +254,174 @@ object AppleMusic {
             )
         }
     }
+
+    private fun catalogSf(sf: String, path: String): JSONObject =
+        get("https://amp-api.music.apple.com/v1/catalog/$sf/$path")
+
+    private fun playlistRow(row: JSONObject): NeteasePlaylist? {
+        val attrs = row.obj("attributes") ?: return null
+        val id = row.optString("id").takeIf { it.isNotBlank() } ?: return null
+        val name = attrs.optString("name").takeIf { it.isNotBlank() } ?: return null
+        return NeteasePlaylist(
+            id = id.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+            name = name,
+            coverUrl = artwork(attrs),
+            trackCount = 0,
+            playCount = 0,
+            source = "apple",
+            extraId = "catalog:$id"
+        )
+    }
+
+    private fun collectTyped(element: Any?, type: String, out: MutableList<JSONObject>) {
+        when (element) {
+            is JSONObject -> {
+                if (element.optString("type") == type && element.obj("attributes") != null) {
+                    out.add(element)
+                }
+                val keys = element.keys()
+                while (keys.hasNext()) collectTyped(element.opt(keys.next()), type, out)
+            }
+            is JSONArray -> for (i in 0 until element.length()) {
+                collectTyped(element.opt(i), type, out)
+            }
+        }
+    }
+
+    private fun searchPlaylistsSf(sf: String, query: String): List<NeteasePlaylist> =
+        catalogSf(sf, "search?term=${enc(query)}&types=playlists&limit=25")
+            .obj("results")?.obj("playlists")?.arr("data")?.objects()
+            ?.mapNotNull { playlistRow(it) }.orEmpty()
+
+    private fun chartsRoot(sf: String): JSONObject =
+        catalogSf(sf, "charts?types=songs,playlists&limit=25")
+
+    private fun chartData(root: JSONObject): Pair<List<NeteasePlaylist>, List<NeteaseTrack>> {
+        val results = root.obj("results") ?: JSONObject()
+        val playlists = results.arr("playlists").objects()
+            .flatMap { it.arr("data").objects() }.mapNotNull { playlistRow(it) }
+        val songs = results.arr("songs").objects()
+            .flatMap { it.arr("data").objects() }.mapNotNull { song(it) }
+        return playlists to songs
+    }
+
+    fun homeSections(): List<Pair<String, List<NeteasePlaylist>>> {
+        val sf = "cn"
+        val sections = mutableListOf<Pair<String, List<NeteasePlaylist>>>()
+        runCatching {
+            var (playlists, songs) = chartData(chartsRoot(sf))
+            if (playlists.isEmpty() && songs.isEmpty()) {
+                val fallback = chartData(chartsRoot("us"))
+                playlists = fallback.first
+                songs = fallback.second
+            }
+            val entries = mutableListOf<NeteasePlaylist>()
+            if (songs.isNotEmpty()) {
+                entries.add(
+                    NeteasePlaylist(
+                        id = "hub:charts-songs".hashCode().toLong()
+                            .let { if (it <= 0) -it + 1 else it },
+                        name = "热门歌曲榜",
+                        coverUrl = songs.first().coverUrl,
+                        trackCount = songs.size,
+                        playCount = 0,
+                        source = "apple",
+                        extraId = "hub:charts-songs"
+                    )
+                )
+            }
+            entries.addAll(playlists.distinctBy { it.extraId })
+            if (entries.isNotEmpty()) sections.add("排行榜" to entries.take(20))
+        }
+        runCatching {
+            val found = mutableListOf<JSONObject>()
+            runCatching {
+                val root = get(
+                    "https://amp-api.music.apple.com/v1/editorial/$sf/groupings" +
+                        "?platform=web&extend=editorialArtwork"
+                )
+                collectTyped(root, "playlists", found)
+            }
+            var list = found.mapNotNull { playlistRow(it) }.distinctBy { it.extraId }
+            if (list.size < 3) {
+                val merged = mutableListOf<NeteasePlaylist>()
+                merged.addAll(list)
+                for (term in listOf("Updated Playlists", "Trending", "New Music Daily", "Today's Hits")) {
+                    runCatching { merged.addAll(searchPlaylistsSf(sf, term)) }
+                    if (merged.distinctBy { it.extraId }.size >= 20) break
+                }
+                list = merged.distinctBy { it.extraId }
+            }
+            if (list.isNotEmpty()) sections.add("浏览精选" to list.take(20))
+        }
+        runCatching {
+            var added = 0
+            runCatching {
+                val activities = catalogSf(sf, "activities?limit=25").arr("data").objects()
+                for (activity in activities) {
+                    if (added >= 4) break
+                    val id = activity.optString("id").takeIf { it.isNotBlank() }
+                    val name = activity.obj("attributes")?.optString("name").orEmpty()
+                    if (id != null && name.isNotBlank()) {
+                        runCatching {
+                            val list = catalogSf(sf, "activities/$id/relationships/playlists?limit=10")
+                                .arr("data").objects().mapNotNull { playlistRow(it) }
+                                .distinctBy { it.extraId }.take(10)
+                            if (list.isNotEmpty()) {
+                                sections.add(name to list)
+                                added++
+                            }
+                        }
+                    }
+                }
+            }
+            if (added == 0) {
+                val genres = runCatching { catalogSf(sf, "genres").arr("data").objects() }
+                    .getOrDefault(emptyList())
+                val names = if (genres.isNotEmpty()) {
+                    genres.mapNotNull { row ->
+                        val name = row.obj("attributes")?.optString("name").orEmpty()
+                        if (name.isBlank()) null else row.optString("id") to name
+                    }.take(8)
+                } else {
+                    listOf("" to "流行", "" to "摇滚", "" to "电子", "" to "心情")
+                }
+                for ((id, name) in names) {
+                    if (added >= 4) break
+                    val related = runCatching {
+                        if (id.isBlank()) emptyList()
+                        else catalogSf(sf, "genres/$id/relationships/playlists?limit=10")
+                            .arr("data").objects().mapNotNull { playlistRow(it) }
+                    }.getOrDefault(emptyList())
+                    val list = (if (related.isNotEmpty()) related
+                    else runCatching { searchPlaylistsSf(sf, name) }.getOrDefault(emptyList()))
+                        .distinctBy { it.extraId }.take(10)
+                    if (list.isNotEmpty()) {
+                        sections.add(name to list)
+                        added++
+                    }
+                }
+            }
+        }
+        if (loggedIn()) {
+            runCatching {
+                val list = libraryPlaylists()
+                if (list.isNotEmpty()) sections.add("我的歌单" to list)
+            }
+        }
+        return sections
+    }
+
+    fun hubTracks(extraId: String): List<NeteaseTrack> = runCatching {
+        when (extraId) {
+            "hub:charts-songs", "hub:charts" -> {
+                var songs = chartData(chartsRoot("cn")).second
+                if (songs.isEmpty()) songs = chartData(chartsRoot("us")).second
+                songs.distinctBy { it.extraId }
+            }
+            else -> emptyList()
+        }
+    }.getOrDefault(emptyList())
 }
 
 object YouTubeMusic {
@@ -492,10 +660,15 @@ object YouTubeMusic {
             )
         }
 
-    private fun browse(browseId: String?, continuation: String? = null): JSONObject {
+    private fun browse(
+        browseId: String?,
+        continuation: String? = null,
+        params: String? = null
+    ): JSONObject {
         val body = contextBody()
         if (browseId != null) body.put("browseId", browseId)
         if (continuation != null) body.put("continuation", continuation)
+        if (params != null) body.put("params", params)
         val headers = runCatching { authHeaders() }.getOrElse {
             if (browseId == "FEmusic_liked_playlists" || browseId == "VLLM") throw it
             mapOf("Origin" to "https://music.youtube.com")
@@ -559,6 +732,165 @@ object YouTubeMusic {
             )
         }.distinctBy { it.extraId }
     }
+
+    private fun twoRowPlaylist(item: JSONObject): NeteasePlaylist? {
+        val browseId = item.path("navigationEndpoint", "browseEndpoint", "browseId")
+        val playlistId = item.path("navigationEndpoint", "watchEndpoint", "playlistId")
+            .ifBlank { item.path("navigationEndpoint", "watchPlaylistEndpoint", "playlistId") }
+        val extraId = when {
+            browseId.startsWith("VL") -> browseId.removePrefix("VL")
+            playlistId.isNotBlank() -> playlistId
+            else -> return null
+        }
+        val title = runsText(item.pathObj("title")?.optJSONArray("runs"))
+            .takeIf { it.isNotBlank() } ?: return null
+        val subtitle = runsText(item.pathObj("subtitle")?.optJSONArray("runs"))
+        val trackCount = Regex("""(\d+)\s*(?:首|songs)""").find(subtitle)
+            ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val thumbs = item.pathObj("thumbnailRenderer", "musicThumbnailRenderer", "thumbnail")
+            ?.optJSONArray("thumbnails")
+        return NeteasePlaylist(
+            id = extraId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+            name = title,
+            coverUrl = thumbs?.objects()?.lastOrNull()?.optString("url")
+                ?.let { bigThumb(it) }.orEmpty(),
+            trackCount = trackCount,
+            playCount = 0,
+            source = "youtube",
+            extraId = extraId
+        )
+    }
+
+    private fun responsivePlaylist(row: JSONObject): NeteasePlaylist? {
+        val browseId = row.path("navigationEndpoint", "browseEndpoint", "browseId")
+            .takeIf { it.startsWith("VL") } ?: return null
+        val columns = row.optJSONArray("flexColumns") ?: return null
+        val title = columns.optJSONObject(0)
+            ?.pathObj("musicResponsiveListItemFlexColumnRenderer", "text")
+            ?.optJSONArray("runs")?.objects()?.firstOrNull()?.optString("text")
+            ?.takeIf { it.isNotBlank() } ?: return null
+        val thumbs = row.pathObj("thumbnail", "musicThumbnailRenderer", "thumbnail")
+            ?.optJSONArray("thumbnails")
+        return NeteasePlaylist(
+            id = browseId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+            name = title,
+            coverUrl = thumbs?.objects()?.lastOrNull()?.optString("url")
+                ?.let { bigThumb(it) }.orEmpty(),
+            trackCount = 0,
+            playCount = 0,
+            source = "youtube",
+            extraId = browseId.removePrefix("VL")
+        )
+    }
+
+    private fun shelfSections(
+        root: JSONObject,
+        limit: Int
+    ): List<Pair<String, List<NeteasePlaylist>>> {
+        val shelves = mutableListOf<JSONObject>()
+        collect(root, "musicCarouselShelfRenderer", shelves)
+        collect(root, "musicImmersiveCarouselShelfRenderer", shelves)
+        val out = mutableListOf<Pair<String, List<NeteasePlaylist>>>()
+        for (shelf in shelves) {
+            val title = runsText(
+                shelf.pathObj("header", "musicCarouselShelfBasicHeaderRenderer", "title")
+                    ?.optJSONArray("runs")
+            )
+            val contents = shelf.optJSONArray("contents")?.objects().orEmpty()
+            val list = contents.mapNotNull { content ->
+                content.obj("musicTwoRowItemRenderer")?.let { twoRowPlaylist(it) }
+            }.distinctBy { it.extraId }
+            if (title.isNotBlank() && list.isNotEmpty()) {
+                out.add(title to list.take(20))
+            }
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    fun homeSections(): List<Pair<String, List<NeteasePlaylist>>> {
+        val sections = mutableListOf<Pair<String, List<NeteasePlaylist>>>()
+        runCatching {
+            val root = browse("FEmusic_charts")
+            val entries = mutableListOf<NeteasePlaylist>()
+            val rows = mutableListOf<JSONObject>()
+            collect(root, "musicResponsiveListItemRenderer", rows)
+            val songs = rows.mapNotNull { parseSong(it) }.distinctBy { it.extraId }
+            if (songs.isNotEmpty()) {
+                entries.add(
+                    NeteasePlaylist(
+                        id = "hub:charts".hashCode().toLong()
+                            .let { if (it <= 0) -it + 1 else it },
+                        name = "热门歌曲榜",
+                        coverUrl = songs.first().coverUrl,
+                        trackCount = songs.size,
+                        playCount = 0,
+                        source = "youtube",
+                        extraId = "hub:charts"
+                    )
+                )
+            }
+            val twoRows = mutableListOf<JSONObject>()
+            collect(root, "musicTwoRowItemRenderer", twoRows)
+            entries.addAll(twoRows.mapNotNull { twoRowPlaylist(it) })
+            entries.addAll(rows.mapNotNull { responsivePlaylist(it) })
+            val list = entries.distinctBy { it.extraId }.take(20)
+            if (list.isNotEmpty()) sections.add("排行榜" to list)
+        }
+        runCatching {
+            sections.addAll(shelfSections(browse("FEmusic_explore"), 4))
+        }
+        runCatching {
+            val root = browse("FEmusic_moods_and_genres")
+            val buttons = mutableListOf<JSONObject>()
+            collect(root, "musicNavigationButtonRenderer", buttons)
+            var added = 0
+            for (button in buttons) {
+                if (added >= 4) break
+                val title = runsText(button.pathObj("buttonText")?.optJSONArray("runs"))
+                val endpoint = button.pathObj("clickCommand", "browseEndpoint")
+                val browseId = endpoint?.optString("browseId").orEmpty()
+                if (title.isNotBlank() && browseId.isNotBlank()) {
+                    val params = endpoint?.optString("params")?.takeIf { it.isNotBlank() }
+                    runCatching {
+                        val page = browse(browseId, null, params)
+                        val twoRows = mutableListOf<JSONObject>()
+                        collect(page, "musicTwoRowItemRenderer", twoRows)
+                        var list = twoRows.mapNotNull { twoRowPlaylist(it) }
+                            .distinctBy { it.extraId }
+                        if (list.isEmpty()) {
+                            list = shelfSections(page, 10)
+                                .flatMap { it.second }.distinctBy { it.extraId }
+                        }
+                        if (list.isNotEmpty()) {
+                            sections.add(title to list.take(20))
+                            added++
+                        }
+                    }
+                }
+            }
+        }
+        runCatching {
+            sections.addAll(shelfSections(browse("FEmusic_home"), 4))
+        }
+        runCatching {
+            val list = libraryPlaylists()
+            if (list.isNotEmpty()) sections.add("我的歌单" to list)
+        }
+        return sections.take(14)
+    }
+
+    fun hubTracks(extraId: String): List<NeteaseTrack> = runCatching {
+        when (extraId) {
+            "hub:charts", "hub:charts-songs" -> {
+                val root = browse("FEmusic_charts")
+                val rows = mutableListOf<JSONObject>()
+                collect(root, "musicResponsiveListItemRenderer", rows)
+                rows.mapNotNull { parseSong(it) }.distinctBy { it.extraId }
+            }
+            else -> emptyList()
+        }
+    }.getOrDefault(emptyList())
 }
 
 object WebPlayer {
