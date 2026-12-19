@@ -50,14 +50,7 @@ android {
 
     sourceSets {
         main {
-            java.srcDirs += ['../app/src/main/java']
-            java.includes = [
-                'com/youyun/zymusic/tv/**',
-                'com/youyun/zymusic/TvShared.kt',
-                'com/youyun/zymusic/Netease.kt',
-                'com/youyun/zymusic/FlowBackground.kt',
-                'com/youyun/zymusic/AppLog.kt'
-            ]
+            java.srcDirs += layout.buildDirectory.dir('generated/shared').get().asFile
             res.srcDirs += layout.buildDirectory.dir('generated/res/appIcon').get().asFile
         }
     }
@@ -75,8 +68,19 @@ tasks.register('generateAppIcon') {
     }
 }
 
+tasks.register('copySharedSources', Copy) {
+    from('../app/src/main/java/com/youyun/zymusic') {
+        include 'Netease.kt', 'FlowBackground.kt', 'AppLog.kt'
+    }
+    into layout.buildDirectory.dir('generated/shared/com/youyun/zymusic')
+}
+
 tasks.named('preBuild').configure {
-    dependsOn('generateAppIcon')
+    dependsOn('generateAppIcon', 'copySharedSources')
+}
+
+tasks.matching { it.name.startsWith('compile') && it.name.endsWith('Kotlin') }.configureEach {
+    dependsOn('copySharedSources')
 }
 
 dependencies {
