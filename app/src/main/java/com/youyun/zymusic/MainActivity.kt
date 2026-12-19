@@ -4862,7 +4862,7 @@ fun ZYMusicApp() {
                                 kugouCookie = newCookie
                                 Platforms.kugouCookie = newCookie
                                 prefs.edit().putString("kugou_cookie", newCookie).apply()
-                                toast = "酷狗登录成功"
+                                toast = "酷狗概念版登录成功"
                                 scope.launch {
                                     val list = withContext(Dispatchers.IO) { Platforms.kugouUserPlaylists() }
                                     if (list.isNotEmpty()) {
@@ -4876,7 +4876,7 @@ fun ZYMusicApp() {
                                 Platforms.kugouCookie = ""
                                 kugouPlaylists.clear()
                                 prefs.edit().remove("kugou_cookie").apply()
-                                toast = "已退出酷狗登录"
+                                toast = "已退出酷狗概念版登录"
                             },
                             kuwoLoggedIn = kuwoCookie.isNotBlank(),
                             onKuwoLoginSuccess = { newCookie ->
@@ -10940,7 +10940,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     listOf(
-                        "酷狗音乐" to "官方音质（登录会员后自动取最高可用）",
+                        "酷狗概念版" to "官方音质（登录会员后自动取最高可用）",
                         "酷我音乐" to "官方音质（登录会员后自动取最高可用）",
                         "汽水音乐" to "官方音质（登录会员后自动取完整版）",
                         "哔哩哔哩" to "官方音质（登录后取最高可用码率）",
@@ -13517,8 +13517,8 @@ private fun SourceSettingsContent(
             SettingsEntryRow(Icons.Outlined.LibraryMusic, "QQ音乐", if (qqLoggedIn) qqNickname.ifBlank { "已登录" } else "未登录") {
                 if (!qqLoggedIn) showQqQr = true else logoutTarget = "QQ音乐" to onQqLogout
             }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "酷狗音乐", if (kugouLoggedIn) "已登录" else "未登录") {
-                if (!kugouLoggedIn) showKugouQr = true else logoutTarget = "酷狗音乐" to onKugouLogout
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "酷狗概念版", if (kugouLoggedIn) "已登录" else "未登录") {
+                if (!kugouLoggedIn) showKugouQr = true else logoutTarget = "酷狗概念版" to onKugouLogout
             }
             SettingsEntryRow(Icons.Outlined.LibraryMusic, "酷我音乐", if (kuwoLoggedIn) "已登录" else "未登录") {
                 if (!kuwoLoggedIn) showKuwoWeb = true else logoutTarget = "酷我音乐" to onKuwoLogout
@@ -13720,21 +13720,24 @@ private fun QqQrLoginDialog(
     var ticket by remember { mutableStateOf<QqQrTicket?>(null) }
     var status by remember { mutableStateOf("正在获取二维码…") }
     var round by remember { mutableIntStateOf(0) }
-    LaunchedEffect(round) {
+    var mode by remember { mutableStateOf("qq") }
+    val waitingText = if (mode == "wx") "请用微信扫码登录 QQ 音乐" else "请用 QQ 扫码登录 QQ 音乐"
+    LaunchedEffect(round, mode) {
         ticket = null
         status = "正在获取二维码…"
-        val created = runCatching { withContext(Dispatchers.IO) { QqMusic.createQr() } }
-            .getOrElse {
-                status = "获取二维码失败：${it.message}"
-                return@LaunchedEffect
-            }
+        val created = runCatching {
+            withContext(Dispatchers.IO) { if (mode == "wx") QqMusic.createWxQr() else QqMusic.createQr() }
+        }.getOrElse {
+            status = "获取二维码失败：${it.message}"
+            return@LaunchedEffect
+        }
         ticket = created
-        status = "请用 QQ 扫码登录 QQ 音乐"
+        status = waitingText
         while (true) {
-            delay(2000)
+            delay(if (mode == "wx") 1000 else 2000)
             val state = withContext(Dispatchers.IO) { QqMusic.checkQr(created) }
             when (state) {
-                is QqQrState.Waiting -> status = "请用 QQ 扫码登录 QQ 音乐"
+                is QqQrState.Waiting -> status = waitingText
                 is QqQrState.Scanned -> status = "已扫码，请在手机上确认登录"
                 is QqQrState.Expired -> {
                     status = "二维码已过期，正在刷新…"
@@ -13759,10 +13762,15 @@ private fun QqQrLoginDialog(
             Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("QQ 音乐扫码登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
                 Spacer(Modifier.height(16.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ZyDialogButton("QQ 扫码", primary = mode == "qq", modifier = Modifier.weight(1f)) { mode = "qq" }
+                    ZyDialogButton("微信扫码", primary = mode == "wx", modifier = Modifier.weight(1f)) { mode = "wx" }
+                }
+                Spacer(Modifier.height(16.dp))
                 Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
                     val current = ticket
                     if (current != null) {
-                        Image(bitmap = current.image.asImageBitmap(), contentDescription = "QQ 登录二维码", modifier = Modifier.fillMaxSize())
+                        Image(bitmap = current.image.asImageBitmap(), contentDescription = "QQ 音乐登录二维码", modifier = Modifier.fillMaxSize())
                     } else {
                         CircularProgressIndicator(color = VinylOrange)
                     }
@@ -13798,11 +13806,11 @@ private fun KugouQrLoginDialog(
                 return@LaunchedEffect
             }
         ticket = created
-        status = "请用酷狗音乐扫码登录"
+        status = "请用酷狗概念版扫码登录"
         while (true) {
             delay(2000)
             when (val state = withContext(Dispatchers.IO) { Platforms.checkKugouQr(created) }) {
-                is Platforms.KugouQrState.Waiting -> status = "请用酷狗音乐扫码登录"
+                is Platforms.KugouQrState.Waiting -> status = "请用酷狗概念版扫码登录"
                 is Platforms.KugouQrState.Scanned -> status = "已扫码，请在手机上确认登录"
                 is Platforms.KugouQrState.Expired -> {
                     status = "二维码已过期，正在刷新…"
@@ -13825,7 +13833,7 @@ private fun KugouQrLoginDialog(
     ZyDialog(onDismissRequest = onDismiss) {
         ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("酷狗扫码登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                Text("酷狗概念版扫码登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
                 Spacer(Modifier.height(16.dp))
                 Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
                     val image = ticket?.image

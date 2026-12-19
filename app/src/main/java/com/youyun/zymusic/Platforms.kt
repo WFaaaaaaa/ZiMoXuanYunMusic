@@ -4,7 +4,6 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.math.BigInteger
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -42,49 +41,95 @@ object Platforms {
         data class Failed(val message: String) : KugouQrState()
     }
 
-    private fun kugouSignedGet(api: String, extra: Map<String, String>, device: Map<String, String>): JSONObject {
+    // 酷狗概念版（QsMusic 同款机制）：appid 3116 / clientver 11440 / 概念版签名盐
+    private const val KUGOU_APPID = "3116"
+    private const val KUGOU_CLIENTVER = "11440"
+    private const val KUGOU_SALT = "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA"
+    private const val KUGOU_UA = "Android12-1070-11440-130-0-NetMusic-wifi"
+
+    private fun kugouSignedUrl(
+        api: String, extra: Map<String, String>, device: Map<String, String>,
+        body: String = "", uuidDash: Boolean = false
+    ): Pair<String, Map<String, String>> {
+        val mid = device["KUGOU_API_MID"]?.takeIf { it.isNotBlank() }
+            ?: device["kg_mid"]?.takeIf { it.isNotBlank() } ?: "-"
         val params = linkedMapOf(
             "dfid" to (device["dfid"]?.takeIf { it.isNotBlank() } ?: "-"),
-            "mid" to (device["KUGOU_API_MID"]?.takeIf { it.isNotBlank() } ?: "-"),
-            "uuid" to "-",
-            "appid" to "1005",
-            "clientver" to "11083",
+            "mid" to mid,
+            "uuid" to if (uuidDash) "-" else mid,
+            "appid" to KUGOU_APPID,
+            "clientver" to KUGOU_CLIENTVER,
             "clienttime" to (System.currentTimeMillis() / 1000).toString()
         ).apply { putAll(extra) }
-        val salt = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
-        params["signature"] = md5Hex(salt + params.entries.sortedBy { it.key }.joinToString("") { "${it.key}=${it.value}" } + salt)
+        params["signature"] = md5Hex(
+            KUGOU_SALT + params.entries.sortedBy { it.key }.joinToString("") { "${it.key}=${it.value}" } + body + KUGOU_SALT
+        )
         val query = params.entries.joinToString("&") { "${it.key}=${enc(it.value)}" }
         val cookieHeader = device.entries.filter { it.value.isNotBlank() }.joinToString("; ") { "${it.key}=${it.value}" }
-        val body = get("$api?$query", mapOf(
-            "User-Agent" to "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi",
+        val headers = mapOf(
+            "User-Agent" to KUGOU_UA,
             "dfid" to params.getValue("dfid"), "mid" to params.getValue("mid"),
             "clienttime" to params.getValue("clienttime"),
             "kg-rc" to "1", "kg-thash" to "5d816a0", "kg-rec" to "1",
             "kg-rf" to "B9EDA08A64250DEFFBCADDEE00F8F25F",
             "Cookie" to cookieHeader
-        ))
-        return JSONObject(body)
+        )
+        return "$api?$query" to headers
+    }
+
+    private fun kugouSignedGet(
+        api: String, extra: Map<String, String>, device: Map<String, String>, uuidDash: Boolean = false
+    ): JSONObject {
+        val (url, headers) = kugouSignedUrl(api, extra, device, uuidDash = uuidDash)
+        return JSONObject(get(url, headers))
+    }
+
+    private fun kugouSignedPost(
+        api: String, extra: Map<String, String>, device: Map<String, String>,
+        body: String, extraHeaders: Map<String, String> = emptyMap()
+    ): JSONObject {
+        val (url, headers) = kugouSignedUrl(api, extra, device, body = body, uuidDash = true)
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 12000
+        conn.readTimeout = 12000
+        conn.doOutput = true
+        (headers + extraHeaders).forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val text = (if (conn.responseCode in 200..399) conn.inputStream else conn.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        return JSONObject(text.replace("<!--KG_TAG_RES_START-->", "").replace("<!--KG_TAG_RES_END-->", "").trim())
     }
 
     fun createKugouQr(): KugouQrTicket {
         val guid = UUID.randomUUID().toString().lowercase()
-        val mid = BigInteger(1, MessageDigest.getInstance("MD5").digest(guid.toByteArray())).toString()
+        val mid = md5Hex(guid)
         val device = mapOf("KUGOU_API_GUID" to guid, "KUGOU_API_MID" to mid)
         val root = kugouSignedGet(
             "https://login-user.kugou.com/v2/qrcode",
             linkedMapOf(
-                "appid" to "1001", "type" to "1", "plat" to "4",
-                "qrcode_txt" to "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1005&",
-                "srcappid" to "2919"
+                "type" to "1", "plat" to "4",
+                "qrcode_txt" to "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=$KUGOU_APPID&"
             ), device
         )
         val data = root.optJSONObject("data") ?: root
         val key = data.optString("qrcode").ifBlank { data.optString("key") }
-        check(key.isNotBlank()) { root.optString("error").ifBlank { "酷狗二维码创建失败" } }
+        check(key.isNotBlank()) { root.optString("error").ifBlank { "酷狗概念版二维码创建失败" } }
         val img = data.optString("qrcode_img").substringAfter("base64,", "")
         val bitmap = runCatching {
             val bytes = android.util.Base64.decode(img, android.util.Base64.DEFAULT)
             android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull() ?: runCatching {
+            val content = "https://h5.kugou.com/apps/loginQRCode/html/index.html?qrcode=$key"
+            val size = 720
+            val matrix = com.google.zxing.qrcode.QRCodeWriter()
+                .encode(content, com.google.zxing.BarcodeFormat.QR_CODE, size, size)
+            android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.RGB_565).also { bmp ->
+                for (x in 0 until size) for (y in 0 until size) {
+                    bmp.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+                }
+            }
         }.getOrNull()
         return KugouQrTicket(key, bitmap, device)
     }
@@ -92,10 +137,7 @@ object Platforms {
     fun checkKugouQr(ticket: KugouQrTicket): KugouQrState = runCatching {
         val root = kugouSignedGet(
             "https://login-user.kugou.com/v2/get_userinfo_qrcode",
-            linkedMapOf(
-                "plat" to "4", "srcappid" to "2919", "qrcode" to ticket.key,
-                "dev" to (ticket.device["KUGOU_API_MID"] ?: "-")
-            ), ticket.device
+            linkedMapOf("plat" to "4", "qrcode" to ticket.key), ticket.device
         )
         val data = root.optJSONObject("data") ?: root
         when (data.optInt("status", -99)) {
@@ -106,7 +148,7 @@ object Platforms {
                 val token = data.optString("token")
                 val userId = data.optString("userid")
                 if (token.isBlank() || userId.isBlank() || userId == "0") {
-                    KugouQrState.Failed("酷狗扫码成功，但账号票据不完整")
+                    KugouQrState.Failed("酷狗概念版扫码成功，但账号票据不完整")
                 } else {
                     val fields = linkedMapOf<String, String>()
                     fields.putAll(ticket.device)
@@ -122,14 +164,51 @@ object Platforms {
                     KugouQrState.Success(fields.entries.joinToString("; ") { "${it.key}=${it.value}" })
                 }
             }
-            else -> KugouQrState.Failed(root.optString("error").ifBlank { "酷狗登录状态异常" })
+            else -> KugouQrState.Failed(root.optString("error").ifBlank { "酷狗概念版登录状态异常" })
         }
-    }.getOrElse { KugouQrState.Failed("酷狗登录请求失败：${it.message}") }
+    }.getOrElse { KugouQrState.Failed("酷狗概念版登录请求失败：${it.message}") }
 
     fun kugouUserPlaylists(): List<NeteasePlaylist> {
         val fields = cookieFields(kugouCookie)
         val userId = fields["userid"].orEmpty(); val token = fields["token"].orEmpty()
         if (userId.isBlank() || token.isBlank()) return emptyList()
+        // 概念版云歌单：gateway v7/get_all_list（POST，签名含 body）
+        val cloud = mutableListOf<NeteasePlaylist>()
+        for (page in 1..20) {
+            val rows = runCatching {
+                val body = JSONObject()
+                    .put("userid", userId).put("token", token).put("total_ver", 979)
+                    .put("type", 2).put("page", page).put("pagesize", 30).toString()
+                val root = kugouSignedPost(
+                    "https://gateway.kugou.com/v7/get_all_list",
+                    linkedMapOf("plat" to "1", "userid" to userId, "token" to token),
+                    fields, body, mapOf("x-router" to "cloudlist.service.kugou.com")
+                )
+                val data = root.optJSONObject("data") ?: root
+                data.optJSONArray("info") ?: data.optJSONArray("list")
+            }.getOrNull() ?: break
+            if (rows.length() == 0) break
+            for (i in 0 until rows.length()) {
+                val o = rows.optJSONObject(i) ?: continue
+                val gcid = o.optString("global_collection_id")
+                val name = o.optString("name").ifBlank { o.optString("listname") }
+                if (gcid.isBlank() || name.isBlank()) continue
+                cloud.add(
+                    NeteasePlaylist(
+                        id = gcid.hashCode().toLong(),
+                        name = name,
+                        coverUrl = o.optString("pic").ifBlank { o.optString("imgurl") }
+                            .replace("{size}", "400").replace("http://", "https://"),
+                        trackCount = o.optString("count").toIntOrNull() ?: o.optInt("count"),
+                        playCount = o.optLong("playcount"), source = "kugou",
+                        liked = name in setOf("我喜欢", "我喜欢的音乐", "我的收藏") || o.optString("listid") == "1",
+                        extraId = "hub:cloud:$gcid"
+                    )
+                )
+            }
+            if (rows.length() < 30) break
+        }
+        if (cloud.isNotEmpty()) return cloud.distinctBy { it.extraId }
         val attempts = listOf(
             "https://gateway.kugou.com/pub/special/get_all_list",
             "https://gateway.kugou.com/v2/get_all_list"
@@ -137,8 +216,8 @@ object Platforms {
         for (api in attempts) {
             val list = runCatching {
                 val root = kugouSignedGet(api, linkedMapOf(
-                    "userid" to userId, "token" to token, "plat" to "4", "srcappid" to "2919"
-                ), fields)
+                    "userid" to userId, "token" to token, "plat" to "1"
+                ), fields, uuidDash = true)
                 val data = root.optJSONObject("data") ?: root
                 val arr = data.optJSONArray("info") ?: data.optJSONArray("list") ?: root.optJSONArray("data")
                     ?: return@runCatching emptyList()
@@ -161,22 +240,60 @@ object Platforms {
     }
 
     // ---------- 酷狗 ----------
-    fun kugouSearch(keyword: String): List<NeteaseTrack> = runCatching {
-        val body = get("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=${enc(keyword)}&page=1&pagesize=30&showtype=1")
-        val info = JSONObject(body).optJSONObject("data")?.optJSONArray("info") ?: return emptyList()
-        (0 until info.length()).mapNotNull { i ->
-            val o = info.optJSONObject(i) ?: return@mapNotNull null
-            val hash = o.optString("hash"); if (hash.isBlank()) return@mapNotNull null
-            NeteaseTrack(
-                id = o.optLong("audio_id"), name = o.optString("songname"),
-                artists = o.optString("singername"), album = o.optString("album_name"),
-                coverUrl = o.optJSONObject("trans_param")?.optString("union_cover").orEmpty()
-                    .ifBlank { o.optString("imgurl") }.replace("{size}", "400").replace("http://", "https://"),
-                durationMs = o.optLong("duration") * 1000,
-                source = "kugou", extraId = hash + "|" + o.optString("album_id")
-            )
+    fun kugouSearch(keyword: String): List<NeteaseTrack> {
+        // 概念版搜索：complexsearch 签名接口优先，失败回退 mobilecdn
+        val fields = cookieFields(kugouCookie)
+        val device = fields.ifEmpty {
+            val guid = UUID.randomUUID().toString().lowercase()
+            mapOf("KUGOU_API_GUID" to guid, "KUGOU_API_MID" to md5Hex(guid))
         }
-    }.getOrDefault(emptyList())
+        val primary = runCatching {
+            val root = kugouSignedGet(
+                "https://complexsearch.kugou.com/v2/search/song",
+                linkedMapOf(
+                    "keyword" to keyword, "page" to "1", "pagesize" to "30",
+                    "platform" to "AndroidFilter",
+                    "userid" to fields["userid"].orEmpty().ifBlank { "0" }
+                ), device
+            )
+            val lists = root.optJSONObject("data")?.optJSONArray("lists") ?: return@runCatching emptyList()
+            (0 until lists.length()).mapNotNull { i ->
+                val o = lists.optJSONObject(i) ?: return@mapNotNull null
+                val hash = o.optString("SQFileHash").ifBlank { o.optString("HQFileHash") }
+                    .ifBlank { o.optString("FileHash") }
+                val name = o.optString("SongName").ifBlank { o.optString("FileName") }
+                if (hash.isBlank() || name.isBlank()) return@mapNotNull null
+                val albumId = o.optString("AlbumID").ifBlank { o.optString("AlbumId") }
+                    .ifBlank { o.optString("album_id") }
+                NeteaseTrack(
+                    id = o.optLong("Audioid").takeIf { it > 0 } ?: o.optLong("audio_id"),
+                    name = name,
+                    artists = o.optString("SingerName").ifBlank { "未知歌手" },
+                    album = o.optString("AlbumName"),
+                    coverUrl = o.optString("Image").replace("{size}", "400").replace("http://", "https://"),
+                    durationMs = o.optLong("Duration") * 1000,
+                    source = "kugou", extraId = hash + "|" + albumId
+                )
+            }
+        }.getOrDefault(emptyList())
+        if (primary.isNotEmpty()) return primary
+        return runCatching {
+            val body = get("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=${enc(keyword)}&page=1&pagesize=30&showtype=1")
+            val info = JSONObject(body).optJSONObject("data")?.optJSONArray("info") ?: return@runCatching emptyList()
+            (0 until info.length()).mapNotNull { i ->
+                val o = info.optJSONObject(i) ?: return@mapNotNull null
+                val hash = o.optString("hash"); if (hash.isBlank()) return@mapNotNull null
+                NeteaseTrack(
+                    id = o.optLong("audio_id"), name = o.optString("songname"),
+                    artists = o.optString("singername"), album = o.optString("album_name"),
+                    coverUrl = o.optJSONObject("trans_param")?.optString("union_cover").orEmpty()
+                        .ifBlank { o.optString("imgurl") }.replace("{size}", "400").replace("http://", "https://"),
+                    durationMs = o.optLong("duration") * 1000,
+                    source = "kugou", extraId = hash + "|" + o.optString("album_id")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
 
     fun kugouSearchPlaylists(keyword: String): List<NeteasePlaylist> = runCatching {
         val body = get("http://mobilecdn.kugou.com/api/v3/search/special?format=json&keyword=${enc(keyword)}&page=1&pagesize=20")
@@ -336,19 +453,46 @@ object Platforms {
         val fields = cookieFields(kugouCookie)
         val loggedIn = fields["token"].orEmpty().isNotBlank()
         if (loggedIn) {
+            // 概念版取链：tracker v5/url，无损逐档降级
+            val uid = fields["userid"].orEmpty().ifBlank { "0" }
+            val mid = fields["KUGOU_API_MID"]?.takeIf { it.isNotBlank() }
+                ?: fields["kg_mid"]?.takeIf { it.isNotBlank() } ?: "-"
+            for ((quality, label) in listOf("flac" to "酷狗概念版 · 无损", "320" to "酷狗概念版 · 320k", "128" to "酷狗概念版")) {
+                val url = runCatching {
+                    val key = md5Hex("${hash.lowercase()}57ae12eb6890223e355ccfcb74edf70d$KUGOU_APPID$mid$uid")
+                    val root = kugouSignedGet(
+                        "https://tracker.kugou.com/v5/url",
+                        linkedMapOf(
+                            "userid" to uid, "token" to fields["token"].orEmpty(),
+                            "hash" to hash.lowercase(), "key" to key,
+                            "quality" to quality, "pid" to "2", "behavior" to "play",
+                            "vipType" to "6", "version" to KUGOU_CLIENTVER
+                        ), fields
+                    )
+                    root.optJSONArray("url")?.optString(0).orEmpty()
+                        .ifBlank { root.optString("url") }
+                }.getOrDefault("")
+                if (url.startsWith("http")) return url to label
+            }
             val signed = runCatching {
                 val root = kugouSignedGet(
                     "https://wwwapi.kugou.com/yy/index.php",
                     linkedMapOf(
                         "r" to "play/getdata", "hash" to hash, "album_id" to albumId,
-                        "platid" to "4", "srcappid" to "2919",
+                        "platid" to "4",
                         "userid" to fields["userid"].orEmpty(), "token" to fields["token"].orEmpty()
                     ), fields
                 )
                 root.optJSONObject("data")?.optString("play_url").orEmpty()
             }.getOrDefault("")
-            if (signed.isNotBlank()) return signed to "酷狗"
+            if (signed.isNotBlank()) return signed to "酷狗概念版"
         }
+        val mobile = runCatching {
+            val body = get("https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=$hash")
+            val o = JSONObject(body)
+            o.optString("url").ifBlank { o.optString("backup_url") }
+        }.getOrDefault("")
+        if (mobile.startsWith("http")) return mobile to "酷狗概念版"
         return runCatching {
             val mid = fields["kg_mid"]?.takeIf { it.isNotBlank() } ?: "zyMusic"
             val cookieHeader = if (loggedIn) kugouCookie else "kg_mid=zyMusic"
@@ -358,9 +502,9 @@ object Platforms {
             )
             val data = JSONObject(body).optJSONObject("data")
             val url = data?.optString("play_url").orEmpty()
-            if (url.isNotBlank()) url to "酷狗"
-            else null to if (loggedIn) "酷狗拿不到播放地址（可能需会员或版权受限）" else "酷狗拿不到播放地址（可能需登录/会员，请在设置-音源扫码登录酷狗）"
-        }.getOrElse { null to "酷狗播放请求失败：${it.message}" }
+            if (url.isNotBlank()) url to "酷狗概念版"
+            else null to if (loggedIn) "酷狗概念版拿不到播放地址（可能需会员或版权受限）" else "酷狗概念版拿不到播放地址（可能需登录/会员，请在设置-音源扫码登录酷狗概念版）"
+        }.getOrElse { null to "酷狗概念版播放请求失败：${it.message}" }
     }
 
     fun kugouLyrics(title: String, artist: String, extraId: String, durationMs: Long): List<Netease.LyricLine> = runCatching {
@@ -923,6 +1067,68 @@ object Platforms {
 
     fun kugouHubTracks(extraId: String): List<NeteaseTrack> = runCatching {
         when {
+            extraId.startsWith("hub:cloud:") -> {
+                val gcid = extraId.removePrefix("hub:cloud:")
+                val fields = cookieFields(kugouCookie)
+                if (gcid.isBlank() || fields["token"].orEmpty().isBlank()) return@runCatching emptyList()
+                val songs = mutableListOf<NeteaseTrack>()
+                for (page in 0 until 50) {
+                    val rows = runCatching {
+                        val root = kugouSignedGet(
+                            "https://gateway.kugou.com/pubsongs/v2/get_other_list_file_nofilt",
+                            linkedMapOf(
+                                "global_collection_id" to gcid,
+                                "begin_idx" to (page * 100).toString(),
+                                "pagesize" to "100", "area_code" to "1", "plat" to "1",
+                                "type" to "1", "mode" to "1", "personal_switch" to "1",
+                                "extend_fields" to "abtags,hot_cmt,popularization",
+                                "userid" to fields["userid"].orEmpty(),
+                                "token" to fields["token"].orEmpty()
+                            ), fields, uuidDash = true
+                        )
+                        val data = root.optJSONObject("data") ?: root
+                        data.optJSONArray("songs") ?: data.optJSONArray("info") ?: data.optJSONArray("list")
+                    }.getOrNull() ?: break
+                    if (rows.length() == 0) break
+                    for (i in 0 until rows.length()) {
+                        val o = rows.optJSONObject(i) ?: continue
+                        val hash = o.optString("hash"); if (hash.isBlank()) continue
+                        val fullName = o.optString("name").ifBlank { o.optString("filename") }
+                        val name = o.optString("songname").ifBlank {
+                            if (" - " in fullName) fullName.substringAfter(" - ").trim() else fullName.trim()
+                        }
+                        if (name.isBlank()) continue
+                        val singerArr = o.optJSONArray("singerinfo")
+                        val artists = if (singerArr != null && singerArr.length() > 0) {
+                            (0 until singerArr.length()).mapNotNull {
+                                singerArr.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() }
+                            }.joinToString(" / ")
+                        } else {
+                            o.optString("singername").ifBlank {
+                                if (" - " in fullName) fullName.substringBefore(" - ").trim() else ""
+                            }
+                        }
+                        val albumInfo = o.optJSONObject("albuminfo")
+                        val timelen = o.optString("timelen").toLongOrNull()?.takeIf { it > 0 }
+                        songs.add(
+                            NeteaseTrack(
+                                id = o.optLong("audio_id"), name = name,
+                                artists = artists.ifBlank { "未知歌手" },
+                                album = albumInfo?.optString("name").orEmpty()
+                                    .ifBlank { o.optString("album_name") },
+                                coverUrl = o.optString("cover")
+                                    .ifBlank { o.optJSONObject("trans_param")?.optString("union_cover").orEmpty() }
+                                    .replace("{size}", "400").replace("http://", "https://"),
+                                durationMs = timelen ?: (o.optLong("duration") * 1000),
+                                source = "kugou",
+                                extraId = hash + "|" + (albumInfo?.optString("id").orEmpty())
+                            )
+                        )
+                    }
+                    if (rows.length() < 100) break
+                }
+                songs.distinctBy { it.extraId }
+            }
             extraId.startsWith("hub:rank:") -> {
                 val rankId = extraId.substringAfterLast(":")
                 if (rankId.isBlank()) return@runCatching emptyList()

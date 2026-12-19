@@ -24,12 +24,20 @@ sealed class QqQrState {
     data class Failed(val message: String) : QqQrState()
 }
 
-class QqQrTicket(val image: Bitmap, internal val cookies: MutableMap<String, String>)
+class QqQrTicket(
+    val image: Bitmap,
+    internal val cookies: MutableMap<String, String>,
+    val mode: String = "qq",
+    internal val wxUuid: String = "",
+    internal var wxLast: Int = 0
+)
 
 object QqMusic {
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     private const val APP_ID = "100497308"
     private const val REDIRECT = "https://y.qq.com/portal/wx_redirect.html?login_type=1&surl=https://y.qq.com/"
+    private const val WX_APP_ID = "wx48db31d50e334801"
+    private const val WX_REDIRECT = "https://y.qq.com/wkframe/client/login_success.html"
 
     private data class Resp(
         val code: Int,
@@ -45,12 +53,14 @@ object QqMusic {
         body: String? = null,
         contentType: String? = null,
         headers: Map<String, String> = emptyMap(),
-        followRedirects: Boolean = true
+        followRedirects: Boolean = true,
+        connectTimeoutMs: Int = 15000,
+        readTimeoutMs: Int = 20000
     ): Resp {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = method
-        conn.connectTimeout = 15000
-        conn.readTimeout = 20000
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = readTimeoutMs
         conn.instanceFollowRedirects = followRedirects
         conn.setRequestProperty("User-Agent", UA)
         headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
@@ -137,7 +147,120 @@ object QqMusic {
         return QqQrTicket(bitmap, cookies)
     }
 
+    fun createWxQr(): QqQrTicket {
+        val state = UUID.randomUUID().toString().replace("-", "")
+        val url = "https://open.weixin.qq.com/connect/qrconnect?appid=$WX_APP_ID" +
+            "&redirect_uri=${enc(WX_REDIRECT)}&response_type=code&scope=snsapi_login&state=$state#wechat_redirect"
+        val resp = request(url, headers = mapOf("Referer" to "https://y.qq.com/"))
+        if (resp.code !in 200..299) throw IllegalStateException("微信二维码创建失败（HTTP ${resp.code}）")
+        val uuid = Regex("connect/qrcode/([A-Za-z0-9]+)").find(resp.body)?.groupValues?.get(1)
+            ?: Regex("uuid[\"'=:\s]+([A-Za-z0-9]{10,})").find(resp.body)?.groupValues?.get(1)
+            ?: throw IllegalStateException("微信二维码缺少 uuid，请重试")
+        val imgResp = request(
+            "https://open.weixin.qq.com/connect/qrcode/$uuid",
+            headers = mapOf("Referer" to "https://open.weixin.qq.com/")
+        )
+        if (imgResp.code !in 200..299 || imgResp.bytes.isEmpty()) {
+            throw IllegalStateException("微信二维码图片获取失败（HTTP ${imgResp.code}）")
+        }
+        val bitmap = BitmapFactory.decodeByteArray(imgResp.bytes, 0, imgResp.bytes.size)
+            ?: throw IllegalStateException("微信二维码图片解析失败")
+        return QqQrTicket(bitmap, mutableMapOf(), mode = "wx", wxUuid = uuid)
+    }
+
+    private fun checkWxQr(ticket: QqQrTicket): QqQrState {
+        val lastParam = if (ticket.wxLast == 404) "&last=404" else ""
+        val resp = runCatching {
+            request(
+                "https://lp.open.weixin.qq.com/connect/l/qrconnect?uuid=${ticket.wxUuid}$lastParam&_=${System.currentTimeMillis()}",
+                headers = mapOf("Referer" to "https://open.weixin.qq.com/"),
+                connectTimeoutMs = 8000, readTimeoutMs = 25000
+            )
+        }.getOrElse {
+            // 长轮询超时按等待处理，下一轮继续
+            if (it is java.net.SocketTimeoutException) return QqQrState.Waiting
+            return QqQrState.Failed("微信登录轮询失败：${it.message}")
+        }
+        val errcode = Regex("wx_errcode\s*=\s*(\d+)").find(resp.body)?.groupValues?.get(1)?.toIntOrNull()
+            ?: return QqQrState.Failed("微信登录状态返回格式异常")
+        val wxCode = Regex("wx_code\s*=\s*'([^']*)'").find(resp.body)?.groupValues?.get(1).orEmpty()
+        if (errcode !in listOf(408, 404)) {
+            AppLog.event(AppLog.LOGIN, "qr_poll", "platform" to "qq_wx",
+                "http" to resp.code, "code" to errcode)
+        }
+        return when (errcode) {
+            408 -> QqQrState.Waiting
+            404 -> { ticket.wxLast = 404; QqQrState.Scanned }
+            402 -> QqQrState.Expired
+            403 -> QqQrState.Failed("已取消微信登录")
+            405 -> {
+                if (wxCode.isBlank()) QqQrState.Failed("微信授权完成，但未返回 code，请刷新二维码重试")
+                else runCatching { QqQrState.Success(completeWxLogin(wxCode)) }
+                    .getOrElse { QqQrState.Failed(it.message ?: "微信授权交换失败，请刷新二维码重试") }
+            }
+            else -> QqQrState.Failed("微信登录失败（$errcode）")
+        }
+    }
+
+    private fun completeWxLogin(wxCode: String): QqSession {
+        val payload = JSONObject()
+            .put("comm", JSONObject().put("tmeLoginType", 1).put("tmeAppID", "qqmusic")
+                .put("platform", "yqq").put("ct", 24).put("cv", 0))
+            .put(
+                "req", JSONObject()
+                    .put("module", "music.login.LoginServer")
+                    .put("method", "Login")
+                    .put("param", JSONObject().put("code", wxCode).put("strAppid", WX_APP_ID))
+            )
+            .toString()
+        val cookies = mutableMapOf<String, String>()
+        var lastError = "微信登录换票失败"
+        for (endpoint in listOf(
+            "https://u.y.qq.com/cgi-bin/musicu.fcg",
+            "https://szu.y.qq.com/cgi-bin/musicu.fcg",
+            "https://shu.y.qq.com/cgi-bin/musicu.fcg"
+        )) {
+            val resp = runCatching {
+                request(
+                    endpoint, method = "POST", body = payload,
+                    contentType = "application/x-www-form-urlencoded",
+                    headers = mapOf(
+                        "Referer" to "https://y.qq.com/", "Origin" to "https://y.qq.com",
+                        "Accept" to "application/json, text/plain, */*"
+                    )
+                )
+            }.getOrElse { lastError = it.message ?: lastError; continue }
+            mergeCookies(cookies, resp.setCookies)
+            val root = runCatching { JSONObject(resp.body) }.getOrNull()
+            if (root == null) { lastError = "微信登录接口返回格式异常"; continue }
+            val req = root.optJSONObject("req")
+            if (root.optInt("code") != 0 || (req?.optInt("code") ?: 0) != 0) {
+                lastError = req?.optString("message")?.ifBlank { null }
+                    ?: req?.optString("msg")?.ifBlank { null }
+                    ?: "微信登录接口拒绝了这次授权（code=${req?.optInt("code")}）"
+                continue
+            }
+            val data = req?.optJSONObject("data") ?: JSONObject()
+            absorbLoginData(cookies, data)
+            val musicKey = cookies["qqmusic_key"].orEmpty()
+            if (musicKey.isBlank()) { lastError = "微信登录成功但没拿到 qqmusic_key，会员播放不可用"; continue }
+            val musicUin = cookies["qqmusic_uin"].orEmpty()
+            if (musicUin.isBlank() || musicUin == "0") { lastError = "微信登录成功但没拿到账号 ID"; continue }
+            cookies["login_type"] = "2"
+            cookies["tmeLoginType"] = "1"
+            cookies["wxuin"] = musicUin
+            return QqSession(
+                cookie = cookieHeader(cookies),
+                uin = musicUin,
+                nickname = cookies["nickname"].orEmpty().ifBlank { "QQ 音乐用户" },
+                avatarUrl = cookies["qqmusic_avatar"].orEmpty()
+            )
+        }
+        throw IllegalStateException(lastError)
+    }
+
     fun checkQr(ticket: QqQrTicket): QqQrState {
+        if (ticket.mode == "wx") return checkWxQr(ticket)
         val qrsig = ticket.cookies["qrsig"].orEmpty()
         val params = linkedMapOf(
             "u1" to "https://graph.qq.com/oauth2.0/login_jump",
@@ -315,12 +438,22 @@ object QqMusic {
     }
 
     private fun absorbLoginData(cookies: MutableMap<String, String>, data: JSONObject) {
-        val keys = data.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val value = data.opt(key)?.toString()?.trim().orEmpty()
-            if (value.isNotBlank() && value != "null") cookies[key] = value
+        fun flatten(obj: JSONObject) {
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val raw = obj.opt(key)
+                if (raw is JSONObject) {
+                    flatten(raw)
+                } else {
+                    val value = raw?.toString()?.trim().orEmpty()
+                    if (value.isNotBlank() && value != "null" && !value.startsWith("[") && cookies[key].isNullOrBlank()) {
+                        cookies[key] = value
+                    }
+                }
+            }
         }
+        flatten(data)
         fun first(vararg names: String): String =
             names.firstNotNullOfOrNull { cookies[it]?.takeIf { v -> v.isNotBlank() } }.orEmpty()
         first("musicid", "musicId", "str_musicid", "userid", "uin").takeIf { it.isNotBlank() }?.let {
