@@ -1039,6 +1039,7 @@ private fun platformLabel(source: String): String = when (source) {
     "qq" -> "QQ音乐"
     "kugou" -> "酷狗"
     "kugou_concept" -> "酷狗概念版"
+    "bodian" -> "波点音乐"
     "kuwo" -> "酷我"
     "soda" -> "汽水音乐"
     "bilibili" -> "哔哩哔哩"
@@ -1051,7 +1052,7 @@ private fun platformLabel(source: String): String = when (source) {
 }
 
 private val resultSourceOrder = listOf(
-    "netease", "qq", "kugou", "kugou_concept", "kuwo", "soda", "bilibili", "apple", "youtube", "spotify", "musicfree"
+    "netease", "qq", "kugou", "kugou_concept", "kuwo", "soda", "bodian", "bilibili", "apple", "youtube", "spotify", "musicfree"
 )
 private val combinedResultSources = listOf("netease", "qq", "kugou", "kuwo", "soda")
 
@@ -1308,6 +1309,8 @@ object DownloadManager {
                 runCatching { Netease.fetchSongUrl(track.id, neteaseCookie.ifBlank { null }, neteaseDlQuality)?.takeIf { it.second != "trial" }?.first }.getOrNull()
             track.source == "kugou" || track.source == "kugou_concept" ->
                 runCatching { Platforms.kugouPlayUrl(track.extraId, track.source == "kugou_concept").first }.getOrNull()
+            track.source == "bodian" ->
+                runCatching { Bodian.playUrl(track.extraId).first }.getOrNull()
             track.source == "kuwo" ->
                 runCatching { Platforms.kuwoPlayUrl(track.extraId).first }.getOrNull()
             else -> null
@@ -2428,7 +2431,7 @@ class PlayerEngine {
     private fun platformAndId(item: QueueItem): Pair<String, String> {
         val platform = when {
             item.qqMid.isNotBlank() -> "qq"
-            item.source in listOf("kugou", "kugou_concept", "kuwo", "soda", "bilibili") -> item.source
+            item.source in listOf("kugou", "kugou_concept", "kuwo", "soda", "bilibili", "bodian") -> item.source
             else -> "netease"
         }
         val songId = when { platform == "qq" -> item.qqMid; platform == "netease" -> item.neteaseId.toString(); else -> item.extraId }
@@ -2697,7 +2700,7 @@ class PlayerEngine {
         pendingBiliUrl = null
         val platform = when {
             item.qqMid.isNotBlank() -> "qq"
-            item.source in listOf("kugou", "kugou_concept", "kuwo", "soda", "bilibili") -> item.source
+            item.source in listOf("kugou", "kugou_concept", "kuwo", "soda", "bilibili", "bodian") -> item.source
             else -> "netease"
         }
         val songId = when { platform == "qq" -> item.qqMid; platform == "netease" -> item.neteaseId.toString(); else -> item.extraId }
@@ -2717,7 +2720,7 @@ class PlayerEngine {
                 }
                 return result.first
             }
-            if (platform in listOf("kugou", "kugou_concept", "kuwo", "soda")) {
+            if (platform in listOf("kugou", "kugou_concept", "kuwo", "soda", "bodian")) {
                 if (platform == "soda") {
                     val result = withContext(Dispatchers.IO) { Platforms.sodaResolve(item.extraId) }
                     val stream = result.first
@@ -2736,8 +2739,11 @@ class PlayerEngine {
                     return stream.url
                 }
                 val result = withContext(Dispatchers.IO) {
-                    if (platform == "kuwo") Platforms.kuwoPlayUrl(item.extraId)
-                    else Platforms.kugouPlayUrl(item.extraId, platform == "kugou_concept")
+                    when (platform) {
+                        "kuwo" -> Platforms.kuwoPlayUrl(item.extraId)
+                        "bodian" -> Bodian.playUrl(item.extraId)
+                        else -> Platforms.kugouPlayUrl(item.extraId, platform == "kugou_concept")
+                    }
                 }
                 if (result.first.isNullOrBlank()) { officialError = result.second; return null }
                 if (attempt == attemptId) {
@@ -3809,6 +3815,7 @@ fun ZYMusicApp() {
     }
     var sodaCookie by remember { mutableStateOf(prefs.getString("soda_cookie", "") ?: "") }
     var kuwoCookie by remember { mutableStateOf(prefs.getString("kuwo_cookie", "") ?: "") }
+    var bodianSession by remember { mutableStateOf(prefs.getString("bodian_session", "") ?: "") }
     var biliCookie by remember { mutableStateOf(prefs.getString("bilibili_cookie", "") ?: "") }
     var biliNickname by remember { mutableStateOf(prefs.getString("bilibili_nickname", "") ?: "") }
     var zyToken by remember { mutableStateOf(prefs.getString("zy_token", "") ?: "") }
@@ -3921,7 +3928,7 @@ fun ZYMusicApp() {
         )
     }
     var playSource by remember { mutableStateOf(prefs.getString("play_source", "official") ?: "official") }
-    LaunchedEffect(kugouCookie, kugouConceptCookie, sodaCookie, kuwoCookie, biliCookie) {
+    LaunchedEffect(kugouCookie, kugouConceptCookie, sodaCookie, kuwoCookie, biliCookie, bodianSession) {
         if (kugouCookieIsConcept && kugouConceptCookie.isNotBlank()) {
             prefs.edit().remove("kugou_cookie")
                 .putString("kugou_concept_cookie", kugouConceptCookie).apply()
@@ -3931,6 +3938,12 @@ fun ZYMusicApp() {
         Platforms.sodaCookie = sodaCookie
         Platforms.kuwoCookie = kuwoCookie
         Bilibili.loginCookie = biliCookie
+        Bodian.session = bodianSession
+        Bodian.deviceId = prefs.getString("bodian_device_id", "") ?: ""
+        if (Bodian.deviceId.isBlank()) {
+            Bodian.deviceId = java.util.UUID.randomUUID().toString().replace("-", "")
+            prefs.edit().putString("bodian_device_id", Bodian.deviceId).apply()
+        }
     }
     LaunchedEffect(Unit) {
         val valid = musicSource == "both" || musicSource.split(",")
@@ -4025,6 +4038,7 @@ fun ZYMusicApp() {
     val qqPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val kugouPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val kugouConceptPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
+    val bodianPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val kuwoPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val biliPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val collectedPlaylists = remember { mutableStateListOf<NeteasePlaylist>().apply { addAll(loadCollectedPlaylists(prefs)) } }
@@ -4171,6 +4185,7 @@ fun ZYMusicApp() {
                             "qq" -> QqMusic.homeSections(qqCookie.ifBlank { null })
                             "kugou" -> Platforms.kugouHomeSections()
                             "kugou_concept" -> Platforms.kugouHomeSections(true)
+                            "bodian" -> Bodian.homeSections()
                             "kuwo" -> Platforms.kuwoHomeSections()
                             "soda" -> Platforms.sodaHomeSections()
                             "bilibili" -> Bilibili.homeSections()
@@ -4298,7 +4313,7 @@ fun ZYMusicApp() {
         engine.onNeedPluginUrl = { item ->
             val platform = when {
                 item.qqMid.isNotBlank() -> "qq"
-                item.source in listOf("kugou", "kugou_concept", "kuwo", "bilibili", "soda", "apple", "youtube", "spotify", "musicfree", "local") -> item.source
+                item.source in listOf("kugou", "kugou_concept", "kuwo", "bilibili", "soda", "bodian", "apple", "youtube", "spotify", "musicfree", "local") -> item.source
                 item.neteaseId != null -> "netease"
                 else -> item.source
             }
@@ -4386,6 +4401,16 @@ fun ZYMusicApp() {
                 if (list.isNotEmpty()) {
                     kugouConceptPlaylists.clear()
                     kugouConceptPlaylists.addAll(list)
+                }
+            }
+        }
+        if (bodianSession.isNotBlank()) {
+            Bodian.session = bodianSession
+            scope.launch {
+                val list = withContext(Dispatchers.IO) { Bodian.userPlaylists() }
+                if (list.isNotEmpty()) {
+                    bodianPlaylists.clear()
+                    bodianPlaylists.addAll(list)
                 }
             }
         }
@@ -4489,6 +4514,7 @@ fun ZYMusicApp() {
                 curItem?.source == "bilibili" -> Bilibili.lyrics(curItem.extraId)
                 curItem?.source == "kugou" || curItem?.source == "kugou_concept" -> Platforms.kugouLyrics(engine.currentTitle, engine.currentArtist, curItem.extraId, engine.durationMs)
                 curItem?.source == "kuwo" -> Platforms.kuwoLyrics(curItem.extraId, engine.currentTitle, engine.currentArtist)
+                curItem?.source == "bodian" -> Bodian.lyrics(curItem.extraId)
                 curItem?.lyricsText?.isNotBlank() == true -> Platforms.parseLrc(curItem.lyricsText)
                 curItem?.source == "soda" -> Platforms.sodaLyrics(curItem.extraId)
                 engine.currentQqMid.isNotBlank() -> QqMusic.fetchLyrics(engine.currentQqMid, qqCookie.ifBlank { null })
@@ -4536,7 +4562,7 @@ fun ZYMusicApp() {
         engine.onNeedPluginUrl = { item ->
             val platform = when {
                 item.qqMid.isNotBlank() -> "qq"
-                item.source in listOf("kugou", "kugou_concept", "kuwo", "bilibili", "soda", "apple", "youtube", "spotify", "musicfree", "local") -> item.source
+                item.source in listOf("kugou", "kugou_concept", "kuwo", "bilibili", "soda", "bodian", "apple", "youtube", "spotify", "musicfree", "local") -> item.source
                 item.neteaseId != null -> "netease"
                 else -> item.source
             }
@@ -4658,7 +4684,7 @@ fun ZYMusicApp() {
                             }
                         )
                         1 -> PlaylistsScreen(
-                            playlists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + kuwoPlaylists + biliPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
+                            playlists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + kuwoPlaylists + biliPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
                             collectedPlaylists = collectedPlaylists,
                             recommended = recommended,
                             favoriteTracks = favoriteTracks,
@@ -4720,7 +4746,7 @@ fun ZYMusicApp() {
                             },
                             onOpenUserCenter = { push(AppRoute.UserCenter) },
                             onGoSource = { push(AppRoute.Settings("source")) },
-                            playlistCount = run { val pv = UiState.playlistVersion; (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + kuwoPlaylists + biliPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId }.size + collectedPlaylists.size + loadCustomPlaylistNames(prefs).size },
+                            playlistCount = run { val pv = UiState.playlistVersion; (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + kuwoPlaylists + biliPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId }.size + collectedPlaylists.size + loadCustomPlaylistNames(prefs).size },
                             favoriteCount = favoriteTracks.size,
                             onFavorites = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-1L, "喜欢的歌曲", favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), favoriteTracks.size, 0, source = "local", liked = true), kind = "favorites", subtitle = "本地歌单", collectable = false)) },
                             onSettings = { push(AppRoute.Settings()) },
@@ -5000,6 +5026,7 @@ fun ZYMusicApp() {
                                                     "qq" -> QqMusic.fetchAlbumTracks(route.playlist.extraId, route.playlist.name, qqCookie.ifBlank { null })
                                                     "kugou", "kugou_concept" -> Platforms.kugouAlbumTracks(route.playlist.extraId.ifBlank { route.playlist.id.toString() }, route.playlist.source == "kugou_concept")
                                                     "kuwo" -> Platforms.kuwoAlbumTracks(route.playlist.name, "")
+                                                    "bodian" -> Bodian.albumTracks(route.playlist.extraId.ifBlank { route.playlist.id.toString() })
                                                     "apple" -> AppleMusic.albumTracks(context, route.playlist.extraId)
                                                     "youtube" -> YouTubeMusic.browseTracks(route.playlist.extraId)
                                                     "spotify" -> Spotify.albumTracks(context, route.playlist.extraId)
@@ -5021,6 +5048,7 @@ fun ZYMusicApp() {
                                                     }.getOrDefault(emptyList())
                                                     "kugou", "kugou_concept" -> Platforms.kugouArtistTracks(route.playlist.extraId.ifBlank { route.playlist.id.toString() }, route.playlist.source == "kugou_concept")
                                                     "kuwo" -> Platforms.kuwoArtistTracks(route.playlist.name)
+                                                    "bodian" -> Bodian.artistTracks(route.playlist.extraId.ifBlank { route.playlist.id.toString() })
                                                     "apple" -> AppleMusic.artistTopSongs(context, route.playlist.extraId)
                                                     "youtube" -> YouTubeMusic.browseTracks(route.playlist.extraId)
                                                     "spotify" -> Spotify.artistTopSongs(context, route.playlist.extraId)
@@ -5104,7 +5132,7 @@ fun ZYMusicApp() {
                         AppRoute.Downloads -> DownloadManagerScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it })
                         AppRoute.UserCenter -> UserCenterScreen(
                             zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyCreated = zyCreated, zyToken = zyToken, zyPro = zyPro,
-                            platformPlaylists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + kuwoPlaylists + biliPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
+                            platformPlaylists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + kuwoPlaylists + biliPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
                             onPlaylistsSynced = {
                                 favoriteTracks.clear(); favoriteTracks.addAll(loadSavedTracks(prefs, "favorite_tracks"))
                                 collectedPlaylists.clear(); collectedPlaylists.addAll(loadCollectedPlaylists(prefs))
@@ -5118,6 +5146,7 @@ fun ZYMusicApp() {
                                 kugouConceptCookie = prefs.getString("kugou_concept_cookie", "") ?: ""
                                 sodaCookie = prefs.getString("soda_cookie", "") ?: ""
                                 kuwoCookie = prefs.getString("kuwo_cookie", "") ?: ""
+                                bodianSession = prefs.getString("bodian_session", "") ?: ""
                                 biliCookie = prefs.getString("bilibili_cookie", "") ?: ""
                                 biliNickname = prefs.getString("bilibili_nickname", "") ?: ""
                                 quality = prefs.getString("netease_quality", "lossless") ?: "lossless"
@@ -5392,6 +5421,27 @@ fun ZYMusicApp() {
                                 kugouConceptPlaylists.clear()
                                 prefs.edit().remove("kugou_concept_cookie").apply()
                                 toast = "已退出酷狗概念版登录"
+                            },
+                            bodianLoggedIn = bodianSession.isNotBlank(),
+                            onBodianLoginSuccess = { newSession ->
+                                bodianSession = newSession
+                                Bodian.session = newSession
+                                prefs.edit().putString("bodian_session", newSession).apply()
+                                toast = "波点音乐登录成功"
+                                scope.launch {
+                                    val list = withContext(Dispatchers.IO) { Bodian.userPlaylists() }
+                                    if (list.isNotEmpty()) {
+                                        bodianPlaylists.clear()
+                                        bodianPlaylists.addAll(list)
+                                    }
+                                }
+                            },
+                            onBodianLogout = {
+                                bodianSession = ""
+                                Bodian.session = ""
+                                bodianPlaylists.clear()
+                                prefs.edit().remove("bodian_session").apply()
+                                toast = "已退出波点音乐登录"
                             },
                             kuwoLoggedIn = kuwoCookie.isNotBlank(),
                             onKuwoLoginSuccess = { newCookie ->
@@ -6976,6 +7026,7 @@ fun PlaylistsScreen(
                     when (playlist.source) {
                         "qq" -> if (playlist.extraId.startsWith("hub:")) QqMusic.hubTracks(playlist.extraId, qqCookie.ifBlank { null }) else QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
                         "kugou", "kugou_concept" -> if (playlist.extraId.startsWith("hub:")) Platforms.kugouHubTracks(playlist.extraId, playlist.source == "kugou_concept") else Platforms.kugouPlaylistTracks(playlist.id, playlist.source == "kugou_concept")
+                        "bodian" -> if (playlist.extraId.startsWith("hub:")) Bodian.hubTracks(playlist.extraId) else Bodian.playlistTracks(playlist.id, playlist.extraId)
                         "kuwo" -> if (playlist.extraId.startsWith("hub:")) Platforms.kuwoHubTracks(playlist.extraId) else Platforms.kuwoPlaylistTracks(playlist.id)
                         "bilibili" -> if (playlist.extraId.startsWith("hub:")) Bilibili.hubTracks(playlist.extraId) else Bilibili.fetchFavTracks(playlist.id)
                         "apple" -> if (playlist.extraId.startsWith("hub:")) AppleMusic.hubTracks(playlist.extraId) else AppleMusic.playlistTracks(context, playlist.extraId)
@@ -7473,7 +7524,7 @@ fun PlaylistsScreen(
                         }
                     }
                     ZyDropdownMenu(expanded = filterMenuOpen, onDismissRequest = { filterMenuOpen = false }) {
-                        listOf(Triple("all", "全部平台", Icons.Filled.LibraryMusic), Triple("netease", "网易云", Icons.Filled.MusicNote), Triple("qq", "QQ音乐", Icons.Filled.Album), Triple("kugou", "酷狗", Icons.Filled.GraphicEq), Triple("kugou_concept", "酷狗概念版", Icons.Filled.GraphicEq), Triple("kuwo", "酷我", Icons.Filled.GraphicEq), Triple("soda", "汽水音乐", Icons.Filled.Lyrics), Triple("bilibili", "哔哩哔哩", Icons.Filled.PlayArrow), Triple("local", "本地歌单", Icons.Filled.Folder)).forEach { (value, label, icon) ->
+                        listOf(Triple("all", "全部平台", Icons.Filled.LibraryMusic), Triple("netease", "网易云", Icons.Filled.MusicNote), Triple("qq", "QQ音乐", Icons.Filled.Album), Triple("kugou", "酷狗", Icons.Filled.GraphicEq), Triple("kugou_concept", "酷狗概念版", Icons.Filled.GraphicEq), Triple("kuwo", "酷我", Icons.Filled.GraphicEq), Triple("soda", "汽水音乐", Icons.Filled.Lyrics), Triple("bodian", "波点音乐", Icons.Filled.GraphicEq), Triple("bilibili", "哔哩哔哩", Icons.Filled.PlayArrow), Triple("local", "本地歌单", Icons.Filled.Folder)).forEach { (value, label, icon) ->
                             ZyDropdownMenuItem(
                                 text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
                                 leadingIcon = { Icon(icon, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
@@ -8240,6 +8291,7 @@ fun PlaylistDetailScreen(
                 when (playlist.source) {
                     "qq" -> if (playlist.extraId.startsWith("hub:")) QqMusic.hubTracks(playlist.extraId, qqCookie.ifBlank { null }) else QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
                     "kugou", "kugou_concept" -> if (playlist.extraId.startsWith("hub:")) Platforms.kugouHubTracks(playlist.extraId, playlist.source == "kugou_concept") else Platforms.kugouPlaylistTracks(playlist.id, playlist.source == "kugou_concept")
+                        "bodian" -> if (playlist.extraId.startsWith("hub:")) Bodian.hubTracks(playlist.extraId) else Bodian.playlistTracks(playlist.id, playlist.extraId)
                     "kuwo" -> if (playlist.extraId.startsWith("hub:")) Platforms.kuwoHubTracks(playlist.extraId) else Platforms.kuwoPlaylistTracks(playlist.id)
                     "bilibili" -> if (playlist.extraId.startsWith("hub:")) Bilibili.hubTracks(playlist.extraId) else Bilibili.fetchFavTracks(playlist.id)
                     "apple" -> if (playlist.extraId.startsWith("hub:")) AppleMusic.hubTracks(playlist.extraId) else AppleMusic.playlistTracks(AppContextHolder.context, playlist.extraId)
@@ -9244,6 +9296,7 @@ fun SearchScreen(
                                     "qq" -> QqMusic.searchSongs(word, qqCookie.ifBlank { null })
                                     "kugou" -> Platforms.kugouSearch(word)
                                     "kugou_concept" -> Platforms.kugouSearch(word, true)
+                                    "bodian" -> Bodian.search(word)
                                     "kuwo" -> Platforms.kuwoSearch(word)
                                     "soda" -> Platforms.sodaSearch(word)
                                     "bilibili" -> Bilibili.searchVideos(word)
@@ -9260,7 +9313,7 @@ fun SearchScreen(
                             seen.add(track.name.trim().lowercase() + "|" + track.artists.trim().lowercase() +
                                 when (track.source) {
                                     "musicfree" -> "|mf" + track.extraId.hashCode()
-                                    "kugou", "kugou_concept" -> "|" + track.source
+                                    "kugou", "kugou_concept", "bodian" -> "|" + track.source
                                     else -> ""
                                 })
                         }
@@ -9272,6 +9325,7 @@ fun SearchScreen(
                                     "qq" -> QqMusic.searchAlbums(word, qqCookie.ifBlank { null })
                                     "kugou" -> Platforms.kugouSearchAlbums(word)
                                     "kugou_concept" -> Platforms.kugouSearchAlbums(word, true)
+                                    "bodian" -> Bodian.searchAlbums(word)
                                     "kuwo" -> Platforms.kuwoSearchAlbums(word)
                                     "soda" -> Platforms.sodaSearchAlbums(word)
                                     "apple" -> AppleMusic.searchAlbums(context, word)
@@ -9290,6 +9344,7 @@ fun SearchScreen(
                                     "qq" -> QqMusic.searchArtists(word, qqCookie.ifBlank { null })
                                     "kugou" -> Platforms.kugouSearchArtists(word)
                                     "kugou_concept" -> Platforms.kugouSearchArtists(word, true)
+                                    "bodian" -> Bodian.searchArtists(word)
                                     "kuwo" -> Platforms.kuwoSearchArtists(word)
                                     "soda" -> Platforms.sodaSearchArtists(word)
                                     "apple" -> AppleMusic.searchArtists(context, word)
@@ -9308,6 +9363,7 @@ fun SearchScreen(
                                     "qq" -> QqMusic.searchPlaylists(word, qqCookie.ifBlank { null })
                                     "kugou" -> Platforms.kugouSearchPlaylists(word)
                                     "kugou_concept" -> Platforms.kugouSearchPlaylists(word, true)
+                                    "bodian" -> Bodian.searchPlaylists(word)
                                     "kuwo" -> Platforms.kuwoSearchPlaylists(word)
                                     "apple" -> AppleMusic.searchPlaylists(context, word)
                                     "youtube" -> YouTubeMusic.searchPlaylists(word)
@@ -10000,7 +10056,7 @@ fun UserCenterScreen(
     }
     fun collectAccounts(): JSONObject {
         val obj = JSONObject()
-        listOf("netease_cookie", "qq_cookie", "qq_nickname", "kugou_cookie", "kugou_concept_cookie", "kuwo_cookie",
+        listOf("netease_cookie", "qq_cookie", "qq_nickname", "kugou_cookie", "kugou_concept_cookie", "kuwo_cookie", "bodian_session",
             "soda_cookie", "bilibili_cookie", "bilibili_nickname", "ms_token").forEach { k ->
             centerPrefs.getString(k, "")?.takeIf { it.isNotBlank() }?.let { obj.put(k, it) }
         }
@@ -10026,7 +10082,7 @@ fun UserCenterScreen(
     }
     fun applyAccounts(obj: JSONObject) {
         val e = centerPrefs.edit()
-        listOf("netease_cookie", "qq_cookie", "qq_nickname", "kugou_cookie", "kugou_concept_cookie", "kuwo_cookie",
+        listOf("netease_cookie", "qq_cookie", "qq_nickname", "kugou_cookie", "kugou_concept_cookie", "kuwo_cookie", "bodian_session",
             "soda_cookie", "bilibili_cookie", "bilibili_nickname", "ms_token").forEach { k ->
             if (obj.has(k)) e.putString(k, obj.optString(k))
         }
@@ -10105,7 +10161,7 @@ fun UserCenterScreen(
                         .any { playlists.optString(it).let { v -> v.isNotBlank() && v != "[]" } } ||
                         (playlists.optJSONObject("custom_tracks")?.length() ?: 0) > 0 ||
                         (playlists.optString("platform_playlists").let { it.isNotBlank() && it != "[]" })
-                    val hasAccounts = listOf("netease_cookie", "qq_cookie", "kugou_cookie", "kugou_concept_cookie", "kuwo_cookie",
+                    val hasAccounts = listOf("netease_cookie", "qq_cookie", "kugou_cookie", "kugou_concept_cookie", "kuwo_cookie", "bodian_session",
                         "soda_cookie", "bilibili_cookie").any { accounts.optString(it).isNotBlank() } ||
                         (accounts.optJSONObject("spotify")?.length() ?: 0) > 0 ||
                         (accounts.optJSONObject("web_cookies")?.length() ?: 0) > 0
@@ -11291,6 +11347,9 @@ fun SettingsScreen(
     kugouConceptLoggedIn: Boolean = false,
     onKugouConceptLoginSuccess: (String) -> Unit = {},
     onKugouConceptLogout: () -> Unit = {},
+    bodianLoggedIn: Boolean = false,
+    onBodianLoginSuccess: (String) -> Unit = {},
+    onBodianLogout: () -> Unit = {},
     onKuwoLoginSuccess: (String) -> Unit = {},
     onKuwoLogout: () -> Unit = {},
     onSodaLoginSuccess: (String) -> Unit = {},
@@ -11883,6 +11942,7 @@ fun SettingsScreen(
                     listOf(
                         "酷狗音乐" to "官方音质（登录会员后自动取最高可用）",
                         "酷狗概念版" to "官方音质（登录会员后自动取最高可用）",
+        "波点音乐" to "官方音质（登录会员后自动取最高可用）",
                         "酷我音乐" to "官方音质（登录会员后自动取最高可用）",
                         "汽水音乐" to "官方音质（登录会员后自动取完整版）",
                         "哔哩哔哩" to "官方音质（登录后取最高可用码率）",
@@ -12065,6 +12125,9 @@ fun SettingsScreen(
                         kugouConceptLoggedIn = kugouConceptLoggedIn,
                         onKugouConceptLoginSuccess = onKugouConceptLoginSuccess,
                         onKugouConceptLogout = onKugouConceptLogout,
+                        bodianLoggedIn = bodianLoggedIn,
+                        onBodianLoginSuccess = onBodianLoginSuccess,
+                        onBodianLogout = onBodianLogout,
                         onKuwoLoginSuccess = onKuwoLoginSuccess,
                         onKuwoLogout = onKuwoLogout,
                         onSodaLoginSuccess = onSodaLoginSuccess,
@@ -14359,6 +14422,9 @@ private fun SourceSettingsContent(
     kugouConceptLoggedIn: Boolean = false,
     onKugouConceptLoginSuccess: (String) -> Unit = {},
     onKugouConceptLogout: () -> Unit = {},
+    bodianLoggedIn: Boolean = false,
+    onBodianLoginSuccess: (String) -> Unit = {},
+    onBodianLogout: () -> Unit = {},
     onKuwoLoginSuccess: (String) -> Unit = {},
     onKuwoLogout: () -> Unit = {},
     onSodaLoginSuccess: (String) -> Unit = {},
@@ -14375,6 +14441,7 @@ private fun SourceSettingsContent(
     var showQqQr by remember { mutableStateOf(false) }
     var showKugouQr by remember { mutableStateOf(false) }
     var showKugouConceptQr by remember { mutableStateOf(false) }
+    var showBodianQr by remember { mutableStateOf(false) }
     var showSodaWeb by remember { mutableStateOf(false) }
     var showKuwoWeb by remember { mutableStateOf(false) }
     var showBiliQr by remember { mutableStateOf(false) }
@@ -14420,6 +14487,16 @@ private fun SourceSettingsContent(
             onSuccess = { cookie ->
                 showKugouConceptQr = false
                 onKugouConceptLoginSuccess(cookie)
+            },
+            onToast = onToast
+        )
+    }
+    if (showBodianQr) {
+        BodianQrLoginDialog(
+            onDismiss = { showBodianQr = false },
+            onSuccess = { session ->
+                showBodianQr = false
+                onBodianLoginSuccess(session)
             },
             onToast = onToast
         )
@@ -14543,6 +14620,7 @@ private fun SourceSettingsContent(
         Triple("QQ音乐", if (qqLoggedIn) qqNickname.ifBlank { "已登录" } else "未登录", qqLoggedIn),
         Triple("酷狗音乐", if (kugouLoggedIn) "已登录" else "未登录", kugouLoggedIn),
         Triple("酷狗概念版", if (kugouConceptLoggedIn) "已登录" else "未登录", kugouConceptLoggedIn),
+        Triple("波点音乐", if (bodianLoggedIn) Bodian.nickname().ifBlank { "已登录" } else "未登录", bodianLoggedIn),
         Triple("酷我音乐", if (kuwoLoggedIn) "已登录" else "未登录", kuwoLoggedIn),
         Triple("汽水音乐", if (sodaLoggedIn) "已登录" else "未登录", sodaLoggedIn),
         Triple("哔哩哔哩", if (biliLoggedIn) biliNickname.ifBlank { "已登录" } else "未登录", biliLoggedIn),
@@ -14561,6 +14639,7 @@ private fun SourceSettingsContent(
                             "QQ音乐" -> if (!qqLoggedIn) showQqQr = true else logoutTarget = name to onQqLogout
                             "酷狗音乐" -> if (!kugouLoggedIn) showKugouQr = true else logoutTarget = name to onKugouLogout
                             "酷狗概念版" -> if (!kugouConceptLoggedIn) showKugouConceptQr = true else logoutTarget = name to onKugouConceptLogout
+                            "波点音乐" -> if (!bodianLoggedIn) showBodianQr = true else logoutTarget = name to onBodianLogout
                             "酷我音乐" -> if (!kuwoLoggedIn) showKuwoWeb = true else logoutTarget = name to onKuwoLogout
                             "汽水音乐" -> if (!sodaLoggedIn) showSodaWeb = true else logoutTarget = name to onSodaLogout
                             "哔哩哔哩" -> if (!biliLoggedIn) showBiliQr = true else logoutTarget = name to onBiliLogout
@@ -14593,8 +14672,8 @@ private fun SourceSettingsContent(
     Text("决定搜索、推荐歌单等结果从哪些平台返回，可多选组合。", color = Muted, fontSize = 12.sp)
     Spacer(Modifier.height(10.dp))
     val resultOptions = listOf(
-        "netease" to "网易云", "qq" to "QQ音乐", "kugou" to "酷狗", "kugou_concept" to "酷狗概念版",
-        "kuwo" to "酷我", "soda" to "汽水音乐", "bilibili" to "哔哩哔哩",
+        "netease" to "网易云", "qq" to "QQ音乐", "kugou" to "酷狗", "kugou_concept" to "酷狗概念版", "bodian" to "波点音乐",
+        "kuwo" to "酷我", "soda" to "汽水音乐", "bodian" to "波点音乐", "bilibili" to "哔哩哔哩",
         "apple" to "Apple Music", "youtube" to "YouTube", "spotify" to "Spotify", "musicfree" to "MusicFree",
         "both" to "综合"
     )
@@ -14820,6 +14899,77 @@ private fun QqQrLoginDialog(
     }
 }
 
+
+@Composable
+private fun BodianQrLoginDialog(
+    onDismiss: () -> Unit,
+    onSuccess: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    var ticket by remember { mutableStateOf<Bodian.QrTicket?>(null) }
+    var status by remember { mutableStateOf("正在获取二维码…") }
+    var round by remember { mutableIntStateOf(0) }
+    LaunchedEffect(round) {
+        ticket = null
+        status = "正在获取二维码…"
+        val created = runCatching { withContext(Dispatchers.IO) { Bodian.createQr() } }
+            .getOrElse {
+                status = "获取二维码失败：${it.message}"
+                return@LaunchedEffect
+            }
+        if (created.key.isBlank()) {
+            status = "获取二维码失败，请刷新重试"
+            return@LaunchedEffect
+        }
+        ticket = created
+        status = "请用波点音乐 App 扫码登录"
+        while (true) {
+            delay(2000)
+            when (val state = withContext(Dispatchers.IO) { Bodian.checkQr(created) }) {
+                is Bodian.QrState.Waiting -> status = "请用波点音乐 App 扫码登录"
+                is Bodian.QrState.Scanned -> status = "已扫码，请在手机上确认登录"
+                is Bodian.QrState.Expired -> {
+                    status = "二维码已过期，正在刷新…"
+                    delay(1000)
+                    round++
+                    return@LaunchedEffect
+                }
+                is Bodian.QrState.Success -> {
+                    onSuccess(state.session)
+                    return@LaunchedEffect
+                }
+                is Bodian.QrState.Failed -> {
+                    status = state.message
+                    onToast(state.message)
+                    return@LaunchedEffect
+                }
+            }
+        }
+    }
+    ZyDialog(onDismissRequest = onDismiss) {
+        ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("波点音乐扫码登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                Spacer(Modifier.height(16.dp))
+                Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+                    val image = ticket?.image
+                    if (image != null) {
+                        Image(bitmap = image.asImageBitmap(), contentDescription = "波点音乐登录二维码", modifier = Modifier.fillMaxSize())
+                    } else {
+                        CircularProgressIndicator(color = VinylOrange)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(status, color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ZyDialogButton("取消", primary = false, modifier = Modifier.weight(1f)) { onDismiss() }
+                    ZyDialogButton("刷新二维码", primary = true, modifier = Modifier.weight(1f)) { round++ }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun KugouQrLoginDialog(
@@ -17080,13 +17230,14 @@ fun NowPlayingScreen(
     LaunchedEffect(songId, qqMid, currentQueueItem?.source, currentQueueItem?.extraId, engine.currentTitle) {
         lyrics.clear()
         val item = engine.queue.getOrNull(engine.index)
-        if (songId != null || qqMid.isNotBlank() || item?.source in listOf("bilibili", "kugou", "kugou_concept", "kuwo", "soda") || item?.lyricsText?.isNotBlank() == true) {
+        if (songId != null || qqMid.isNotBlank() || item?.source in listOf("bilibili", "kugou", "kugou_concept", "kuwo", "soda", "bodian") || item?.lyricsText?.isNotBlank() == true) {
             lyricsLoading = true
             val list = withContext(Dispatchers.IO) {
                 when {
                     item?.source == "musicfree" -> Platforms.parseLrc(MusicFreeEngine.lyric(context, item.extraId))
                     item?.source == "bilibili" -> Bilibili.lyrics(item.extraId)
                     item?.source == "kugou" || item?.source == "kugou_concept" -> Platforms.kugouLyrics(engine.currentTitle, engine.currentArtist, item.extraId, engine.durationMs)
+                    item?.source == "bodian" -> Bodian.lyrics(item.extraId)
                     item?.source == "kuwo" -> Platforms.kuwoLyrics(item.extraId, engine.currentTitle, engine.currentArtist)
                     item?.source == "soda" -> Platforms.sodaLyrics(item.extraId)
                     item?.lyricsText?.isNotBlank() == true -> Platforms.parseLrc(item.lyricsText)
@@ -18071,7 +18222,7 @@ fun NowPlayingScreen(
                         CircularProgressIndicator(color = if (flow) Color.White else VinylOrange)
                     }
                     lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(if (songId == null && qqMid.isBlank() && currentQueueItem?.source !in listOf("bilibili", "kugou", "kugou_concept", "kuwo", "soda")) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
+                        Text(if (songId == null && qqMid.isBlank() && currentQueueItem?.source !in listOf("bilibili", "kugou", "kugou_concept", "kuwo", "soda", "bodian")) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
                     }
                     else -> {
                         val lyricSongKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|")
@@ -18450,7 +18601,7 @@ fun NowPlayingScreen(
                                     CircularProgressIndicator(color = if (flow) Color.White else VinylOrange)
                                 }
                                 lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(if (songId == null && qqMid.isBlank() && currentQueueItem?.source !in listOf("bilibili", "kugou", "kugou_concept", "kuwo", "soda")) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
+                                    Text(if (songId == null && qqMid.isBlank() && currentQueueItem?.source !in listOf("bilibili", "kugou", "kugou_concept", "kuwo", "soda", "bodian")) "本地歌曲暂无歌词" else "暂无歌词", color = playerSubColor, fontSize = 16.sp)
                                 }
                                 else -> {
                                     val lyricSongKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|")
@@ -20199,9 +20350,10 @@ fun NowPlayingScreen(
                 val isKugou = currentSource == "kugou" || currentSource == "kugou_concept"
                 val isKuwo = currentSource == "kuwo"
                 val isSoda = currentSource == "soda"
+                val isBodian = currentSource == "bodian"
                 val isWeb = currentSource == "apple" || currentSource == "youtube" || currentSource == "spotify"
                 val isLocal = engine.currentNeteaseId == null && engine.currentQqMid.isBlank() &&
-                    currentSource !in listOf("bilibili", "kugou", "kugou_concept", "kuwo", "soda", "apple", "youtube", "spotify")
+                    currentSource !in listOf("bilibili", "kugou", "kugou_concept", "kuwo", "soda", "bodian", "apple", "youtube", "spotify")
                 val pluginName = engine.qualityLabel.removePrefix("插件 · ").substringBeforeLast(" ").ifBlank { "插件" }
                 val sheetTitle = when {
                     isPlugin -> "插件音质选择-$pluginName"
@@ -20210,6 +20362,7 @@ fun NowPlayingScreen(
                     isKugou -> platformLabel(currentSource) + "音质"
                     isKuwo -> "酷我音质"
                     isSoda -> "汽水音乐音质"
+                    isBodian -> "波点音乐音质"
                     isWeb -> platformLabel(currentSource) + "音质"
                     isLocal -> "本地音质"
                     isQq -> "QQ音乐音质选择"
@@ -20237,6 +20390,9 @@ fun NowPlayingScreen(
                     )
                     isSoda -> listOf(
                         QualityOption("汽", engine.qualityLabel.ifBlank { "汽水音乐" }, "soda", true)
+                    )
+                    isBodian -> listOf(
+                        QualityOption("波", engine.qualityLabel.ifBlank { "波点音乐" }, "bodian", true)
                     )
                     isWeb -> listOf(
                         QualityOption(
