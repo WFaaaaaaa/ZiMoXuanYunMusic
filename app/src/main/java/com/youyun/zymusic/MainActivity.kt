@@ -6040,448 +6040,7 @@ fun HomeScreen(
         if (categories.isNotEmpty() && activeCategory != null) {
             item(key = "home-categories") {
                 HomeSectionTitle("按心情选歌单", "风格、场景与流派分类")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(categories, key = { index, item -> index.toString() + "-" + item.first }) { _, (title, _) ->
-                        HomeFilterChip(
-                            homeShortTitle(title),
-                            activeCategory.first == title
-                        ) { selectedCategory = title }
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                activeCategory.second.take(9).chunked(3).forEach { row ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    ) {
-                        row.forEach { playlist ->
-                            Box(modifier = Modifier.weight(1f)) {
-                                HomePlaylistCard(playlist, widthDp = 0) { onPlaylist(playlist) }
-                            }
-                        }
-                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
-            }
-        }
-        itemsIndexed(extraSections, key = { index, item -> "extra-" + index + "-" + item.first }) { _, (title, list) ->
-            HomeSectionTitle(homeShortTitle(title), platformLabel(list.first().source))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(
-                    list.take(10),
-                    key = { it.source + ":" + it.id + ":" + it.extraId }
-                ) { playlist ->
-                    HomePlaylistCard(playlist) { onPlaylist(playlist) }
-                }
-            }
-        }
-        if (sectionSnapshot.isEmpty()) {
-            item(key = "home-loading") {
-                if (sectionsLoading || recommended.isEmpty()) {
-                    Text("歌单加载中…", color = Muted, modifier = Modifier.padding(vertical = 24.dp))
-                }
-            }
-        }
-        item(key = "home-bottom") { Spacer(Modifier.height(20.dp)) }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PlaylistsScreen(
-    playlists: List<NeteasePlaylist>,
-    collectedPlaylists: List<NeteasePlaylist> = emptyList(),
-    recommended: List<NeteasePlaylist>,
-    favoriteTracks: List<SavedTrack> = emptyList(),
-    recentTracks: List<SavedTrack>,
-    engine: PlayerEngine,
-    loggedIn: Boolean,
-    loading: Boolean,
-    cookie: String = "",
-    qqCookie: String = "",
-    onToggleFavoriteTrack: (NeteaseTrack) -> Unit = {},
-    onSearch: () -> Unit,
-    onPlaylist: (NeteasePlaylist) -> Unit,
-    onOpenCustom: (String) -> Unit = {},
-    onOpenFavorites: () -> Unit = {},
-    onOpenRecent: () -> Unit = {},
-    onLogin: () -> Unit,
-    onRefreshRecommended: () -> Unit,
-    onToast: (String) -> Unit = {}
-) {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-    val scope = rememberCoroutineScope()
-    var localQuery by rememberSaveable { mutableStateOf("") }
-    var searchOpen by remember { mutableStateOf(false) }
-    var platformFilter by remember { mutableStateOf("all") }
-    var filterMenuOpen by remember { mutableStateOf(false) }
-    var sortMenuOpen by remember { mutableStateOf(false) }
-    var sortMode by remember { mutableStateOf("default") }
-    var multiSelect by remember { mutableStateOf(false) }
-    val selectedPlaylistKeys = remember { mutableStateListOf<String>() }
-    var confirmDeletePlaylists by remember { mutableStateOf(false) }
-    var showMultiOps by remember { mutableStateOf(false) }
-    var showHiddenSheet by remember { mutableStateOf(false) }
-    LaunchedEffect(multiSelect) { UiState.multiSelectActive = multiSelect }
-    DisposableEffect(Unit) { onDispose { UiState.multiSelectActive = false } }
-    var randomSeed by remember { mutableIntStateOf(0) }
-    var showNewDialog by remember { mutableStateOf(false) }
-    var showImportDialog by remember { mutableStateOf(false) }
-    var customNames by remember { mutableStateOf(loadCustomPlaylistNames(prefs)) }
-    var pinnedKeys by remember { mutableStateOf<Set<String>>(loadPrefStringSet(prefs, "pinned_playlists")) }
-    var hiddenKeys by remember { mutableStateOf<Set<String>>(loadPrefStringSet(prefs, "hidden_playlists")) }
-    var nameOverrides by remember { mutableStateOf<Map<String, String>>(loadPrefStringMap(prefs, "playlist_name_overrides")) }
-    var coverOverrides by remember { mutableStateOf<Map<String, String>>(loadPrefStringMap(prefs, "playlist_cover_overrides")) }
-    var opsKind by remember { mutableStateOf("") }
-    var opsPlaylist by remember { mutableStateOf<NeteasePlaylist?>(null) }
-    var opsCustomName by remember { mutableStateOf<String?>(null) }
-    var renameTarget by remember { mutableStateOf(false) }
-    var pendingOpsCover by remember { mutableStateOf<Bitmap?>(null) }
-    fun opsKey(): String = when (opsKind) {
-        "recent" -> "recent"
-        "fav" -> "fav"
-        "custom" -> "custom:" + opsCustomName.orEmpty()
-        else -> (opsPlaylist?.source ?: "") + ":" + (opsPlaylist?.id ?: 0L)
-    }
-    fun opsTitle(): String = when (opsKind) {
-        "recent" -> nameOverrides["recent"] ?: "最近播放"
-        "fav" -> nameOverrides["fav"] ?: "喜欢的歌曲"
-        "custom" -> opsCustomName.orEmpty()
-        else -> opsPlaylist?.let { nameOverrides[it.source + ":" + it.id] ?: it.name }.orEmpty()
-    }
-    fun opsCover(): String = when (opsKind) {
-        "recent" -> coverOverrides["recent"] ?: recentTracks.firstOrNull()?.coverUrl.orEmpty()
-        "fav" -> coverOverrides["fav"] ?: favoriteTracks.firstOrNull()?.coverUrl.orEmpty()
-        "custom" -> opsCustomName?.let { customPlaylistCoverPath(prefs, it).ifBlank { loadCustomPlaylistTracks(prefs, it).firstOrNull()?.coverUrl.orEmpty() } }.orEmpty()
-        else -> opsPlaylist?.let { coverOverrides[it.source + ":" + it.id] ?: it.coverUrl }.orEmpty()
-    }
-    val opsCoverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val bitmap = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                            ?: return@runCatching null
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        var sample = 1
-                        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-                    }.getOrNull()
-                }
-                if (bitmap != null) pendingOpsCover = bitmap else onToast("封面读取失败，换张图片试试")
-            }
-        }
-    }
-    val playlistVersion = UiState.playlistVersion
-    LaunchedEffect(playlistVersion) { customNames = loadCustomPlaylistNames(prefs) }
-    val allPlaylists = (playlists + collectedPlaylists)
-        .distinctBy { it.source + ":" + it.id }
-    val filteredOwn = allPlaylists.filter {
-        (platformFilter == "all" || it.source == platformFilter) && (it.source + ":" + it.id) !in hiddenKeys
-    }
-    val sortedOwnBase = when (sortMode) {
-        "name" -> filteredOwn.sortedBy { (nameOverrides[it.source + ":" + it.id] ?: it.name).lowercase() }
-        "count" -> filteredOwn.sortedByDescending { it.trackCount }
-        else -> filteredOwn
-    }
-    val sortedOwn = sortedOwnBase.sortedByDescending { (it.source + ":" + it.id) in pinnedKeys }
-    val customVisible = (if (platformFilter == "all" || platformFilter == "local") customNames else emptyList())
-        .filter { "custom:$it" !in hiddenKeys }
-        .sortedByDescending { "custom:$it" in pinnedKeys }
-    val showFavorites = (platformFilter == "all" || platformFilter == "local")
-    val showRecent = (platformFilter == "all" || platformFilter == "local")
-    val totalCount = sortedOwn.size + customVisible.size + (if (showFavorites) 1 else 0) + (if (showRecent) 1 else 0)
-    val randomPlaylist = remember(sortedOwn, randomSeed) {
-        if (sortedOwn.isEmpty()) null
-        else sortedOwn[(randomSeed * 7919).mod(sortedOwn.size.coerceAtLeast(1))]
-    }
-
-    fun playPlaylist(playlist: NeteasePlaylist) {
-        scope.launch {
-            val list = runCatching {
-                withContext(Dispatchers.IO) {
-                    when (playlist.source) {
-                        "qq" -> if (playlist.extraId.startsWith("hub:")) QqMusic.hubTracks(playlist.extraId, qqCookie.ifBlank { null }) else QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
-                        "kugou" -> if (playlist.extraId.startsWith("hub:")) Platforms.kugouHubTracks(playlist.extraId) else Platforms.kugouPlaylistTracks(playlist.id)
-                        "kuwo" -> if (playlist.extraId.startsWith("hub:")) Platforms.kuwoHubTracks(playlist.extraId) else Platforms.kuwoPlaylistTracks(playlist.id)
-                        "bilibili" -> if (playlist.extraId.startsWith("hub:")) Bilibili.hubTracks(playlist.extraId) else Bilibili.fetchFavTracks(playlist.id)
-                        "apple" -> if (playlist.extraId.startsWith("hub:")) AppleMusic.hubTracks(playlist.extraId) else AppleMusic.playlistTracks(context, playlist.extraId)
-                        "youtube" -> if (playlist.extraId.startsWith("hub:")) YouTubeMusic.hubTracks(playlist.extraId) else YouTubeMusic.playlistTracks(playlist.extraId)
-                        "spotify" -> if (playlist.extraId.startsWith("hub:")) Spotify.hubTracks(context, playlist.extraId) else Spotify.playlistTracks(context, playlist.extraId)
-                        "soda" -> Platforms.sodaPlaylistTracks(playlist.extraId)
-                        else -> if (playlist.extraId.startsWith("hub:")) Netease.hubTracks(playlist.extraId, cookie.ifBlank { null }) else Netease.fetchPlaylistTracks(playlist.id, cookie)
-                    }
-                }
-            }.getOrDefault(emptyList())
-            if (list.isEmpty()) onToast("这个歌单暂时没有拿到歌曲")
-            else engine.playQueue(list.map { it.toQueueItem() }, 0)
-        }
-    }
-
-    if (opsKind.isNotBlank()) {
-        ModalBottomSheet(
-            onDismissRequest = { opsKind = "" },
-            containerColor = CardBg,
-            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-            tonalElevation = 0.dp
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CoverImage(opsCover(), Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(opsTitle(), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            when (opsKind) {
-                                "recent" -> "本地歌单 · ${recentTracks.size} 首"
-                                "fav" -> "本地歌单 · ${favoriteTracks.size} 首"
-                                "custom" -> "本地歌单 · ${opsCustomName?.let { loadCustomPlaylistTracks(prefs, it).size } ?: 0} 首"
-                                else -> "${platformLabel(opsPlaylist?.source ?: "")} · ${opsPlaylist?.trackCount ?: 0} 首"
-                            },
-                            color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = { opsKind = "" }) {
-                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
-                Spacer(Modifier.height(6.dp))
-                val pinned = opsKey() in pinnedKeys
-                listOf(
-                    Triple(Icons.Outlined.PlayArrow, "播放") {
-                        when (opsKind) {
-                            "recent" -> if (recentTracks.isEmpty()) onToast("还没有最近播放") else engine.playQueue(recentTracks.map { it.toQueueItem() }, 0)
-                            "fav" -> if (favoriteTracks.isEmpty()) onToast("还没有喜欢的歌曲") else engine.playQueue(favoriteTracks.map { it.toQueueItem() }, 0)
-                            "custom" -> {
-                                val list = opsCustomName?.let { loadCustomPlaylistTracks(prefs, it) }.orEmpty()
-                                if (list.isEmpty()) onToast("这个歌单还没有歌曲") else engine.playQueue(list.map { it.toQueueItem() }, 0)
-                            }
-                            else -> opsPlaylist?.let { playPlaylist(it) }
-                        }
-                        opsKind = ""
-                    },
-                    Triple(Icons.Outlined.PushPin, if (pinned) "取消置顶" else "置顶歌单") {
-                        val key = opsKey()
-                        pinnedKeys = if (pinned) pinnedKeys - key else pinnedKeys + key
-                        savePrefStringSet(prefs, "pinned_playlists", pinnedKeys)
-                        onToast(if (pinned) "已取消置顶" else "已置顶歌单")
-                        opsKind = ""
-                    },
-                    Triple(Icons.Outlined.Image, "修改封面") {
-                        opsCoverPicker.launch("image/*")
-                    },
-                    Triple(Icons.Outlined.Edit, "重命名") {
-                        renameTarget = true
-                    }
-                ).forEach { (icon, label, action) ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { action() }.padding(vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(18.dp))
-                        Text(label, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    }
-                }
-                if (opsKind != "fav" && opsKind != "recent") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            when (opsKind) {
-                                "custom" -> {
-                                    val name = opsCustomName.orEmpty()
-                                    deleteCustomPlaylist(prefs, name)
-                                    customNames = loadCustomPlaylistNames(prefs)
-                                    pinnedKeys = loadPrefStringSet(prefs, "pinned_playlists")
-                                    hiddenKeys = loadPrefStringSet(prefs, "hidden_playlists")
-                                    nameOverrides = loadPrefStringMap(prefs, "playlist_name_overrides")
-                                    coverOverrides = loadPrefStringMap(prefs, "playlist_cover_overrides")
-                                    onToast("已删除歌单「$name」")
-                                }
-                                else -> {
-                                    hiddenKeys = hiddenKeys + opsKey()
-                                    savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
-                                    onToast("已删除歌单「${opsTitle()}」")
-                                }
-                            }
-                            opsKind = ""
-                        }.padding(vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(18.dp))
-                        Text("删除", color = Color(0xFFE5484D), fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    }
-                }
-                Spacer(Modifier.height(18.dp))
-            }
-        }
-    }
-    if (renameTarget) {
-        var newName by remember(opsKind, opsCustomName, opsPlaylist?.id) { mutableStateOf(opsTitle()) }
-        ZyAlertDialog(
-            icon = Icons.Outlined.Edit,
-            title = "重命名歌单",
-            confirmText = "保存",
-            dismissText = "取消",
-            onDismissRequest = { renameTarget = false },
-            onConfirm = {
-                val trimmed = newName.trim()
-                when {
-                    trimmed.isBlank() -> onToast("先输入歌单名称")
-                    opsKind == "custom" -> {
-                        val old = opsCustomName.orEmpty()
-                        if (trimmed == old) renameTarget = false
-                        else if (renameCustomPlaylist(prefs, old, trimmed)) {
-                            if ("custom:$old" in pinnedKeys) {
-                                pinnedKeys = pinnedKeys - "custom:$old" + "custom:$trimmed"
-                                savePrefStringSet(prefs, "pinned_playlists", pinnedKeys)
-                            }
-                            customNames = loadCustomPlaylistNames(prefs)
-                            opsCustomName = trimmed
-                            renameTarget = false
-                            onToast("已重命名为「$trimmed」")
-                        } else onToast("已经有这个歌单了")
-                    }
-                    else -> {
-                        nameOverrides = nameOverrides + (opsKey() to trimmed)
-                        savePrefStringMap(prefs, "playlist_name_overrides", nameOverrides)
-                        renameTarget = false
-                        onToast("已重命名为「$trimmed」")
-                    }
-                }
-            }
-        ) {
-            OutlinedTextField(
-                value = newName, onValueChange = { newName = it },
-                placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
-                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-    pendingOpsCover?.let { bitmap ->
-        CoverCropDialog(
-            bitmap = bitmap,
-            onDismiss = { pendingOpsCover = null },
-            onConfirm = { cropped ->
-                scope.launch {
-                    val savedPath = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val file = File(context.filesDir, "playlist_cover_" + opsKey().hashCode().toString() + "_" + System.currentTimeMillis() + ".jpg")
-                            file.outputStream().use { cropped.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-                            file.absolutePath
-                        }.getOrDefault("")
-                    }
-                    pendingOpsCover = null
-                    if (savedPath.isNotBlank()) {
-                        if (opsKind == "custom") {
-                            saveCustomPlaylistCover(prefs, opsCustomName.orEmpty(), savedPath)
-                            customNames = loadCustomPlaylistNames(prefs)
-                        } else {
-                            coverOverrides = coverOverrides + (opsKey() to savedPath)
-                            savePrefStringMap(prefs, "playlist_cover_overrides", coverOverrides)
-                        }
-                        onToast("已修改封面")
-                    } else onToast("封面保存失败，换张图片试试")
-                }
-            }
-        )
-    }
-    if (showNewDialog) {
-        var name by remember { mutableStateOf("") }
-        ZyAlertDialog(
-            icon = Icons.Outlined.LibraryMusic,
-            title = "新建歌单", hero = true,
-            confirmText = "创建",
-            dismissText = "取消",
-            onDismissRequest = { showNewDialog = false },
-            onConfirm = {
-                    val trimmed = name.trim()
-                    if (trimmed.isBlank()) {
-                        onToast("先输入歌单名称")
-                    } else if (trimmed in customNames) {
-                        onToast("已经有这个歌单了")
-                    } else {
-                        addTracksToCustomPlaylist(prefs, trimmed, emptyList())
-                        customNames = loadCustomPlaylistNames(prefs)
-                        showNewDialog = false
-                        onToast("已新建歌单「$trimmed」")
-                    }
-            }
-        ) {
-                OutlinedTextField(
-                    value = name, onValueChange = { name = it },
-                    placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
-                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
-                )
-        }
-    }
-    if (showImportDialog) {
-        var link by remember { mutableStateOf("") }
-        ZyAlertDialog(
-            icon = Icons.Filled.Download,
-            title = "导入歌单",
-            confirmText = "导入",
-            dismissText = "取消",
-            onDismissRequest = { showImportDialog = false },
-            onConfirm = {
-                scope.launch {
-                    val text = withContext(Dispatchers.IO) { Netease.expandShareLink(link.trim()) }
-                    val qqSongMid = Regex("""(?:songDetail/|songmid=)([A-Za-z0-9]{10,})""").find(text)
-                        ?.groupValues?.get(1)
-                    val neteaseSongId = Regex("""(?:song\?id=|song/)(\d+)""").find(text)
-                        ?.groupValues?.get(1)?.toLongOrNull()
-                    when {
-                        Bilibili.isBiliLink(text) || qqSongMid != null || neteaseSongId != null -> {
-                            scope.launch {
-                                val imported = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        when {
-                                            Bilibili.isBiliLink(text) -> Bilibili.fetchTracks(text)
-                                            qqSongMid != null -> listOfNotNull(QqMusic.fetchSongDetail(qqSongMid))
-                                            else -> listOfNotNull(
-                                                Netease.fetchSongDetail(neteaseSongId!!, cookie.ifBlank { null })
-                                            )
-                                        }
-                                    }.getOrDefault(emptyList())
-                                }
-                                if (imported.isEmpty()) {
-                                    onToast("没认出这个链接，或拿不到歌曲，换个分享链接试试")
-                                } else {
-                                    val targetName = if (Bilibili.isBiliLink(text)) "哔哩哔哩导入" else "链接导入"
-                                    val added = addTracksToCustomPlaylist(
-                                        prefs, targetName,
-                                        imported.map { it.toQueueItem().toSavedTrack() }
-                                    )
-                                    customNames = loadCustomPlaylistNames(prefs)
-                                    showImportDialog = false
-                                    onToast(if (added > 0) "已导入 $added 首到「$targetName」" else "这些歌已经在「$targetName」里了")
-                                    onOpenCustom(targetName)
-                                }
-                            }
-                        }
-                        else -> {
-                            val id = Regex("""(?:id=|playlist/|disstid=)(\d+)""").find(text)?.groupValues?.get(1)?.toLongOrNull()
-                                ?: text.toLongOrNull()
-                            if (id == null || id <= 0) {
-                                onToast("没认出歌单 ID，换个链接试试")
-                            } else {
-                                val source = if (text.contains("qq.com") || text.contains("disstid")) "qq" else "netease"
-                                showImportDialog = false
-                                onPlaylist(NeteasePlaylist(id, "导入歌单", "", 0, 0L, source = source))
-                            }
-                        }
-                    }
-                }
-            }
-        ) {
-                Column {
-                    Text("粘贴网易云 / QQ 音乐歌单链接、单曲链接，或哔哩哔哩分享链接", color = Muted, fontSize = 13.sp)
-                    Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = link, onValueChange = { link = it },
                         placeholder = { Text("歌单链接或 ID", style = searchFieldTextStyle(16.sp)) }, singleLine = false,
@@ -11280,6 +10839,11 @@ private fun QualityPlatformCard(
     }
 }
 
+
+private fun dynamicCoverUri(value: String): Uri =
+    if (value.startsWith("http://") || value.startsWith("https://")) Uri.parse(value)
+    else Uri.fromFile(java.io.File(value))
+
 @Composable
 private fun EqualizerSettingsContent(
     eqMode: String = "system",
@@ -11345,6 +10909,64 @@ private fun EqualizerSettingsContent(
     }
     val gains = List(frequencies.size) { presetGains.getOrElse(it) { 0 } }
     val presetName = DspEqState.presets.firstOrNull { it.first == effect }?.second ?: "原声"
+    SectionTitle("音效预设")
+    val presetSummaries = mapOf(
+        "original" to "原始声音，不做修饰", "pop" to "人声靠前，流行耐听", "rock" to "乐器厚度，冲击更足",
+        "classical" to "保留动态，层次分明", "vocal" to "突出人声，清晰靠前", "bass" to "低频下潜，重低音感",
+        "jazz" to "温暖中频，氛围微醺", "blues" to "厚实中低，略带粗粝", "electronic" to "低频饱满，声场开阔",
+        "dance" to "节奏强劲，舞池感", "hiphop" to "低频律动，人声有力", "acoustic" to "原木质感，弦乐细节",
+        "piano" to "琴键触感，泛音保留", "treble" to "高频清亮，空气感足", "custom" to "手动调节，专属你的声音"
+    )
+    val presetCards = if (dsp) DspEqState.presets.map { Triple(it.first, it.second, it.third) }
+        else listOf(
+            Triple("original", "原声", listOf(0, 0, 0, 0, 0)), Triple("pop", "流行", listOf(2, 4, 6, 4, 2)),
+            Triple("rock", "摇滚", listOf(6, 3, -1, 3, 6)), Triple("classical", "古典", listOf(4, 3, 1, 3, 5)),
+            Triple("vocal", "人声", listOf(-2, 2, 6, 5, 1)), Triple("bass", "重低音", listOf(8, 6, 2, 0, -1)),
+            Triple("custom", "自定义", eqGains)
+        )
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        items(presetCards, key = { it.first }) { (value, label, cardGains) ->
+            val selected = effect == value
+            Surface(
+                color = if (selected) SoftBlue else CardBg,
+                shape = RoundedCornerShape(22.dp),
+                border = if (selected) BorderStroke(2.dp, VinylOrange) else BorderStroke(1.dp, Muted.copy(alpha = 0.18f)),
+                modifier = Modifier.width(138.dp).height(132.dp).clickable { onEffectChange(value) }
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.GraphicEq, contentDescription = null,
+                            tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.weight(1f))
+                        if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "已选择",
+                            tint = VinylOrange, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Canvas(modifier = Modifier.fillMaxWidth().height(34.dp)) {
+                        val w = size.width; val h = size.height; val midY = h / 2f
+                        drawLine(Muted.copy(alpha = 0.25f), Offset(0f, midY), Offset(w, midY), strokeWidth = 1.5f)
+                        val pts = cardGains.mapIndexed { i, g ->
+                            Offset(if (cardGains.size == 1) w / 2f else w * i / (cardGains.size - 1),
+                                midY - g.toFloat() / range * (h / 2f - 3f))
+                        }
+                        val path = androidx.compose.ui.graphics.Path()
+                        pts.forEachIndexed { i, pt ->
+                            if (i == 0) path.moveTo(pt.x, pt.y) else {
+                                val prev = pts[i - 1]; val cx = (prev.x + pt.x) / 2f
+                                path.cubicTo(cx, prev.y, cx, pt.y, pt.x, pt.y)
+                            }
+                        }
+                        drawPath(path, color = if (selected) VinylOrange else Muted,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.5f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(label, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                    Text(presetSummaries[value] ?: "自研 DSP 预设", color = Muted, fontSize = 11.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(18.dp))
     SectionTitle(if (dsp) "自研 DSP 均衡器" else "系统均衡器")
     Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -11463,7 +11085,13 @@ private fun EqualizerSettingsContent(
                     val defaults = listOf(100, 0, 0, 0, 0, 0)
                     val value = eqExtras.getOrElse(index) { defaults[index] }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(label, color = Ink, fontSize = 13.sp, modifier = Modifier.width(86.dp))
+                        Column(modifier = Modifier.width(92.dp)) {
+                            Text(label, color = Ink, fontSize = 13.sp)
+                            Text(when (index) {
+                                0 -> "声场宽窄"; 1 -> "耳机更自然"; 2 -> "模拟暖感"
+                                3 -> "压住大动态"; 4 -> "左右声道"; else -> "整体电平"
+                            }, color = Muted, fontSize = 10.sp)
+                        }
                         Slider(
                             value = value.toFloat(),
                             onValueChange = { v ->
@@ -15068,25 +14696,31 @@ fun NowPlayingScreen(
                 CoverImage(engine.currentCover, Modifier.fillMaxSize(), large = large)
                 AndroidView(
                     factory = { ctx ->
-                        android.view.SurfaceView(ctx).apply {
+                        android.view.TextureView(ctx).apply {
                             alpha = 0f
+                            isOpaque = false
                             val exo = ExoPlayer.Builder(ctx).build()
                             tag = exo
                             exo.volume = 0f
-                            exo.repeatMode = Player.REPEAT_MODE_OFF
-                            exo.setVideoSurfaceView(this)
+                            exo.repeatMode = Player.REPEAT_MODE_ONE
+                            exo.setVideoTextureView(this)
+                            var retries = 0
                             exo.addListener(object : Player.Listener {
-                                override fun onRenderedFirstFrame() {
-                                    alpha = 1f
-                                }
-                                override fun onPlaybackStateChanged(state: Int) {
-                                    if (state == Player.STATE_ENDED) videoDone = true
-                                }
+                                override fun onRenderedFirstFrame() { alpha = 1f; retries = 0 }
                                 override fun onPlayerError(error: PlaybackException) {
-                                    videoDone = true
+                                    if (retries < 3) {
+                                        retries++
+                                        alpha = 0f
+                                        postDelayed({
+                                            runCatching {
+                                                exo.setMediaItem(MediaItem.fromUri(dynamicCoverUri(url)))
+                                                exo.prepare(); exo.playWhenReady = true
+                                            }
+                                        }, 700L * retries)
+                                    } else videoDone = true
                                 }
                             })
-                            exo.setMediaItem(MediaItem.fromUri(url))
+                            exo.setMediaItem(MediaItem.fromUri(dynamicCoverUri(url)))
                             exo.prepare()
                             exo.playWhenReady = true
                         }
@@ -15094,15 +14728,16 @@ fun NowPlayingScreen(
                     update = { view ->
                         val exo = view.tag as? ExoPlayer
                         val current = exo?.currentMediaItem?.localConfiguration?.uri?.toString()
-                        if (exo != null && current != url) {
+                        if (exo != null && current != dynamicCoverUri(url).toString()) {
                             view.alpha = 0f
-                            exo.setMediaItem(MediaItem.fromUri(url))
+                            exo.repeatMode = Player.REPEAT_MODE_ONE
+                            exo.setMediaItem(MediaItem.fromUri(dynamicCoverUri(url)))
                             exo.prepare()
                             exo.playWhenReady = true
                         }
                     },
                     onRelease = { view ->
-                        (view.tag as? ExoPlayer)?.release()
+                        (view.tag as? ExoPlayer)?.let { it.setVideoTextureView(null); it.release() }
                         view.tag = null
                     },
                     modifier = Modifier.fillMaxSize()

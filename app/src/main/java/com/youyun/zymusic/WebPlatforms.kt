@@ -15,7 +15,14 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import java.nio.ByteBuffer
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -223,7 +230,12 @@ object AppleMusic {
     fun dynamicCoverUrl(context: Context, title: String, artist: String, album: String): String? {
         val cachePrefs = context.getSharedPreferences("dynamic_cover_cache", Context.MODE_PRIVATE)
         val cacheKey = (artist.trim().lowercase() + "|" + album.ifBlank { title }.trim().lowercase())
-        cachePrefs.getString(cacheKey, null)?.let { return it.ifBlank { null } }
+        cachePrefs.getString(cacheKey, null)?.let { cached ->
+            if (cached.isBlank()) return null
+            if (cached.startsWith("http")) return cached
+            val f = File(cached)
+            if (f.isFile && f.length() > 0L) return cached
+        }
         val queries = listOf(
             listOf(artist, album).filter { it.isNotBlank() }.joinToString(" "),
             listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
@@ -255,8 +267,166 @@ object AppleMusic {
                 }
             }
         }
-        cachePrefs.edit().putString(cacheKey, found.orEmpty()).apply()
-        return found
+        val local = found?.let { downloadDynamicCover(context, cacheKey, it) }
+        val result = local ?: found
+        cachePrefs.edit().putString(cacheKey, result.orEmpty()).apply()
+        return result
+    }
+
+
+    private fun fetchBytesText(url: String): String? = runCatching {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 8000; conn.readTimeout = 12000
+        conn.setRequestProperty("User-Agent", UA)
+        val code = conn.responseCode
+        val text = if (code in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else null
+        conn.disconnect(); text
+    }.getOrNull()
+
+    private fun playlistAttr(line: String, name: String): String? {
+        val m = Regex("(?:^|[:,])" + Regex.escape(name) + "=\"([^\"]*)\"|(?:^|[:,])" + Regex.escape(name) + "=([^,]*)").find(line) ?: return null
+        return (m.groupValues[1].ifBlank { m.groupValues[2] }).trim().ifBlank { null }
+    }
+
+    private fun downloadDynamicCover(context: Context, cacheKey: String, masterUrl: String): String? {
+        if (!masterUrl.contains(".m3u8")) return null
+        repeat(3) { attempt ->
+            runCatching {
+                val master = fetchBytesText(masterUrl) ?: error("master")
+                var bestUrl: String? = null; var bestSide = 0; var bestBw = Long.MAX_VALUE
+                val lines = master.lines()
+                for (i in 0 until lines.size - 1) {
+                    val line = lines[i].trim()
+                    if (!line.startsWith("#EXT-X-STREAM-INF:")) continue
+                    val codecs = playlistAttr(line, "CODECS") ?: continue
+                    if (!codecs.startsWith("avc1")) continue
+                    val range = playlistAttr(line, "VIDEO-RANGE")
+                    if (range != null && range != "SDR") continue
+                    val res = playlistAttr(line, "RESOLUTION") ?: continue
+                    val wh = res.split('x'); if (wh.size != 2) continue
+                    val w = wh[0].toIntOrNull() ?: 0; val h = wh[1].toIntOrNull() ?: 0
+                    val side = maxOf(w, h); if (side <= 0 || side > 1080) continue
+                    val bw = playlistAttr(line, "BANDWIDTH")?.toLongOrNull() ?: Long.MAX_VALUE
+                    if (side > bestSide || (side == bestSide && bw < bestBw)) {
+                        bestUrl = URL(URL(masterUrl), lines[i + 1].trim()).toString(); bestSide = side; bestBw = bw
+                    }
+                }
+                val variant = bestUrl ?: error("variant")
+                val media = fetchBytesText(variant) ?: error("media")
+                var fileUrl: String? = null; var nextOffset = 0L; var pending: String? = null
+                val ranges = mutableListOf<Pair<Long, Long>>()
+                fun parseRange(spec: String?, fallback: Long): Pair<Long, Long>? {
+                    if (spec == null) return null
+                    val clean = spec.replace("\"", "").trim()
+                    val at = clean.indexOf('@')
+                    val len = (if (at < 0) clean else clean.substring(0, at)).trim().toLongOrNull() ?: return null
+                    val off = if (at < 0) fallback else clean.substring(at + 1).trim().toLongOrNull() ?: return null
+                    return if (len > 0 && off >= 0) off to len else null
+                }
+                for (raw in media.lines()) {
+                    val line = raw.trim()
+                    when {
+                        line.startsWith("#EXT-X-MAP:") -> {
+                            fileUrl = URL(URL(variant), playlistAttr(line, "URI") ?: error("map")).toString()
+                            val r = parseRange(playlistAttr(line, "BYTERANGE"), 0L) ?: error("maprange")
+                            ranges += r; nextOffset = r.first + r.second
+                        }
+                        line.startsWith("#EXT-X-BYTERANGE:") -> pending = line.removePrefix("#EXT-X-BYTERANGE:").trim()
+                        line.isNotEmpty() && !line.startsWith("#") -> {
+                            val uri = URL(URL(variant), line).toString()
+                            if (fileUrl == null) fileUrl = uri
+                            if (fileUrl != uri) error("multi")
+                            val r = parseRange(pending, nextOffset) ?: error("range")
+                            pending = null; ranges += r; nextOffset = r.first + r.second
+                        }
+                    }
+                }
+                val src = fileUrl ?: error("src")
+                if (ranges.isEmpty()) error("empty")
+                val dir = File(context.filesDir, "dynamic_cover").apply { mkdirs() }
+                val name = MessageDigest.getInstance("MD5").digest(cacheKey.toByteArray())
+                    .joinToString("") { "%02x".format(it) } + ".mp4"
+                val outFile = File(dir, name)
+                if (outFile.isFile && outFile.length() > 0L) return outFile.absolutePath
+                val frag = File(dir, "$name.frag"); val tmp = File(dir, "$name.tmp")
+                try {
+                    var total = 0L
+                    FileOutputStream(frag).use { os ->
+                        var i = 0
+                        while (i < ranges.size) {
+                            val from = ranges[i].first; var to = from + ranges[i].second; var j = i + 1
+                            while (j < ranges.size && ranges[j].first == to) { to += ranges[j].second; j++ }
+                            total += to - from; if (total > 40L * 1024 * 1024) error("big")
+                            val conn = URL(src).openConnection() as HttpURLConnection
+                            conn.connectTimeout = 8000; conn.readTimeout = 15000
+                            conn.setRequestProperty("User-Agent", UA)
+                            conn.setRequestProperty("Range", "bytes=$from-${to - 1}")
+                            val code = conn.responseCode
+                            if (code != 206 && !(code == 200 && from == 0L)) { conn.disconnect(); error("range $code") }
+                            var got = 0L; val want = to - from; val buf = ByteArray(65536)
+                            conn.inputStream.use { input ->
+                                while (got < want) {
+                                    val read = input.read(buf, 0, minOf(buf.size.toLong(), want - got).toInt())
+                                    if (read <= 0) break
+                                    os.write(buf, 0, read); got += read
+                                }
+                            }
+                            conn.disconnect()
+                            if (got != want) error("short")
+                            i = j
+                        }
+                    }
+                    remuxDynamicCover(frag, tmp)
+                    if (outFile.exists()) outFile.delete()
+                    if (!tmp.renameTo(outFile)) error("rename")
+                    trimDynamicCoverCache(dir, outFile)
+                    return outFile.absolutePath
+                } finally { frag.delete(); tmp.delete() }
+            }
+            if (attempt < 2) Thread.sleep(600L * (attempt + 1))
+        }
+        return null
+    }
+
+    private fun trimDynamicCoverCache(dir: File, keep: File) {
+        val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".mp4") }?.sortedBy { it.lastModified() } ?: return
+        var total = files.sumOf { it.length() }
+        for (f in files) {
+            if (total <= 256L * 1024 * 1024) break
+            if (f.absolutePath == keep.absolutePath) continue
+            total -= f.length(); f.delete()
+        }
+    }
+
+    private fun remuxDynamicCover(src: File, dst: File) {
+        val extractor = MediaExtractor(); var muxer: MediaMuxer? = null; var started = false
+        try {
+            extractor.setDataSource(src.path)
+            var track = -1
+            for (i in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME)
+                if (mime != null && mime.startsWith("video/avc")) { track = i; break }
+            }
+            if (track < 0) error("no track")
+            extractor.selectTrack(track)
+            val format = extractor.getTrackFormat(track)
+            muxer = MediaMuxer(dst.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val outTrack = muxer.addTrack(format); muxer.start(); started = true
+            val cap = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 4 * 1024 * 1024
+            val buffer = ByteBuffer.allocate(maxOf(cap, 1024 * 1024))
+            val info = MediaCodec.BufferInfo(); var origin = -1L; var samples = 0
+            while (true) {
+                buffer.clear(); val n = extractor.readSampleData(buffer, 0); if (n < 0) break
+                val t = extractor.sampleTime; if (origin < 0L) origin = t
+                val flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                info.set(0, n, maxOf(0L, t - origin), flags)
+                muxer.writeSampleData(outTrack, buffer, info); samples++; extractor.advance()
+            }
+            if (samples == 0) error("no samples")
+        } finally {
+            extractor.release()
+            if (muxer != null) { runCatching { if (started) muxer.stop() }; runCatching { muxer.release() } }
+        }
     }
 
     fun albumTracks(context: Context, albumId: String): List<NeteaseTrack> =
