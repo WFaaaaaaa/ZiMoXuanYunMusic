@@ -41,7 +41,8 @@ data class LxPluginInfo(
     val enabled: Boolean,
     val sourcesLabel: String = "",
     val sourcesJson: String = "",
-    val speedJson: String = ""
+    val speedJson: String = "",
+    val kind: String = "lx"
 )
 
 data class LxSpeedResult(
@@ -76,7 +77,8 @@ object LxPluginStore {
                     enabled = o.optBoolean("enabled", true),
                     sourcesLabel = o.optString("sourcesLabel"),
                     sourcesJson = o.optString("sourcesJson"),
-                    speedJson = o.optString("speedJson")
+                    speedJson = o.optString("speedJson"),
+                    kind = o.optString("kind").ifBlank { "lx" }
                 )
             }.filter { it.id.isNotBlank() && scriptFile(context, it.id).exists() }
         }.getOrDefault(emptyList())
@@ -90,7 +92,7 @@ object LxPluginStore {
                     .put("id", p.id).put("name", p.name).put("version", p.version)
                     .put("author", p.author).put("description", p.description)
                     .put("enabled", p.enabled).put("sourcesLabel", p.sourcesLabel).put("sourcesJson", p.sourcesJson)
-                    .put("speedJson", p.speedJson)
+                    .put("speedJson", p.speedJson).put("kind", p.kind)
             )
         }
         metaFile(context).writeText(arr.toString())
@@ -104,27 +106,35 @@ object LxPluginStore {
         require(clean.isNotBlank()) { "插件脚本为空" }
         require(clean.length <= 2 * 1024 * 1024) { "插件脚本过大（上限 2MB）" }
         require(!clean.trimStart().startsWith("<")) { "导入内容是网页不是脚本，请确认链接直达 .js 文件" }
+        val isMusicFree = clean.contains("module.exports") || clean.contains("exports.default") ||
+            (clean.contains("getMediaSource") && clean.contains("platform"))
         require(
-            clean.contains("@name") || clean.contains("EVENT_NAMES") || clean.contains("inited") ||
+            isMusicFree || clean.contains("@name") || clean.contains("EVENT_NAMES") || clean.contains("inited") ||
                 clean.contains("globalThis") || clean.contains("lx")
-        ) { "这不是洛雪音源插件脚本（缺少 lx 接口）" }
+        ) { "这不是洛雪或 MusicFree 插件脚本" }
         fun header(tag: String): String {
             val regex = Regex("""@""" + tag + """\s+([^\r\n*]+)""")
             return regex.find(clean.take(4000))?.groupValues?.getOrNull(1)?.trim().orEmpty()
         }
-        val name = header("name").ifBlank { "洛雪音源插件" }
+        fun mfField(field: String): String =
+            Regex(field + """\s*:\s*['"]([^'"]+)['"]""").find(clean.take(6000))?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val kind = if (isMusicFree) "mf" else "lx"
+        val name = if (isMusicFree) {
+            mfField("platform").ifBlank { header("name") }.ifBlank { "MusicFree 插件" }
+        } else header("name").ifBlank { "洛雪音源插件" }
         val plugins = list(context).toMutableList()
-        val existing = plugins.firstOrNull { it.name == name }
+        val existing = plugins.firstOrNull { it.name == name && it.kind == kind }
         val id = existing?.id ?: UUID.randomUUID().toString().replace("-", "")
         scriptFile(context, id).writeText(clean)
         val info = LxPluginInfo(
             id = id,
             name = name,
-            version = header("version"),
-            author = header("author"),
-            description = header("description"),
+            version = header("version").ifBlank { mfField("version") },
+            author = header("author").ifBlank { mfField("author") },
+            description = header("description").ifBlank { mfField("description") },
             enabled = existing?.enabled ?: true,
-            sourcesLabel = existing?.sourcesLabel.orEmpty()
+            sourcesLabel = existing?.sourcesLabel.orEmpty(),
+            kind = kind
         )
         if (existing != null) {
             plugins[plugins.indexOf(existing)] = info
@@ -179,7 +189,7 @@ object LxPluginEngine {
         musicInfo: JSONObject,
         preferQuality: String = "320k"
     ): LxPlayResult {
-        val plugins = withContext(Dispatchers.IO) { LxPluginStore.list(context).filter { it.enabled } }
+        val plugins = withContext(Dispatchers.IO) { LxPluginStore.list(context).filter { it.enabled && it.kind == "lx" } }
         if (plugins.isEmpty()) return LxPlayResult(null, "")
         val lxSource = if (platform == "qq") "tx" else "wy"
         val errors = mutableListOf<String>()

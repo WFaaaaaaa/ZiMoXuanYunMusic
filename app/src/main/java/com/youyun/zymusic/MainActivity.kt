@@ -941,6 +941,89 @@ fun searchFieldTextStyle(size: androidx.compose.ui.unit.TextUnit): androidx.comp
         )
     )
 
+private data class LxImportPlaylist(val name: String, val tracks: List<SavedTrack>, val skipped: Int)
+
+private fun parseLxPlaylistFile(text: String): List<LxImportPlaylist> {
+    fun parseTracks(arr: JSONArray?): Pair<List<SavedTrack>, Int> {
+        val tracks = mutableListOf<SavedTrack>()
+        var skipped = 0
+        if (arr == null) return tracks to skipped
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val title = o.optString("name").ifBlank { o.optString("title") }
+            if (title.isBlank()) { skipped++; continue }
+            val singer = o.optString("singer").ifBlank { o.optString("artist") }
+            val album = o.optString("albumName").ifBlank { o.optString("album") }
+            val cover = o.optString("img").ifBlank { o.optString("pic") }
+                .ifBlank { o.optString("artwork") }.replace("http://", "https://")
+            val interval = o.optString("interval")
+            val durationMs = when {
+                o.optLong("durationMs") > 0 -> o.optLong("durationMs")
+                interval.contains(":") -> {
+                    val parts = interval.split(":").mapNotNull { it.trim().toLongOrNull() }
+                    if (parts.size == 2) (parts[0] * 60 + parts[1]) * 1000
+                    else if (parts.size == 3) (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000 else 0L
+                }
+                else -> (o.optDouble("duration", 0.0) * 1000).toLong()
+            }
+            val songmid = o.optString("songmid").ifBlank { o.optString("id") }
+            val track = when (o.optString("source")) {
+                "wy", "netease" -> SavedTrack(
+                    title = title, artist = singer,
+                    neteaseId = songmid.toLongOrNull(), coverUrl = cover, album = album,
+                    source = "netease", durationMs = durationMs
+                )
+                "tx", "qq" -> SavedTrack(
+                    title = title, artist = singer, coverUrl = cover, album = album,
+                    qqMid = songmid, qqMediaMid = o.optString("strMediaMid"),
+                    source = "qq", durationMs = durationMs
+                )
+                "kg", "kugou" -> SavedTrack(
+                    title = title, artist = singer, coverUrl = cover, album = album,
+                    source = "kugou",
+                    extraId = o.optString("hash").ifBlank { songmid },
+                    durationMs = durationMs
+                )
+                "kw", "kuwo" -> SavedTrack(
+                    title = title, artist = singer, coverUrl = cover, album = album,
+                    source = "kuwo", extraId = songmid, durationMs = durationMs
+                )
+                else -> null
+            }
+            if (track == null || (track.neteaseId == null && track.qqMid.isBlank() && track.extraId.isBlank())) skipped++
+            else tracks.add(track)
+        }
+        return tracks to skipped
+    }
+    fun playlistOf(obj: JSONObject?, fallbackName: String): LxImportPlaylist? {
+        if (obj == null) return null
+        val list = obj.optJSONArray("list") ?: obj.optJSONArray("tracks") ?: obj.optJSONArray("songs")
+        if (list == null) return null
+        val (tracks, skipped) = parseTracks(list)
+        val name = obj.optString("name").ifBlank { fallbackName }
+        return LxImportPlaylist(name, tracks, skipped)
+    }
+    val trimmed = text.trim()
+    val root = runCatching { JSONObject(trimmed) }.getOrNull()
+    if (root == null) {
+        val arr = runCatching { JSONArray(trimmed) }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { playlistOf(arr.optJSONObject(it), "洛雪导入歌单") }
+            .filter { it.tracks.isNotEmpty() || it.skipped > 0 }
+    }
+    val data = root.optJSONObject("data") ?: root.optJSONObject("playList") ?: root
+    val out = mutableListOf<LxImportPlaylist>()
+    playlistOf(data.optJSONObject("loveList"), "我喜欢的音乐")?.let { out.add(it) }
+    playlistOf(data.optJSONObject("defaultList"), "默认列表")?.let { out.add(it) }
+    val userList = data.optJSONArray("userList") ?: data.optJSONArray("playlists") ?: data.optJSONArray("lists")
+    if (userList != null) {
+        for (i in 0 until userList.length()) {
+            playlistOf(userList.optJSONObject(i), "洛雪导入歌单")?.let { out.add(it) }
+        }
+    }
+    if (out.isEmpty()) playlistOf(data, "洛雪导入歌单")?.let { out.add(it) }
+    return out.filter { it.tracks.isNotEmpty() || it.skipped > 0 }
+}
+
 private fun platformLabel(source: String): String = when (source) {
     "qq" -> "QQ音乐"
     "kugou" -> "酷狗"
@@ -950,12 +1033,13 @@ private fun platformLabel(source: String): String = when (source) {
     "apple" -> "Apple Music"
     "youtube" -> "YouTube Music"
     "spotify" -> "Spotify"
+    "musicfree" -> "MusicFree"
     "local" -> "本地"
     else -> "网易云"
 }
 
 private val resultSourceOrder = listOf(
-    "netease", "qq", "kugou", "kuwo", "soda", "bilibili", "apple", "youtube", "spotify"
+    "netease", "qq", "kugou", "kuwo", "soda", "bilibili", "apple", "youtube", "spotify", "musicfree"
 )
 private val combinedResultSources = listOf("netease", "qq", "kugou", "kuwo", "soda")
 
@@ -1204,6 +1288,8 @@ object DownloadManager {
         val url = when {
             track.source == "qq" || track.qqMid.isNotBlank() ->
                 runCatching { QqMusic.fetchSongUrl(track.qqMid, track.qqMediaMid, qqCookie.ifBlank { null }, qqDlQuality).url }.getOrNull()
+            track.source == "musicfree" ->
+                runCatching { MusicFreeEngine.mediaSource(context, track.extraId, dlQuality).url }.getOrNull()
             track.source == "bilibili" ->
                 runCatching { Bilibili.playUrl(track.extraId).first }.getOrNull()
             track.source == "netease" && track.id > 0 ->
@@ -1716,6 +1802,7 @@ class PlayerEngine {
     var onNeedQqUrl: (suspend (String, String) -> QqPlayResult?)? = null
     var playSource: String = "official"
     var onNeedPluginUrl: (suspend (QueueItem) -> LxPlayResult?)? = null
+    var onNeedMusicFreeUrl: (suspend (QueueItem) -> LxPlayResult?)? = null
     var resumeAfterInterrupt: Boolean = true
     var simultaneousPlay: Boolean = false
     var keepAlive: Boolean = false
@@ -2501,6 +2588,16 @@ class PlayerEngine {
     }
 
     private suspend fun resolvePlayUrl(item: QueueItem, attempt: Int, excludeBuiltin: Boolean = false, onFailure: (String) -> Unit): String? {
+        if (item.source == "musicfree") {
+            val result = onNeedMusicFreeUrl?.invoke(item)
+            val mfUrl = result?.url
+            if (!mfUrl.isNullOrBlank()) {
+                if (attempt == attemptId) qualityLabel = result.qualityLabel.ifBlank { "MusicFree" }
+                return mfUrl
+            }
+            onFailure("播放失败：" + (result?.error?.ifBlank { null } ?: "MusicFree 插件拿不到播放地址"))
+            return null
+        }
         pendingSoda = null
         pendingBiliUrl = null
         val platform = when {
@@ -4023,6 +4120,9 @@ fun ZYMusicApp() {
                 .put("interval", 0)
             LxPluginEngine.fetchMusicUrl(context, platform, info, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "128k" else pluginQuality)
         }
+        engine.onNeedMusicFreeUrl = { item ->
+            MusicFreeEngine.mediaSource(context, item.extraId, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "128k" else pluginQuality)
+        }
         engine.resumeAfterInterrupt = resumeAfterInterrupt
         engine.keepAlive = keepAlive
         engine.simultaneousPlay = simultaneousPlay
@@ -4155,6 +4255,7 @@ fun ZYMusicApp() {
         val list = withContext(Dispatchers.IO) {
             val curItem = engine.queue.getOrNull(engine.index)
             when {
+                curItem?.source == "musicfree" -> Platforms.parseLrc(MusicFreeEngine.lyric(context, curItem.extraId))
                 curItem?.source == "bilibili" -> Bilibili.lyrics(curItem.extraId)
                 curItem?.source == "kugou" -> Platforms.kugouLyrics(engine.currentTitle, engine.currentArtist, curItem.extraId, engine.durationMs)
                 curItem?.source == "kuwo" -> Platforms.kuwoLyrics(curItem.extraId, engine.currentTitle, engine.currentArtist)
@@ -4217,6 +4318,9 @@ fun ZYMusicApp() {
                 .put("pic", item.coverUrl)
                 .put("interval", 0)
             LxPluginEngine.fetchMusicUrl(context, platform, info, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "128k" else pluginQuality)
+        }
+        engine.onNeedMusicFreeUrl = { item ->
+            MusicFreeEngine.mediaSource(context, item.extraId, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "128k" else pluginQuality)
         }
     }
     LaunchedEffect(Unit) {
@@ -6504,7 +6608,30 @@ fun PlaylistsScreen(
     var randomSeed by remember { mutableIntStateOf(0) }
     var showNewDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var showImportChoice by remember { mutableStateOf(false) }
+    var lxImportPlaylists by remember { mutableStateOf<List<LxImportPlaylist>>(emptyList()) }
+    val lxImportSelected = remember { mutableStateListOf<String>() }
     var customNames by remember { mutableStateOf(loadCustomPlaylistNames(prefs)) }
+    val lxFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val parsed = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val text = context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                        parseLxPlaylistFile(text)
+                    }.getOrDefault(emptyList())
+                }
+                if (parsed.isEmpty()) {
+                    onToast("没认出这个文件，请选择洛雪导出的 .lxmc 或 .json 歌单文件")
+                } else {
+                    lxImportPlaylists = parsed
+                    lxImportSelected.clear()
+                    lxImportSelected.addAll(parsed.map { it.name })
+                }
+            }
+        }
+    }
     var pinnedKeys by remember { mutableStateOf<Set<String>>(loadPrefStringSet(prefs, "pinned_playlists")) }
     var hiddenKeys by remember { mutableStateOf<Set<String>>(loadPrefStringSet(prefs, "hidden_playlists")) }
     var nameOverrides by remember { mutableStateOf<Map<String, String>>(loadPrefStringMap(prefs, "playlist_name_overrides")) }
@@ -6794,6 +6921,93 @@ fun PlaylistsScreen(
                     placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
                     shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
                 )
+        }
+    }
+    if (showImportChoice) {
+        ZyAlertDialog(
+            icon = Icons.Filled.PlaylistAdd,
+            title = "导入歌单",
+            confirmText = "取消",
+            dismissText = null,
+            onDismissRequest = { showImportChoice = false },
+            onConfirm = { showImportChoice = false }
+        ) {
+            Column {
+                Surface(color = ChipBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable {
+                    showImportChoice = false
+                    lxFileLauncher.launch(arrayOf("*/*"))
+                }) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text("洛雪歌单导入", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text("选择洛雪音乐导出的 .lxmc / .json 文件，可多选歌单导入", color = Muted, fontSize = 12.sp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Surface(color = ChipBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable {
+                    showImportChoice = false
+                    showImportDialog = true
+                }) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text("平台导入", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text("粘贴网易云 / QQ 音乐 / 哔哩哔哩链接或完整分享内容", color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+    if (lxImportPlaylists.isNotEmpty()) {
+        ZyAlertDialog(
+            icon = Icons.Filled.PlaylistAdd,
+            title = "选择要导入的歌单",
+            confirmText = "导入所选",
+            dismissText = "取消",
+            confirmEnabled = lxImportSelected.isNotEmpty(),
+            onDismissRequest = { lxImportPlaylists = emptyList() },
+            onConfirm = {
+                var totalAdded = 0
+                var totalSkipped = 0
+                var importedCount = 0
+                lxImportPlaylists.filter { it.name in lxImportSelected }.forEach { playlist ->
+                    totalAdded += addTracksToCustomPlaylist(prefs, playlist.name, playlist.tracks)
+                    totalSkipped += playlist.skipped
+                    importedCount++
+                }
+                customNames = loadCustomPlaylistNames(prefs)
+                lxImportPlaylists = emptyList()
+                onToast(
+                    "已导入 $importedCount 个歌单、$totalAdded 首歌" +
+                        if (totalSkipped > 0) "，跳过 $totalSkipped 首不支持的歌曲（如咪咕）" else ""
+                )
+            }
+        ) {
+            Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                lxImportPlaylists.forEach { playlist ->
+                    val selected = playlist.name in lxImportSelected
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            if (selected) lxImportSelected.remove(playlist.name) else lxImportSelected.add(playlist.name)
+                        }.padding(vertical = 10.dp)
+                    ) {
+                        Icon(
+                            if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                            contentDescription = if (selected) "已选择" else null,
+                            tint = if (selected) VinylOrange else Muted,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(playlist.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${playlist.tracks.size} 首" +
+                                    if (playlist.skipped > 0) " · 跳过 ${playlist.skipped} 首不支持" else "" +
+                                    if (playlist.name in customNames) " · 将合并到已有歌单" else "",
+                                color = Muted, fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
     if (showImportDialog) {
@@ -7109,7 +7323,7 @@ fun PlaylistsScreen(
                                 }
                                 Box(Modifier.width(1.dp).height(28.dp).background(OutlineSoft.copy(alpha = 0.6f)).align(Alignment.CenterVertically))
                                 Row(
-                                    modifier = Modifier.weight(1f).clickable { showImportDialog = true }.padding(vertical = 10.dp),
+                                    modifier = Modifier.weight(1f).clickable { showImportChoice = true }.padding(vertical = 10.dp),
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -8659,13 +8873,15 @@ fun SearchScreen(
                                     "apple" -> AppleMusic.searchSongs(context, word)
                                     "youtube" -> YouTubeMusic.searchSongs(word)
                                     "spotify" -> Spotify.searchSongs(context, word)
+                                    "musicfree" -> MusicFreeEngine.searchAll(context, word)
                                     else -> Netease.searchSongs(word, cookie.ifBlank { null })
                                 }
                             }.getOrDefault(emptyList())
                         }
                         val seen = mutableSetOf<String>()
                         perSource.flatten().filter { track ->
-                            seen.add(track.name.trim().lowercase() + "|" + track.artists.trim().lowercase())
+                            seen.add(track.name.trim().lowercase() + "|" + track.artists.trim().lowercase() +
+                                if (track.source == "musicfree") "|mf" + track.extraId.hashCode() else "")
                         }
                     }
                     val albumsDeferred = async(Dispatchers.IO) {
@@ -8679,7 +8895,7 @@ fun SearchScreen(
                                     "apple" -> AppleMusic.searchAlbums(context, word)
                                     "youtube" -> YouTubeMusic.searchAlbums(word)
                                     "spotify" -> Spotify.searchAlbums(context, word)
-                                    "bilibili" -> emptyList()
+                                    "bilibili", "musicfree" -> emptyList()
                                     else -> Netease.searchAlbums(word, cookie.ifBlank { null })
                                 }
                             }.getOrDefault(emptyList())
@@ -8696,7 +8912,7 @@ fun SearchScreen(
                                     "apple" -> AppleMusic.searchArtists(context, word)
                                     "youtube" -> YouTubeMusic.searchArtists(word)
                                     "spotify" -> Spotify.searchArtists(context, word)
-                                    "bilibili" -> emptyList()
+                                    "bilibili", "musicfree" -> emptyList()
                                     else -> Netease.searchArtists(word, cookie.ifBlank { null })
                                 }
                             }.getOrDefault(emptyList())
@@ -8713,7 +8929,7 @@ fun SearchScreen(
                                     "youtube" -> YouTubeMusic.searchPlaylists(word)
                                     "spotify" -> Spotify.searchPlaylists(context, word)
                                     "soda" -> Platforms.sodaSearchPlaylists(word)
-                                    "bilibili" -> emptyList()
+                                    "bilibili", "musicfree" -> emptyList()
                                     else -> Netease.searchPlaylists(word, cookie.ifBlank { null })
                                 }
                             }.getOrDefault(emptyList())
@@ -11663,7 +11879,8 @@ private fun PluginsSettingsContent(
             info.onSuccess { imported ->
                 refresh()
                 onToast("已导入插件：${imported.name}，正在初始化")
-                val status = LxPluginEngine.checkPlugin(context, imported)
+                val status = if (imported.kind == "mf") MusicFreeEngine.checkPlugin(context, imported)
+                else LxPluginEngine.checkPlugin(context, imported)
                 refresh()
                 onToast("${imported.name} $status")
             }.onFailure {
@@ -11787,7 +12004,17 @@ private fun PluginsSettingsContent(
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(plugin.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(plugin.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Spacer(Modifier.width(8.dp))
+                                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp)) {
+                                    Text(if (plugin.kind == "mf") "MusicFree" else "洛雪", color = Muted, fontSize = 11.sp,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                }
+                            }
+                            if (plugin.sourcesLabel.isNotBlank()) {
+                                Text(plugin.sourcesLabel, color = Muted, fontSize = 12.sp, maxLines = 1)
+                            }
                             if (plugin.description.isNotBlank()) {
                                 Text(plugin.description, color = Muted, fontSize = 12.sp, maxLines = 2)
                             }
@@ -11806,6 +12033,23 @@ private fun PluginsSettingsContent(
                             speedMessage = ""
                             speedRunning = true
                             scope.launch {
+                                if (plugin.kind == "mf") {
+                                    val startedAt = System.currentTimeMillis()
+                                    val status = MusicFreeEngine.checkPlugin(context, plugin)
+                                    val tracks = runCatching { MusicFreeEngine.search(context, plugin, "海阔天空", 1) }
+                                        .getOrDefault(emptyList())
+                                    val elapsed = System.currentTimeMillis() - startedAt
+                                    speedResults.add(
+                                        LxSpeedResult(
+                                            "musicfree", plugin.name, "search",
+                                            if (tracks.isNotEmpty()) "ok" else "fail", elapsed,
+                                            if (tracks.isEmpty()) status + "；搜索无结果" else "搜索到 ${tracks.size} 首"
+                                        )
+                                    )
+                                    speedRunning = false
+                                    refresh()
+                                    return@launch
+                                }
                                 LxPluginEngine.testPluginDetailed(
                                     context, plugin,
                                     onMessage = { speedMessage = it }
@@ -13899,7 +14143,7 @@ private fun SourceSettingsContent(
     val resultOptions = listOf(
         "netease" to "网易云", "qq" to "QQ音乐", "kugou" to "酷狗",
         "kuwo" to "酷我", "soda" to "汽水音乐", "bilibili" to "哔哩哔哩",
-        "apple" to "Apple Music", "youtube" to "YouTube", "spotify" to "Spotify",
+        "apple" to "Apple Music", "youtube" to "YouTube", "spotify" to "Spotify", "musicfree" to "MusicFree",
         "both" to "综合"
     )
     resultOptions.chunked(3).forEach { row ->
@@ -16425,6 +16669,7 @@ fun NowPlayingScreen(
             lyricsLoading = true
             val list = withContext(Dispatchers.IO) {
                 when {
+                    item?.source == "musicfree" -> Platforms.parseLrc(MusicFreeEngine.lyric(context, item.extraId))
                     item?.source == "bilibili" -> Bilibili.lyrics(item.extraId)
                     item?.source == "kugou" -> Platforms.kugouLyrics(engine.currentTitle, engine.currentArtist, item.extraId, engine.durationMs)
                     item?.source == "kuwo" -> Platforms.kuwoLyrics(item.extraId, engine.currentTitle, engine.currentArtist)
