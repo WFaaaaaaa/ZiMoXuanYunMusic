@@ -236,7 +236,7 @@ return decomposed.replace(Regex("\\p{Mn}+"), "").lowercase()
 }
 fun coreTitle(v: String): String {
 var s = v
-s = s.replace(Regex("[\\u0028\\uFF08\\u005B\\u3010][^\\u0029\\uFF09\\u005D\\u3011]*(?i:feat\.?|ft\.?|featuring|with|prod\.?|explicit|clean|remaster(?:ed)?|single|ep|version|mono|stereo|bonus)[^\\u0029\\uFF09\\u005D\\u3011]*[\\u0029\\uFF09\\u005D\\u3011]"), " ")
+s = s.replace(Regex("[\\u0028\\uFF08\\u005B\\u3010][^\\u0029\\uFF09\\u005D\\u3011]*(?i:feat\\.?|ft\\.?|featuring|with|prod\\.?|explicit|clean|remaster(?:ed)?|single|ep|version|mono|stereo|bonus)[^\\u0029\\uFF09\\u005D\\u3011]*[\\u0029\\uFF09\\u005D\\u3011]"), " ")
 s = s.replace(Regex("(?i)\\s[-–—]\\s*(remaster(?:ed)?|single|ep|explicit|clean|mono|stereo|.*version).*$"), " ")
 s = s.replace(Regex("(?i)\\b(feat\\.|ft\\.|featuring)\\b.*$"), " ")
 return norm(s)
