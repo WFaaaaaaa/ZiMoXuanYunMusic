@@ -1753,6 +1753,12 @@ class PlayerEngine {
     var onError: ((String) -> Unit)? = null
     var onTrackStarted: ((QueueItem) -> Unit)? = null
     var effectPreset: String = "original"
+    var eqMode: String = "system"
+    var dspEqGains: List<Int> = List(10) { 0 }
+    var fadeSec: Int = 3
+    private var fadeJob: kotlinx.coroutines.Job? = null
+    private var attemptOfficialUrl: String? = null
+    private var attemptPreviewChecked: Boolean = false
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var scope: kotlinx.coroutines.CoroutineScope? = null
@@ -1820,6 +1826,24 @@ class PlayerEngine {
                         positionMs = p.currentPosition
                         durationMs = p.duration.coerceAtLeast(0)
                         playing = p.isPlaying
+                        if (p.isPlaying && !attemptPreviewChecked && attemptOfficialUrl != null &&
+                            attemptBuiltin == null && durationMs in 5000..32000 &&
+                            "builtin" !in attemptTried && attemptItem?.localUri == null
+                        ) {
+                            attemptPreviewChecked = true
+                            started = false
+                            failureReported = false
+                            handlePlaybackFailure(attemptId)
+                        } else if (p.isPlaying && fadeSec > 0 && fadeJob?.isActive != true && !ducked && durationMs > 12000) {
+                            val fadeMs = fadeSec * 1000L
+                            val remaining = (durationMs - positionMs).coerceAtLeast(0)
+                            val target = when {
+                                remaining in 1..fadeMs -> (remaining.toFloat() / fadeMs).coerceIn(0.08f, 1f)
+                                positionMs in 0 until (fadeMs / 2) -> (positionMs.toFloat() / (fadeMs / 2f)).coerceIn(0.25f, 1f)
+                                else -> 1f
+                            }
+                            if (kotlin.math.abs(p.volume - target) > 0.03f) p.volume = target
+                        }
                     }
                 }
                 delay(50)
@@ -1892,6 +1916,8 @@ class PlayerEngine {
         attemptItem = item
         attemptResumeMs = resumePositionMs
         attemptBuiltin = null
+        attemptOfficialUrl = null
+        attemptPreviewChecked = false
         attemptTried.clear()
         fallbackInProgress = false
         pendingError = null
@@ -1990,6 +2016,12 @@ class PlayerEngine {
                 started = false
                 withContext(Dispatchers.Main) {
                     if (attempt == attemptId) startPlayer(url, attempt, attemptResumeMs)
+                }
+            } else if (attemptOfficialUrl != null && attemptPreviewChecked) {
+                started = false
+                attemptPreviewChecked = true
+                withContext(Dispatchers.Main) {
+                    if (attempt == attemptId) startPlayer(attemptOfficialUrl!!, attempt, attemptResumeMs)
                 }
             } else {
                 failureReported = true
@@ -2112,9 +2144,14 @@ class PlayerEngine {
                     val result = withContext(Dispatchers.IO) { Platforms.sodaResolve(item.extraId) }
                     val stream = result.first
                     if (stream == null) { officialError = result.second; return null }
+                    if (stream.preview) {
+                        officialError = "汽水音乐当前只能试听，已切换内置音源"
+                        return null
+                    }
                     if (attempt == attemptId) {
                         qualityLabel = result.second
                         pendingSoda = stream
+                        attemptOfficialUrl = stream.url
                     }
                     return stream.url
                 }
@@ -2123,7 +2160,10 @@ class PlayerEngine {
                     else Platforms.kugouPlayUrl(item.extraId)
                 }
                 if (result.first.isNullOrBlank()) { officialError = result.second; return null }
-                if (attempt == attemptId) qualityLabel = result.second
+                if (attempt == attemptId) {
+                    qualityLabel = result.second
+                    attemptOfficialUrl = result.first
+                }
                 return result.first
             }
             if (platform == "qq") {
@@ -2134,7 +2174,10 @@ class PlayerEngine {
                         ?: "QQ 音乐拿不到播放地址，请在设置-音源登录 QQ 音乐后重试"
                     return null
                 }
-                if (attempt == attemptId) qualityLabel = result.qualityLabel
+                if (attempt == attemptId) {
+                    qualityLabel = result.qualityLabel
+                    attemptOfficialUrl = url
+                }
                 return url
             }
             val resolved = withContext(Dispatchers.IO) { onNeedUrl?.invoke(item.neteaseId!!) }
@@ -2145,6 +2188,7 @@ class PlayerEngine {
             }
             if (attempt == attemptId) {
                 qualityLabel = Netease.qualityLevels.firstOrNull { it.first == resolved.second }?.second.orEmpty()
+                attemptOfficialUrl = url
             }
             return url
         }
@@ -2216,7 +2260,7 @@ class PlayerEngine {
                 ): AudioSink = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(VocalAudioProcessor()))
+                    .setAudioProcessors(arrayOf(VocalAudioProcessor(), DspEqAudioProcessor()))
                     .build()
             }
             if (sodaStream == null) renderersFactory
@@ -2243,7 +2287,7 @@ class PlayerEngine {
                 .build()
             player = mp
             runCatching { mp.setPlaybackSpeed(playbackSpeed) }
-            runCatching { mp.volume = if (ducked) 0.2f else 1f }
+            runCatching { mp.volume = if (ducked) 0.2f else if (fadeSec > 0 && resumePositionMs <= 0) 0.25f else 1f }
             var preparedHandled = false
             mp.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
@@ -2315,7 +2359,31 @@ class PlayerEngine {
         applyEffect()
     }
 
+    fun updateEqMode(mode: String) {
+        eqMode = mode
+        applyEffect()
+    }
+
+    fun updateDspEq(gains: List<Int>) {
+        dspEqGains = gains
+        effectPreset = "custom"
+        applyEffect()
+    }
+
     private fun applyEffect() {
+        if (eqMode == "dsp") {
+            runCatching {
+                equalizer?.release()
+                bassBoost?.release()
+                equalizer = null
+                bassBoost = null
+            }
+            val gains = if (effectPreset == "custom") dspEqGains
+                else DspEqState.presets.firstOrNull { it.first == effectPreset }?.third ?: List(10) { 0 }
+            DspEqState.apply(effectPreset != "original", gains)
+            return
+        }
+        DspEqState.apply(false, List(10) { 0 })
         val mp = player ?: return
         runCatching {
             equalizer?.release()
@@ -2330,7 +2398,8 @@ class PlayerEngine {
                 "classical" -> listOf(4, 3, 1, 3, 5)
                 "vocal" -> listOf(-2, 2, 6, 5, 1)
                 "bass" -> listOf(8, 6, 2, 0, -1)
-                else -> listOf(0, 0, 0, 0, 0)
+                else -> DspEqState.presets.firstOrNull { it.first == effectPreset }?.third
+                    ?.let { g -> listOf(g[1], g[3], g[5], g[7], g[9]) } ?: listOf(0, 0, 0, 0, 0)
             }
             val eq = Equalizer(0, mp.audioSessionId)
             val bands = eq.numberOfBands.toInt()
@@ -2373,20 +2442,40 @@ class PlayerEngine {
             if (index in queue.indices) playAt(index, positionMs)
             return
         }
+        fadeJob?.cancel()
         if (p.isPlaying) {
             pausedByInterrupt = false
-            p.pause()
             playing = false
             updateMediaService()
+            if (fadeSec > 0) {
+                fadeJob = scope?.launch {
+                    for (step in 4 downTo 0) {
+                        runCatching { p.volume = step / 4f }
+                        delay(45)
+                    }
+                    runCatching { p.pause(); p.volume = 1f }
+                }
+            } else {
+                p.pause()
+            }
         } else {
             runCatching {
                 requestFocus()
                 checkResumeMobileData()
+                if (fadeSec > 0) p.volume = 0.05f
                 p.play()
                 started = true
                 pendingError = null
                 playing = true
                 updateMediaService()
+                if (fadeSec > 0) {
+                    fadeJob = scope?.launch {
+                        for (step in 1..5) {
+                            runCatching { p.volume = step / 5f }
+                            delay(45)
+                        }
+                    }
+                }
             }.onFailure {
                 if (index in queue.indices) playAt(index, positionMs)
             }
@@ -2962,6 +3051,14 @@ fun ZYMusicApp() {
                 .let { if (it.size == 5) it else listOf(0, 0, 0, 0, 0) }
         )
     }
+    var eqMode by remember { mutableStateOf(prefs.getString("eq_mode", "system") ?: "system") }
+    var dspGains by remember {
+        mutableStateOf(
+            (prefs.getString("eq_dsp_gains", "") ?: "").split(",").mapNotNull { it.trim().toIntOrNull() }
+                .let { if (it.size == 10) it else List(10) { 0 } }
+        )
+    }
+    var fadeSec by remember { mutableIntStateOf(prefs.getInt("fade_duration_sec", 3)) }
     var qqCookie by remember { mutableStateOf(prefs.getString("qq_cookie", "") ?: "") }
     var qqNickname by remember { mutableStateOf(prefs.getString("qq_nickname", "") ?: "") }
     var kugouCookie by remember { mutableStateOf(prefs.getString("kugou_cookie", "") ?: "") }
@@ -3422,6 +3519,10 @@ fun ZYMusicApp() {
         engine.onError = { toast = it }
         engine.effectPreset = effect
         engine.customEqGains = eqGains
+        engine.eqMode = eqMode
+        engine.dspEqGains = dspGains
+        engine.fadeSec = fadeSec
+        engine.updateEqMode(eqMode)
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "standard" else quality) }
         engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "qq96" else qqQuality) }
         engine.playSource = playSource
@@ -4161,6 +4262,33 @@ fun ZYMusicApp() {
                                 effect = value
                                 prefs.edit().putString("audio_effect", value).apply()
                                 engine.updateEffectPreset(value)
+                            },
+                            eqMode = eqMode,
+                            onEqModeChange = { mode ->
+                                eqMode = mode
+                                prefs.edit().putString("eq_mode", mode).apply()
+                                engine.updateEqMode(mode)
+                            },
+                            dspGains = dspGains,
+                            onDspEqChange = { gains ->
+                                dspGains = gains
+                                effect = "custom"
+                                prefs.edit().putString("eq_dsp_gains", gains.joinToString(","))
+                                    .putString("audio_effect", "custom").apply()
+                                engine.updateDspEq(gains)
+                            },
+                            pluginQuality = pluginQuality,
+                            onPluginQualityChange = { q ->
+                                pluginQuality = q
+                                prefs.edit().putString("plugin_quality", q).apply()
+                                engine.manualQualityOverride = true
+                                if (engine.playing && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
+                            },
+                            fadeSec = fadeSec,
+                            onFadeChange = { sec ->
+                                fadeSec = sec
+                                prefs.edit().putInt("fade_duration_sec", sec).apply()
+                                engine.fadeSec = sec
                             },
                             eqGains = eqGains,
                             onEqChange = { gains ->
@@ -5622,12 +5750,18 @@ fun HomeScreen(
         if (featured.isNotEmpty()) {
             item(key = "home-featured") {
                 HomeSectionTitle("精选推荐", "各平台编辑精选与热门歌单", onMorePlaylists)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                BoxWithConstraints {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        modifier = Modifier.width(maxWidth + 40.dp).offset(x = (-20).dp)
+                    ) {
                     items(
                         featured,
                         key = { it.source + ":" + it.id + ":" + it.extraId }
                     ) { playlist ->
                         HomeWideCard(playlist) { onPlaylist(playlist) }
+                    }
                     }
                 }
             }
@@ -8516,12 +8650,102 @@ fun UserCenterScreen(
         }
         e.apply()
     }
+    fun collectAccounts(): JSONObject {
+        val obj = JSONObject()
+        listOf("netease_cookie", "qq_cookie", "qq_nickname", "kugou_cookie", "kuwo_cookie",
+            "soda_cookie", "bilibili_cookie", "bilibili_nickname", "ms_token").forEach { k ->
+            centerPrefs.getString(k, "")?.takeIf { it.isNotBlank() }?.let { obj.put(k, it) }
+        }
+        val spotify = JSONObject()
+        centerContext.getSharedPreferences("spotify_auth", Context.MODE_PRIVATE).all.forEach { (k, v) ->
+            if (v is String && v.isNotBlank()) spotify.put(k, v)
+            if (v is Long) spotify.put(k, v)
+            if (v is Boolean) spotify.put(k, v)
+        }
+        obj.put("spotify", spotify)
+        val web = JSONObject()
+        listOf("https://music.apple.com", "https://music.youtube.com", "https://www.youtube.com",
+            "https://accounts.google.com").forEach { url ->
+            android.webkit.CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }
+                ?.let { web.put(url, it) }
+        }
+        obj.put("web_cookies", web)
+        centerContext.getSharedPreferences("apple_music", Context.MODE_PRIVATE)
+            .getString("storefront", "")?.takeIf { it.isNotBlank() }?.let { obj.put("apple_storefront", it) }
+        obj.put("youtube_confirmed",
+            centerContext.getSharedPreferences("youtube_auth", Context.MODE_PRIVATE).getBoolean("confirmed", false))
+        return obj
+    }
+    fun applyAccounts(obj: JSONObject) {
+        val e = centerPrefs.edit()
+        listOf("netease_cookie", "qq_cookie", "qq_nickname", "kugou_cookie", "kuwo_cookie",
+            "soda_cookie", "bilibili_cookie", "bilibili_nickname", "ms_token").forEach { k ->
+            if (obj.has(k)) e.putString(k, obj.optString(k))
+        }
+        e.apply()
+        obj.optJSONObject("spotify")?.let { sp ->
+            val se = centerContext.getSharedPreferences("spotify_auth", Context.MODE_PRIVATE).edit()
+            val it = sp.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                when (val v = sp.opt(k)) {
+                    is String -> se.putString(k, v)
+                    is Number -> se.putLong(k, v.toLong())
+                    is Boolean -> se.putBoolean(k, v)
+                }
+            }
+            se.apply()
+        }
+        obj.optJSONObject("web_cookies")?.let { web ->
+            val cm = android.webkit.CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+            val it = web.keys()
+            while (it.hasNext()) {
+                val url = it.next()
+                web.optString(url).split(';').forEach { pair ->
+                    val clean = pair.trim()
+                    if (clean.contains("=")) cm.setCookie(url, clean + "; Path=/")
+                }
+            }
+            cm.flush()
+        }
+        if (obj.has("apple_storefront")) {
+            centerContext.getSharedPreferences("apple_music", Context.MODE_PRIVATE)
+                .edit().putString("storefront", obj.optString("apple_storefront")).apply()
+        }
+        if (obj.has("youtube_confirmed")) {
+            centerContext.getSharedPreferences("youtube_auth", Context.MODE_PRIVATE)
+                .edit().putBoolean("confirmed", obj.optBoolean("youtube_confirmed")).apply()
+        }
+    }
+    fun collectPluginScripts(): JSONArray {
+        val arr = JSONArray()
+        LxPluginStore.list(centerContext).forEach { pl ->
+            val script = LxPluginStore.script(centerContext, pl.id)
+            if (script.isNotBlank()) {
+                arr.put(JSONObject().put("name", pl.name).put("version", pl.version)
+                    .put("author", pl.author).put("enabled", pl.enabled).put("script", script))
+            }
+        }
+        return arr
+    }
+    fun applyPluginScripts(arr: JSONArray) {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val script = o.optString("script")
+            if (script.isBlank()) continue
+            runCatching {
+                val info = LxPluginStore.import(centerContext, script)
+                LxPluginStore.setEnabled(centerContext, info.id, o.optBoolean("enabled", true))
+            }
+        }
+    }
     fun runSync(upload: Boolean) {
         if (busy) return
         busy = true; syncDone = false; syncProgress = 0f; syncItems = emptyList()
         dialog = "sync"
         scope.launch {
-            val labels = listOf("歌单数据", "软件设置", "听歌时长", "插件列表")
+            val labels = listOf("歌单数据", "软件设置", "听歌时长", "插件本体", "平台登录")
             val done = mutableListOf<String>()
             runCatching {
                 labels.forEachIndexed { idx, label ->
@@ -8533,13 +8757,19 @@ fun UserCenterScreen(
                                  else zyApiJson("backup/settings", zyToken).optJSONObject("data")?.let { applySettings(it) }
                             2 -> if (upload) zyApiJson("backup/listening", zyToken, JSONObject().put("data", PlayStats.exportJson(centerPrefs)))
                                  else zyApiJson("backup/listening", zyToken).optJSONObject("data")?.let { PlayStats.importMerge(centerPrefs, it) }
+                            3 -> {
+                                if (upload) zyApiJson("backup/settings", zyToken,
+                                    JSONObject().put("data", collectSettings().put("_plugins_full", collectPluginScripts())
+                                        .put("_accounts", collectAccounts())))
+                                else zyApiJson("backup/settings", zyToken).optJSONObject("data")
+                                    ?.optJSONArray("_plugins_full")?.let { applyPluginScripts(it) }
+                            }
                             else -> {
-                                val arr = JSONArray()
-                                LxPluginStore.list(centerContext).forEach { pl ->
-                                    arr.put(JSONObject().put("name", pl.name).put("version", pl.version).put("author", pl.author).put("enabled", pl.enabled))
-                                }
-                                if (upload) zyApiJson("backup/settings", zyToken, JSONObject().put("data", collectSettings().put("_plugins", arr)))
-                                else zyApiJson("backup/plugins", zyToken)
+                                if (upload) zyApiJson("backup/settings", zyToken,
+                                    JSONObject().put("data", collectSettings().put("_plugins_full", collectPluginScripts())
+                                        .put("_accounts", collectAccounts())))
+                                else zyApiJson("backup/settings", zyToken).optJSONObject("data")
+                                    ?.optJSONObject("_accounts")?.let { applyAccounts(it) }
                             }
                         }
                     }
@@ -9415,6 +9645,14 @@ fun SettingsScreen(
     onEffectChange: (String) -> Unit,
     eqGains: List<Int> = listOf(0, 0, 0, 0, 0),
     onEqChange: (List<Int>) -> Unit = {},
+    eqMode: String = "system",
+    onEqModeChange: (String) -> Unit = {},
+    dspGains: List<Int> = List(10) { 0 },
+    onDspEqChange: (List<Int>) -> Unit = {},
+    pluginQuality: String = "320k",
+    onPluginQualityChange: (String) -> Unit = {},
+    fadeSec: Int = 3,
+    onFadeChange: (Int) -> Unit = {},
     onClearHistory: () -> Unit,
     onClearRecent: () -> Unit,
     resumeAfterInterrupt: Boolean = true,
@@ -9500,7 +9738,9 @@ fun SettingsScreen(
         Triple("qq128", "高品音质", "128k"),
         Triple("qq96", "标准音质", "96k，最省流量")
     )
-    val effects = listOf(
+    val effects = if (eqMode == "dsp") {
+        DspEqState.presets.map { Triple(it.first, it.second, if (it.first == "custom") "在均衡器里手动调节" else "自研 DSP 10 频段预设") }
+    } else listOf(
         Triple("original", "原声", "不做任何均衡处理"),
         Triple("pop", "流行", "人声靠前，旋律更明亮"),
         Triple("rock", "摇滚", "低频和高频更有冲击力"),
@@ -9830,83 +10070,56 @@ fun SettingsScreen(
                 }
                 }
                 if (page == "quality") {
-                SectionTitle("网易云音质")
-                Text("拿不到所选音质时会自动降档，播放页会显示实际音质", color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(12.dp))
-                }
-            }
-            if (page == "quality") itemsIndexed(Netease.qualityLevels.chunked(2)) { _, row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 12.dp)) {
-                    row.forEach { (level, label) ->
-                        val selected = quality == level
-                        Surface(
-                            color = if (selected) SoftBlue else CardBg,
-                            shape = RoundedCornerShape(18.dp),
-                            shadowElevation = if (selected) 0.dp else 1.dp,
-                            modifier = Modifier.weight(1f).heightIn(min = 92.dp).clickable { onQualityChange(level) }
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Filled.GraphicEq, contentDescription = null,
-                                        tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(22.dp)
-                                    )
-                                    Spacer(Modifier.weight(1f))
-                                    Icon(
-                                        if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                                        contentDescription = if (selected) "已选择" else null,
-                                        tint = if (selected) VinylOrange else Muted,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                Text(label, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text(qualityDescriptions[level].orEmpty(), color = Muted, fontSize = 11.sp)
-                            }
-                        }
-                    }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-            item {
-                if (page == "quality") {
-                    Spacer(Modifier.height(8.dp))
-                    SectionTitle("QQ音乐音质")
-                    Text("臻品母带/Hi-Res 需 SVIP 等权益，拿不到自动逐档降级", color = Muted, fontSize = 12.sp)
+                    SectionTitle("各平台音质")
+                    Text("点卡片选择音质，拿不到所选音质时自动降档，播放页显示实际音质", color = Muted, fontSize = 12.sp)
                     Spacer(Modifier.height(12.dp))
-                }
-            }
-            if (page == "quality") itemsIndexed(qqQualityLevels.chunked(2)) { _, row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 12.dp)) {
-                    row.forEach { (level, label, description) ->
-                        val selected = qqQuality == level
-                        Surface(
-                            color = if (selected) SoftBlue else CardBg,
-                            shape = RoundedCornerShape(18.dp),
-                            shadowElevation = if (selected) 0.dp else 1.dp,
-                            modifier = Modifier.weight(1f).heightIn(min = 92.dp).clickable { onQqQualityChange(level) }
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Filled.GraphicEq, contentDescription = null,
-                                        tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(22.dp)
-                                    )
-                                    Spacer(Modifier.weight(1f))
-                                    Icon(
-                                        if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                                        contentDescription = if (selected) "已选择" else null,
-                                        tint = if (selected) VinylOrange else Muted,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                Text(label, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text(description, color = Muted, fontSize = 11.sp)
-                            }
-                        }
+                    QualityPlatformCard(
+                        platform = "网易云音乐",
+                        current = Netease.qualityLevels.firstOrNull { it.first == quality }?.second ?: quality,
+                        options = Netease.qualityLevels.map { Triple(it.first, it.second, qualityDescriptions[it.first].orEmpty()) },
+                        selected = quality,
+                        onSelect = onQualityChange
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    QualityPlatformCard(
+                        platform = "QQ音乐",
+                        current = qqQualityLevels.firstOrNull { it.first == qqQuality }?.second ?: qqQuality,
+                        options = qqQualityLevels,
+                        selected = qqQuality,
+                        onSelect = onQqQualityChange
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    QualityPlatformCard(
+                        platform = "洛雪插件",
+                        current = pluginQuality,
+                        options = listOf(
+                            Triple("flac24bit", "flac24bit", "Hi-Res 无损，插件支持时生效"),
+                            Triple("flac", "flac", "无损音质，推荐"),
+                            Triple("320k", "320k", "极高音质，省流量"),
+                            Triple("128k", "128k", "标准音质，最省流量")
+                        ),
+                        selected = pluginQuality,
+                        onSelect = onPluginQualityChange
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    listOf(
+                        "酷狗音乐" to "官方音质（登录会员后自动取最高可用）",
+                        "酷我音乐" to "官方音质（登录会员后自动取最高可用）",
+                        "汽水音乐" to "官方音质（登录会员后自动取完整版）",
+                        "哔哩哔哩" to "官方音质（登录后取最高可用码率）",
+                        "Apple Music" to "网页播放器音质（随订阅权益）",
+                        "YouTube Music" to "网页播放器音质（随账号权益）",
+                        "Spotify" to "网页播放器音质（Premium 最高）"
+                    ).forEach { (platform, desc) ->
+                        QualityPlatformCard(
+                            platform = platform,
+                            current = "官方音质",
+                            options = listOf(Triple("official", "官方音质", desc)),
+                            selected = "official",
+                            onSelect = {}
+                        )
+                        Spacer(Modifier.height(12.dp))
                     }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
             item {
@@ -9973,7 +10186,11 @@ fun SettingsScreen(
                 }
                 }
                 if (page == "equalizer") {
-                    EqualizerSettingsContent(eqGains = eqGains, onEqChange = onEqChange)
+                    EqualizerSettingsContent(
+                        eqMode = eqMode, onEqModeChange = onEqModeChange,
+                        eqGains = eqGains, onEqChange = onEqChange,
+                        dspGains = dspGains, onDspEqChange = onDspEqChange
+                    )
                 }
                 if (page == "playback") {
                     PlaybackSettingsContent(
@@ -9984,6 +10201,8 @@ fun SettingsScreen(
                         pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect,
                         dataReminder = dataReminder,
                         dataSaver = dataSaver,
+                        fadeSec = fadeSec,
+                        onFadeChange = onFadeChange,
                         onChange = onPlaybackSettingChange,
                         onToast = onToast
                     )
@@ -10721,27 +10940,116 @@ private fun PluginsSettingsContent(
 }
 
 @Composable
-private fun EqualizerSettingsContent(eqGains: List<Int>, onEqChange: (List<Int>) -> Unit) {
-    val frequencies = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
-    SectionTitle("均衡器")
+private fun QualityPlatformCard(
+    platform: String,
+    current: String,
+    options: List<Triple<String, String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Box {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { menuOpen = true }
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(12.dp))
+                Text(platform, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text(current, color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+            }
+            Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    options.forEach { (value, label, description) ->
+                        ZyDropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp)
+                                    if (description.isNotBlank()) {
+                                        Text(description, color = Muted, fontSize = 11.sp)
+                                    }
+                                }
+                            },
+                            leadingIcon = { Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
+                            trailingIcon = if (selected == value) {
+                                { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            onClick = { menuOpen = false; onSelect(value) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EqualizerSettingsContent(
+    eqMode: String = "system",
+    onEqModeChange: (String) -> Unit = {},
+    eqGains: List<Int>,
+    onEqChange: (List<Int>) -> Unit,
+    dspGains: List<Int> = List(10) { 0 },
+    onDspEqChange: (List<Int>) -> Unit = {}
+) {
+    SectionTitle("均衡器引擎")
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        listOf(
+            Triple("system", "系统均衡器", "安卓系统 5 频段"),
+            Triple("dsp", "自研 DSP", "10 频段 · 15 预设")
+        ).forEach { (value, label, description) ->
+            val selected = eqMode == value
+            Surface(
+                color = if (selected) SoftBlue else CardBg,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 84.dp).clickable { onEqModeChange(value) }
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.GraphicEq, contentDescription = null,
+                            tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.weight(1f))
+                        Icon(
+                            if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                            contentDescription = if (selected) "已选择" else null,
+                            tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(label, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(description, color = Muted, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    val dsp = eqMode == "dsp"
+    val frequencies = if (dsp) DspEqState.frequencyLabels else listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
+    val gains = if (dsp) dspGains else eqGains
+    val range = if (dsp) 12 else 15
+    SectionTitle(if (dsp) "自研 DSP 均衡器" else "系统均衡器")
     Text("拖动滑杆实时调音，手动调节后音效自动切到自定义。", color = Muted, fontSize = 12.sp)
     Spacer(Modifier.height(12.dp))
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
             frequencies.forEachIndexed { index, label ->
-                val value = eqGains.getOrElse(index) { 0 }
+                val value = gains.getOrElse(index) { 0 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(label, color = Ink, fontSize = 13.sp, modifier = Modifier.width(52.dp))
                     Slider(
                         value = value.toFloat(),
                         onValueChange = { v ->
-                            val next = eqGains.toMutableList()
-                            while (next.size < 5) next.add(0)
-                            next[index] = v.toInt().coerceIn(-15, 15)
-                            onEqChange(next)
+                            val next = gains.toMutableList()
+                            while (next.size < frequencies.size) next.add(0)
+                            next[index] = v.toInt().coerceIn(-range, range)
+                            if (dsp) onDspEqChange(next) else onEqChange(next)
                         },
-                        valueRange = -15f..15f,
-                        steps = 29,
+                        valueRange = (-range).toFloat()..range.toFloat(),
+                        steps = range * 2 - 1,
                         colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange),
                         modifier = Modifier.weight(1f)
                     )
@@ -10753,7 +11061,9 @@ private fun EqualizerSettingsContent(eqGains: List<Int>, onEqChange: (List<Int>)
                 }
             }
             Spacer(Modifier.height(6.dp))
-            TextButton(onClick = { onEqChange(listOf(0, 0, 0, 0, 0)) }) {
+            TextButton(onClick = {
+                if (dsp) onDspEqChange(List(10) { 0 }) else onEqChange(listOf(0, 0, 0, 0, 0))
+            }) {
                 Text("重置为平直", color = VinylOrange)
             }
         }
@@ -10825,6 +11135,8 @@ private fun PlaybackSettingsContent(
     pauseOnHeadsetDisconnect: Boolean = true,
     dataReminder: Boolean = true,
     dataSaver: Boolean = false,
+    fadeSec: Int = 3,
+    onFadeChange: (Int) -> Unit = {},
     onChange: (String, Boolean) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -10874,6 +11186,37 @@ private fun PlaybackSettingsContent(
             SettingsSwitchLine("数据播放提醒", dataReminder) { onChange("dataReminder", it) }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
             SettingsSwitchLine("数据播放自动省流", dataSaver) { onChange("dataSaver", it) }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
+            var fadeMenuOpen by remember { mutableStateOf(false) }
+            Box {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { fadeMenuOpen = true }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("切歌淡入淡出", color = Ink, fontSize = 15.sp)
+                        Text("歌曲开头淡入、结尾淡出，暂停恢复也平滑过渡", color = Muted, fontSize = 12.sp)
+                    }
+                    Text(if (fadeSec <= 0) "关闭" else fadeSec.toString() + " 秒", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+                }
+                Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                    ZyDropdownMenu(expanded = fadeMenuOpen, onDismissRequest = { fadeMenuOpen = false }) {
+                        listOf(0, 1, 2, 3, 4, 6).forEach { sec ->
+                            ZyDropdownMenuItem(
+                                text = { Text(if (sec <= 0) "关闭" else sec.toString() + " 秒", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
+                                trailingIcon = if (fadeSec == sec) {
+                                    { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                onClick = { fadeMenuOpen = false; onFadeChange(sec) }
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
     Spacer(Modifier.height(16.dp))
