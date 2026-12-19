@@ -15323,112 +15323,88 @@ fun TileCoverWall(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LyricShareDialog(
-    lyrics: List<Netease.LyricLine>,
-    initialIndex: Int,
+private fun LyricShareSheet(
+    file: File,
     title: String,
     artist: String,
-    coverUrl: String,
-    palette: FlowPalette,
     onDismiss: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var selected by remember(initialIndex) { mutableStateOf(setOf(initialIndex)) }
-    var generating by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (initialIndex - 3).coerceAtLeast(0))
-    androidx.compose.ui.window.Dialog(
+    val bitmap = remember(file.absolutePath) {
+        runCatching { android.graphics.BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+    }
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        containerColor = Color(0xFF1B1B1D),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        tonalElevation = 0.dp,
+        dragHandle = null
     ) {
-        Surface(color = Paper, modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Text("分享歌词", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(14.dp))
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "歌词分享图预览",
+                    modifier = Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(20.dp)),
+                    contentScale = ContentScale.Crop
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    color = Color.White.copy(alpha = 0.12f), shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.weight(1f).clickable {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val values = android.content.ContentValues().apply {
+                                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, file.name)
+                                        put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                                        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ZYMusic")
+                                    }
+                                    val uri = context.contentResolver.insert(
+                                        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
+                                    ) ?: error("insert failed")
+                                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                                        file.inputStream().use { it.copyTo(out) }
+                                    } ?: error("open failed")
+                                }.isSuccess
+                            }
+                            onToast(if (ok) "已保存到相册" else "保存失败，请重试")
+                            if (ok) onDismiss()
+                        }
+                    }
                 ) {
-                    IconButton(onClick = onDismiss, modifier = Modifier.offset(x = (-7).dp)) {
-                        Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Ink)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("分享歌词", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        Text("已选 " + selected.size + " 句，最多选 8 句", color = Muted, fontSize = 12.sp)
-                    }
-                    Surface(
-                        color = if (selected.isEmpty() || generating) ChipBg else VinylOrange,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.clickable(enabled = selected.isNotEmpty() && !generating) {
-                            generating = true
-                            val lines = selected.sorted().mapNotNull { lyrics.getOrNull(it)?.text?.trim() }.filter { it.isNotBlank() }
-                            scope.launch {
-                                val file = withContext(Dispatchers.IO) {
-                                    runCatching { buildLyricShareImage(context.applicationContext, lines, title, artist, coverUrl, palette) }.getOrNull()
-                                }
-                                generating = false
-                                if (file == null) {
-                                    onToast("分享图生成失败，请重试")
-                                } else {
-                                    val uri = androidx.core.content.FileProvider.getUriForFile(
-                                        context, context.packageName + ".fileprovider", file
-                                    )
-                                    val intent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "image/png"
-                                        putExtra(Intent.EXTRA_STREAM, uri)
-                                        putExtra(Intent.EXTRA_TEXT, title + " - " + artist + "\nhttps://zymusic.cv")
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    runCatching { context.startActivity(Intent.createChooser(intent, "分享歌词")) }
-                                        .onFailure { onToast("没有可用的分享应用") }
-                                }
-                            }
-                        }
-                    ) {
-                        Text(if (generating) "生成中…" else "分享", color = if (selected.isEmpty()) Muted else Color.White,
-                            fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
-                    }
+                    Text("保存", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 14.dp))
                 }
-                Spacer(Modifier.height(10.dp))
-                LazyColumn(state = listState, modifier = Modifier.weight(1f).padding(horizontal = 18.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp)) {
-                    itemsIndexed(lyrics, key = { index, line -> "$index-${line.timeMs}" }) { index, line ->
-                        val isSelected = index in selected
-                        Surface(
-                            color = if (isSelected) SoftBlue else CardBg,
-                            shape = RoundedCornerShape(16.dp),
-                            border = if (isSelected) BorderStroke(1.5.dp, VinylOrange) else null,
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
-                                selected = when {
-                                    isSelected -> selected - index
-                                    selected.size >= 8 -> { onToast("最多选 8 句"); selected }
-                                    else -> selected + index
-                                }
-                            }
-                        ) {
-                            Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                                    contentDescription = if (isSelected) "已选择" else null,
-                                    tint = if (isSelected) VinylOrange else Muted, modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(line.text, color = Ink, fontSize = 16.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
-                                    if (line.translation.isNotBlank()) {
-                                        Text(line.translation, color = Muted, fontSize = 12.sp)
-                                    }
-                                }
-                            }
+                Surface(
+                    color = VinylOrange, shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.weight(1f).clickable {
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            context, context.packageName + ".fileprovider", file
+                        )
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "image/png"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_TEXT, title + " - " + artist + "\nhttps://zymusic.cv")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
+                        runCatching { context.startActivity(Intent.createChooser(intent, "分享歌词")) }
+                            .onFailure { onToast("没有可用的分享应用") }
                     }
+                ) {
+                    Text("分享", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 14.dp))
                 }
             }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -15450,8 +15426,8 @@ private fun buildLyricShareImage(
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     paint.shader = android.graphics.LinearGradient(
         0f, 0f, width.toFloat(), height.toFloat(),
-        intArrayOf(argb(palette.base), argb(palette.orb1), argb(palette.vibrant)),
-        null, android.graphics.Shader.TileMode.CLAMP
+        intArrayOf(argb(palette.base), argb(palette.orb0), argb(palette.vibrant), argb(palette.orb2)),
+        floatArrayOf(0f, 0.38f, 0.72f, 1f), android.graphics.Shader.TileMode.CLAMP
     )
     canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
     paint.shader = null
@@ -15460,20 +15436,28 @@ private fun buildLyricShareImage(
         val scale = maxOf(width.toFloat() / cover.width, height.toFloat() / cover.height) * 1.15f
         val dw = cover.width * scale
         val dh = cover.height * scale
-        paint.alpha = 90
+        paint.alpha = 120
         canvas.drawBitmap(cover, null, android.graphics.RectF((width - dw) / 2f, (height - dh) / 2f, (width + dw) / 2f, (height + dh) / 2f), paint)
         paint.alpha = 255
     }
     listOf(
-        Triple(palette.orb0, 180f, 240f), Triple(palette.orb2, 920f, 420f), Triple(palette.orb1, 760f, 980f)
+        Triple(palette.orb0, 140f, 200f), Triple(palette.orb2, 960f, 380f),
+        Triple(palette.orb1, 780f, 940f), Triple(palette.vibrant, 240f, 1120f),
+        Triple(palette.orb0, 540f, 620f)
     ).forEach { (color, cx, cy) ->
         paint.shader = android.graphics.RadialGradient(
-            cx, cy, 520f, argb(color, 150), argb(color, 0), android.graphics.Shader.TileMode.CLAMP
+            cx, cy, 620f, argb(color, 190), argb(color, 0), android.graphics.Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy, 520f, paint)
+        canvas.drawCircle(cx, cy, 620f, paint)
     }
+    paint.shader = android.graphics.LinearGradient(
+        0f, height * 0.25f, width.toFloat(), height * 0.85f,
+        intArrayOf(argb(palette.orb1, 0), argb(palette.orb1, 90), argb(palette.orb2, 0)),
+        null, android.graphics.Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
     paint.shader = null
-    paint.color = android.graphics.Color.argb(70, 0, 0, 0)
+    paint.color = android.graphics.Color.argb(46, 0, 0, 0)
     canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
     val textPaint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     textPaint.color = android.graphics.Color.WHITE
@@ -15503,31 +15487,31 @@ private fun buildLyricShareImage(
         y += layout.height + 44f
     }
     textPaint.alpha = 255
-    val barTop = height - 262f
-    paint.color = android.graphics.Color.argb(96, 255, 255, 255)
-    canvas.drawRoundRect(android.graphics.RectF(36f, barTop, width - 36f, height - 40f), 52f, 52f, paint)
+    val barTop = height - 228f
+    paint.color = android.graphics.Color.argb(110, 255, 255, 255)
+    canvas.drawRoundRect(android.graphics.RectF(0f, barTop, width.toFloat(), height + 52f), 52f, 52f, paint)
     if (cover != null) {
         val thumb = 150f
         val path = android.graphics.Path().apply {
-            addRoundRect(android.graphics.RectF(72f, barTop + 36f, 72f + thumb, barTop + 36f + thumb), 28f, 28f, android.graphics.Path.Direction.CW)
+            addRoundRect(android.graphics.RectF(48f, barTop + 39f, 48f + thumb, barTop + 39f + thumb), 28f, 28f, android.graphics.Path.Direction.CW)
         }
         canvas.save()
         canvas.clipPath(path)
-        canvas.drawBitmap(cover, null, android.graphics.RectF(72f, barTop + 36f, 72f + thumb, barTop + 36f + thumb), paint)
+        canvas.drawBitmap(cover, null, android.graphics.RectF(48f, barTop + 39f, 48f + thumb, barTop + 39f + thumb), paint)
         canvas.restore()
     }
     textPaint.textSize = 46f
     val titleText = if (title.length > 14) title.take(14) + "…" else title
-    canvas.drawText(titleText, 262f, barTop + 96f, textPaint)
+    canvas.drawText(titleText, 238f, barTop + 99f, textPaint)
     textPaint.typeface = android.graphics.Typeface.DEFAULT
     textPaint.textSize = 34f
     textPaint.alpha = 215
     val artistText = if (artist.length > 20) artist.take(20) + "…" else artist
-    canvas.drawText(artistText, 262f, barTop + 158f, textPaint)
+    canvas.drawText(artistText, 238f, barTop + 161f, textPaint)
     textPaint.alpha = 255
     val qrSize = 168
-    val qrLeft = width - 72f - qrSize
-    val qrTop = barTop + 27f
+    val qrLeft = width - 48f - qrSize
+    val qrTop = barTop + 30f
     paint.color = android.graphics.Color.argb(120, 255, 255, 255)
     canvas.drawRoundRect(android.graphics.RectF(qrLeft - 14f, qrTop - 14f, qrLeft + qrSize + 14f, qrTop + qrSize + 14f), 30f, 30f, paint)
     runCatching {
@@ -15572,7 +15556,10 @@ fun NowPlayingScreen(
     onHandleRelease: (Float) -> Unit = {}
 ) {
     var showLyrics by rememberSaveable { mutableStateOf(false) }
-    var lyricShareIndex by remember { mutableStateOf<Int?>(null) }
+    var lyricSelectMode by remember { mutableStateOf(false) }
+    var lyricSelected by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var lyricShareFile by remember { mutableStateOf<File?>(null) }
+    var lyricGenerating by remember { mutableStateOf(false) }
     var lyricsControlsVisible by rememberSaveable { mutableStateOf(false) }
     var lyricsControlsTick by remember { mutableIntStateOf(0) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
@@ -15614,20 +15601,6 @@ fun NowPlayingScreen(
         if (showLyrics || showQueue) tileWallActive = false
     }
     val coverPalette = rememberCoverPalette(engine.currentCover)
-    lyricShareIndex?.let { shareIndex ->
-        if (lyrics.isNotEmpty()) {
-            LyricShareDialog(
-                lyrics = lyrics,
-                initialIndex = shareIndex.coerceIn(0, lyrics.lastIndex),
-                title = engine.currentTitle,
-                artist = engine.currentArtist,
-                coverUrl = engine.currentCover,
-                palette = coverPalette,
-                onDismiss = { lyricShareIndex = null },
-                onToast = onToast
-            )
-        }
-    }
     val playerTitleColor = if (flow) Color.White else Ink
     val playerSubColor = if (flow) Color.White.copy(alpha = 0.65f) else Muted
     val playerIconColor = if (flow) lerp(Color.White, coverPalette.orb0, 0.20f) else Ink
@@ -15802,6 +15775,21 @@ fun NowPlayingScreen(
         }
     }
 
+    fun startLyricSelect(index: Int) {
+        lyricSelectMode = true
+        lyricSelected = setOf(index)
+    }
+
+    fun toggleLyricSelect(timeMs: Long) {
+        val idx = lyrics.indexOfFirst { it.timeMs == timeMs }
+        if (idx < 0) return
+        lyricSelected = when {
+            idx in lyricSelected -> lyricSelected - idx
+            lyricSelected.size >= 8 -> { onToast("最多选 8 句"); lyricSelected }
+            else -> lyricSelected + idx
+        }
+    }
+
     @Composable
     fun CircleAction(
         icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -15901,11 +15889,11 @@ fun NowPlayingScreen(
                                 playing = engine.playing,
                                 mainTextSizeSp = 28f,
                                 focusCenterPx = null,
-                                onSeek = { engine.seekTo(it) },
+                                onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                                 lyricAlign = lyricAlign,
                                 fontScale = lyricFontScale,
                                 mainMode = lyricMainMode,
-                                onLongPressLine = { lyricShareIndex = it }
+                                onLongPressLine = { startLyricSelect(it) }
                             )
                         }
                     }
@@ -16051,11 +16039,11 @@ fun NowPlayingScreen(
                                     playing = engine.playing,
                                     mainTextSizeSp = 23f,
                                     focusCenterPx = null,
-                                    onSeek = { engine.seekTo(it) },
+                                    onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                                     lyricAlign = lyricAlign,
                                     fontScale = lyricFontScale,
                                     mainMode = lyricMainMode,
-                                    onLongPressLine = { lyricShareIndex = it }
+                                    onLongPressLine = { startLyricSelect(it) }
                                 )
                             }
                         }
@@ -16319,11 +16307,11 @@ fun NowPlayingScreen(
                                     playing = engine.playing,
                                     mainTextSizeSp = 27f,
                                     focusCenterPx = null,
-                                    onSeek = { engine.seekTo(it) },
+                                    onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                                     lyricAlign = lyricAlign,
                                     fontScale = lyricFontScale,
                                     mainMode = lyricMainMode,
-                                    onLongPressLine = { lyricShareIndex = it }
+                                    onLongPressLine = { startLyricSelect(it) }
                                 )
                             }
                         }
@@ -16744,11 +16732,11 @@ fun NowPlayingScreen(
                             playing = engine.playing,
                             mainTextSizeSp = 25f,
                             focusCenterPx = focusCenterPx,
-                            onSeek = { engine.seekTo(it) },
+                            onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                             lyricAlign = lyricAlign,
                             fontScale = lyricFontScale,
                             mainMode = lyricMainMode,
-                            onLongPressLine = { lyricShareIndex = it }
+                            onLongPressLine = { startLyricSelect(it) }
                         )
                     }
                 }
@@ -17119,11 +17107,11 @@ fun NowPlayingScreen(
                                         playing = engine.playing,
                                         mainTextSizeSp = 28f,
                                         focusCenterPx = null,
-                                        onSeek = { if (showLyrics) engine.seekTo(it) },
+                                        onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else if (showLyrics) engine.seekTo(it) },
                                         lyricAlign = lyricAlign,
                                         fontScale = lyricFontScale,
                                         mainMode = lyricMainMode,
-                                        onLongPressLine = { lyricShareIndex = it }
+                                        onLongPressLine = { startLyricSelect(it) }
                                     )
                                 }
                             }
@@ -17317,6 +17305,71 @@ fun NowPlayingScreen(
                 }
 
 
+            if (lyricSelectMode) {
+                val shareScope = rememberCoroutineScope()
+                val shareContext = LocalContext.current
+                Surface(
+                    color = Color(0xFF1B1B1D).copy(alpha = 0.94f),
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 18.dp)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                        Text(
+                            if (lyricSelected.isEmpty()) "点歌词选择要分享的句子"
+                            else lyricSelected.sorted().mapNotNull { lyrics.getOrNull(it)?.text }.joinToString(" / "),
+                            color = Color.White, fontSize = 13.sp, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("已选 " + lyricSelected.size + " 句 · 最多 8 句",
+                                color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
+                                modifier = Modifier.weight(1f))
+                            TextButton(onClick = { lyricSelectMode = false; lyricSelected = emptySet() }) {
+                                Text("取消", color = Color.White)
+                            }
+                            Surface(
+                                color = if (lyricSelected.isEmpty() || lyricGenerating) Color.White.copy(alpha = 0.16f) else VinylOrange,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.clickable(enabled = lyricSelected.isNotEmpty() && !lyricGenerating) {
+                                    lyricGenerating = true
+                                    val lines = lyricSelected.sorted()
+                                        .mapNotNull { lyrics.getOrNull(it)?.text?.trim() }
+                                        .filter { it.isNotBlank() }
+                                    shareScope.launch {
+                                        val file = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                buildLyricShareImage(
+                                                    shareContext.applicationContext, lines,
+                                                    engine.currentTitle, engine.currentArtist,
+                                                    engine.currentCover, coverPalette
+                                                )
+                                            }.getOrNull()
+                                        }
+                                        lyricGenerating = false
+                                        if (file == null) onToast("分享图生成失败，请重试")
+                                        else lyricShareFile = file
+                                    }
+                                }
+                            ) {
+                                Text(if (lyricGenerating) "生成中…" else "分享", color = Color.White,
+                                    fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            lyricShareFile?.let { shareFile ->
+                LyricShareSheet(
+                    file = shareFile,
+                    title = engine.currentTitle,
+                    artist = engine.currentArtist,
+                    onDismiss = { lyricShareFile = null },
+                    onToast = onToast
+                )
+            }
             if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet) {
                 val moreSheetPage = when {
                     showThemeSheet -> "theme"
