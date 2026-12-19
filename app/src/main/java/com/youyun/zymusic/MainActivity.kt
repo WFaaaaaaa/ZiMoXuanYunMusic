@@ -1551,6 +1551,10 @@ class PlayerEngine {
         }
     }
     var playing by mutableStateOf(false)
+    var wantPlaying by mutableStateOf(false)
+        private set
+    private var lastPlayKey: String = ""
+    private var lastPlayAtMs: Long = 0L
     var currentTitle by mutableStateOf("")
     var currentArtist by mutableStateOf("")
     var currentCover by mutableStateOf("")
@@ -1582,6 +1586,7 @@ class PlayerEngine {
                 dlnaPlaying = false
                 scope?.launch(Dispatchers.IO) { Dlna.control("Pause") }
             } else if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
+            wantPlaying = false
             playing = false
             sleepTimerMinutes = 0
             sleepTimerEndMs = 0L
@@ -1693,7 +1698,7 @@ class PlayerEngine {
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS -> {
-                if (player?.isPlaying == true || (webSource.isNotBlank() && playing)) {
+                if (player?.isPlaying == true || player?.playWhenReady == true || (webSource.isNotBlank() && playing)) {
                     if (resumeAfterInterrupt && change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                         pausedByInterrupt = true
                     }
@@ -1703,7 +1708,7 @@ class PlayerEngine {
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 if (resumeAfterInterrupt) {
-                    if (player?.isPlaying == true || (webSource.isNotBlank() && playing)) {
+                    if (player?.isPlaying == true || player?.playWhenReady == true || (webSource.isNotBlank() && playing)) {
                         pausedByInterrupt = true
                         if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
                         playing = false
@@ -1718,7 +1723,7 @@ class PlayerEngine {
                     ducked = false
                     runCatching { player?.volume = 1f }
                 }
-                if (pausedByInterrupt && resumeAfterInterrupt && !dlnaActive) {
+                if (pausedByInterrupt && resumeAfterInterrupt && wantPlaying && !dlnaActive) {
                     pausedByInterrupt = false
                     runCatching {
                         checkResumeMobileData()
@@ -1864,7 +1869,7 @@ class PlayerEngine {
                     runCatching {
                         positionMs = p.currentPosition
                         durationMs = p.duration.coerceAtLeast(0)
-                        playing = p.isPlaying
+                        playing = p.isPlaying || (wantPlaying && p.playWhenReady)
                         if (p.isPlaying && !attemptPreviewChecked && attemptOfficialUrl != null &&
                             attemptBuiltin == null && durationMs in 5000..32000 &&
                             (attemptItem?.durationMs ?: 0L) > 45000L &&
@@ -2158,8 +2163,15 @@ class PlayerEngine {
         scope?.launch {
             delay(5000)
             if (attempt == attemptId && !started && !failureReported) {
-                val actuallyPlaying = runCatching { player?.isPlaying == true }.getOrDefault(false)
-                if (!actuallyPlaying) {
+                val actuallyPlaying = runCatching {
+                    val p = player
+                    p != null && (p.isPlaying || (wantPlaying && p.playWhenReady &&
+                        p.playbackState == Player.STATE_READY))
+                }.getOrDefault(false)
+                if (actuallyPlaying) {
+                    started = true
+                    playing = true
+                } else {
                     AppLog.event(AppLog.PLAY, "playback_timeout", "title" to currentTitle,
                         "qualityLabel" to qualityLabel, "timeoutMs" to 5000,
                         "totalElapsedMs" to (System.currentTimeMillis() - attemptRequestedAt))
@@ -2192,9 +2204,18 @@ class PlayerEngine {
 
     private fun handlePlaybackFailure(attempt: Int) {
         if (attempt != attemptId || started || failureReported || fallbackInProgress) return
+        val livePlayer = player
+        if (livePlayer != null && (livePlayer.isPlaying ||
+                (wantPlaying && livePlayer.playWhenReady && livePlayer.playbackState == Player.STATE_READY))
+        ) {
+            started = true
+            playing = true
+            return
+        }
         val item = attemptItem
         if (item == null || item.localUri != null) {
             failureReported = true
+            wantPlaying = false
             playing = false
             onError?.invoke(pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
             return
@@ -2257,6 +2278,7 @@ class PlayerEngine {
                 }
             } else {
                 failureReported = true
+                wantPlaying = false
                 playing = false
                 onError?.invoke(failureMessage ?: pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
             }
@@ -2272,6 +2294,20 @@ class PlayerEngine {
     fun playAt(i: Int, resumePositionMs: Long = 0L) {
         if (i !in queue.indices) return
         val item = queue[i]
+        val playKey = listOf(item.source, item.neteaseId?.toString().orEmpty(), item.qqMid,
+            item.extraId, item.localUri?.toString().orEmpty(), item.title, item.artist).joinToString("|")
+        val nowMs = System.currentTimeMillis()
+        val attemptInFlight = !started && !failureReported && attemptRequestedAt > 0L
+        if (resumePositionMs <= 0L && playKey == lastPlayKey && nowMs - lastPlayAtMs < 1500L &&
+            (attemptInFlight || wantPlaying || playing)
+        ) {
+            AppLog.event(AppLog.PLAY, "play_request_deduped", "title" to item.title,
+                "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs))
+            return
+        }
+        lastPlayKey = playKey
+        lastPlayAtMs = nowMs
+        wantPlaying = !startPausedOnce
         if (resumePositionMs <= 0L) {
             AppLog.event(AppLog.PLAY, "play_request", "title" to item.title,
                 "artist" to item.artist, "source" to item.source, "playSource" to playSource,
@@ -2332,6 +2368,7 @@ class PlayerEngine {
             if (source == null) {
                 failureReported = true
                 started = runCatching { player?.isPlaying == true }.getOrDefault(false)
+                wantPlaying = started
                 if (started && startedAttempt >= 0) attemptId = startedAttempt
                 playing = started
                 onError?.invoke(failureMessage ?: "播放失败，拿不到播放地址")
@@ -2573,11 +2610,15 @@ class PlayerEngine {
                         pendingError = null
                         if (startPausedOnce) {
                             startPausedOnce = false
+                            wantPlaying = false
                             runCatching { mp.pause() }
                             playing = false
-                        } else {
+                        } else if (wantPlaying) {
                             requestFocus()
+                            if (!mp.playWhenReady || !mp.isPlaying) runCatching { mp.play() }
                             playing = true
+                        } else {
+                            playing = mp.isPlaying
                         }
                         AppLog.event(AppLog.PLAY, "playback_ready",
                             "title" to currentTitle, "qualityLabel" to qualityLabel,
@@ -2623,7 +2664,7 @@ class PlayerEngine {
                 mp.setMediaItem(MediaItem.fromUri(uri))
             }
             mp.prepare()
-            mp.playWhenReady = !startPausedOnce
+            mp.playWhenReady = wantPlaying && !startPausedOnce
             armPlaybackTimeout(attempt)
         }.onFailure { error ->
             AppLog.error(AppLog.PLAY, "player_start_failed", error,
@@ -2728,9 +2769,11 @@ class PlayerEngine {
             val item = queue.getOrNull(index)
             if (playing) {
                 pausedByInterrupt = false
+                wantPlaying = false
                 WebPlayer.pause()
                 playing = false
             } else if (item != null) {
+                wantPlaying = true
                 requestFocus()
                 checkResumeMobileData()
                 WebPlayer.resume(AppContextHolder.context, webSource, item.extraId, positionMs)
@@ -2746,8 +2789,9 @@ class PlayerEngine {
             return
         }
         fadeJob?.cancel()
-        if (p.isPlaying) {
+        if (p.isPlaying || p.playWhenReady) {
             pausedByInterrupt = false
+            wantPlaying = false
             playing = false
             updateMediaService()
             if (fadeSec > 0) {
@@ -2763,6 +2807,7 @@ class PlayerEngine {
             }
         } else {
             runCatching {
+                wantPlaying = true
                 requestFocus()
                 checkResumeMobileData()
                 if (fadeSec > 0) p.volume = 0.05f
@@ -17794,97 +17839,204 @@ fun NowPlayingScreen(
 
                             }
                             "lyric" -> {
-                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 36.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("歌词显示", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                    IconButton(onClick = { showLyricSheet = false; showMoreSheet = false }) {
+                                    CoverImage(engine.currentCover, Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)))
+                                    Spacer(Modifier.width(16.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(engine.currentTitle.ifBlank { "未在播放" }, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Spacer(Modifier.height(5.dp))
+                                        Text(
+                                            listOf(engine.currentArtist, engine.currentAlbum).filter { it.isNotBlank() }.joinToString(" · "),
+                                            color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(onClick = { showMoreSheet = false }) {
                                         Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(22.dp))
                                     }
                                 }
-                                Spacer(Modifier.height(14.dp))
-                                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-                                Spacer(Modifier.height(14.dp))
-                                Text("歌词位置", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
-                                Spacer(Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    listOf(
-                                        Triple("left", "居左", Icons.Outlined.FormatAlignLeft),
-                                        Triple("center", "居中", Icons.Outlined.FormatAlignCenter),
-                                        Triple("right", "居右", Icons.Outlined.FormatAlignRight)
-                                    ).forEach { (value, label, icon) ->
-                                        val selected = lyricAlign == value
-                                        Surface(
-                                            color = if (selected) Color(0xFF2C2C2E) else Color.Transparent,
-                                            shape = RoundedCornerShape(999.dp),
-                                            modifier = Modifier.weight(1f).clickable {
-                                                lyricAlign = value
-                                                playerPrefs.edit().putString("lyric_align", value).apply()
-                                            }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(vertical = 11.dp),
-                                                horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(icon, contentDescription = null, tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(20.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(label, color = if (selected) Color.White else Color.White.copy(alpha = 0.62f), fontSize = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-                                            }
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.height(18.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("歌词字号", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                                    Text("${(lyricFontScale * 100).toInt()}%", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                                Slider(
-                                    value = lyricFontScale,
-                                    onValueChange = { lyricFontScale = it },
-                                    onValueChangeFinished = { playerPrefs.edit().putFloat("lyric_font_scale", lyricFontScale).apply() },
-                                    valueRange = 0.7f..1.5f,
-                                    steps = 15,
-                                    colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text("主歌词", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
-                                Spacer(Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    listOf("original" to "原文", "translation" to "翻译", "pronunciation" to "音译").forEach { (value, label) ->
-                                        val selected = lyricMainMode == value
-                                        Surface(
-                                            color = if (selected) Color(0xFF2C2C2E) else Color.Transparent,
-                                            shape = RoundedCornerShape(999.dp),
-                                            modifier = Modifier.weight(1f).clickable {
-                                                lyricMainMode = value
-                                                playerPrefs.edit().putString("lyric_main_mode", value).apply()
-                                            }
-                                        ) {
-                                            Text(
-                                                label,
-                                                color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
-                                                fontSize = 15.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                                modifier = Modifier.padding(vertical = 11.dp),
-                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                Spacer(Modifier.height(28.dp))
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable(enabled = !isLocalSong && item != null) {
+                                            val track = NeteaseTrack(
+                                                id = item!!.neteaseId ?: 0L, name = item.title, artists = item.artist,
+                                                album = item.album, coverUrl = item.coverUrl, durationMs = engine.durationMs,
+                                                source = item.source, qqMid = item.qqMid, qqMediaMid = item.qqMediaMid,
+                                                extraId = item.extraId
                                             )
+                                            DownloadManager.enqueue(context.applicationContext, listOf(track), cookie, qqCookie)
+                                            showMoreSheet = false
+                                        }.padding(vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(Icons.Outlined.Download, contentDescription = null,
+                                            tint = Color.White.copy(alpha = if (isLocalSong) 0.35f else 1f), modifier = Modifier.size(30.dp))
+                                        Spacer(Modifier.height(9.dp))
+                                        Text("下载", color = Color.White.copy(alpha = if (isLocalSong) 0.35f else 0.88f), fontSize = 14.sp)
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showLyricSheet = true }.padding(vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(Icons.Outlined.Lyrics, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                                        Spacer(Modifier.height(9.dp))
+                                        Text("歌词", color = Color.White.copy(alpha = 0.88f), fontSize = 14.sp)
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showTimerSheet = true }.padding(vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                                        Spacer(Modifier.height(9.dp))
+                                        Text(
+                                            if (engine.sleepTimerMinutes > 0) "定时 ${engine.sleepTimerRemainingMinutes()}分" else "定时",
+                                            color = Color.White.copy(alpha = 0.88f), fontSize = 14.sp, maxLines = 1
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showAddToSheet = true }.padding(vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                                        Spacer(Modifier.height(9.dp))
+                                        Text("加到歌单", color = Color.White.copy(alpha = 0.88f), fontSize = 14.sp)
+                                    }
+                                }
+                                Spacer(Modifier.height(24.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                                        .background(Color.White.copy(alpha = 0.07f)).padding(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                                            .background(if (!engine.shuffle && !engine.repeatOne) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                                            .clickable { engine.shuffle = false; engine.repeatOne = false }.padding(vertical = 12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(Icons.Outlined.QueueMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                        Spacer(Modifier.height(6.dp))
+                                        Text("顺序", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                                            .background(if (engine.repeatOne) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                                            .clickable { engine.repeatOne = true; engine.shuffle = false }.padding(vertical = 12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(Icons.Filled.RepeatOne, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                        Spacer(Modifier.height(6.dp))
+                                        Text("单曲循环", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                                            .background(if (engine.shuffle) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                                            .clickable { engine.shuffle = true; engine.repeatOne = false }.padding(vertical = 12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(Icons.Filled.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                        Spacer(Modifier.height(6.dp))
+                                        Text("随机", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                                            .clickable { showMoreSheet = false; showSpeedSheet = true }.padding(vertical = 12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            "${engine.playbackSpeed}x".replace(".0x", "x"),
+                                            color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Text("倍速", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
+                                    }
+                                }
+                                Spacer(Modifier.height(20.dp))
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                                        .background(Color.White.copy(alpha = 0.07f)).padding(horizontal = 20.dp, vertical = 8.dp)
+                                ) {
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                                                .clickable { showVocalSheet = true }.padding(vertical = 18.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                            Spacer(Modifier.width(14.dp))
+                                            Column {
+                                                Text("人声分离", color = Color.White, fontSize = 16.sp)
+                                                Text(
+                                                    if (VocalSeparation.appliedModel(context) == null) "未下载模型"
+                                                    else if (VocalSeparation.enabled) "已开启" else "未开启",
+                                                    color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                                                .clickable { showThemeSheet = true }.padding(vertical = 18.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Outlined.Album, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                            Spacer(Modifier.width(14.dp))
+                                            Column {
+                                                Text("播放页主题", color = Color.White, fontSize = 16.sp)
+                                                Text(
+                                                    when { posterStyle -> "海报"; md3Style -> "MD3"; tileStyle -> "平铺封面"; else -> "经典" },
+                                                    color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                                                .clickable { showSourceSheet = true }.padding(vertical = 18.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Outlined.LibraryMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                            Spacer(Modifier.width(14.dp))
+                                            Column {
+                                                Text("播放音源", color = Color.White, fontSize = 16.sp)
+                                                Text(
+                                                    when (playSource) { "plugin" -> "插件"; "builtin" -> "内置音源"; else -> "官方" },
+                                                    color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                                                .clickable { showDlnaSheet = true }.padding(vertical = 18.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                            Spacer(Modifier.width(14.dp))
+                                            Column {
+                                                Text("DLNA连接", color = Color.White, fontSize = 16.sp)
+                                                Text(
+                                                    Dlna.connected?.name ?: "未连接",
+                                                    color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                                Spacer(Modifier.height(18.dp))
                             }
 
                             }
                             "vocal" -> {
                             val appliedModel = VocalSeparation.appliedModel(context)
-                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(onClick = { showVocalSheet = false }) {
                                         Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
                                     }
                                     Text("人声分离", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                     IconButton(onClick = { showVocalSheet = false; showMoreSheet = false }) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(24.dp))
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(28.dp))
                                     }
                                 }
                                 Spacer(Modifier.height(10.dp))
@@ -17994,7 +18146,7 @@ fun NowPlayingScreen(
                         val timerRemaining = if (engine.sleepTimerEndMs > timerNowMs) ((engine.sleepTimerEndMs - timerNowMs + 59_999L) / 60_000L).toInt() else 0
                         var customMinutes by remember { mutableIntStateOf(if (engine.sleepTimerMinutes > 0) (((engine.sleepTimerRemainingMinutes() + 4) / 5) * 5).coerceIn(5, 180) else 30) }
 
-                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("定时停止播放", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                     IconButton(onClick = { showTimerSheet = false; showMoreSheet = false }) {
@@ -18006,16 +18158,16 @@ fun NowPlayingScreen(
                                     if (engine.sleepTimerMinutes > 0) "剩余 $timerRemaining 分钟后停止播放" else "到时间后自动暂停播放",
                                     color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp
                                 )
-                                Spacer(Modifier.height(14.dp))
+                                Spacer(Modifier.height(20.dp))
                                 HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-                                Spacer(Modifier.height(6.dp))
+                                Spacer(Modifier.height(10.dp))
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().clickable { showCustomTimerDialog = true }.padding(vertical = 13.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable { showCustomTimerDialog = true }.padding(vertical = 17.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                    Spacer(Modifier.width(18.dp))
-                                    Text("自定义", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                    Spacer(Modifier.width(20.dp))
+                                    Text("自定义", color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
                                     Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(20.dp))
                                 }
                                 Spacer(Modifier.height(10.dp))
@@ -18026,16 +18178,16 @@ fun NowPlayingScreen(
                                             engine.setSleepTimer(minutes)
                                             onToast(if (minutes == 0) "已关闭定时停止" else "将在 $minutes 分钟后停止播放")
                                             showTimerSheet = false; showMoreSheet = false
-                                        }.padding(vertical = 13.dp),
+                                        }.padding(vertical = 17.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                        Spacer(Modifier.width(18.dp))
-                                        Text(if (minutes == 0) "关闭" else "$minutes 分钟后", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                        Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                        Spacer(Modifier.width(20.dp))
+                                        Text(if (minutes == 0) "关闭" else "$minutes 分钟后", color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
                                         if (selected) Icon(Icons.Filled.Check, contentDescription = "已选择", tint = VinylOrange)
                                     }
                                 }
-                                Spacer(Modifier.height(18.dp))
+                                Spacer(Modifier.height(10.dp))
                             }
 
                         if (showCustomTimerDialog) {
@@ -18100,7 +18252,7 @@ fun NowPlayingScreen(
                         var showCreateDialog by remember { mutableStateOf(false) }
                         var names by remember { mutableStateOf(loadCustomPlaylistNames(playerPrefs)) }
 
-                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("添加到歌单", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                     Text("创建歌单", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { showCreateDialog = true }.padding(vertical = 6.dp))
@@ -18176,14 +18328,14 @@ fun NowPlayingScreen(
 
                             }
                             "source" -> {
-                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(onClick = { showSourceSheet = false }) {
                                         Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
                                     }
                                     Text("播放音源", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                     IconButton(onClick = { showSourceSheet = false; showMoreSheet = false }) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(24.dp))
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(28.dp))
                                     }
                                 }
                                 Spacer(Modifier.height(10.dp))
@@ -18285,14 +18437,14 @@ fun NowPlayingScreen(
                                         (target * maxVolume / 100f).toInt().coerceIn(0, maxVolume), 0)
                                 }
                             }
-                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(onClick = { showDeviceSheet = false }) {
                                         Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
                                     }
                                     Text("设备控制", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                     IconButton(onClick = { showDeviceSheet = false; showDlnaSheet = false; showMoreSheet = false }) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(24.dp))
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(28.dp))
                                     }
                                 }
                                 Spacer(Modifier.height(14.dp))
@@ -18437,7 +18589,7 @@ fun NowPlayingScreen(
                                 ) {
                                     Text("断开连接", color = Color(0xFFFF8A80), fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(vertical = 13.dp))
+                                        modifier = Modifier.padding(vertical = 17.dp))
                                 }
                             }
 
@@ -18455,14 +18607,14 @@ fun NowPlayingScreen(
                                 }
                                 dlnaSearching = false
                             }
-                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(onClick = { showDlnaSheet = false }) {
                                         Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
                                     }
                                     Text("DLNA连接", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                     IconButton(onClick = { showDlnaSheet = false; showMoreSheet = false }) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(24.dp))
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(28.dp))
                                     }
                                 }
                                 Spacer(Modifier.height(10.dp))
@@ -18526,7 +18678,7 @@ fun NowPlayingScreen(
                                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(Icons.Outlined.Bluetooth, contentDescription = null,
-                                                tint = Color.White, modifier = Modifier.size(24.dp))
+                                                tint = Color.White, modifier = Modifier.size(28.dp))
                                             Spacer(Modifier.width(14.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text("蓝牙连接", color = Color.White, fontSize = 16.sp,
@@ -18682,7 +18834,7 @@ fun NowPlayingScreen(
                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                            Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
                                             Spacer(Modifier.width(14.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(connectedDlna.name, color = Color.White, fontSize = 16.sp,
@@ -18724,7 +18876,7 @@ fun NowPlayingScreen(
                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                            Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
                                             Spacer(Modifier.width(14.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(device.name, color = Color.White, fontSize = 16.sp,
@@ -18755,13 +18907,13 @@ fun NowPlayingScreen(
                         val item = engine.queue.getOrNull(engine.index)
                         val isLocalSong = item?.localUri != null || item?.source == "local"
 
-                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CoverImage(engine.currentCover, Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
-                                    Spacer(Modifier.width(14.dp))
+                                    CoverImage(engine.currentCover, Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)))
+                                    Spacer(Modifier.width(16.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(engine.currentTitle.ifBlank { "未在播放" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Spacer(Modifier.height(3.dp))
+                                        Text(engine.currentTitle.ifBlank { "未在播放" }, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Spacer(Modifier.height(5.dp))
                                         Text(
                                             listOf(engine.currentArtist, engine.currentAlbum).filter { it.isNotBlank() }.joinToString(" · "),
                                             color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -18771,9 +18923,11 @@ fun NowPlayingScreen(
                                         Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(22.dp))
                                     }
                                 }
-                                Spacer(Modifier.height(14.dp))
+                                Spacer(Modifier.height(20.dp))
                                 HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-                                Spacer(Modifier.height(6.dp))
+                                Spacer(Modifier.height(18.dp))
+                                Text("歌曲操作", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(8.dp))
                                 if (!isLocalSong && item != null) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().clickable {
@@ -18785,23 +18939,37 @@ fun NowPlayingScreen(
                                             )
                                             DownloadManager.enqueue(context.applicationContext, listOf(track), cookie, qqCookie)
                                                                                 showMoreSheet = false
-                                        }.padding(vertical = 13.dp),
+                                        }.padding(vertical = 17.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Outlined.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                        Spacer(Modifier.width(18.dp))
-                                        Text("下载音乐", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                        Icon(Icons.Outlined.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                        Spacer(Modifier.width(20.dp))
+                                        Text("下载音乐", color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
                                     }
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
-                                        showTimerSheet = true
-                                    }.padding(vertical = 13.dp),
+                                        showAddToSheet = true
+                                    }.padding(vertical = 17.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                    Spacer(Modifier.width(18.dp))
-                                    Text("定时停止播放", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                    Spacer(Modifier.width(20.dp))
+                                    Text("添加到歌单", color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Text("播放设置", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        showTimerSheet = true
+                                    }.padding(vertical = 17.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                    Spacer(Modifier.width(20.dp))
+                                    Text("定时停止播放", color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
                                     Text(
                                         if (engine.sleepTimerMinutes > 0) "剩余 ${engine.sleepTimerRemainingMinutes()} 分钟" else "未开启",
                                         color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp
@@ -18811,12 +18979,12 @@ fun NowPlayingScreen(
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         showLyricSheet = true
-                                    }.padding(vertical = 13.dp),
+                                    }.padding(vertical = 17.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Outlined.Lyrics, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                    Spacer(Modifier.width(18.dp))
-                                    Text("歌词显示", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Outlined.Lyrics, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                    Spacer(Modifier.width(20.dp))
+                                    Text("歌词显示", color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
                                     Text(
                                         when (lyricMainMode) { "translation" -> "翻译"; "pronunciation" -> "音译"; else -> "原文" },
                                         color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp
@@ -18826,12 +18994,12 @@ fun NowPlayingScreen(
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         showVocalSheet = true
-                                    }.padding(vertical = 13.dp),
+                                    }.padding(vertical = 17.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                    Spacer(Modifier.width(18.dp))
-                                    Text("人声分离", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                    Spacer(Modifier.width(20.dp))
+                                    Text("人声分离", color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
                                     Text(
                                         if (VocalSeparation.appliedModel(context) == null) "未下载模型"
                                         else if (VocalSeparation.enabled) "已开启" else "未开启",
@@ -18842,24 +19010,24 @@ fun NowPlayingScreen(
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         showThemeSheet = true
-                                    }.padding(vertical = 13.dp),
+                                    }.padding(vertical = 17.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Outlined.Album, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                    Spacer(Modifier.width(18.dp))
-                                    Text("播放页主题", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Outlined.Album, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                    Spacer(Modifier.width(20.dp))
+                                    Text("播放页主题", color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
                                     Text(when { posterStyle -> "海报"; md3Style -> "MD3"; tileStyle -> "平铺封面"; else -> "经典" }, color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
                                     Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         showSourceSheet = true
-                                    }.padding(vertical = 13.dp),
+                                    }.padding(vertical = 17.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Outlined.LibraryMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                    Spacer(Modifier.width(18.dp))
-                                    Text("播放音源", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Outlined.LibraryMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                    Spacer(Modifier.width(20.dp))
+                                    Text("播放音源", color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
                                     Text(
                                         when (playSource) { "plugin" -> "插件"; "builtin" -> "内置音源"; else -> "官方" },
                                         color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp
@@ -18869,12 +19037,12 @@ fun NowPlayingScreen(
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         showDlnaSheet = true
-                                    }.padding(vertical = 13.dp),
+                                    }.padding(vertical = 17.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                    Spacer(Modifier.width(18.dp))
-                                    Text("DLNA连接", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                    Spacer(Modifier.width(20.dp))
+                                    Text("DLNA连接", color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
                                     Text(
                                         Dlna.connected?.name ?: "未连接",
                                         color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp,
@@ -18882,18 +19050,7 @@ fun NowPlayingScreen(
                                     )
                                     Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clickable {
-                                        showAddToSheet = true
-                                    }.padding(vertical = 13.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                    Spacer(Modifier.width(18.dp))
-                                    Text("添加到歌单", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
-                                }
-                                Spacer(Modifier.height(18.dp))
+                                Spacer(Modifier.height(10.dp))
                             }
 
                             }
