@@ -1,0 +1,950 @@
+package com.youyun.zymusic
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+
+private fun httpRequest(
+    url: String,
+    method: String = "GET",
+    body: String? = null,
+    headers: Map<String, String> = emptyMap()
+): Pair<Int, String> {
+    val conn = URL(url).openConnection() as HttpURLConnection
+    conn.connectTimeout = 12000
+    conn.readTimeout = 20000
+    conn.requestMethod = method
+    conn.instanceFollowRedirects = true
+    headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+    if (body != null) {
+        conn.doOutput = true
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+    }
+    val code = conn.responseCode
+    val text = runCatching {
+        (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+    }.getOrDefault("")
+    conn.disconnect()
+    return code to text
+}
+
+private fun JSONObject.obj(key: String): JSONObject? = optJSONObject(key)
+private fun JSONObject.arr(key: String): JSONArray = optJSONArray(key) ?: JSONArray()
+private fun JSONArray.objects(): List<JSONObject> =
+    (0 until length()).mapNotNull { optJSONObject(it) }
+private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+
+object AppleMusic {
+    const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private var cachedToken: String = ""
+    private var tokenExpiry: Long = 0L
+
+    fun storefront(context: Context): String =
+        context.getSharedPreferences("apple_music", Context.MODE_PRIVATE)
+            .getString("storefront", null)?.takeIf { it.isNotBlank() } ?: "cn"
+
+    fun saveStorefront(context: Context, value: String) {
+        if (value.isNotBlank()) {
+            context.getSharedPreferences("apple_music", Context.MODE_PRIVATE)
+                .edit().putString("storefront", value.lowercase()).apply()
+        }
+    }
+
+    fun mediaUserToken(): String? =
+        CookieManager.getInstance().getCookie("https://music.apple.com")
+            ?.split(';')?.map { it.trim() }
+            ?.firstOrNull { it.startsWith("media-user-token=") }
+            ?.substringAfter('=')?.takeIf { it.isNotBlank() }
+
+    fun loggedIn(): Boolean = mediaUserToken() != null
+
+    fun logout() {
+        val cm = CookieManager.getInstance()
+        listOf("https://music.apple.com", "https://apple.com", "https://idmsa.apple.com").forEach { url ->
+            cm.getCookie(url)?.split(';')?.map { it.substringBefore('=').trim() }
+                ?.filter { it.isNotEmpty() }?.forEach { name ->
+                    cm.setCookie(url, "$name=; Max-Age=0; Path=/")
+                    cm.setCookie(url, "$name=; Max-Age=0; Path=/; Domain=.apple.com")
+                    cm.setCookie(url, "$name=; Max-Age=0; Path=/; Domain=.music.apple.com")
+                }
+        }
+        cm.flush()
+    }
+
+    @Synchronized
+    private fun developerToken(forceRefresh: Boolean = false): String {
+        if (!forceRefresh && cachedToken.isNotBlank() &&
+            tokenExpiry > System.currentTimeMillis() + 86_400_000L
+        ) return cachedToken
+        val page = httpRequest("https://music.apple.com/us/new", headers = mapOf("User-Agent" to UA)).second
+        val scripts = Regex("""/assets/[^"']+\.js""").findAll(page).map { it.value }.distinct()
+            .sortedByDescending { it.contains("index") }.toList()
+        for (path in scripts) {
+            val js = httpRequest("https://music.apple.com$path", headers = mapOf("User-Agent" to UA)).second
+            val token = Regex("""["'](eyJ[A-Za-z0-9_=-]+\.[A-Za-z0-9_=-]+\.[A-Za-z0-9_=-]+)["']""")
+                .find(js)?.groupValues?.get(1) ?: continue
+            cachedToken = token
+            tokenExpiry = runCatching {
+                val payload = token.split('.')[1]
+                val padded = payload + "=".repeat((4 - payload.length % 4) % 4)
+                JSONObject(String(Base64.decode(padded, Base64.URL_SAFE), Charsets.UTF_8))
+                    .optLong("exp") * 1000L
+            }.getOrDefault(System.currentTimeMillis() + 30L * 86_400_000L)
+            return token
+        }
+        throw IOException("Apple Music 访问令牌获取失败")
+    }
+
+    private fun get(url: String, userToken: Boolean = false, retried: Boolean = false): JSONObject {
+        val headers = mutableMapOf(
+            "Authorization" to "Bearer ${developerToken(retried)}",
+            "Origin" to "https://music.apple.com",
+            "User-Agent" to UA
+        )
+        if (userToken) {
+            headers["Media-User-Token"] = mediaUserToken()
+                ?: throw IOException("请先在设置-音源登录 Apple Music")
+        }
+        val (code, body) = httpRequest(url, headers = headers)
+        if ((code == 401 || code == 403) && !retried) return get(url, userToken, retried = true)
+        if (code !in 200..299) throw IOException("Apple Music 请求失败（$code）")
+        return JSONObject(body)
+    }
+
+    private fun catalog(context: Context, path: String): JSONObject =
+        get("https://amp-api.music.apple.com/v1/catalog/${storefront(context)}/$path")
+
+    private fun artwork(attrs: JSONObject): String {
+        val art = attrs.obj("artwork") ?: return ""
+        return art.optString("url").replace("{w}", "600").replace("{h}", "600")
+    }
+
+    private fun song(row: JSONObject): NeteaseTrack? {
+        val catalogRow = row.obj("relationships")?.obj("catalog")?.arr("data")?.objects()
+            ?.firstOrNull { it.obj("attributes") != null } ?: row
+        val attrs = catalogRow.obj("attributes") ?: return null
+        val id = attrs.obj("playParams")?.optString("catalogId")?.takeIf { it.isNotBlank() }
+            ?: catalogRow.optString("id").takeIf { it.isNotBlank() } ?: return null
+        val name = attrs.optString("name").takeIf { it.isNotBlank() } ?: return null
+        return NeteaseTrack(
+            id = id.toLongOrNull() ?: 0L,
+            name = name,
+            artists = attrs.optString("artistName"),
+            album = attrs.optString("albumName"),
+            coverUrl = artwork(attrs),
+            durationMs = attrs.optLong("durationInMillis"),
+            source = "apple",
+            extraId = id
+        )
+    }
+
+    private fun searchResults(context: Context, query: String, types: String): JSONObject =
+        catalog(context, "search?term=${enc(query)}&types=$types&limit=25").obj("results") ?: JSONObject()
+
+    fun searchSongs(context: Context, query: String): List<NeteaseTrack> =
+        searchResults(context, query, "songs").obj("songs")?.arr("data")?.objects()
+            ?.mapNotNull { song(it) }.orEmpty()
+
+    fun searchAlbums(context: Context, query: String): List<Netease.SearchAlbum> =
+        searchResults(context, query, "albums").obj("albums")?.arr("data")?.objects()?.mapNotNull { row ->
+            val attrs = row.obj("attributes") ?: return@mapNotNull null
+            val id = row.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            Netease.SearchAlbum(
+                id = id.toLongOrNull() ?: 0L,
+                name = attrs.optString("name"),
+                artist = attrs.optString("artistName"),
+                coverUrl = artwork(attrs),
+                source = "apple",
+                extraId = id
+            )
+        }.orEmpty()
+
+    fun searchArtists(context: Context, query: String): List<Netease.SearchArtist> =
+        searchResults(context, query, "artists").obj("artists")?.arr("data")?.objects()?.mapNotNull { row ->
+            val attrs = row.obj("attributes") ?: return@mapNotNull null
+            val id = row.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            Netease.SearchArtist(
+                id = id.toLongOrNull() ?: 0L,
+                name = attrs.optString("name"),
+                avatarUrl = artwork(attrs),
+                albumCount = 0,
+                musicCount = 0,
+                source = "apple",
+                extraId = id
+            )
+        }.orEmpty()
+
+    fun searchPlaylists(context: Context, query: String): List<NeteasePlaylist> =
+        searchResults(context, query, "playlists").obj("playlists")?.arr("data")?.objects()?.mapNotNull { row ->
+            val attrs = row.obj("attributes") ?: return@mapNotNull null
+            val id = row.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            NeteasePlaylist(
+                id = id.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+                name = attrs.optString("name"),
+                coverUrl = artwork(attrs),
+                trackCount = 0,
+                playCount = 0,
+                source = "apple",
+                extraId = "catalog:$id"
+            )
+        }.orEmpty()
+
+    private fun pagedTracks(context: Context, firstPath: String, userToken: Boolean): List<NeteaseTrack> {
+        val out = mutableListOf<NeteaseTrack>()
+        var next: String? = firstPath
+        var pages = 0
+        while (next != null && pages < 10) {
+            val root = get("https://amp-api.music.apple.com$next", userToken = userToken)
+            root.arr("data").objects().mapNotNullTo(out) { song(it) }
+            next = root.optString("next").takeIf { it.isNotBlank() }
+            pages++
+        }
+        return out
+    }
+
+    fun albumTracks(context: Context, albumId: String): List<NeteaseTrack> =
+        pagedTracks(context, "/v1/catalog/${storefront(context)}/albums/$albumId/tracks?limit=100", false)
+
+    fun artistTopSongs(context: Context, artistId: String): List<NeteaseTrack> =
+        catalog(context, "artists/$artistId/view/top-songs").arr("data").objects()
+            .mapNotNull { song(it) }
+
+    fun playlistTracks(context: Context, extraId: String): List<NeteaseTrack> =
+        if (extraId.startsWith("catalog:")) {
+            pagedTracks(
+                context,
+                "/v1/catalog/${storefront(context)}/playlists/${extraId.removePrefix("catalog:")}/tracks?limit=100",
+                false
+            )
+        } else {
+            pagedTracks(context, "/v1/me/library/playlists/$extraId/tracks?limit=100&include=catalog", true)
+        }
+
+    fun libraryPlaylists(): List<NeteasePlaylist> {
+        val root = get("https://amp-api.music.apple.com/v1/me/library/playlists?limit=100", userToken = true)
+        return root.arr("data").objects().mapNotNull { row ->
+            val attrs = row.obj("attributes") ?: return@mapNotNull null
+            val id = row.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            NeteasePlaylist(
+                id = id.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+                name = attrs.optString("name"),
+                coverUrl = artwork(attrs),
+                trackCount = 0,
+                playCount = 0,
+                source = "apple",
+                extraId = id
+            )
+        }
+    }
+}
+
+object YouTubeMusic {
+    const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private const val CLIENT_VERSION = "1.20251201.01.00"
+    private const val SONGS_FILTER = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+
+    fun loggedIn(context: Context): Boolean {
+        if (context.getSharedPreferences("youtube_auth", Context.MODE_PRIVATE)
+                .getBoolean("confirmed", false)
+        ) return true
+        return listOf("https://music.youtube.com", "https://www.youtube.com").any { url ->
+            CookieManager.getInstance().getCookie(url)?.contains("SAPISID=") == true
+        }
+    }
+
+    fun confirmLogin(context: Context) {
+        context.getSharedPreferences("youtube_auth", Context.MODE_PRIVATE)
+            .edit().putBoolean("confirmed", true).apply()
+    }
+
+    fun logout(context: Context) {
+        val cm = CookieManager.getInstance()
+        listOf(
+            "https://music.youtube.com", "https://www.youtube.com",
+            "https://accounts.google.com", "https://www.google.com"
+        ).forEach { url ->
+            cm.getCookie(url)?.split(';')?.map { it.substringBefore('=').trim() }
+                ?.filter { it.isNotEmpty() }?.forEach { name ->
+                    cm.setCookie(url, "$name=; Max-Age=0; Path=/")
+                    cm.setCookie(url, "$name=; Max-Age=0; Path=/; Domain=.youtube.com")
+                    cm.setCookie(url, "$name=; Max-Age=0; Path=/; Domain=.google.com")
+                }
+        }
+        cm.flush()
+        context.getSharedPreferences("youtube_auth", Context.MODE_PRIVATE)
+            .edit().remove("confirmed").apply()
+    }
+
+    private fun contextBody(): JSONObject = JSONObject().put(
+        "context", JSONObject().put(
+            "client", JSONObject()
+                .put("clientName", "WEB_REMIX")
+                .put("clientVersion", CLIENT_VERSION)
+                .put("hl", "zh-CN")
+                .put("gl", "US")
+        )
+    )
+
+    private fun authHeaders(): Map<String, String> {
+        val cookie = CookieManager.getInstance().getCookie("https://music.youtube.com")
+            ?: throw IOException("请先在设置-音源登录 YouTube Music")
+        val jar = cookie.split(';').associate {
+            it.substringBefore('=').trim() to it.substringAfter('=', "").trim()
+        }
+        val sapisid = jar["SAPISID"] ?: jar["__Secure-3PAPISID"]
+            ?: throw IOException("请先在设置-音源登录 YouTube Music")
+        val ts = System.currentTimeMillis() / 1000
+        val origin = "https://music.youtube.com"
+        val hash = MessageDigest.getInstance("SHA-1")
+            .digest("$ts $sapisid $origin".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return mapOf(
+            "Cookie" to cookie,
+            "Authorization" to "SAPISIDHASH ${ts}_$hash",
+            "Origin" to origin,
+            "X-Origin" to origin,
+            "X-Goog-AuthUser" to "0"
+        )
+    }
+
+    private fun post(path: String, body: JSONObject, headers: Map<String, String>): JSONObject {
+        val (code, text) = httpRequest(
+            "https://music.youtube.com/youtubei/v1/$path?prettyPrint=false",
+            method = "POST",
+            body = body.toString(),
+            headers = headers + mapOf(
+                "User-Agent" to UA,
+                "Content-Type" to "application/json"
+            )
+        )
+        if (code !in 200..299) throw IOException("YouTube Music 请求失败（$code），可能需要登录或当前网络不可用")
+        return JSONObject(text)
+    }
+
+    private fun collect(element: Any?, key: String, out: MutableList<JSONObject>) {
+        when (element) {
+            is JSONObject -> {
+                val keys = element.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = element.opt(k)
+                    if (k == key && v is JSONObject) out.add(v) else collect(v, key, out)
+                }
+            }
+            is JSONArray -> for (i in 0 until element.length()) collect(element.opt(i), key, out)
+        }
+    }
+
+    private fun JSONObject.path(vararg keys: String): String {
+        var cur: Any? = this
+        for (k in keys) cur = (cur as? JSONObject)?.opt(k) ?: return ""
+        return (cur as? String).orEmpty()
+    }
+
+    private fun JSONObject.pathObj(vararg keys: String): JSONObject? {
+        var cur: Any? = this
+        for (k in keys) cur = (cur as? JSONObject)?.opt(k) ?: return null
+        return cur as? JSONObject
+    }
+
+    private fun runsText(runs: JSONArray?): String =
+        runs?.objects()?.joinToString("") { it.optString("text") }.orEmpty()
+
+    private fun pageType(run: JSONObject): String = run.path(
+        "navigationEndpoint", "browseEndpoint", "browseEndpointContextSupportedConfigs",
+        "browseEndpointContextMusicConfig", "pageType"
+    )
+
+    private fun bigThumb(url: String): String =
+        url.replace(Regex("""=w\d+-h\d+[^/]*$"""), "=w600-h600-l90-rj")
+
+    private fun parseDuration(text: String): Long =
+        text.split(':').fold(0L) { acc, part -> acc * 60 + (part.toLongOrNull() ?: 0) } * 1000
+
+    private fun parseSong(item: JSONObject): NeteaseTrack? {
+        val columns = item.optJSONArray("flexColumns") ?: return null
+        fun runs(index: Int): List<JSONObject> =
+            columns.optJSONObject(index)?.pathObj("musicResponsiveListItemFlexColumnRenderer", "text")
+                ?.optJSONArray("runs")?.objects().orEmpty()
+        val titleRuns = runs(0)
+        val title = titleRuns.joinToString("") { it.optString("text") }.ifBlank { return null }
+        val videoId = item.pathObj("playlistItemData")?.optString("videoId")?.takeIf { it.isNotBlank() }
+            ?: titleRuns.firstNotNullOfOrNull {
+                it.path("navigationEndpoint", "watchEndpoint", "videoId").takeIf { id -> id.isNotBlank() }
+            } ?: return null
+        val meta = runs(1)
+        val artists = meta.filter { pageType(it) == "MUSIC_PAGE_TYPE_ARTIST" }
+            .joinToString(" / ") { it.optString("text") }
+            .ifBlank { meta.firstOrNull()?.optString("text").orEmpty() }
+        val album = meta.firstOrNull { pageType(it) == "MUSIC_PAGE_TYPE_ALBUM" }
+            ?.optString("text").orEmpty()
+        val durationText = meta.map { it.optString("text") }
+            .lastOrNull { Regex("""^\d{1,2}(:\d{2}){1,2}$""").matches(it) }
+        val thumbs = item.pathObj("thumbnail", "musicThumbnailRenderer", "thumbnail")
+            ?.optJSONArray("thumbnails")
+        val cover = thumbs?.objects()?.lastOrNull()?.optString("url")?.let { bigThumb(it) }.orEmpty()
+        return NeteaseTrack(
+            id = videoId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+            name = title,
+            artists = artists,
+            album = album,
+            coverUrl = cover,
+            durationMs = durationText?.let { parseDuration(it) } ?: 0L,
+            source = "youtube",
+            extraId = videoId
+        )
+    }
+
+    private fun searchRows(query: String, filter: String): List<JSONObject> {
+        val body = contextBody().put("query", query).put("params", filter)
+        val root = post("search", body, mapOf("Origin" to "https://music.youtube.com"))
+        val items = mutableListOf<JSONObject>()
+        collect(root, "musicResponsiveListItemRenderer", items)
+        return items
+    }
+
+    fun searchSongs(query: String): List<NeteaseTrack> =
+        searchRows(query, SONGS_FILTER).mapNotNull { parseSong(it) }.distinctBy { it.extraId }
+
+    fun searchAlbums(query: String): List<Netease.SearchAlbum> =
+        searchRows(query, SONGS_FILTER.replace("QII", "QIY")).mapNotNull { row ->
+            val browseId = row.path("navigationEndpoint", "browseEndpoint", "browseId")
+                .takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val columns = row.optJSONArray("flexColumns") ?: return@mapNotNull null
+            fun runs(index: Int): List<JSONObject> =
+                columns.optJSONObject(index)?.pathObj("musicResponsiveListItemFlexColumnRenderer", "text")
+                    ?.optJSONArray("runs")?.objects().orEmpty()
+            val title = runs(0).firstOrNull()?.optString("text")?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            val artist = runs(1).filter { pageType(it) == "MUSIC_PAGE_TYPE_ARTIST" }
+                .joinToString(" / ") { it.optString("text") }
+            val thumbs = row.pathObj("thumbnail", "musicThumbnailRenderer", "thumbnail")
+                ?.optJSONArray("thumbnails")
+            Netease.SearchAlbum(
+                id = browseId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+                name = title,
+                artist = artist,
+                coverUrl = thumbs?.objects()?.lastOrNull()?.optString("url")?.let { bigThumb(it) }.orEmpty(),
+                source = "youtube",
+                extraId = browseId
+            )
+        }
+
+    fun searchArtists(query: String): List<Netease.SearchArtist> =
+        searchRows(query, SONGS_FILTER.replace("QII", "QIQ")).mapNotNull { row ->
+            val browseId = row.path("navigationEndpoint", "browseEndpoint", "browseId")
+                .takeIf { it.startsWith("UC") } ?: return@mapNotNull null
+            val columns = row.optJSONArray("flexColumns") ?: return@mapNotNull null
+            val title = columns.optJSONObject(0)
+                ?.pathObj("musicResponsiveListItemFlexColumnRenderer", "text")
+                ?.optJSONArray("runs")?.objects()?.firstOrNull()?.optString("text")
+                ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val thumbs = row.pathObj("thumbnail", "musicThumbnailRenderer", "thumbnail")
+                ?.optJSONArray("thumbnails")
+            Netease.SearchArtist(
+                id = browseId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+                name = title,
+                avatarUrl = thumbs?.objects()?.lastOrNull()?.optString("url")?.let { bigThumb(it) }.orEmpty(),
+                albumCount = 0,
+                musicCount = 0,
+                source = "youtube",
+                extraId = browseId
+            )
+        }
+
+    fun searchPlaylists(query: String): List<NeteasePlaylist> =
+        searchRows(query, SONGS_FILTER.replace("QII", "QIA")).mapNotNull { row ->
+            val browseId = row.path("navigationEndpoint", "browseEndpoint", "browseId")
+                .takeIf { it.startsWith("VL") } ?: return@mapNotNull null
+            val columns = row.optJSONArray("flexColumns") ?: return@mapNotNull null
+            val title = columns.optJSONObject(0)
+                ?.pathObj("musicResponsiveListItemFlexColumnRenderer", "text")
+                ?.optJSONArray("runs")?.objects()?.firstOrNull()?.optString("text")
+                ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val thumbs = row.pathObj("thumbnail", "musicThumbnailRenderer", "thumbnail")
+                ?.optJSONArray("thumbnails")
+            NeteasePlaylist(
+                id = browseId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+                name = title,
+                coverUrl = thumbs?.objects()?.lastOrNull()?.optString("url")?.let { bigThumb(it) }.orEmpty(),
+                trackCount = 0,
+                playCount = 0,
+                source = "youtube",
+                extraId = browseId.removePrefix("VL")
+            )
+        }
+
+    private fun browse(browseId: String?, continuation: String? = null): JSONObject {
+        val body = contextBody()
+        if (browseId != null) body.put("browseId", browseId)
+        if (continuation != null) body.put("continuation", continuation)
+        val headers = runCatching { authHeaders() }.getOrElse {
+            if (browseId == "FEmusic_liked_playlists" || browseId == "VLLM") throw it
+            mapOf("Origin" to "https://music.youtube.com")
+        }
+        return post("browse", body, headers)
+    }
+
+    private fun findContinuation(element: Any?): String? {
+        when (element) {
+            is JSONObject -> {
+                element.pathObj("continuationCommand")?.optString("token")
+                    ?.takeIf { it.isNotBlank() }?.let { return it }
+                element.pathObj("nextContinuationData")?.optString("continuation")
+                    ?.takeIf { it.isNotBlank() }?.let { return it }
+                val keys = element.keys()
+                while (keys.hasNext()) findContinuation(element.opt(keys.next()))?.let { return it }
+            }
+            is JSONArray -> for (i in 0 until element.length()) {
+                findContinuation(element.opt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    fun browseTracks(browseId: String): List<NeteaseTrack> {
+        val out = mutableListOf<NeteaseTrack>()
+        var root = browse(browseId)
+        var pages = 0
+        while (true) {
+            val items = mutableListOf<JSONObject>()
+            collect(root, "musicResponsiveListItemRenderer", items)
+            items.mapNotNullTo(out) { parseSong(it) }
+            val token = findContinuation(root) ?: break
+            if (++pages >= 10) break
+            root = browse(null, token)
+        }
+        return out.distinctBy { it.extraId }
+    }
+
+    fun playlistTracks(playlistId: String): List<NeteaseTrack> = browseTracks("VL$playlistId")
+
+    fun libraryPlaylists(): List<NeteasePlaylist> {
+        val root = browse("FEmusic_liked_playlists")
+        val items = mutableListOf<JSONObject>()
+        collect(root, "musicTwoRowItemRenderer", items)
+        return items.mapNotNull { item ->
+            val browseId = item.path("navigationEndpoint", "browseEndpoint", "browseId")
+                .takeIf { it.startsWith("VL") } ?: return@mapNotNull null
+            val title = runsText(item.pathObj("title")?.optJSONArray("runs"))
+                .takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val thumbs = item.pathObj("thumbnailRenderer", "musicThumbnailRenderer", "thumbnail")
+                ?.optJSONArray("thumbnails")
+            NeteasePlaylist(
+                id = browseId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+                name = title,
+                coverUrl = thumbs?.objects()?.lastOrNull()?.optString("url")?.let { bigThumb(it) }.orEmpty(),
+                trackCount = 0,
+                playCount = 0,
+                source = "youtube",
+                extraId = browseId.removePrefix("VL")
+            )
+        }.distinctBy { it.extraId }
+    }
+}
+
+object WebPlayer {
+    private val main = Handler(Looper.getMainLooper())
+    private var appleView: WebView? = null
+    private var youtubeView: WebView? = null
+    private var appleReady = false
+    private var pendingApple: Pair<String, Long>? = null
+
+    var activeSource: String = ""
+        private set
+    var activeId: String = ""
+        private set
+    var onState: ((paused: Boolean, positionMs: Long, durationMs: Long) -> Unit)? = null
+    var onError: ((String) -> Unit)? = null
+    var onEnded: (() -> Unit)? = null
+
+    private fun trusted(url: String?, host: String): Boolean = runCatching {
+        val uri = java.net.URI(url ?: return false)
+        uri.scheme == "https" && uri.host == host
+    }.getOrDefault(false)
+
+    fun play(context: Context, source: String, id: String, positionMs: Long) {
+        activeSource = source
+        activeId = id
+        main.post {
+            if (source == "apple") {
+                pauseYoutube()
+                val view = appleView ?: createApple(context.applicationContext)
+                if (appleReady) {
+                    view.evaluateJavascript(
+                        "window.zyam && zyam.play(${JSONObject.quote(id)}, ${positionMs.coerceAtLeast(0)})",
+                        null
+                    )
+                } else {
+                    pendingApple = id to positionMs.coerceAtLeast(0)
+                }
+            } else if (source == "youtube") {
+                pauseApple()
+                val view = youtubeView ?: createYoutube(context.applicationContext)
+                val safeId = id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+                view.loadUrl("https://music.youtube.com/watch?v=$safeId")
+                youtubeWantedMs = positionMs.coerceAtLeast(0)
+            }
+        }
+    }
+
+    private var youtubeWantedMs: Long = 0L
+
+    fun pause() {
+        main.post {
+            if (activeSource == "apple") pauseApple() else pauseYoutube()
+        }
+    }
+
+    fun resume(context: Context, source: String, id: String, positionMs: Long) {
+        if (activeSource != source || activeId != id) {
+            play(context, source, id, positionMs)
+            return
+        }
+        main.post {
+            if (source == "apple") {
+                appleView?.evaluateJavascript(
+                    "window.zyam && zyam.resume(${JSONObject.quote(id)}, ${positionMs.coerceAtLeast(0)})",
+                    null
+                )
+            } else {
+                youtubeWantedMs = positionMs.coerceAtLeast(0)
+                youtubeView?.evaluateJavascript(
+                    "window.zyyt && zyyt.resume(${positionMs.coerceAtLeast(0)})",
+                    null
+                )
+            }
+        }
+    }
+
+    fun seek(positionMs: Long) {
+        main.post {
+            if (activeSource == "apple") {
+                appleView?.evaluateJavascript("window.zyam && zyam.seek(${positionMs.coerceAtLeast(0)})", null)
+            } else {
+                youtubeWantedMs = positionMs.coerceAtLeast(0)
+                youtubeView?.evaluateJavascript("window.zyyt && zyyt.seek(${positionMs.coerceAtLeast(0)})", null)
+            }
+        }
+    }
+
+    fun stop() {
+        main.post {
+            pauseApple()
+            pauseYoutube()
+        }
+        activeSource = ""
+        activeId = ""
+    }
+
+    private fun pauseApple() {
+        appleView?.evaluateJavascript("window.zyam && zyam.pause()", null)
+    }
+
+    private fun pauseYoutube() {
+        youtubeView?.evaluateJavascript("window.zyyt && zyyt.pause()", null)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun baseView(context: Context, ua: String): WebView = WebView(context).apply {
+        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        layout(0, 0, 1280, 800)
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.userAgentString = ua
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        resumeTimers()
+        onResume()
+    }
+
+    @SuppressLint("JavascriptInterface")
+    private fun createApple(context: Context): WebView {
+        val view = baseView(context, AppleMusic.UA)
+        view.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun onReady(authorized: Boolean, storefront: String) {
+                main.post {
+                    if (!trusted(view.url, "music.apple.com")) return@post
+                    AppleMusic.saveStorefront(context, storefront)
+                    if (!authorized) {
+                        onError?.invoke("Apple Music 登录已失效，请在设置-音源重新登录")
+                        return@post
+                    }
+                    appleReady = true
+                    val pending = pendingApple
+                    pendingApple = null
+                    if (pending != null && activeSource == "apple") {
+                        view.evaluateJavascript(
+                            "window.zyam && zyam.play(${JSONObject.quote(pending.first)}, ${pending.second})",
+                            null
+                        )
+                    }
+                }
+            }
+
+            @JavascriptInterface
+            fun onState(paused: Boolean, position: Double, duration: Double, trackId: String, ended: Boolean) {
+                main.post {
+                    if (!trusted(view.url, "music.apple.com")) return@post
+                    if (activeSource != "apple") return@post
+                    if (ended) onEnded?.invoke()
+                    else onState?.invoke(paused, position.toLong(), duration.toLong())
+                }
+            }
+
+            @JavascriptInterface
+            fun onError(message: String) {
+                main.post {
+                    if (!trusted(view.url, "music.apple.com")) return@post
+                    if (activeSource != "apple") return@post
+                    onError?.invoke(
+                        when {
+                            message.contains("SUBSCRIPTION", true) ->
+                                "Apple Music 需要有效订阅才能播放"
+                            message.contains("AUTHORIZ", true) ->
+                                "Apple Music 登录已失效，请在设置-音源重新登录"
+                            message.contains("MEDIA_KEY", true) || message.contains("DRM", true) ->
+                                "当前 WebView 不支持 Apple Music DRM 播放"
+                            else -> "Apple Music 播放失败（$message）"
+                        }
+                    )
+                }
+            }
+        }, "ZyApple")
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                request.isForMainFrame && !trusted(request.url.toString(), "music.apple.com")
+
+            override fun onPageFinished(view: WebView, url: String) {
+                if (trusted(url, "music.apple.com")) {
+                    view.evaluateJavascript(APPLE_CONTROL, null)
+                }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: android.webkit.RenderProcessGoneDetail
+            ): Boolean {
+                if (appleView === view) {
+                    appleView = null
+                    appleReady = false
+                    if (activeSource == "apple") onError?.invoke("Apple Music 播放进程已退出，请重试")
+                }
+                view.destroy()
+                return true
+            }
+        }
+        view.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val media = PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+                if (media in request.resources && trusted(view.url, "music.apple.com")) {
+                    request.grant(arrayOf(media))
+                } else {
+                    request.deny()
+                }
+            }
+        }
+        appleView = view
+        view.loadUrl("https://music.apple.com/${AppleMusic.storefront(context)}/browse")
+        return view
+    }
+
+    @SuppressLint("JavascriptInterface")
+    private fun createYoutube(context: Context): WebView {
+        val view = baseView(context, YouTubeMusic.UA)
+        view.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun onState(paused: Boolean, position: Double, duration: Double, trackId: String, ended: Boolean) {
+                main.post {
+                    if (!trusted(view.url, "music.youtube.com")) return@post
+                    if (activeSource != "youtube") return@post
+                    if (ended) onEnded?.invoke()
+                    else onState?.invoke(paused, position.toLong(), duration.toLong())
+                }
+            }
+
+            @JavascriptInterface
+            fun onError(message: String) {
+                main.post {
+                    if (!trusted(view.url, "music.youtube.com")) return@post
+                    if (activeSource != "youtube") return@post
+                    onError?.invoke("YouTube Music 播放失败（$message）")
+                }
+            }
+        }, "ZyYouTube")
+        view.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                if (trusted(url, "music.youtube.com")) {
+                    val want = activeId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+                    view.evaluateJavascript(
+                        "window.zyytWant = {id: '$want', ms: $youtubeWantedMs, play: true};",
+                        null
+                    )
+                    view.evaluateJavascript(YOUTUBE_CONTROL, null)
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: android.webkit.WebResourceError
+            ) {
+                if (request.isForMainFrame && activeSource == "youtube") {
+                    onError?.invoke("YouTube Music 连接失败，请检查网络后重试")
+                }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: android.webkit.RenderProcessGoneDetail
+            ): Boolean {
+                if (youtubeView === view) {
+                    youtubeView = null
+                    if (activeSource == "youtube") onError?.invoke("YouTube Music 播放进程已退出，请重试")
+                }
+                view.destroy()
+                return true
+            }
+        }
+        view.webChromeClient = WebChromeClient()
+        youtubeView = view
+        return view
+    }
+
+    private val APPLE_CONTROL = """
+        (function () {
+          if (window.zyamInstalled) return;
+          window.zyamInstalled = true;
+          function err(e) { ZyApple.onError(String((e && (e.errorCode || e.name || e.message)) || e)); }
+          function report() {
+            try {
+              var m = MusicKit.getInstance();
+              var it = m.nowPlayingItem;
+              var ended = !m.isPlaying && m.currentPlaybackDuration > 0 &&
+                m.currentPlaybackTime >= m.currentPlaybackDuration - 0.6 && window.zyamWasPlaying;
+              if (m.isPlaying) window.zyamWasPlaying = true;
+              ZyApple.onState(!m.isPlaying, (m.currentPlaybackTime || 0) * 1000,
+                (m.currentPlaybackDuration || 0) * 1000,
+                (it && (it.id || (it.container && it.container.id))) || '', !!ended);
+              if (ended) window.zyamWasPlaying = false;
+            } catch (e) {}
+          }
+          var tries = 0;
+          var timer = setInterval(function () {
+            tries++;
+            var m = null;
+            try { m = window.MusicKit && MusicKit.getInstance && MusicKit.getInstance(); } catch (e) {}
+            if (!m) {
+              if (tries > 160) { clearInterval(timer); ZyApple.onReady(false, ''); }
+              return;
+            }
+            clearInterval(timer);
+            try { m.volume = 1; } catch (e) {}
+            ['playbackStateDidChange', 'nowPlayingItemDidChange', 'playbackDurationDidChange'].forEach(function (k) {
+              try { m.addEventListener(k, report); } catch (e) {}
+            });
+            setInterval(report, 500);
+            var generation = 0;
+            var queue = Promise.resolve();
+            window.zyam = {
+              play: async function (id, ms) {
+                var serial = ++generation;
+                window.zyamWasPlaying = false;
+                try {
+                  queue = queue.catch(function () {}).then(function () {
+                    if (serial === generation) return m.setQueue({ song: id, startPlaying: false });
+                  });
+                  await queue;
+                  if (serial !== generation) return;
+                  if (ms > 1500) { try { await m.seekToTime(ms / 1000); } catch (e) {} }
+                  if (serial !== generation) return;
+                  await m.play();
+                  report();
+                } catch (e) { if (serial === generation) err(e); }
+              },
+              pause: function () { generation++; try { m.pause(); } catch (e) {} },
+              resume: function (id, ms) {
+                if (!m.nowPlayingItem || String(m.nowPlayingItem.id) !== id) return this.play(id, ms);
+                try { m.play().catch(err); } catch (e) { err(e); }
+              },
+              seek: function (ms) { try { m.seekToTime(ms / 1000); } catch (e) {} },
+              stop: function () { generation++; try { m.stop(); } catch (e) {} }
+            };
+            ZyApple.onReady(!!m.isAuthorized, m.storefrontId || '');
+          }, 250);
+        })();
+    """.trimIndent()
+
+    private val YOUTUBE_CONTROL = """
+        (function () {
+          if (window.zyytInstalled) return;
+          window.zyytInstalled = true;
+          function vid() { return document.querySelector('video'); }
+          function mp() { var p = document.getElementById('movie_player'); return (p && p.seekTo && p.playVideo) ? p : null; }
+          function seekTo(ms) { var p = mp(); if (p) p.seekTo(ms / 1000, true); else { var v = vid(); if (v) v.currentTime = ms / 1000; } }
+          function playIt() { var p = mp(); if (p) p.playVideo(); else { var v = vid(); if (v) v.play().catch(function () {}); } }
+          function pauseIt() { var p = mp(); if (p) p.pauseVideo(); else { var v = vid(); if (v) v.pause(); } }
+          function dead() { var v = vid(); return !v || (!v.src && v.readyState === 0); }
+          function reopen() { var w = window.zyytWant; var id = (w && w.id) || curId(); if (id) location.href = 'https://music.youtube.com/watch?v=' + id; }
+          function curId() { try { return new URLSearchParams(location.search).get('v') || ''; } catch (e) { return ''; } }
+          function ad() { return !!document.querySelector('.ad-showing, .ad-interrupting'); }
+          var applied = null;
+          var wasPlaying = false;
+          function tick() {
+            var v = vid();
+            if (!v) return;
+            if (ad()) {
+              v.muted = true;
+              try { if (isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration; } catch (e) {}
+              var skip = document.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern');
+              if (skip) skip.click();
+              return;
+            }
+            v.muted = false;
+            var w = window.zyytWant;
+            var id = curId();
+            if (w && w.id && id && id !== w.id) { if (!v.paused) pauseIt(); return; }
+            if (w && applied !== w && v.readyState >= 1) {
+              applied = w;
+              if (w.ms > 1500) seekTo(w.ms);
+              if (w.play) playIt(); else pauseIt();
+            }
+            if (!v.paused) wasPlaying = true;
+            var ended = wasPlaying && v.ended;
+            ZyYouTube.onState(v.paused, (v.currentTime || 0) * 1000,
+              (isFinite(v.duration) ? v.duration : 0) * 1000, id, !!ended);
+            if (ended) wasPlaying = false;
+          }
+          setInterval(tick, 500);
+          window.zyyt = {
+            pause: function () { if (window.zyytWant) window.zyytWant.play = false; pauseIt(); },
+            resume: function (ms) {
+              if (window.zyytWant) { window.zyytWant.play = true; window.zyytWant.ms = ms; }
+              if (dead()) reopen(); else playIt();
+            },
+            seek: function (ms) { if (window.zyytWant) window.zyytWant.ms = ms; if (!dead()) seekTo(ms); }
+          };
+        })();
+    """.trimIndent()
+}

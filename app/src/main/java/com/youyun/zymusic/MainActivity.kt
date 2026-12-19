@@ -138,6 +138,8 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -924,6 +926,8 @@ private fun platformLabel(source: String): String = when (source) {
     "kuwo" -> "酷我"
     "soda" -> "汽水音乐"
     "bilibili" -> "哔哩哔哩"
+    "apple" -> "Apple Music"
+    "youtube" -> "YouTube Music"
     "local" -> "本地"
     else -> "网易云"
 }
@@ -1476,6 +1480,8 @@ class PlayerEngine {
         when {
             queue.isEmpty() -> {
                 index = -1
+                WebPlayer.stop()
+                webSource = ""
                 runCatching { player?.pause() }
                 playing = false
                 currentTitle = ""
@@ -1511,7 +1517,7 @@ class PlayerEngine {
         sleepTimerEndMs = System.currentTimeMillis() + minutes * 60_000L
         sleepTimerJob = scope?.launch {
             delay(minutes * 60_000L)
-            runCatching { player?.pause() }
+            if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
             playing = false
             sleepTimerMinutes = 0
             sleepTimerEndMs = 0L
@@ -1522,6 +1528,8 @@ class PlayerEngine {
     var repeatOne by mutableStateOf(false)
     private var started = false
     private var pendingSoda: SodaStream? = null
+    var webSource: String = ""
+        private set
     private var pendingBiliUrl: String? = null
     private var attemptId = 0
     private var attemptStartedAt = 0L
@@ -1610,10 +1618,10 @@ class PlayerEngine {
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
-                pauseOnHeadsetDisconnect && player?.isPlaying == true
+                pauseOnHeadsetDisconnect && (player?.isPlaying == true || (webSource.isNotBlank() && playing))
             ) {
                 pausedByInterrupt = false
-                runCatching { player?.pause() }
+                if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
                 playing = false
                 updateMediaService()
             }
@@ -1626,19 +1634,19 @@ class PlayerEngine {
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS -> {
-                if (player?.isPlaying == true) {
+                if (player?.isPlaying == true || (webSource.isNotBlank() && playing)) {
                     if (resumeAfterInterrupt && change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                         pausedByInterrupt = true
                     }
-                    runCatching { player?.pause() }
+                    if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
                     playing = false
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 if (resumeAfterInterrupt) {
-                    if (player?.isPlaying == true) {
+                    if (player?.isPlaying == true || (webSource.isNotBlank() && playing)) {
                         pausedByInterrupt = true
-                        runCatching { player?.pause() }
+                        if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
                         playing = false
                     }
                 } else {
@@ -1655,7 +1663,12 @@ class PlayerEngine {
                     pausedByInterrupt = false
                     runCatching {
                         checkResumeMobileData()
-                        player?.play()
+                        val item = queue.getOrNull(index)
+                        if (webSource.isNotBlank() && item != null) {
+                            WebPlayer.resume(AppContextHolder.context, webSource, item.extraId, positionMs)
+                        } else {
+                            player?.play()
+                        }
                         playing = true
                         started = true
                     }
@@ -1707,6 +1720,29 @@ class PlayerEngine {
 
     fun attach(scope: kotlinx.coroutines.CoroutineScope) {
         this.scope = scope
+        WebPlayer.onState = { paused, pos, dur ->
+            if (webSource.isNotBlank()) {
+                positionMs = pos.coerceAtLeast(0)
+                if (dur > 0) durationMs = dur
+                playing = !paused
+                if (!paused) {
+                    started = true
+                    pendingError = null
+                }
+            }
+        }
+        WebPlayer.onError = { message ->
+            if (webSource.isNotBlank()) {
+                playing = false
+                onError?.invoke(message)
+                updateMediaService()
+            }
+        }
+        WebPlayer.onEnded = {
+            if (webSource.isNotBlank()) {
+                if (repeatOne) playAt(index) else next()
+            }
+        }
         PlaybackService.commandHandler = { action, seekPos ->
             scope.launch(Dispatchers.Main) {
                 when (action) {
@@ -1740,7 +1776,7 @@ class PlayerEngine {
         scope.launch {
             while (true) {
                 val p = player
-                if (p != null) {
+                if (p != null && webSource.isBlank()) {
                     runCatching {
                         positionMs = p.currentPosition
                         durationMs = p.duration.coerceAtLeast(0)
@@ -1944,6 +1980,32 @@ class PlayerEngine {
             }
         }
         val attempt = beginAttempt(item, resumePositionMs)
+        if (item.source == "apple" || item.source == "youtube") {
+            if (item.extraId.isBlank()) {
+                failureReported = true
+                onError?.invoke("播放失败，这首歌没有可用的播放来源")
+                return
+            }
+            runCatching { player?.pause() }
+            index = i
+            currentTitle = item.title
+            currentArtist = item.artist
+            currentCover = item.coverUrl
+            currentAlbum = item.album
+            currentNeteaseId = item.neteaseId
+            currentQqMid = item.qqMid
+            qualityLabel = platformLabel(item.source)
+            webSource = item.source
+            positionMs = resumePositionMs.coerceAtLeast(0)
+            if (resumePositionMs <= 0) durationMs = 0
+            playing = true
+            started = false
+            onTrackStarted?.invoke(item)
+            requestFocus()
+            WebPlayer.play(AppContextHolder.context, item.source, item.extraId, resumePositionMs)
+            updateMediaService()
+            return
+        }
         scope?.launch {
             var failureMessage: String? = null
             val source: Any? = when {
@@ -2097,6 +2159,10 @@ class PlayerEngine {
     @androidx.media3.common.util.UnstableApi
     private fun startPlayer(source: Any, attempt: Int, resumePositionMs: Long = 0L) {
         if (attempt != attemptId) return
+        if (webSource.isNotBlank()) {
+            WebPlayer.stop()
+            webSource = ""
+        }
         runCatching {
             val oldPlayer = player
             runCatching { oldPlayer?.release() }
@@ -2247,6 +2313,22 @@ class PlayerEngine {
     }
 
     fun toggle() {
+        if (webSource.isNotBlank()) {
+            val item = queue.getOrNull(index)
+            if (playing) {
+                pausedByInterrupt = false
+                WebPlayer.pause()
+                playing = false
+            } else if (item != null) {
+                requestFocus()
+                checkResumeMobileData()
+                WebPlayer.resume(AppContextHolder.context, webSource, item.extraId, positionMs)
+                playing = true
+                started = true
+            }
+            updateMediaService()
+            return
+        }
         val p = player
         if (p == null) {
             if (index in queue.indices) playAt(index, positionMs)
@@ -2290,14 +2372,15 @@ class PlayerEngine {
 
     fun seekTo(ms: Long) {
         val target = ms.coerceAtLeast(0)
-        runCatching { player?.seekTo(target) }
+        if (webSource.isNotBlank()) WebPlayer.seek(target)
+        else runCatching { player?.seekTo(target) }
         positionMs = target
     }
 
     var playbackSpeed by mutableFloatStateOf(1f)
     fun updatePlaybackSpeed(speed: Float) {
         playbackSpeed = speed
-        runCatching { player?.setPlaybackSpeed(speed) }
+        if (webSource.isBlank()) runCatching { player?.setPlaybackSpeed(speed) }
     }
 
     fun release() {
@@ -2309,6 +2392,8 @@ class PlayerEngine {
         runCatching { bassBoost?.release() }
         equalizer = null
         bassBoost = null
+        WebPlayer.stop()
+        webSource = ""
         player?.release()
         player = null
     }
@@ -2962,7 +3047,7 @@ fun ZYMusicApp() {
         Bilibili.loginCookie = biliCookie
     }
     LaunchedEffect(Unit) {
-        if (musicSource !in listOf("netease", "qq", "kugou", "kuwo", "soda", "bilibili", "both")) {
+        if (musicSource !in listOf("netease", "qq", "kugou", "kuwo", "soda", "bilibili", "apple", "youtube", "both")) {
             musicSource = "netease"
             prefs.edit().putString("result_source", "netease").apply()
         }
@@ -3186,6 +3271,8 @@ fun ZYMusicApp() {
                     "kugou" -> Platforms.kugouRecommended()
                     "kuwo" -> Platforms.kuwoRecommended()
                     "soda", "bilibili" -> emptyList()
+                    "apple" -> runCatching { AppleMusic.libraryPlaylists() }.getOrDefault(emptyList())
+                    "youtube" -> runCatching { YouTubeMusic.libraryPlaylists() }.getOrDefault(emptyList())
                     "both" -> {
                         val netease = Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 18)
                         val qq = QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 18)
@@ -3207,7 +3294,7 @@ fun ZYMusicApp() {
             if (list.isNotEmpty()) {
                 recommended.clear()
                 recommended.addAll(list)
-            } else if (musicSource == "soda" || musicSource == "bilibili") {
+            } else if (musicSource in listOf("soda", "bilibili", "apple", "youtube")) {
                 recommended.clear()
             }
             recommendedLoading = false
@@ -3499,7 +3586,7 @@ fun ZYMusicApp() {
     }
     val floatingBackdropLayer = rememberGraphicsLayer()
     val floatingBackdropTopPx = remember { mutableFloatStateOf(0f) }
-    val floatingBackdropEnabled = floatingBottomBar && Build.VERSION.SDK_INT >= 31
+    val floatingBackdropEnabled = floatingBottomBar
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         Column(modifier = Modifier.fillMaxSize()
             .then(if (floatingBackdropEnabled) Modifier.drawWithContent {
@@ -3865,6 +3952,8 @@ fun ZYMusicApp() {
                                                     "qq" -> QqMusic.fetchAlbumTracks(route.playlist.extraId, route.playlist.name, qqCookie.ifBlank { null })
                                                     "kugou" -> Platforms.kugouAlbumTracks(route.playlist.extraId.ifBlank { route.playlist.id.toString() })
                                                     "kuwo" -> Platforms.kuwoAlbumTracks(route.playlist.name, "")
+                                                    "apple" -> AppleMusic.albumTracks(context, route.playlist.extraId)
+                                                    "youtube" -> YouTubeMusic.browseTracks(route.playlist.extraId)
                                                     "soda" -> Platforms.sodaSearch(route.playlist.name).filter { it.album == route.playlist.name }
                                                         .ifEmpty { Platforms.sodaSearch(route.playlist.name) }
                                                     else -> Netease.fetchAlbumTracks(route.playlist.id, cookie.ifBlank { null })
@@ -3883,6 +3972,8 @@ fun ZYMusicApp() {
                                                     }.getOrDefault(emptyList())
                                                     "kugou" -> Platforms.kugouArtistTracks(route.playlist.extraId.ifBlank { route.playlist.id.toString() })
                                                     "kuwo" -> Platforms.kuwoArtistTracks(route.playlist.name)
+                                                    "apple" -> AppleMusic.artistTopSongs(context, route.playlist.extraId)
+                                                    "youtube" -> YouTubeMusic.browseTracks(route.playlist.extraId)
                                                     "soda" -> Platforms.sodaSearch(route.playlist.name)
                                                     else -> Netease.fetchArtistTopSongs(route.playlist.id, cookie.ifBlank { null })
                                                 }
@@ -4546,8 +4637,42 @@ fun FloatingBottomNav(
                 (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.55f)
             ))
         } else {
+            val frostSample = rememberGraphicsLayer()
+            val frostHorizontal = rememberGraphicsLayer()
+            val frostVertical = rememberGraphicsLayer()
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val step = (density * 5f).coerceAtLeast(4f)
+                val w = kotlin.math.ceil(size.width / step).toInt().coerceAtLeast(1)
+                val h = kotlin.math.ceil(size.height / step).toInt().coerceAtLeast(1)
+                for (layer in listOf(frostSample, frostHorizontal)) {
+                    layer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                    layer.blendMode = androidx.compose.ui.graphics.BlendMode.Plus
+                    layer.alpha = 0.2f
+                }
+                frostVertical.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                frostSample.record(size = IntSize(w + 4, h + 4)) {
+                    translate(left = 2f, top = 2f) {
+                        scale(1f / step, 1f / step, Offset.Zero) {
+                            translate(left = -barOffset.x, top = -(barOffset.y - backdropTopPx)) {
+                                drawLayer(backdropLayer)
+                            }
+                        }
+                    }
+                }
+                frostHorizontal.record(size = IntSize(w, h + 4)) {
+                    repeat(5) { i -> translate(left = -i.toFloat(), top = 0f) { drawLayer(frostSample) } }
+                }
+                frostVertical.record(size = IntSize(w, h)) {
+                    repeat(5) { i -> translate(left = 0f, top = -i.toFloat()) { drawLayer(frostHorizontal) } }
+                }
+                clipRect { scale(step, step, Offset.Zero) { drawLayer(frostVertical) } }
+            }
             Box(modifier = Modifier.fillMaxSize().background(
-                (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.88f)
+                Brush.verticalGradient(
+                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.62f),
+                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.72f),
+                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.80f)
+                )
             ))
         }
         Row(
@@ -5293,6 +5418,8 @@ fun PlaylistsScreen(
                         "kugou" -> Platforms.kugouPlaylistTracks(playlist.id)
                         "kuwo" -> Platforms.kuwoPlaylistTracks(playlist.id)
                         "bilibili" -> Bilibili.fetchFavTracks(playlist.id)
+                        "apple" -> AppleMusic.playlistTracks(context, playlist.extraId)
+                        "youtube" -> YouTubeMusic.playlistTracks(playlist.extraId)
                         else -> Netease.fetchPlaylistTracks(playlist.id, cookie)
                     }
                 }
@@ -6418,6 +6545,8 @@ fun PlaylistDetailScreen(
                     "kugou" -> Platforms.kugouPlaylistTracks(playlist.id)
                     "kuwo" -> Platforms.kuwoPlaylistTracks(playlist.id)
                     "bilibili" -> Bilibili.fetchFavTracks(playlist.id)
+                    "apple" -> AppleMusic.playlistTracks(AppContextHolder.context, playlist.extraId)
+                    "youtube" -> YouTubeMusic.playlistTracks(playlist.extraId)
                     else -> Netease.fetchPlaylistTracks(playlist.id, cookie)
                 }
             }
@@ -7352,6 +7481,8 @@ fun SearchScreen(
                             "kuwo" -> Platforms.kuwoSearch(word)
                             "soda" -> Platforms.sodaSearch(word)
                             "bilibili" -> Bilibili.searchVideos(word)
+                            "apple" -> AppleMusic.searchSongs(context, word)
+                            "youtube" -> YouTubeMusic.searchSongs(word)
                             "both", "builtin" -> {
                                 val neteaseSongs = Netease.searchSongs(word, cookie.ifBlank { null })
                                 val qqSongs = QqMusic.searchSongs(word, qqCookie.ifBlank { null })
@@ -7372,6 +7503,8 @@ fun SearchScreen(
                             "kugou" -> Platforms.kugouSearchAlbums(word)
                             "kuwo" -> Platforms.kuwoSearchAlbums(word)
                             "soda" -> Platforms.sodaSearchAlbums(word)
+                            "apple" -> AppleMusic.searchAlbums(context, word)
+                            "youtube" -> YouTubeMusic.searchAlbums(word)
                             "bilibili" -> emptyList()
                             "both", "builtin" -> Netease.searchAlbums(word, cookie.ifBlank { null }) +
                                 QqMusic.searchAlbums(word, qqCookie.ifBlank { null }) +
@@ -7385,6 +7518,8 @@ fun SearchScreen(
                             "kugou" -> Platforms.kugouSearchArtists(word)
                             "kuwo" -> Platforms.kuwoSearchArtists(word)
                             "soda" -> Platforms.sodaSearchArtists(word)
+                            "apple" -> AppleMusic.searchArtists(context, word)
+                            "youtube" -> YouTubeMusic.searchArtists(word)
                             "bilibili" -> emptyList()
                             "both", "builtin" -> Netease.searchArtists(word, cookie.ifBlank { null }) +
                                 QqMusic.searchArtists(word, qqCookie.ifBlank { null }) +
@@ -7397,6 +7532,8 @@ fun SearchScreen(
                             "qq" -> QqMusic.searchPlaylists(word, qqCookie.ifBlank { null })
                             "kugou" -> Platforms.kugouSearchPlaylists(word)
                             "kuwo" -> Platforms.kuwoSearchPlaylists(word)
+                            "apple" -> AppleMusic.searchPlaylists(context, word)
+                            "youtube" -> YouTubeMusic.searchPlaylists(word)
                             "soda", "bilibili" -> emptyList()
                             "both", "builtin" -> Netease.searchPlaylists(word, cookie.ifBlank { null }) +
                                 QqMusic.searchPlaylists(word, qqCookie.ifBlank { null }) +
@@ -9029,7 +9166,7 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
                             SettingsEntryRow(Icons.Outlined.MusicNote, "状态栏歌词", if (statusLyricsEnabled) "已开启" else "已关闭") { settingsPage = "statuslyrics" }
-                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + when (musicSource) { "qq" -> "QQ音乐"; "kugou" -> "酷狗"; "kuwo" -> "酷我"; "soda" -> "汽水音乐"; "bilibili" -> "哔哩哔哩"; "both" -> "综合"; else -> "网易云" } + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
+                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + when (musicSource) { "qq" -> "QQ音乐"; "kugou" -> "酷狗"; "kuwo" -> "酷我"; "soda" -> "汽水音乐"; "bilibili" -> "哔哩哔哩"; "apple" -> "Apple Music"; "youtube" -> "YouTube Music"; "both" -> "综合"; else -> "网易云" } + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
                             SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { pluginRepoOpen = false; settingsPage = "plugins" }
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "模型", VocalSeparation.appliedModel(context)?.name ?: "人声分离") { settingsPage = "models" }
                         }
@@ -11371,6 +11508,11 @@ private fun SourceSettingsContent(
     var showSodaWeb by remember { mutableStateOf(false) }
     var showKuwoWeb by remember { mutableStateOf(false) }
     var showBiliQr by remember { mutableStateOf(false) }
+    var showAppleWeb by remember { mutableStateOf(false) }
+    var showYoutubeWeb by remember { mutableStateOf(false) }
+    val sourceContext = LocalContext.current
+    var appleLoggedIn by remember { mutableStateOf(AppleMusic.loggedIn()) }
+    var youtubeLoggedIn by remember { mutableStateOf(YouTubeMusic.loggedIn(sourceContext)) }
     var logoutTarget by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     logoutTarget?.let { (platformName, action) ->
         ZyAlertDialog(
@@ -11426,6 +11568,37 @@ private fun SourceSettingsContent(
             onToast = onToast
         )
     }
+    if (showAppleWeb) {
+        WebPlatformLoginDialog(
+            title = "Apple Music 登录",
+            startUrl = "https://music.apple.com/cn/browse",
+            cookieUrl = "https://music.apple.com",
+            cookieNames = listOf("media-user-token"),
+            userAgent = AppleMusic.UA,
+            onDismiss = { showAppleWeb = false },
+            onSuccess = {
+                showAppleWeb = false
+                appleLoggedIn = true
+                onToast("Apple Music 登录成功")
+            }
+        )
+    }
+    if (showYoutubeWeb) {
+        WebPlatformLoginDialog(
+            title = "YouTube Music 登录",
+            startUrl = "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com",
+            cookieUrl = "https://music.youtube.com",
+            cookieNames = listOf("SAPISID", "__Secure-3PAPISID"),
+            userAgent = YouTubeMusic.UA,
+            onDismiss = { showYoutubeWeb = false },
+            onSuccess = {
+                showYoutubeWeb = false
+                YouTubeMusic.confirmLogin(sourceContext)
+                youtubeLoggedIn = true
+                onToast("YouTube Music 登录成功")
+            }
+        )
+    }
     if (showNeteaseQr) {
         QrLoginDialog(
             onDismiss = { showNeteaseQr = false },
@@ -11468,6 +11641,18 @@ private fun SourceSettingsContent(
             SettingsEntryRow(Icons.Outlined.LibraryMusic, "哔哩哔哩", if (biliLoggedIn) biliNickname.ifBlank { "已登录" } else "未登录") {
                 if (!biliLoggedIn) showBiliQr = true else logoutTarget = "哔哩哔哩" to onBiliLogout
             }
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "Apple Music", if (appleLoggedIn) "已登录" else "未登录") {
+                if (!appleLoggedIn) showAppleWeb = true else logoutTarget = "Apple Music" to {
+                    AppleMusic.logout()
+                    appleLoggedIn = false
+                }
+            }
+            SettingsEntryRow(Icons.Outlined.LibraryMusic, "YouTube Music", if (youtubeLoggedIn) "已登录" else "未登录") {
+                if (!youtubeLoggedIn) showYoutubeWeb = true else logoutTarget = "YouTube Music" to {
+                    YouTubeMusic.logout(sourceContext)
+                    youtubeLoggedIn = false
+                }
+            }
         }
     }
     SectionTitle("结果返回")
@@ -11482,6 +11667,8 @@ private fun SourceSettingsContent(
                 Triple("kuwo", "酷我", "搜索与推荐只返回酷我的结果"),
                 Triple("soda", "汽水音乐", "搜索返回汽水音乐的结果（加密流播放已接）"),
                 Triple("bilibili", "哔哩哔哩", "搜索返回哔哩哔哩视频，点开导入播放"),
+                Triple("apple", "Apple Music", "搜索返回 Apple Music 的结果，网页播放器播放"),
+                Triple("youtube", "YouTube Music", "搜索返回 YouTube Music 的结果，网页播放器播放"),
                 Triple("both", "综合", "多平台合并返回，重复歌曲合并为一条")
             ).forEach { (value, label, description) ->
                 Row(
@@ -11739,6 +11926,128 @@ private fun KugouQrLoginDialog(
     }
 }
 
+
+@Composable
+private fun WebPlatformLoginDialog(
+    title: String,
+    startUrl: String,
+    cookieUrl: String,
+    cookieNames: List<String>,
+    userAgent: String,
+    onDismiss: () -> Unit,
+    onSuccess: () -> Unit
+) {
+    var status by remember { mutableStateOf("请在页面里完成登录，成功后自动返回") }
+    var captured by remember { mutableStateOf(false) }
+    fun detected(): Boolean {
+        val cookie = android.webkit.CookieManager.getInstance().getCookie(cookieUrl) ?: return false
+        return cookie.split(';').any { part ->
+            val name = part.substringBefore('=').trim()
+            val value = part.substringAfter('=', "").trim()
+            name in cookieNames && value.isNotBlank()
+        }
+    }
+    fun checkLogin(): Boolean {
+        if (captured) return true
+        if (detected()) {
+            captured = true
+            status = "登录成功，正在返回…"
+            android.webkit.CookieManager.getInstance().flush()
+            onSuccess()
+            return true
+        }
+        return false
+    }
+    LaunchedEffect(Unit) {
+        while (!captured) {
+            delay(1200)
+            if (checkLogin()) break
+        }
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(color = Color.White, modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                        Text(status, color = Muted, fontSize = 12.sp)
+                    }
+                    ZyDialogButton("取消", primary = false) { onDismiss() }
+                }
+                Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color.White)) {
+                    androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { ctx ->
+                            android.webkit.WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.javaScriptCanOpenWindowsAutomatically = true
+                                settings.setSupportMultipleWindows(true)
+                                settings.userAgentString = userAgent
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                settings.setSupportZoom(true)
+                                settings.builtInZoomControls = true
+                                settings.displayZoomControls = false
+                                val cookieManager = android.webkit.CookieManager.getInstance()
+                                cookieManager.setAcceptCookie(true)
+                                cookieManager.setAcceptThirdPartyCookies(this, true)
+                                webViewClient = object : android.webkit.WebViewClient() {
+                                    override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        checkLogin()
+                                    }
+                                }
+                                webChromeClient = object : android.webkit.WebChromeClient() {
+                                    override fun onCreateWindow(
+                                        view: android.webkit.WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: android.os.Message?
+                                    ): Boolean {
+                                        val transport = resultMsg?.obj as? android.webkit.WebView.WebViewTransport
+                                            ?: return false
+                                        val child = android.webkit.WebView(ctx).apply {
+                                            settings.javaScriptEnabled = true
+                                            settings.domStorageEnabled = true
+                                            settings.userAgentString = userAgent
+                                            cookieManager.setAcceptThirdPartyCookies(this, true)
+                                            webViewClient = object : android.webkit.WebViewClient() {
+                                                override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                                    super.onPageFinished(view, url)
+                                                    checkLogin()
+                                                }
+                                            }
+                                        }
+                                        transport.webView = child
+                                        resultMsg.sendToTarget()
+                                        return true
+                                    }
+                                }
+                                loadUrl(startUrl)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    ZyDialogButton("我已登录完成", primary = true, modifier = Modifier.fillMaxWidth()) {
+                        if (!checkLogin()) status = "还没检测到登录状态，请确认已在页面里登录成功"
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SodaWebLoginDialog(
     onDismiss: () -> Unit,
@@ -11748,9 +12057,15 @@ private fun SodaWebLoginDialog(
     val context = LocalContext.current
     var status by remember { mutableStateOf("正在生成汽水音乐登录二维码…") }
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var douyinQrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var useDouyinQr by remember { mutableStateOf(false) }
+    var showManualCookie by remember { mutableStateOf(false) }
+    var manualCookie by remember { mutableStateOf("") }
+    val sodaScope = rememberCoroutineScope()
     var round by remember { mutableIntStateOf(0) }
     LaunchedEffect(round) {
         qrBitmap = null
+        douyinQrBitmap = null
         status = "正在生成汽水音乐登录二维码…"
         val ticket = runCatching {
             withContext(Dispatchers.IO) { SodaPassport.createQr(context) { stage -> status = stage } }
@@ -11759,7 +12074,9 @@ private fun SodaWebLoginDialog(
             null
         } ?: return@LaunchedEffect
         qrBitmap = runCatching { makeQrBitmap(ticket.scanUrl) }.getOrNull()
-        status = "请用汽水音乐 App 扫码登录"
+        douyinQrBitmap = ticket.douyinScanUrl.takeIf { it.isNotBlank() && it != ticket.scanUrl }
+            ?.let { runCatching { makeQrBitmap(it) }.getOrNull() }
+        status = if (useDouyinQr && douyinQrBitmap != null) "请用抖音 App 扫码登录" else "请用汽水音乐 App 扫码登录"
         val deadline = System.currentTimeMillis() + 4 * 60_000L
         while (System.currentTimeMillis() < deadline) {
             delay(2600)
@@ -11800,7 +12117,7 @@ private fun SodaWebLoginDialog(
                 }
                 Spacer(Modifier.height(16.dp))
                 Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
-                    val image = qrBitmap
+                    val image = if (useDouyinQr) douyinQrBitmap ?: qrBitmap else qrBitmap
                     if (image != null) {
                         Image(bitmap = image.asImageBitmap(), contentDescription = "汽水登录二维码", modifier = Modifier.fillMaxSize())
                     } else {
@@ -11809,13 +12126,73 @@ private fun SodaWebLoginDialog(
                 }
                 Spacer(Modifier.height(16.dp))
                 Text(status, color = Muted, fontSize = 13.sp)
+                if (douyinQrBitmap != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ZyDialogButton("汽水扫码", primary = !useDouyinQr, modifier = Modifier.weight(1f)) {
+                            useDouyinQr = false
+                            status = "请用汽水音乐 App 扫码登录"
+                        }
+                        ZyDialogButton("抖音扫码", primary = useDouyinQr, modifier = Modifier.weight(1f)) {
+                            useDouyinQr = true
+                            status = "请用抖音 App 扫码登录"
+                        }
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
                 ZyDialogButton("刷新二维码", primary = true, modifier = Modifier.fillMaxWidth()) { round++ }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "手动输入 Cookie / sessionid",
+                    color = VinylOrange,
+                    fontSize = 13.sp,
+                    modifier = Modifier.clickable { showManualCookie = true }.padding(6.dp)
+                )
+            }
+        }
+    }
+    if (showManualCookie) {
+        ZyDialog(onDismissRequest = { showManualCookie = false }) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(22.dp)) {
+                    Text("粘贴 Cookie 或 sessionid", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Ink)
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = manualCookie,
+                        onValueChange = { manualCookie = it },
+                        placeholder = { Text("sessionid=...") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ZyDialogButton("取消", primary = false, modifier = Modifier.weight(1f)) {
+                            showManualCookie = false
+                        }
+                        ZyDialogButton("完成", primary = true, modifier = Modifier.weight(1f)) {
+                            val cookie = SodaPassport.normalizeManualCookie(manualCookie)
+                            if (cookie == null) {
+                                status = "请先粘贴 Cookie 或 sessionid"
+                            } else {
+                                status = "正在验证 Cookie…"
+                                sodaScope.launch {
+                                    val ok = withContext(Dispatchers.IO) { SodaPassport.verifyCookie(cookie) }
+                                    if (ok) {
+                                        showManualCookie = false
+                                        onSuccess(cookie)
+                                    } else {
+                                        status = "Cookie 验证失败，请确认 sessionid 有效"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
-
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -15511,8 +15888,9 @@ fun NowPlayingScreen(
                 val isKugou = currentSource == "kugou"
                 val isKuwo = currentSource == "kuwo"
                 val isSoda = currentSource == "soda"
+                val isWeb = currentSource == "apple" || currentSource == "youtube"
                 val isLocal = engine.currentNeteaseId == null && engine.currentQqMid.isBlank() &&
-                    currentSource !in listOf("bilibili", "kugou", "kuwo", "soda")
+                    currentSource !in listOf("bilibili", "kugou", "kuwo", "soda", "apple", "youtube")
                 val pluginName = engine.qualityLabel.removePrefix("插件 · ").substringBeforeLast(" ").ifBlank { "插件" }
                 val sheetTitle = when {
                     isPlugin -> "插件音质选择-$pluginName"
@@ -15521,6 +15899,7 @@ fun NowPlayingScreen(
                     isKugou -> "酷狗音质"
                     isKuwo -> "酷我音质"
                     isSoda -> "汽水音乐音质"
+                    isWeb -> platformLabel(currentSource) + "音质"
                     isLocal -> "本地音质"
                     isQq -> "QQ音乐音质选择"
                     else -> "音质选择"
@@ -15547,6 +15926,14 @@ fun NowPlayingScreen(
                     )
                     isSoda -> listOf(
                         QualityOption("汽", engine.qualityLabel.ifBlank { "汽水音乐" }, "soda", true)
+                    )
+                    isWeb -> listOf(
+                        QualityOption(
+                            if (currentSource == "apple") "A" else "Y",
+                            engine.qualityLabel.ifBlank { platformLabel(currentSource) },
+                            currentSource,
+                            true
+                        )
                     )
                     isLocal -> listOf(
                         QualityOption("本", "本地文件原始音质", "local", true)
@@ -15579,7 +15966,7 @@ fun NowPlayingScreen(
                                     Text(
                                         when {
                                             isBuiltin -> "当前播放：${engine.qualityLabel}"
-                                            isBilibili || isKugou || isKuwo || isSoda -> "当前播放：${engine.qualityLabel.ifBlank { platformLabel(currentSource) }}"
+                                            isBilibili || isKugou || isKuwo || isSoda || isWeb -> "当前播放：${engine.qualityLabel.ifBlank { platformLabel(currentSource) }}"
                                             isLocal -> "本地文件按原始音质播放"
                                             isPlugin -> "当前播放：${engine.qualityLabel}，插件不支持所选档时自动降档"
                                             else -> "当前播放：${engine.qualityLabel.ifBlank { "未知" }}，拿不到所选音质时自动降档"

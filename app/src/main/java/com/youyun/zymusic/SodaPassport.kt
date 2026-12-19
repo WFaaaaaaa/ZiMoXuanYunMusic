@@ -41,7 +41,12 @@ object SodaPassport {
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) SodaMusic/3.2.1 Chrome/136.0.7103.59 " +
         "Electron/36.4.0-rs.22.release.main.1 TTElectron/36.4.0-rs.22.release.main.1 Safari/537.36"
-    private val cookieOrigins = listOf(API_BASE, "https://qishui.com", "https://www.qishui.com")
+    private val cookieOrigins = listOf(
+        API_BASE, "https://qishui.com", "https://www.qishui.com",
+        "https://bff-pc.qishui.com", "https://music.douyin.com",
+        "https://luna-web.douyin.com", "https://douyin.com",
+        "https://sso.douyin.com", "https://passport.douyin.com"
+    )
     private val sessionNames = listOf(
         "sessionid", "sessionid_ss", "sid_guard", "sid_tt", "uid_tt", "uid_tt_ss"
     )
@@ -78,7 +83,14 @@ object SodaPassport {
         }
     }
 
-    data class QrTicket(val token: String, val scanUrl: String, val frontier: Boolean, val trace: String)
+    data class QrTicket(
+        val token: String,
+        val scanUrl: String,
+        val frontier: Boolean,
+        val trace: String,
+        val douyinScanUrl: String = "",
+        val seedCookies: Map<String, String> = emptyMap()
+    )
 
     sealed class QrState {
         object Waiting : QrState()
@@ -110,7 +122,16 @@ object SodaPassport {
         )
     }
 
-    private fun fetchScript(url: String, size: Int, sha256: String): ByteArray {
+    private fun fetchScript(context: Context, url: String, size: Int, sha256: String): ByteArray {
+        val cacheFile = java.io.File(context.filesDir, "qishui-" + sha256.take(16) + ".js")
+        runCatching {
+            if (cacheFile.isFile) {
+                val bytes = cacheFile.readBytes()
+                val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it) }
+                if (bytes.size == size && digest == sha256) return bytes
+            }
+        }
         var last: Exception? = null
         repeat(2) {
             try {
@@ -124,6 +145,7 @@ object SodaPassport {
                 val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
                     .joinToString("") { "%02x".format(it) }
                 check(bytes.size == size && digest == sha256) { "汽水登录组件校验失败，请重试" }
+                runCatching { cacheFile.writeBytes(bytes) }
                 return bytes
             } catch (e: Exception) { last = e }
         }
@@ -138,8 +160,8 @@ object SodaPassport {
             onStage("正在下载汽水登录组件…")
             scripts = withContext(Dispatchers.IO) {
                 kotlinx.coroutines.coroutineScope {
-                    val glue = async { GLUE_PATH to fetchScript(GLUE_URL, 94515, "42f03c3d8f25c3b4f8c499b456999377b1a9d7c5238a0a95d252d6a64ae91b13") }
-                    val bdms = async { BDMS_URL to fetchScript(BDMS_URL, 238184, "dd918a8d2028d68b47407e205eae01d9d674daa51013bc6c5efc0573e4b0a8e0") }
+                    val glue = async { GLUE_PATH to fetchScript(context.applicationContext, GLUE_URL, 94515, "42f03c3d8f25c3b4f8c499b456999377b1a9d7c5238a0a95d252d6a64ae91b13") }
+                    val bdms = async { BDMS_URL to fetchScript(context.applicationContext, BDMS_URL, 238184, "dd918a8d2028d68b47407e205eae01d9d674daa51013bc6c5efc0573e4b0a8e0") }
                     mapOf(glue.await(), bdms.await())
                 }
             }
@@ -440,7 +462,12 @@ window.__zySecurityReady = function () {
     private fun md5Hex(value: String): String =
         MessageDigest.getInstance("MD5").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 
-    private data class Response(val status: Int, val body: String, val cookie: String)
+    private data class Response(
+        val status: Int,
+        val body: String,
+        val cookie: String,
+        val responseUrl: String = ""
+    )
 
     private suspend fun request(
         context: Context,
@@ -449,7 +476,8 @@ window.__zySecurityReady = function () {
         trace: String,
         params: Map<String, String> = emptyMap(),
         form: Map<String, String>? = null,
-        onStage: (String) -> Unit = {}
+        onStage: (String) -> Unit = {},
+        extraHeaders: Map<String, String> = emptyMap()
     ): Response = requestMutex.withLock {
         ensureReady(context, onStage)
         val query = linkedMapOf(
@@ -492,6 +520,7 @@ window.__zySecurityReady = function () {
             headers["Content-Type"] = "application/x-www-form-urlencoded"
             headers["x-ss-stub"] = md5Hex(body).uppercase()
         }
+        headers.putAll(extraHeaders)
         val payload = JSONObject().apply {
             put("method", method.uppercase())
             put("url", target)
@@ -506,7 +535,7 @@ window.__zySecurityReady = function () {
             "汽水登录安全参数注入失败，请更新 Android System WebView 后重试"
         }
         check(status in 200..399) { "汽水登录服务 HTTP $status" }
-        Response(status, result.optString("body"), collectCookies())
+        Response(status, result.optString("body"), collectCookies(), responseUrl)
     }
 
     private suspend fun clearSessionCookies() = withContext(Dispatchers.Main.immediate) {
@@ -520,11 +549,111 @@ window.__zySecurityReady = function () {
         manager.flush()
     }
 
+    private fun passportQuery(context: Context, extra: Map<String, String>): String {
+        if (!::identity.isInitialized) identity = loadIdentity(context.applicationContext)
+        val now = System.currentTimeMillis()
+        val params = linkedMapOf(
+            "passport_jssdk_version" to "2.4.13",
+            "passport_jssdk_type" to "normal",
+            "is_from_ttaccountsdk" to "1",
+            "aid" to "386088",
+            "language" to "zh",
+            "account_sdk_source" to "web",
+            "account_sdk_source_info" to "",
+            "p_js_v" to "2.4.13",
+            "p_js_t" to "pro",
+            "p_zt" to "3.3.5",
+            "p_ver" to "1.0.29",
+            "request_host" to "app://resources",
+            "p_bd" to "1.0.0.41",
+            "biz_trace_id" to (now + secureRandom.nextInt(1000)).toString(),
+            "is_new_login" to "1",
+            "is_from_iesaccountsaas" to "1",
+            "device_id" to identity.deviceId,
+            "install_id" to identity.installId,
+            "did" to identity.deviceId,
+            "iid" to identity.installId,
+            "device_platform" to "PC",
+            "version_code" to "3.3.0"
+        )
+        params.putAll(extra)
+        return params.entries.joinToString("&") { "${it.key}=${enc(it.value)}" }
+    }
+
+    private fun createQrNative(context: Context, trace: String): QrTicket? = runCatching {
+        if (!::identity.isInitialized) identity = loadIdentity(context.applicationContext)
+        val query = passportQuery(
+            context,
+            linkedMapOf(
+                "device_id" to identity.deviceId,
+                "install_id" to identity.installId,
+                "did" to identity.deviceId,
+                "iid" to identity.installId,
+                "next" to API_BASE,
+                "need_logo" to "false",
+                "need_short_url" to "false",
+                "is_frontier" to "false"
+            )
+        )
+        val conn = URL("$API_BASE/passport/web/get_qrcode/?$query")
+            .openConnection() as HttpURLConnection
+        conn.connectTimeout = 12000
+        conn.readTimeout = 12000
+        conn.setRequestProperty("User-Agent", UA)
+        conn.setRequestProperty("Accept", "application/json, text/javascript")
+        val code = conn.responseCode
+        val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        val cookies = linkedMapOf<String, String>()
+        conn.headerFields["Set-Cookie"].orEmpty().forEach { header ->
+            val pair = header.substringBefore(';').trim()
+            val i = pair.indexOf('=')
+            if (i > 0) cookies[pair.substring(0, i).trim()] = pair.substring(i + 1).trim()
+        }
+        conn.disconnect()
+        val root = JSONObject(body)
+        val data = root.optJSONObject("data") ?: root
+        val token = data.optString("token").takeIf { it.isNotBlank() } ?: return@runCatching null
+        val passportUrl = data.optString("qrcode_index_url").ifBlank { data.optString("web_url") }
+        val urlToken = Regex("""[?&]token=([^&]+)""").find(passportUrl)?.groupValues?.get(1)
+            ?.let { java.net.URLDecoder.decode(it, "UTF-8") }?.takeIf { it.isNotBlank() } ?: token
+        val qishuiUrl = "https://bff-pc.qishui.com/light/invoke/scan_login?token=${enc(urlToken)}" +
+            "&os=Windows&computer_name=ZYMusic"
+        QrTicket(
+            token = urlToken,
+            scanUrl = qishuiUrl,
+            frontier = false,
+            trace = trace,
+            douyinScanUrl = passportUrl.ifBlank { qishuiUrl },
+            seedCookies = cookies
+        )
+    }.getOrNull()
+
     suspend fun createQr(context: Context, onStage: (String) -> Unit = {}): QrTicket {
         onStage("正在准备汽水登录…")
-        ensureReady(context, onStage)
-        onStage("正在生成二维码…")
         val trace = UUID.randomUUID().toString().take(8)
+        onStage("正在生成二维码…")
+        val native = withContext(Dispatchers.IO) { createQrNative(context, trace) }
+        if (native != null) {
+            clearSessionCookies()
+            withContext(Dispatchers.Main.immediate) {
+                val manager = CookieManager.getInstance()
+                manager.setAcceptCookie(true)
+                native.seedCookies.forEach { (name, value) ->
+                    if (!name.startsWith("sessionid")) {
+                        val pair = "$name=$value; Path=/; Domain=.qishui.com"
+                        manager.setCookie(API_BASE, pair)
+                        manager.setCookie("https://bff-pc.qishui.com", pair)
+                    }
+                }
+                manager.setCookie(
+                    API_BASE, "biz_trace_id=$trace; Path=/; Domain=qishui.com; Secure; SameSite=Lax"
+                )
+                manager.flush()
+            }
+            return native
+        }
+        ensureReady(context, onStage)
         clearSessionCookies()
         withContext(Dispatchers.Main.immediate) {
             CookieManager.getInstance().setCookie(
@@ -549,18 +678,76 @@ window.__zySecurityReady = function () {
         val indexUrl = data.optString("qrcode_index_url")
         val scanToken = Regex("""[?&]token=([^&]+)""").find(indexUrl)?.groupValues?.get(1)
             ?.let { java.net.URLDecoder.decode(it, "UTF-8") }?.takeIf { it.isNotBlank() } ?: token
-        val scanUrl = if (indexUrl.startsWith("https://bff-pc.qishui.com/light/invoke/scan_login")) {
-            indexUrl
-        } else {
-            "https://bff-pc.qishui.com/light/invoke/scan_login?token=${enc(scanToken)}" +
-                "&os=Windows&computer_name=ZYMusic"
-        }
+        val scanUrl = "https://bff-pc.qishui.com/light/invoke/scan_login?token=${enc(scanToken)}" +
+            "&os=Windows&computer_name=ZYMusic"
         val frontier = data.optString("is_frontier").lowercase() in listOf("true", "1")
-        return QrTicket(token, scanUrl, frontier, trace)
+        return QrTicket(token, scanUrl, frontier, trace, douyinScanUrl = indexUrl.ifBlank { scanUrl })
     }
+
+    private fun pickSessionCookie(raw: String): String? {
+        val jar = linkedMapOf<String, String>()
+        raw.split(';').forEach { part ->
+            val i = part.indexOf('=')
+            if (i > 0) {
+                val name = part.substring(0, i).trim()
+                val value = part.substring(i + 1).trim()
+                if (name.isNotBlank() && value.isNotBlank()) jar[name] = value
+            }
+        }
+        if (jar["sessionid"].isNullOrBlank() && !jar["sessionid_ss"].isNullOrBlank()) {
+            jar["sessionid"] = jar["sessionid_ss"]!!
+        }
+        if (jar["sessionid"].isNullOrBlank()) return null
+        val names = listOf(
+            "sessionid", "sessionid_ss", "sid_guard", "sid_tt", "uid_tt", "uid_tt_ss",
+            "ssid_ucp_v1", "sid_ucp_v1", "passport_csrf_token", "ttwid", "odin_tt", "n_mh",
+            "passport_assist_user", "session_tlb_tag", "uid"
+        )
+        return names.mapNotNull { name -> jar[name]?.let { "$name=$it" } }
+            .joinToString("; ").takeIf { it.isNotBlank() }
+    }
+
+    private fun followRedirects(redirectUrl: String, seed: String): String? = runCatching {
+        val jar = linkedMapOf<String, String>()
+        seed.split(';').forEach { part ->
+            val i = part.indexOf('=')
+            if (i > 0) jar[part.substring(0, i).trim()] = part.substring(i + 1).trim()
+        }
+        var current: URL? = if (redirectUrl.startsWith("http", true)) URL(redirectUrl)
+        else URL(API_BASE + "/" + redirectUrl.trimStart('/'))
+        var hops = 0
+        while (current != null && hops < 8) {
+            val conn = current.openConnection() as HttpURLConnection
+            conn.connectTimeout = 12000
+            conn.readTimeout = 12000
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", UA)
+            conn.setRequestProperty("Accept", "application/json, text/javascript, */*; q=0.01")
+            val cookieStr = jar.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            if (cookieStr.isNotBlank()) conn.setRequestProperty("Cookie", cookieStr)
+            val code = conn.responseCode
+            conn.headerFields["Set-Cookie"].orEmpty().forEach { header ->
+                val pair = header.substringBefore(';').trim()
+                val i = pair.indexOf('=')
+                if (i > 0) {
+                    val name = pair.substring(0, i).trim()
+                    val value = pair.substring(i + 1).trim()
+                    if (name.isNotBlank() && value.isNotBlank()) jar[name] = value
+                }
+            }
+            val location = conn.getHeaderField("Location")
+            conn.disconnect()
+            current = if (code in 300..399 && !location.isNullOrBlank()) {
+                URL(current, location)
+            } else null
+            hops++
+        }
+        pickSessionCookie(jar.entries.joinToString("; ") { "${it.key}=${it.value}" })
+    }.getOrNull()
 
     suspend fun checkQr(context: Context, ticket: QrTicket): QrState = runCatching {
         if (requestMutex.isLocked) return@runCatching QrState.Waiting
+        val csrf = ticket.seedCookies["passport_csrf_token"].orEmpty()
         val response = request(
             context, "POST", "/passport/web/check_qrconnect/", ticket.trace,
             form = linkedMapOf(
@@ -570,46 +757,57 @@ window.__zySecurityReady = function () {
                 "token" to ticket.token,
                 "is_new_login" to "1",
                 "next" to API_BASE
-            )
+            ),
+            extraHeaders = if (csrf.isNotBlank()) {
+                mapOf("x-tt-passport-csrf-token" to csrf)
+            } else emptyMap()
         )
         val root = JSONObject(response.body)
         val data = root.optJSONObject("data") ?: root
-        val cookies = linkedMapOf<String, String>()
-        fun merge(header: String) {
-            header.split(';').forEach { part ->
-                val i = part.indexOf('=')
-                if (i > 0) cookies[part.substring(0, i).trim()] = part.substring(i + 1).trim()
-            }
+        val seed = buildString {
+            append(ticket.seedCookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+            append("; ").append(response.cookie)
+            append("; ").append(data.optString("session_cookie"))
         }
-        merge(response.cookie)
-        merge(data.optString("session_cookie"))
         val errorCode = data.optInt("error_code", root.optInt("error_code", 0))
         val status = data.optString("status").lowercase()
         val confirmed = data.optString("logged_in").lowercase() in listOf("true", "1") ||
             status in listOf("3", "confirmed", "success")
-        val hasSession = listOf("sessionid", "sessionid_ss", "sid_guard", "sid_tt")
-            .any { !cookies[it].isNullOrBlank() }
         when {
             errorCode == 2046 -> QrState.Failed("汽水登录触发安全验证，请刷新二维码重试")
-            errorCode == 2 || status in listOf("expired", "timeout", "5") -> QrState.Expired
+            errorCode == 2 || status in listOf("expired", "timeout", "2", "5") -> QrState.Expired
             errorCode == 7 && !confirmed -> QrState.Waiting
-            errorCode != 0 && !(errorCode == 7 && confirmed && hasSession) ->
-                QrState.Failed("汽水扫码确认失败（$errorCode），请刷新二维码")
             confirmed -> {
-                if (!hasSession) {
+                var cookie = pickSessionCookie(seed)
+                if (cookie == null) {
+                    val redirect = data.optString("redirect_url")
+                        .ifBlank { data.optString("redirectUrl") }
+                    if (redirect.isNotBlank()) {
+                        cookie = withContext(Dispatchers.IO) { followRedirects(redirect, seed) }
+                    }
+                }
+                if (cookie == null) {
                     QrState.Failed("汽水授权完成，但未返回账号会话，请刷新二维码重试")
+                } else if (withContext(Dispatchers.IO) { verifyCookie(cookie) }) {
+                    QrState.Success(cookie)
                 } else {
-                    val cookie = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
-                    if (verifyCookie(cookie)) QrState.Success(cookie)
-                    else QrState.Failed("汽水登录会话验证失败，请刷新二维码重试")
+                    QrState.Failed("汽水登录会话验证失败，请刷新二维码重试")
                 }
             }
-            status in listOf("2", "scanned") -> QrState.Scanned
+            errorCode != 0 -> QrState.Failed("汽水扫码确认失败（$errorCode），请刷新二维码")
+            status in listOf("1", "scanned") -> QrState.Scanned
             else -> QrState.Waiting
         }
     }.getOrElse { QrState.Failed(it.message ?: "汽水登录请求失败") }
 
-    private fun verifyCookie(cookie: String): Boolean = runCatching {
+    fun normalizeManualCookie(raw: String): String? {
+        val cleaned = raw.trim()
+        if (cleaned.isBlank()) return null
+        if (!cleaned.contains('=')) return "sessionid=$cleaned"
+        return pickSessionCookie(cleaned) ?: cleaned
+    }
+
+    fun verifyCookie(cookie: String): Boolean = runCatching {
         val conn = URL("$API_BASE/luna/pc/me?aid=386088").openConnection() as HttpURLConnection
         conn.connectTimeout = 12000
         conn.readTimeout = 12000

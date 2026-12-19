@@ -220,9 +220,9 @@ object LxPluginEngine {
                 .put("songmid", "0039MnYb0qxYhV").put("id", "0039MnYb0qxYhV")
                 .put("albumName", "叶惠美").put("album", "叶惠美").put("interval", 0)
         } else {
-            JSONObject().put("name", "晴天").put("singer", "周杰伦").put("source", "wy")
-                .put("songmid", "186016").put("id", "186016")
-                .put("albumName", "叶惠美").put("album", "叶惠美").put("interval", 0)
+            JSONObject().put("name", "海阔天空").put("singer", "Beyond").put("source", "wy")
+                .put("songmid", "347230").put("id", "347230")
+                .put("albumName", "海阔天空").put("album", "海阔天空").put("interval", 0)
         }
         val startedAt = System.currentTimeMillis()
         val result = runPlugin(context, plugin, script, if (useQq) "tx" else "wy", info, "320k")
@@ -290,11 +290,15 @@ object LxPluginEngine {
     }
 
     private fun testMusicInfo(source: String): JSONObject {
+        if (source == "wy") {
+            return JSONObject().put("name", "海阔天空").put("singer", "Beyond").put("source", source)
+                .put("songmid", "347230").put("id", "347230")
+                .put("albumName", "海阔天空").put("album", "海阔天空").put("interval", 0)
+        }
         val base = JSONObject().put("name", "晴天").put("singer", "周杰伦").put("source", source)
             .put("albumName", "叶惠美").put("album", "叶惠美").put("interval", 0)
         when (source) {
             "tx" -> base.put("songmid", "0039MnYb0qxYhV").put("id", "0039MnYb0qxYhV").put("strMediaMid", "0039MnYb0qxYhV")
-            "kg" -> base.put("songmid", "186016").put("id", "186016")
             else -> base.put("songmid", "186016").put("id", "186016")
         }
         return base
