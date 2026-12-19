@@ -154,7 +154,7 @@ object QqMusic {
         val resp = request(url, headers = mapOf("Referer" to "https://y.qq.com/"))
         if (resp.code !in 200..299) throw IllegalStateException("微信二维码创建失败（HTTP ${resp.code}）")
         val uuid = Regex("connect/qrcode/([A-Za-z0-9]+)").find(resp.body)?.groupValues?.get(1)
-            ?: Regex("uuid[\"'=:\s]+([A-Za-z0-9]{10,})").find(resp.body)?.groupValues?.get(1)
+            ?: Regex("uuid[\"'=:\\s]+([A-Za-z0-9]{10,})").find(resp.body)?.groupValues?.get(1)
             ?: throw IllegalStateException("微信二维码缺少 uuid，请重试")
         val imgResp = request(
             "https://open.weixin.qq.com/connect/qrcode/$uuid",
@@ -181,9 +181,9 @@ object QqMusic {
             if (it is java.net.SocketTimeoutException) return QqQrState.Waiting
             return QqQrState.Failed("微信登录轮询失败：${it.message}")
         }
-        val errcode = Regex("wx_errcode\s*=\s*(\d+)").find(resp.body)?.groupValues?.get(1)?.toIntOrNull()
+        val errcode = Regex("wx_errcode\\s*=\\s*(\\d+)").find(resp.body)?.groupValues?.get(1)?.toIntOrNull()
             ?: return QqQrState.Failed("微信登录状态返回格式异常")
-        val wxCode = Regex("wx_code\s*=\s*'([^']*)'").find(resp.body)?.groupValues?.get(1).orEmpty()
+        val wxCode = Regex("wx_code\\s*=\\s*'([^']*)'").find(resp.body)?.groupValues?.get(1).orEmpty()
         if (errcode !in listOf(408, 404)) {
             AppLog.event(AppLog.LOGIN, "qr_poll", "platform" to "qq_wx",
                 "http" to resp.code, "code" to errcode)
