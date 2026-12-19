@@ -332,6 +332,7 @@ object Netease {
     )
 
     fun fetchSongUrl(songId: Long, cookie: String?, level: String = "exhigh"): Pair<String, String>? {
+        var trialUrl: String? = null
         val start = qualityLevels.indexOfFirst { it.first == level }.takeIf { it >= 0 } ?: 5
         for ((candidate, _) in qualityLevels.drop(start)) {
             val payload = JSONObject()
@@ -346,7 +347,7 @@ object Netease {
             val item = json.optJSONArray("data")?.optJSONObject(0) ?: continue
             val url = item.optString("url")
             if (!item.isNull("freeTrialInfo") && item.optJSONObject("freeTrialInfo") != null) {
-                if (url.isNotBlank()) return url to "trial"
+                if (url.isNotBlank() && trialUrl == null) trialUrl = url
                 continue
             }
             if (url.isNotBlank()) {
@@ -359,13 +360,15 @@ object Netease {
                 "https://music.163.com/api/song/enhance/player/url?id=$songId&ids=[$songId]&br=320000",
                 cookie
             )
-        }.getOrNull() ?: return null
-        val item = plain.optJSONArray("data")?.optJSONObject(0) ?: return null
+        }.getOrNull() ?: return trialUrl?.let { it to "trial" }
+        val item = plain.optJSONArray("data")?.optJSONObject(0) ?: return trialUrl?.let { it to "trial" }
         val url = item.optString("url")
         if (!item.isNull("freeTrialInfo") && item.optJSONObject("freeTrialInfo") != null) {
-            return if (url.isBlank()) null else url to "trial"
+            val fallback = trialUrl ?: url.takeIf { it.isNotBlank() }
+            return fallback?.let { it to "trial" }
         }
-        return if (url.isBlank()) null else url to "standard"
+        if (url.isNotBlank()) return url to "standard"
+        return trialUrl?.let { it to "trial" }
     }
 
     data class LyricSyllable(val text: String, val startMs: Long, val endMs: Long)
