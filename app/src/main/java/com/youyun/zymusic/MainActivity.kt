@@ -84,6 +84,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.QueueMusic
@@ -1551,6 +1552,7 @@ class PlayerEngine {
     var currentNeteaseId by mutableStateOf<Long?>(null)
     var currentQqMid by mutableStateOf("")
     var qualityLabel by mutableStateOf("")
+    var currentPlayUrl by mutableStateOf("")
     var sleepTimerMinutes by mutableIntStateOf(0)
     var sleepTimerEndMs by mutableLongStateOf(0L)
     private var sleepTimerJob: Job? = null
@@ -2281,6 +2283,9 @@ class PlayerEngine {
     @androidx.media3.common.util.UnstableApi
     private fun startPlayer(source: Any, attempt: Int, resumePositionMs: Long = 0L) {
         if (attempt != attemptId) return
+        currentPlayUrl = source.toString().takeIf {
+            it.startsWith("http://") || it.startsWith("https://")
+        }.orEmpty()
         if (webSource.isNotBlank()) {
             WebPlayer.stop()
             webSource = ""
@@ -15607,6 +15612,7 @@ fun NowPlayingScreen(
     var showThemeSheet by rememberSaveable { mutableStateOf(false) }
     var showVocalSheet by rememberSaveable { mutableStateOf(false) }
     var showSourceSheet by rememberSaveable { mutableStateOf(false) }
+    var showDlnaSheet by rememberSaveable { mutableStateOf(false) }
     var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
     var playerStyle by rememberSaveable { mutableStateOf("classic") }
     var lyricAlign by rememberSaveable { mutableStateOf("left") }
@@ -17406,7 +17412,7 @@ fun NowPlayingScreen(
                     onToast = onToast
                 )
             }
-            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet) {
+            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet) {
                 val moreSheetPage = when {
                     showThemeSheet -> "theme"
                     showLyricSheet -> "lyric"
@@ -17414,12 +17420,13 @@ fun NowPlayingScreen(
                     showAddToSheet -> "add"
                     showVocalSheet -> "vocal"
                     showSourceSheet -> "source"
+                    showDlnaSheet -> "dlna"
                     else -> "more"
                 }
                 ModalBottomSheet(
                     onDismissRequest = {
                         showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
-                        showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false
+                        showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false
                     },
                     containerColor = Color(0xFF1B1B1D),
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -17961,6 +17968,134 @@ fun NowPlayingScreen(
                             }
 
                             }
+                            "dlna" -> {
+                            val dlnaScope = rememberCoroutineScope()
+                            var dlnaDevices by remember { mutableStateOf<List<Dlna.Device>>(emptyList()) }
+                            var dlnaSearching by remember { mutableStateOf(false) }
+                            var dlnaBusy by remember { mutableStateOf("") }
+                            var dlnaTick by remember { mutableIntStateOf(0) }
+                            LaunchedEffect(Unit) {
+                                dlnaSearching = true
+                                dlnaDevices = withContext(Dispatchers.IO) {
+                                    Dlna.discover(context.applicationContext)
+                                }
+                                dlnaSearching = false
+                            }
+                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { showDlnaSheet = false }) {
+                                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                    Text("DLNA连接", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { showDlnaSheet = false; showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(24.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    "把正在播放的音乐投到同一 Wi-Fi 下的电视、音箱等 DLNA 设备。蓝牙设备不用在这里连，在系统蓝牙里连接后，声音会自动走蓝牙输出。",
+                                    color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, lineHeight = 19.sp
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                if (engine.currentPlayUrl.isBlank()) {
+                                    Text(
+                                        "当前歌曲没有可投屏的在线地址（本地音乐和网页平台歌曲不支持 DLNA 投屏）。",
+                                        color = Color(0xFFFFB74D), fontSize = 13.sp, lineHeight = 19.sp
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        if (dlnaSearching) "正在搜索设备…" else "发现 ${dlnaDevices.size} 台设备",
+                                        color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = {
+                                        if (!dlnaSearching) dlnaScope.launch {
+                                            dlnaSearching = true
+                                            dlnaDevices = withContext(Dispatchers.IO) {
+                                                Dlna.discover(context.applicationContext)
+                                            }
+                                            dlnaSearching = false
+                                        }
+                                    }) { Text("重新搜索", color = VinylOrange) }
+                                }
+                                dlnaDevices.forEach { device ->
+                                    val isConnected = Dlna.connected?.controlUrl == device.controlUrl
+                                    Surface(
+                                        color = if (isConnected) Color(0xFF2C2C2E) else Color.Transparent,
+                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier.fillMaxWidth().clickable(enabled = dlnaBusy.isBlank()) {
+                                            if (engine.currentPlayUrl.isBlank()) {
+                                                onToast("当前歌曲没有可投屏的在线地址")
+                                            } else dlnaScope.launch {
+                                                dlnaBusy = device.controlUrl
+                                                val ok = withContext(Dispatchers.IO) {
+                                                    runCatching {
+                                                        Dlna.cast(device, engine.currentPlayUrl,
+                                                            engine.currentTitle, engine.currentArtist,
+                                                            engine.currentAlbum, engine.currentCover)
+                                                    }.getOrDefault(false)
+                                                }
+                                                dlnaBusy = ""
+                                                dlnaTick++
+                                                onToast(if (ok) "已投屏到 ${device.name}" else "投屏失败，请确认设备在同一 Wi-Fi")
+                                            }
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(device.name, color = Color.White, fontSize = 16.sp,
+                                                    fontWeight = if (isConnected) FontWeight.Bold else FontWeight.Normal,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    if (dlnaBusy == device.controlUrl) "正在连接…"
+                                                    else if (isConnected) "已连接，正在投屏" else "点按投屏当前歌曲",
+                                                    color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp
+                                                )
+                                            }
+                                            if (isConnected) Icon(Icons.Filled.CheckCircle,
+                                                contentDescription = "已连接", tint = VinylOrange)
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                                if (!dlnaSearching && dlnaDevices.isEmpty()) {
+                                    Text(
+                                        "没搜到 DLNA 设备。确认电视/音箱已开机、开启 DLNA 或投屏功能，并和手机连同一个 Wi-Fi。",
+                                        color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, lineHeight = 19.sp
+                                    )
+                                }
+                                if (Dlna.connected != null) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        listOf("Play" to "播放", "Pause" to "暂停", "Stop" to "停止投屏").forEach { (action, label) ->
+                                            Surface(
+                                                color = Color.White.copy(alpha = 0.12f),
+                                                shape = RoundedCornerShape(999.dp),
+                                                modifier = Modifier.weight(1f).clickable {
+                                                    dlnaScope.launch {
+                                                        val ok = withContext(Dispatchers.IO) { Dlna.control(action) }
+                                                        dlnaTick++
+                                                        onToast(if (ok) "已$label" else "设备没有响应")
+                                                    }
+                                                }
+                                            ) {
+                                                Text(label, color = Color.White, fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(vertical = 12.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            }
                             else -> {
                         val item = engine.queue.getOrNull(engine.index)
                         val isLocalSong = item?.localUri != null || item?.source == "local"
@@ -18073,6 +18208,22 @@ fun NowPlayingScreen(
                                     Text(
                                         when (playSource) { "plugin" -> "插件"; "builtin" -> "内置音源"; else -> "官方" },
                                         color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp
+                                    )
+                                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        showDlnaSheet = true
+                                    }.padding(vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(18.dp))
+                                    Text("DLNA连接", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Text(
+                                        Dlna.connected?.name ?: "未连接",
+                                        color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
                                     )
                                     Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.62f))
                                 }
