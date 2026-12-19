@@ -15549,12 +15549,15 @@ private fun SpotifyGuideDialog(
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }.getOrNull()
     }
-    if (showOAuth) {
-        SpotifyOAuthDialog(
-            startUrl = oauthUrl,
-            onDismiss = { showOAuth = false },
-            onRedirect = { url ->
-                showOAuth = false
+    val oauthLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        showOAuth = false
+        val url = result.data?.getStringExtra(SpotifyLoginActivity.EXTRA_RESULT_URL)
+        when {
+            result.resultCode == SpotifyLoginActivity.RESULT_RENDERER_GONE ->
+                status = "Spotify 登录页意外关闭，请重试"
+            url != null -> {
                 status = "正在完成登录…"
                 scope.launch {
                     runCatching {
@@ -15563,7 +15566,15 @@ private fun SpotifyGuideDialog(
                         .onFailure { status = it.message ?: "Spotify 登录失败，请重试" }
                 }
             }
-        )
+        }
+    }
+    LaunchedEffect(showOAuth) {
+        if (showOAuth && oauthUrl.isNotBlank()) {
+            oauthLauncher.launch(
+                Intent(context, SpotifyLoginActivity::class.java)
+                    .putExtra(SpotifyLoginActivity.EXTRA_AUTH_URL, oauthUrl)
+            )
+        }
     }
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
