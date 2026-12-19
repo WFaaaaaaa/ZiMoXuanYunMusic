@@ -8653,7 +8653,7 @@ fun MineScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("播放排行", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
                         Spacer(Modifier.height(3.dp))
-                        Text("每日、每周、每月与总榜，每 3 分钟刷新", color = Muted, fontSize = 13.sp)
+                        Text("听歌排行榜", color = Muted, fontSize = 13.sp)
                     }
                     Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                 }
@@ -9640,14 +9640,14 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
 }
 
 
-private data class RankItem(val key: String, val title: String, val artist: String, val cover: String, val source: String, val plays: Int, val seconds: Long)
+private data class RankItem(val userId: Int, val name: String, val avatar: String, val isPro: Boolean, val plays: Int, val seconds: Long)
 
 @Composable
 fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -> Unit = {}) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
     var period by remember { mutableStateOf("day") }
-    var metric by remember { mutableStateOf("plays") }
+    var metric by remember { mutableStateOf("seconds") }
     var items by remember { mutableStateOf<List<RankItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var localFallback by remember { mutableStateOf(false) }
@@ -9667,38 +9667,24 @@ fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -
                 val list = mutableListOf<RankItem>()
                 if (arr != null) for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    list += RankItem(o.optString("key"), o.optString("title"), o.optString("artist"),
-                        o.optString("cover"), o.optString("source"), o.optInt("plays"), o.optLong("seconds"))
+                    if (!o.has("user_id")) continue
+                    list += RankItem(o.optInt("user_id"), o.optString("name").ifBlank { "ZYMusic 用户" },
+                        o.optString("avatar"), o.optBoolean("is_pro"), o.optInt("plays"), o.optLong("seconds"))
                 }
                 items = list
                 localFallback = false
                 updatedAt = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
             } else {
                 val summary = runCatching { PlayStats.summary(prefs) }.getOrNull()
-                val songs = summary?.songs.orEmpty()
-                items = (if (metric == "seconds") songs.sortedByDescending { it.seconds } else songs.sortedByDescending { it.plays })
-                    .take(50).map { RankItem("", it.title, it.artist, it.cover, "", it.plays, it.seconds) }
+                val myName = prefs.getString("zy_name", "")?.ifBlank { "我" } ?: "我"
+                items = if (summary != null && (summary.totalPlays > 0 || summary.totalSeconds > 0)) listOf(
+                    RankItem(0, myName, prefs.getString("zy_avatar", "") ?: "", prefs.getBoolean("zy_pro", false), summary.totalPlays, summary.totalSeconds)
+                ) else emptyList()
                 localFallback = true
             }
             loading = false
             kotlinx.coroutines.delay(180000)
         }
-    }
-    fun playItem(item: RankItem) {
-        val track = when {
-            item.key.startsWith("n:") -> SavedTrack(item.title, item.artist,
-                neteaseId = item.key.removePrefix("n:").toLongOrNull(), coverUrl = item.cover, source = "netease")
-            item.key.startsWith("q:") -> SavedTrack(item.title, item.artist,
-                coverUrl = item.cover, qqMid = item.key.removePrefix("q:"), source = "qq")
-            item.key.contains(":") -> SavedTrack(item.title, item.artist, coverUrl = item.cover,
-                source = item.key.substringBefore(":"), extraId = item.key.substringAfter(":"))
-            else -> null
-        }
-        if (track == null || (track.neteaseId == null && track.qqMid.isBlank() && track.extraId.isBlank())) {
-            onToast("这首歌暂时不能直接播放")
-            return
-        }
-        engine.playQueue(listOf(track.toQueueItem()), 0)
     }
     Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
         LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
@@ -9711,7 +9697,8 @@ fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -
                     Column(modifier = Modifier.weight(1f)) {
                         Text("播放排行", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
                         Text(
-                            if (localFallback) "服务器排行暂未连接，显示本机总排行" else "全站排行，每 3 分钟自动刷新" + if (updatedAt.isNotBlank()) " · 更新于 " + updatedAt else "",
+                            if (localFallback) "听歌排行榜 · 服务器暂未连接，显示本机数据"
+                            else "听歌排行榜 · 每 3 分钟自动刷新" + if (updatedAt.isNotBlank()) " · 更新于 " + updatedAt else "",
                             color = Muted, fontSize = 12.sp
                         )
                     }
@@ -9737,7 +9724,7 @@ fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("plays" to "播放次数榜", "seconds" to "播放时长榜").forEach { (value, label) ->
+                    listOf("seconds" to "听歌时长榜", "plays" to "听歌次数榜").forEach { (value, label) ->
                         val selected = metric == value
                         Surface(
                             color = if (selected) SoftBlue else CardBg,
@@ -9765,47 +9752,56 @@ fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -
                     Text("正在加载排行…", color = Muted, fontSize = 14.sp)
                     Spacer(Modifier.height(16.dp))
                 } else if (items.isEmpty()) {
-                    EmptyText("这个榜单还没有数据，听几首歌再来看看")
+                    EmptyText("这个榜单还没有数据，登录后听几首歌再来看看")
                     Spacer(Modifier.height(16.dp))
                 }
             }
             items(items.size) { index ->
                 val item = items[index]
                 Surface(
-                    color = CardBg, shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth().clickable { playItem(item) }
+                    color = if (index < 3) SoftBlue else CardBg, shape = RoundedCornerShape(20.dp),
+                    border = if (index == 0) BorderStroke(1.5.dp, VinylOrange) else null,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            (index + 1).toString(),
-                            color = if (index < 3) VinylOrange else Muted,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = if (index < 3) 20.sp else 16.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.width(34.dp)
-                        )
-                        if (item.cover.isNotBlank()) {
-                            CoverImage(item.cover, Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)), small = true)
+                        Box(Modifier.width(38.dp), contentAlignment = Alignment.Center) {
+                            if (index < 3) {
+                                Icon(Icons.Filled.EmojiEvents, contentDescription = "第" + (index + 1) + "名",
+                                    tint = when (index) { 0 -> Color(0xFFE8A317); 1 -> Color(0xFF9AA3B2); else -> Color(0xFFC47B4A) },
+                                    modifier = Modifier.size(26.dp))
+                            } else {
+                                Text((index + 1).toString(), color = Muted, fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp, textAlign = TextAlign.Center)
+                            }
+                        }
+                        if (item.avatar.isNotBlank()) {
+                            CoverImage(item.avatar, Modifier.size(50.dp).clip(CircleShape), small = true)
                         } else {
-                            Box(Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange)
+                            Box(Modifier.size(50.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Person, contentDescription = null, tint = VinylOrange)
                             }
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(item.title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
-                            Text(item.artist, color = Muted, fontSize = 12.sp, maxLines = 1)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(item.name, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                                if (item.isPro) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Surface(color = Color(0xFFF3D9A4), shape = RoundedCornerShape(6.dp)) {
+                                        Text("Pro", color = Color(0xFF8A6414), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                    }
+                                }
+                            }
                             Text(
-                                if (metric == "seconds") formatListenDuration(item.seconds) else item.plays.toString() + " 次",
-                                color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp
-                            )
-                            Text(
-                                if (metric == "seconds") item.plays.toString() + " 次播放" else formatListenDuration(item.seconds),
-                                color = Muted, fontSize = 11.sp
+                                if (metric == "seconds") item.plays.toString() + " 次播放" else "听了 " + formatListenDuration(item.seconds),
+                                color = Muted, fontSize = 12.sp, maxLines = 1
                             )
                         }
+                        Text(
+                            if (metric == "seconds") formatListenDuration(item.seconds) else item.plays.toString() + " 次",
+                            color = if (index < 3) VinylOrange else Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp
+                        )
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -10533,39 +10529,14 @@ fun SettingsScreen(
                 SectionTitle("播放音效")
                 Text("切换后立即作用到正在播放的歌曲", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
-                }
-            }
-            if (page == "equalizer" || page == "effect") itemsIndexed(effects.chunked(2)) { _, row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 12.dp)) {
-                    row.forEach { (value, label, description) ->
-                        val selected = effect == value
-                        Surface(
-                            color = if (selected) SoftBlue else CardBg,
-                            shape = RoundedCornerShape(18.dp),
-                            shadowElevation = if (selected) 0.dp else 1.dp,
-                            modifier = Modifier.weight(1f).heightIn(min = 92.dp).clickable { onEffectChange(value) }
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Filled.MusicNote, contentDescription = null,
-                                        tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(22.dp)
-                                    )
-                                    Spacer(Modifier.weight(1f))
-                                    Icon(
-                                        if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                                        contentDescription = if (selected) "已选择" else null,
-                                        tint = if (selected) VinylOrange else Muted,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                Text(label, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text(description, color = Muted, fontSize = 11.sp)
-                            }
-                        }
-                    }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                EqDropdownRow(
+                    title = "播放音效",
+                    currentLabel = effects.firstOrNull { it.first == effect }?.second ?: "原声",
+                    options = effects,
+                    selected = effect,
+                    onSelect = onEffectChange
+                )
+                Spacer(Modifier.height(12.dp))
                 }
             }
             item {
@@ -11403,6 +11374,45 @@ private fun dynamicCoverUri(value: String): Uri =
     else Uri.fromFile(java.io.File(value))
 
 @Composable
+private fun EqDropdownRow(
+    title: String,
+    currentLabel: String,
+    options: List<Triple<String, String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Box {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { menuOpen = true }
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(title, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text(currentLabel, color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+            }
+            Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    options.forEach { (value, label, _) ->
+                        ZyDropdownMenuItem(
+                            text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
+                            trailingIcon = if (selected == value) {
+                                { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            onClick = { menuOpen = false; onSelect(value) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EqualizerSettingsContent(
     eqMode: String = "system",
     onEqModeChange: (String) -> Unit = {},
@@ -11418,35 +11428,16 @@ private fun EqualizerSettingsContent(
 ) {
     val clipboard = LocalClipboardManager.current
     SectionTitle("均衡器引擎")
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        listOf(
+    EqDropdownRow(
+        title = "均衡器引擎",
+        currentLabel = if (eqMode == "dsp") "自研 DSP" else "系统均衡器",
+        options = listOf(
             Triple("system", "系统均衡器", "安卓系统 5 频段"),
             Triple("dsp", "自研 DSP", "10 频段 · 15 预设")
-        ).forEach { (value, label, description) ->
-            val selected = eqMode == value
-            Surface(
-                color = if (selected) SoftBlue else CardBg,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.weight(1f).heightIn(min = 84.dp).clickable { onEqModeChange(value) }
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.GraphicEq, contentDescription = null,
-                            tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.weight(1f))
-                        Icon(
-                            if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                            contentDescription = if (selected) "已选择" else null,
-                            tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Text(label, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Text(description, color = Muted, fontSize = 11.sp)
-                }
-            }
-        }
-    }
+        ),
+        selected = eqMode,
+        onSelect = onEqModeChange
+    )
     Spacer(Modifier.height(16.dp))
     val dsp = eqMode == "dsp"
     val frequencies = if (dsp) DspEqState.frequencyLabels else listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
@@ -11475,67 +11466,22 @@ private fun EqualizerSettingsContent(
         "dance" to "节奏强劲，舞池感", "hiphop" to "低频律动，人声有力", "acoustic" to "原木质感，弦乐细节",
         "piano" to "琴键触感，泛音保留", "treble" to "高频清亮，空气感足", "custom" to "手动调节，专属你的声音"
     )
-    val presetCards = if (dsp) DspEqState.presets.map { Triple(it.first, it.second, it.third) }
+    val presetOptions = if (dsp) DspEqState.presets.map { Triple(it.first, it.second, presetSummaries[it.first] ?: "自研 DSP 预设") }
         else listOf(
-            Triple("original", "原声", listOf(0, 0, 0, 0, 0)), Triple("pop", "流行", listOf(2, 4, 6, 4, 2)),
-            Triple("rock", "摇滚", listOf(6, 3, -1, 3, 6)), Triple("classical", "古典", listOf(4, 3, 1, 3, 5)),
-            Triple("vocal", "人声", listOf(-2, 2, 6, 5, 1)), Triple("bass", "重低音", listOf(8, 6, 2, 0, -1)),
-            Triple("custom", "自定义", eqGains)
+            Triple("original", "原声", presetSummaries["original"] ?: ""), Triple("pop", "流行", presetSummaries["pop"] ?: ""),
+            Triple("rock", "摇滚", presetSummaries["rock"] ?: ""), Triple("classical", "古典", presetSummaries["classical"] ?: ""),
+            Triple("vocal", "人声", presetSummaries["vocal"] ?: ""), Triple("bass", "重低音", presetSummaries["bass"] ?: ""),
+            Triple("custom", "自定义", presetSummaries["custom"] ?: "")
         )
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        presetCards.chunked(2).forEach { rowCards ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                rowCards.forEach { (value, label, cardGains) ->
-                    val selected = effect == value
-                    Surface(
-                        color = if (selected) SoftBlue else CardBg,
-                        shape = RoundedCornerShape(20.dp),
-                        border = if (selected) BorderStroke(1.5.dp, VinylOrange) else BorderStroke(1.dp, Muted.copy(alpha = 0.14f)),
-                        modifier = Modifier.weight(1f).clickable { onEffectChange(value) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                Modifier.size(38.dp).clip(CircleShape).background(if (selected) VinylOrange.copy(alpha = 0.16f) else ChipBg),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Canvas(modifier = Modifier.size(width = 24.dp, height = 16.dp)) {
-                                    val w = size.width; val h = size.height; val midY = h / 2f
-                                    val pts = cardGains.mapIndexed { i, g ->
-                                        Offset(if (cardGains.size == 1) w / 2f else w * i / (cardGains.size - 1),
-                                            midY - g.toFloat() / range * (h / 2f - 2f))
-                                    }
-                                    val path = androidx.compose.ui.graphics.Path()
-                                    pts.forEachIndexed { i, pt ->
-                                        if (i == 0) path.moveTo(pt.x, pt.y) else {
-                                            val prev = pts[i - 1]; val cx = (prev.x + pt.x) / 2f
-                                            path.cubicTo(cx, prev.y, cx, pt.y, pt.x, pt.y)
-                                        }
-                                    }
-                                    drawPath(path, color = if (selected) VinylOrange else Muted,
-                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
-                                }
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(label, color = Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-                                Text(presetSummaries[value] ?: "自研 DSP 预设", color = Muted, fontSize = 10.sp, maxLines = 1)
-                            }
-                            Icon(
-                                if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                                contentDescription = if (selected) "已选择" else null,
-                                tint = if (selected) VinylOrange else Muted.copy(alpha = 0.55f),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                }
-                if (rowCards.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-    }
+    EqDropdownRow(
+        title = "音效预设",
+        currentLabel = presetOptions.firstOrNull { it.first == effect }?.second ?: presetName,
+        options = presetOptions,
+        selected = effect,
+        onSelect = onEffectChange
+    )
+    Spacer(Modifier.height(8.dp))
+    Text(presetSummaries[effect] ?: "自研 DSP 预设", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp))
     Spacer(Modifier.height(18.dp))
     SectionTitle(if (dsp) "自研 DSP 均衡器" else "系统均衡器")
     Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
@@ -11595,28 +11541,106 @@ private fun EqualizerSettingsContent(
                         modifier = Modifier.weight(1f))
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            frequencies.forEachIndexed { index, label ->
-                val value = gains.getOrElse(index) { 0 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, color = Ink, fontSize = 13.sp, modifier = Modifier.width(52.dp))
-                    Slider(
-                        value = value.toFloat(),
-                        onValueChange = { v ->
-                            val next = gains.toMutableList()
-                            next[index] = v.toInt().coerceIn(-range, range)
-                            if (dsp) onDspEqChange(next) else onEqChange(next)
-                        },
-                        valueRange = (-range).toFloat()..range.toFloat(),
-                        steps = range * 2 - 1,
-                        colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange),
+            Spacer(Modifier.height(10.dp))
+            Text("自定义调节 · 上下拖动频段推杆", color = Muted, fontSize = 12.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                frequencies.forEachIndexed { index, label ->
+                    val value = gains.getOrElse(index) { 0 }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        (if (value > 0) "+" else "") + value + "dB",
-                        color = Muted, fontSize = 12.sp, modifier = Modifier.width(44.dp),
-                        textAlign = TextAlign.End
-                    )
+                    ) {
+                        Text((if (value > 0) "+" else "") + value, color = if (value == 0) Muted else VinylOrange,
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        BoxWithConstraints(
+                            modifier = Modifier.width(30.dp).height(168.dp)
+                                .clip(RoundedCornerShape(15.dp))
+                                .background(ChipBg)
+                                .pointerInput(index, range, dsp) {
+                                    detectTapGestures { offset ->
+                                        val frac = 1f - (offset.y / size.height).coerceIn(0f, 1f)
+                                        val next = gains.toMutableList()
+                                        next[index] = ((frac * 2f - 1f) * range).toInt().coerceIn(-range, range)
+                                        if (dsp) onDspEqChange(next) else onEqChange(next)
+                                    }
+                                }
+                                .pointerInput(index, range, dsp, gains) {
+                                    var startValue = value
+                                    var totalDrag = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = { startValue = value; totalDrag = 0f },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            totalDrag += dragAmount
+                                            val delta = (-totalDrag / size.height * range * 2f).toInt()
+                                            val next = gains.toMutableList()
+                                            next[index] = (startValue + delta).coerceIn(-range, range)
+                                            if (dsp) onDspEqChange(next) else onEqChange(next)
+                                        }
+                                    )
+                                },
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            val frac = (value.toFloat() / range + 1f) / 2f
+                            Box(
+                                Modifier.width(6.dp).fillMaxHeight().clip(RoundedCornerShape(3.dp))
+                                    .background(Muted.copy(alpha = 0.18f)).align(Alignment.Center)
+                            )
+                            Box(
+                                Modifier.width(6.dp).height(maxHeight * frac).clip(RoundedCornerShape(3.dp))
+                                    .background(VinylOrange.copy(alpha = 0.55f)).align(Alignment.BottomCenter)
+                            )
+                            Box(
+                                Modifier.size(22.dp).offset(y = maxHeight * (1f - frac) - 11.dp)
+                                    .clip(CircleShape).background(VinylOrange)
+                                    .border(2.dp, Color.White, CircleShape)
+                                    .align(Alignment.TopCenter)
+                            )
+                            Box(
+                                Modifier.fillMaxWidth().height(1.dp).background(Muted.copy(alpha = 0.35f))
+                                    .align(Alignment.Center)
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(label, color = Muted, fontSize = 9.sp, textAlign = TextAlign.Center, maxLines = 1)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f).clickable {
+                    if (dsp) onDspEqChange(List(10) { 0 }) else onEqChange(listOf(0, 0, 0, 0, 0))
+                    onToast("已重置为平直")
+                }) {
+                    Text("重置平直", color = Ink, fontSize = 13.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp))
+                }
+                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f).clickable {
+                    val json = JSONObject().put("preset", effect).put("gains", JSONArray(gains)).put("extras", JSONArray(eqExtras)).toString()
+                    clipboard.setText(AnnotatedString(json))
+                    onToast("均衡器预设已复制")
+                }) {
+                    Text("复制预设", color = Ink, fontSize = 13.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp))
+                }
+                Surface(color = VinylOrange, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f).clickable {
+                    val text = clipboard.getText()?.text.orEmpty()
+                    val ok = runCatching {
+                        val obj = JSONObject(text)
+                        val arr = obj.optJSONArray("gains") ?: throw IllegalStateException("no gains")
+                        val imported = List(frequencies.size) { i -> arr.optInt(i, 0).coerceIn(-range, range) }
+                        if (dsp) onDspEqChange(imported) else onEqChange(imported)
+                        val extras = obj.optJSONArray("extras")
+                        if (dsp && extras != null) {
+                            onEqExtrasChange(List(6) { i -> extras.optInt(i, listOf(100, 0, 0, 0, 0, 0)[i]) })
+                        }
+                    }.isSuccess
+                    onToast(if (ok) "预设已导入" else "剪贴板里没有可导入的预设")
+                }) {
+                    Text("导入预设", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 10.dp))
                 }
             }
         }
