@@ -9269,15 +9269,99 @@ fun UserCenterScreen(
         return obj
     }
     fun applyPlaylists(obj: JSONObject) {
-        val e = centerPrefs.edit()
-        listOf("favorite_tracks", "collected_playlists", "custom_playlist_names", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides").forEach { k ->
-            if (obj.has(k)) e.putString(k, obj.optString(k))
+        fun parseArray(raw: String): JSONArray =
+            runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
+        fun trackKey(o: JSONObject): String = listOf(
+            o.optString("source"), o.optLong("neteaseId").toString(), o.optString("qqMid"),
+            o.optString("extraId"), o.optString("localUri"), o.optString("title"), o.optString("artist")
+        ).joinToString("|")
+        fun mergeTracks(localRaw: String, cloudRaw: String): String {
+            val out = JSONArray()
+            val seen = mutableSetOf<String>()
+            listOf(parseArray(localRaw), parseArray(cloudRaw)).forEach { arr ->
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    if (seen.add(trackKey(item))) out.put(item)
+                }
+            }
+            return out.toString()
         }
-        if (obj.has("platform_playlists")) e.putString("synced_platform_playlists", obj.optString("platform_playlists"))
+        fun mergePlaylists(localRaw: String, cloudRaw: String): String {
+            val out = JSONArray()
+            val seen = mutableSetOf<String>()
+            listOf(parseArray(localRaw), parseArray(cloudRaw)).forEach { arr ->
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val key = item.optString("source") + "|" + item.optLong("id") + "|" + item.optString("extraId")
+                    if (seen.add(key)) out.put(item)
+                }
+            }
+            return out.toString()
+        }
+        fun mergeNames(localRaw: String, cloudRaw: String): String {
+            val out = JSONArray()
+            val seen = mutableSetOf<String>()
+            listOf(parseArray(localRaw), parseArray(cloudRaw)).forEach { arr ->
+                for (i in 0 until arr.length()) {
+                    val name = arr.optString(i)
+                    if (name.isNotBlank() && seen.add(name)) out.put(name)
+                }
+            }
+            return out.toString()
+        }
+        fun mergeMap(localRaw: String, cloudRaw: String): String {
+            val out = runCatching { JSONObject(localRaw) }.getOrDefault(JSONObject())
+            val cloud = runCatching { JSONObject(cloudRaw) }.getOrNull()
+            if (cloud != null) {
+                val it = cloud.keys()
+                while (it.hasNext()) { val k = it.next(); out.put(k, cloud.optString(k)) }
+            }
+            return out.toString()
+        }
+        val e = centerPrefs.edit()
+        if (obj.has("favorite_tracks")) {
+            e.putString("favorite_tracks", mergeTracks(
+                centerPrefs.getString("favorite_tracks", "") ?: "", obj.optString("favorite_tracks")
+            ))
+        }
+        if (obj.has("collected_playlists")) {
+            e.putString("collected_playlists", mergePlaylists(
+                centerPrefs.getString("collected_playlists", "") ?: "", obj.optString("collected_playlists")
+            ))
+        }
+        if (obj.has("platform_playlists")) {
+            e.putString("synced_platform_playlists", mergePlaylists(
+                centerPrefs.getString("synced_platform_playlists", "") ?: "", obj.optString("platform_playlists")
+            ))
+        }
+        val localNames = loadCustomPlaylistNames(centerPrefs)
+        val cloudNames = runCatching {
+            val arr = JSONArray(obj.optString("custom_playlist_names"))
+            MutableList(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+        }.getOrDefault(emptyList())
         val tracks = obj.optJSONObject("custom_tracks")
+        val trackNames = mutableListOf<String>()
+        if (tracks != null) { val kit = tracks.keys(); while (kit.hasNext()) trackNames.add(kit.next()) }
+        val mergedNames = (localNames + cloudNames + trackNames).distinct()
+        if (obj.has("custom_playlist_names") || tracks != null) {
+            val arr = JSONArray()
+            mergedNames.forEach { arr.put(it) }
+            e.putString("custom_playlist_names", arr.toString())
+        }
         if (tracks != null) {
             val it = tracks.keys()
-            while (it.hasNext()) { val n = it.next(); e.putString(customPlaylistKey(n), tracks.optString(n)) }
+            while (it.hasNext()) {
+                val n = it.next()
+                e.putString(customPlaylistKey(n), mergeTracks(
+                    centerPrefs.getString(customPlaylistKey(n), "") ?: "", tracks.optString(n)
+                ))
+            }
+        }
+        listOf("pinned_playlists", "hidden_playlists").forEach { k ->
+            if (obj.has(k)) e.putString(k, mergeNames(centerPrefs.getString(k, "") ?: "", obj.optString(k)))
+        }
+        listOf("playlist_name_overrides", "playlist_cover_overrides").forEach { k ->
+            if (obj.has(k)) e.putString(k, mergeMap(centerPrefs.getString(k, "") ?: "", obj.optString(k)))
         }
         e.apply()
         UiState.playlistVersion++
