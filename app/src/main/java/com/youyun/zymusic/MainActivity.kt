@@ -7093,6 +7093,7 @@ fun PlaylistsScreen(
 
     if (opsKind.isNotBlank()) {
         ModalBottomSheet(
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             onDismissRequest = { opsKind = "" },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
@@ -7454,6 +7455,7 @@ fun PlaylistsScreen(
         val hiddenPlaylists = allPlaylists.filter { (it.source + ":" + it.id) in hiddenKeys }
         val hiddenCustom = customNames.filter { "custom:$it" in hiddenKeys }
         ModalBottomSheet(
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             onDismissRequest = { showHiddenSheet = false },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
@@ -8056,6 +8058,7 @@ fun PlaylistsScreen(
         }
         if (showMultiOps) {
             ModalBottomSheet(
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 onDismissRequest = { showMultiOps = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
@@ -8993,6 +8996,7 @@ fun PlaylistDetailScreen(
         }
         if (showSortSheet) {
             ModalBottomSheet(
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 onDismissRequest = { showSortSheet = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
@@ -9033,6 +9037,7 @@ fun PlaylistDetailScreen(
         }
         if (showOpsSheet && opsTracks.isNotEmpty()) {
             ModalBottomSheet(
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 onDismissRequest = { showOpsSheet = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
@@ -9199,6 +9204,7 @@ fun PlaylistDetailScreen(
         var showCreateDialog by remember { mutableStateOf(false) }
             var names by remember { mutableStateOf(loadCustomPlaylistNames(detailPrefs)) }
             ModalBottomSheet(
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 onDismissRequest = { showAddToSheet = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
@@ -15968,6 +15974,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     val selectedSongs = songs.filter { it.id in selectedIds }
     if (showLocalOps && selectedSongs.isNotEmpty()) {
         ModalBottomSheet(
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             onDismissRequest = { showLocalOps = false; if (!multiSelect) selectedIds.clear() },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
@@ -16116,6 +16123,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
         var showCreateDialog by remember { mutableStateOf(false) }
         var names by remember { mutableStateOf(loadCustomPlaylistNames(localPrefs)) }
         ModalBottomSheet(
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             onDismissRequest = { showMoveSheet = false; if (!multiSelect) selectedIds.clear() },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
@@ -16956,6 +16964,7 @@ private fun LyricShareSheet(
         runCatching { android.graphics.BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
     }
     ModalBottomSheet(
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF1B1B1D),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -19006,6 +19015,7 @@ fun NowPlayingScreen(
                     else -> "more"
                 }
                 ModalBottomSheet(
+                   sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     onDismissRequest = {
                         showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
@@ -20421,6 +20431,7 @@ fun NowPlayingScreen(
 
             if (showSpeedSheet) {
                 ModalBottomSheet(
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     onDismissRequest = { showSpeedSheet = false },
                     containerColor = CardBg,
                     shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
@@ -20619,6 +20630,7 @@ fun NowPlayingScreen(
 
             if (showQueueSheet) {
                 ModalBottomSheet(
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     onDismissRequest = { showQueueSheet = false },
                     containerColor = CardBg,
                     shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
