@@ -16812,8 +16812,12 @@ fun NowPlayingScreen(
         }
     }
 
-    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet || showVocalSheet)) {
+    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet)) {
         when {
+            showDeviceSheet -> showDeviceSheet = false
+            showCommentSheet -> { showCommentSheet = false; showMoreSheet = true }
+            showSourceSheet -> { showSourceSheet = false; showMoreSheet = true }
+            showDlnaSheet -> { showDlnaSheet = false; showMoreSheet = true }
             showVocalSheet -> showVocalSheet = false
             showSpeedSheet -> showSpeedSheet = false
             showThemeSheet -> showThemeSheet = false
@@ -18506,6 +18510,25 @@ fun NowPlayingScreen(
                     tonalElevation = 0.dp,
                     dragHandle = null
                 ) {
+                    BackHandler {
+                        when {
+                            showDeviceSheet -> showDeviceSheet = false
+                            showCommentSheet -> { showCommentSheet = false; showMoreSheet = true }
+                            showSourceSheet -> { showSourceSheet = false; showMoreSheet = true }
+                            showDlnaSheet -> { showDlnaSheet = false; showMoreSheet = true }
+                            showVocalSheet -> { showVocalSheet = false; showMoreSheet = true }
+                            showThemeSheet -> { showThemeSheet = false; showMoreSheet = true }
+                            showAddToSheet -> { showAddToSheet = false; showMoreSheet = true }
+                            showLyricSheet -> { showLyricSheet = false; showMoreSheet = true }
+                            showTimerSheet -> { showTimerSheet = false; showMoreSheet = true }
+                            else -> {
+                                showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
+                                showTimerSheet = false; showAddToSheet = false; showVocalSheet = false
+                                showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false
+                                showCommentSheet = false
+                            }
+                        }
+                    }
                     AnimatedContent(
                         targetState = moreSheetPage,
                         transitionSpec = {
