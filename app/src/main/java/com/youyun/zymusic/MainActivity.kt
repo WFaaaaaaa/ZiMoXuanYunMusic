@@ -10583,7 +10583,7 @@ fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -
                                         }
                                     }
                                     Spacer(Modifier.height(10.dp))
-                                    Text(item?.name ?: "虚位以待", color = Ink, fontWeight = FontWeight.Bold,
+                                    Text(item?.name ?: "虚位以待", color = if (item?.isPro == true) Color(0xFFC9821E) else Ink, fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Spacer(Modifier.height(4.dp))
                                     Text(if (item != null) rankValue(item) else "—",
@@ -10652,17 +10652,10 @@ fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -
                                     }
                                 }
                                 Spacer(Modifier.width(14.dp))
-                                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(item.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                    if (item.isPro) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Surface(color = Color(0xFFF3D9A4), shape = RoundedCornerShape(6.dp)) {
-                                            Text("Pro", color = Color(0xFF8A6414), fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
-                                        }
-                                    }
-                                }
+                                Text(item.name, color = if (item.isPro) Color(0xFFC9821E) else Ink,
+                                    fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f))
                                 Text(rankValue(item), color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
                             }
