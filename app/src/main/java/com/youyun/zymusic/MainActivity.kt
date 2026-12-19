@@ -15405,7 +15405,7 @@ private fun buildLyricShareImage(
     return file
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingScreen(
     active: Boolean = true,
