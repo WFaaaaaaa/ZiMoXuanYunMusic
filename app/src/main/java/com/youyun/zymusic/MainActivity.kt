@@ -1005,6 +1005,71 @@ object UiState {
     var playlistVersion by mutableIntStateOf(0)
 }
 
+private fun writeDataZip(context: Context, uri: Uri): Boolean = runCatching {
+    val prefs = context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+    val root = JSONObject().put("app", "ZYMusic").put("version", 1)
+    val prefJson = JSONObject()
+    prefs.all.forEach { (key, value) ->
+        val entry = when (value) {
+            is String -> JSONObject().put("t", "s").put("v", value)
+            is Boolean -> JSONObject().put("t", "b").put("v", value)
+            is Int -> JSONObject().put("t", "i").put("v", value)
+            is Long -> JSONObject().put("t", "l").put("v", value)
+            is Float -> JSONObject().put("t", "f").put("v", value.toDouble())
+            is Set<*> -> JSONObject().put("t", "set").put("v", JSONArray(value.map { it.toString() }))
+            else -> null
+        }
+        if (entry != null) prefJson.put(key, entry)
+    }
+    root.put("prefs", prefJson)
+    val out = context.contentResolver.openOutputStream(uri) ?: return false
+    java.util.zip.ZipOutputStream(out).use { zip ->
+        zip.putNextEntry(java.util.zip.ZipEntry("data.json"))
+        zip.write(root.toString().toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+    }
+    true
+}.getOrDefault(false)
+
+private fun readDataZip(context: Context, uri: Uri): Boolean = runCatching {
+    val input = context.contentResolver.openInputStream(uri) ?: return false
+    var text = ""
+    java.util.zip.ZipInputStream(input).use { zip ->
+        var entry = zip.nextEntry
+        while (entry != null) {
+            if (entry.name == "data.json") {
+                text = zip.readBytes().toString(Charsets.UTF_8)
+                break
+            }
+            entry = zip.nextEntry
+        }
+    }
+    if (text.isBlank()) return false
+    val root = JSONObject(text)
+    if (root.optString("app") != "ZYMusic") return false
+    val prefJson = root.optJSONObject("prefs") ?: return false
+    val editor = context.getSharedPreferences("zymusic", Context.MODE_PRIVATE).edit()
+    val keys = prefJson.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        val entry = prefJson.optJSONObject(key) ?: continue
+        when (entry.optString("t")) {
+            "s" -> editor.putString(key, entry.optString("v"))
+            "b" -> editor.putBoolean(key, entry.optBoolean("v"))
+            "i" -> editor.putInt(key, entry.optInt("v"))
+            "l" -> editor.putLong(key, entry.optLong("v"))
+            "f" -> editor.putFloat(key, entry.optDouble("v").toFloat())
+            "set" -> {
+                val arr = entry.optJSONArray("v")
+                val set = mutableSetOf<String>()
+                if (arr != null) for (i in 0 until arr.length()) set.add(arr.optString(i))
+                editor.putStringSet(key, set)
+            }
+        }
+    }
+    editor.commit()
+}.getOrDefault(false)
+
 object DownloadManager {
     class Task(
         val id: Long,
@@ -1121,13 +1186,28 @@ object DownloadManager {
         neteaseCookie: String, qqCookie: String
     ) {
         task.status = "获取地址"
+        val dlPrefs = context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+        val dlQuality = dlPrefs.getString(
+            if (isWifiNetwork(context)) "download_wifi_quality" else "download_mobile_quality", "follow"
+        ) ?: "follow"
+        val neteaseDlQuality = if (dlQuality == "follow") {
+            dlPrefs.getString("netease_quality", "lossless") ?: "lossless"
+        } else dlQuality
+        val qqDlQuality = if (dlQuality == "follow") {
+            dlPrefs.getString("qq_quality", "qqflac") ?: "qqflac"
+        } else when (dlQuality) {
+            "standard" -> "qq96"; "exhigh" -> "qq320"; "hires" -> "qqhires"; else -> "qqflac"
+        }
+        val builtinBr = when (neteaseDlQuality) {
+            "standard" -> 128; "exhigh" -> 320; else -> 740
+        }
         val url = when {
             track.source == "qq" || track.qqMid.isNotBlank() ->
-                runCatching { QqMusic.fetchSongUrl(track.qqMid, track.qqMediaMid, qqCookie.ifBlank { null }, "qq320").url }.getOrNull()
+                runCatching { QqMusic.fetchSongUrl(track.qqMid, track.qqMediaMid, qqCookie.ifBlank { null }, qqDlQuality).url }.getOrNull()
             track.source == "bilibili" ->
                 runCatching { Bilibili.playUrl(track.extraId).first }.getOrNull()
             track.source == "netease" && track.id > 0 ->
-                runCatching { Netease.fetchSongUrl(track.id, neteaseCookie.ifBlank { null }, "exhigh")?.takeIf { it.second != "trial" }?.first }.getOrNull()
+                runCatching { Netease.fetchSongUrl(track.id, neteaseCookie.ifBlank { null }, neteaseDlQuality)?.takeIf { it.second != "trial" }?.first }.getOrNull()
             track.source == "kugou" ->
                 runCatching { Platforms.kugouPlayUrl(track.extraId).first }.getOrNull()
             track.source == "kuwo" ->
@@ -1138,7 +1218,7 @@ object DownloadManager {
             BuiltinSource.fetchSongUrl(
                 track.source,
                 if (track.source == "qq") track.qqMid else track.id.toString(),
-                track.name, track.artists, track.album, 320
+                track.name, track.artists, track.album, builtinBr
             ).url
         }.getOrNull()
         if (finalUrl.isNullOrBlank()) {
@@ -1162,20 +1242,38 @@ object DownloadManager {
             val total = conn.contentLengthLong
             task.totalBytes = if (total > 0) total else 0L
             val resolver = context.contentResolver
+            val mimeType = when (ext) { "flac" -> "audio/flac"; "m4a" -> "audio/mp4"; else -> "audio/mpeg" }
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "${task.fileName}.$ext")
-                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, when (ext) { "flac" -> "audio/flac"; "m4a" -> "audio/mp4"; else -> "audio/mpeg" })
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeType)
                 if (Build.VERSION.SDK_INT >= 29) {
-                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Music/ZYMusic")
+                    put(
+                        android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                        dlPrefs.getString("download_path", "Music/ZYMusic")?.ifBlank { "Music/ZYMusic" } ?: "Music/ZYMusic"
+                    )
                     put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
                 }
             }
-            val collection = if (Build.VERSION.SDK_INT >= 29) {
-                android.provider.MediaStore.Audio.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            } else {
-                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            val treeUriText = dlPrefs.getString("download_tree_uri", "") ?: ""
+            uri = if (treeUriText.isNotBlank()) {
+                runCatching {
+                    val treeUri = Uri.parse(treeUriText)
+                    val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                        treeUri, android.provider.DocumentsContract.getTreeDocumentId(treeUri)
+                    )
+                    android.provider.DocumentsContract.createDocument(
+                        resolver, parent, mimeType, "${task.fileName}.$ext"
+                    )
+                }.getOrNull()
+            } else null
+            if (uri == null) {
+                val collection = if (Build.VERSION.SDK_INT >= 29) {
+                    android.provider.MediaStore.Audio.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                } else {
+                    android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                }
+                uri = resolver.insert(collection, values)
             }
-            uri = resolver.insert(collection, values)
             if (uri == null) {
                 task.status = "失败：无法创建文件"
                 toast(context, "下载失败：${task.title}（无法创建文件）")
@@ -1220,10 +1318,10 @@ object DownloadManager {
                 toast(context, "下载失败：${task.title}（文件为空）")
                 return
             }
-            if (Build.VERSION.SDK_INT >= 29) {
+            if (Build.VERSION.SDK_INT >= 29 && uri.authority == android.provider.MediaStore.AUTHORITY) {
                 values.clear()
                 values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                runCatching { resolver.update(uri, values, null, null) }
             }
             task.progress = 1f
             task.speedBps = 0
@@ -6071,7 +6169,16 @@ fun HomeScreen(
         }.filter { it.second.isNotEmpty() }
         filtered.groupBy { homeSectionKind(it.first) }
     }
-    val personal = interleavePlaylists(grouped["personal"].orEmpty(), 8)
+    val personal = interleavePlaylists(
+        grouped["personal"].orEmpty().sortedBy { (title, _) ->
+            when {
+                title.contains("我的") || title.contains("收藏") || title.contains("喜欢") ||
+                    title.contains("资料库") || title.contains("订阅") || title.contains("稍后") -> 0
+                title.contains("每日") || title.contains("私人") || title.contains("常听") -> 1
+                else -> 2
+            }
+        }, 8
+    )
     val featured = interleavePlaylists(grouped["featured"].orEmpty(), 10)
         .ifEmpty { if (platformFilter == "all") recommended.take(10) else emptyList() }
     val charts = interleavePlaylists(grouped["chart"].orEmpty(), 6)
@@ -10041,7 +10148,10 @@ fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -
     val myName = prefs.getString("zy_name", "") ?: ""
     val myIndex = items.indexOfFirst { myName.isNotBlank() && it.name == myName }
     fun rankValue(item: RankItem): String =
-        if (metric == "seconds") formatListenDuration(item.seconds) else item.plays.toString() + " 次"
+        if (metric == "seconds") {
+            val totalMinutes = item.seconds / 60
+            if (totalMinutes >= 60) "${totalMinutes / 60}时${totalMinutes % 60}分" else "${totalMinutes}分"
+        } else item.plays.toString() + " 次"
     Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
         LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
             item {
@@ -10593,6 +10703,7 @@ fun SettingsScreen(
                             "models" -> "模型"
                             "debug" -> "DebugGing"
                             "logs" -> "日志"
+                            "download" -> "下载"
                             else -> "设置"
                         },
                         fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink,
@@ -10620,6 +10731,7 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + resultSourceLabel(musicSource) + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
                             SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { pluginRepoOpen = false; settingsPage = "plugins" }
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "模型", VocalSeparation.appliedModel(context)?.name ?: "人声分离") { settingsPage = "models" }
+                            SettingsEntryRow(Icons.Outlined.Download, "下载", "路径与下载音质") { settingsPage = "download" }
                         }
                     }
                     Spacer(Modifier.height(24.dp))
@@ -10644,6 +10756,85 @@ fun SettingsScreen(
                     }
                 }
 
+                if (page == "download") {
+                    var dlPath by remember { mutableStateOf(debugPrefs.getString("download_path", "Music/ZYMusic") ?: "Music/ZYMusic") }
+                    var dlTreeUri by remember { mutableStateOf(debugPrefs.getString("download_tree_uri", "") ?: "") }
+                    var dlWifiQuality by remember { mutableStateOf(debugPrefs.getString("download_wifi_quality", "follow") ?: "follow") }
+                    var dlMobileQuality by remember { mutableStateOf(debugPrefs.getString("download_mobile_quality", "follow") ?: "follow") }
+                    val folderLauncher = rememberLauncherForActivityResult(
+                        ActivityResultContracts.OpenDocumentTree()
+                    ) { uri ->
+                        if (uri != null) {
+                            runCatching {
+                                context.contentResolver.takePersistableUriPermission(
+                                    uri,
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                )
+                            }
+                            dlTreeUri = uri.toString()
+                            debugPrefs.edit().putString("download_tree_uri", dlTreeUri).apply()
+                            onToast("下载路径已更新")
+                        }
+                    }
+                    val dlQualityOptions = listOf(
+                        Triple("follow", "跟随播放音质", "默认，按当前播放音质下载"),
+                        Triple("standard", "标准", "最省流量"),
+                        Triple("exhigh", "极高", "320k 左右"),
+                        Triple("lossless", "无损", "FLAC 无损"),
+                        Triple("hires", "Hi-Res", "高解析度，需会员权益")
+                    )
+                    SectionTitle("下载路径")
+                    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                            Text(
+                                if (dlTreeUri.isNotBlank()) {
+                                    "已选文件夹：" + Uri.decode(dlTreeUri).substringAfterLast(":").substringAfterLast("/")
+                                } else "默认路径：$dlPath",
+                                color = Ink, fontSize = 15.sp
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text("选择文件夹后下载到该文件夹；恢复默认则下载到 Music/ZYMusic。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                            Spacer(Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(color = VinylOrange, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { folderLauncher.launch(null) }) {
+                                    Text("选择文件夹", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                                }
+                                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable {
+                                    dlTreeUri = ""
+                                    dlPath = "Music/ZYMusic"
+                                    debugPrefs.edit().remove("download_tree_uri").putString("download_path", dlPath).apply()
+                                    onToast("已恢复默认下载路径")
+                                }) {
+                                    Text("恢复默认", color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    EqDropdownRow(
+                        title = "WiFi 下最高下载音质",
+                        currentLabel = dlQualityOptions.firstOrNull { it.first == dlWifiQuality }?.second ?: "跟随播放音质",
+                        options = dlQualityOptions,
+                        selected = dlWifiQuality,
+                        onSelect = {
+                            dlWifiQuality = it
+                            debugPrefs.edit().putString("download_wifi_quality", it).apply()
+                        }
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    EqDropdownRow(
+                        title = "移动数据最高下载音质",
+                        currentLabel = dlQualityOptions.firstOrNull { it.first == dlMobileQuality }?.second ?: "跟随播放音质",
+                        options = dlQualityOptions,
+                        selected = dlMobileQuality,
+                        onSelect = {
+                            dlMobileQuality = it
+                            debugPrefs.edit().putString("download_mobile_quality", it).apply()
+                        }
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text("默认跟随当前播放音质下载；选了具体档位后，下载最高不超过该档位，拿不到时自动降档。酷狗、酷我、B站按平台返回的地址下载。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                }
                 if (page == "logs") {
                     var logEnabled by remember { mutableStateOf(AppLog.isEnabled(context)) }
                     var logFilter by remember { mutableStateOf("all") }
@@ -10694,10 +10885,33 @@ fun SettingsScreen(
                                 onToast("日志已复制")
                             }
                         }) {
-                            Text("复制日志", color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                            Text("复制", color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                        }
+                        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable {
+                            val allLines = AppLog.read(context, "all").reversed()
+                            if (allLines.isEmpty()) onToast("暂无日志可分享")
+                            else runCatching {
+                                val dir = File(context.cacheDir, "share").apply { mkdirs() }
+                                val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.CHINA)
+                                    .format(java.util.Date())
+                                val file = File(dir, "ZYMusic-log-$stamp.txt")
+                                file.writeText(allLines.joinToString("\n"))
+                                val uri = androidx.core.content.FileProvider.getUriForFile(
+                                    context, context.packageName + ".fileprovider", file
+                                )
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    putExtra(Intent.EXTRA_SUBJECT, "ZYMusic 日志")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "分享日志"))
+                            }.onFailure { onToast("分享失败：${it.message ?: "没有可用的分享应用"}") }
+                        }) {
+                            Text("分享", color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
                         }
                         Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { AppLog.clear(context); logTick++ }) {
-                            Text("清空日志", color = Color(0xFFD64545), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                            Text("清空", color = Color(0xFFD64545), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
                         }
                     }
                     Spacer(Modifier.height(14.dp))
@@ -11041,6 +11255,46 @@ fun SettingsScreen(
                         )
                         SettingsActionRow("清空搜索历史", "删除搜索页保存的关键词", onClearHistory)
                         SettingsActionRow("清空最近播放", "删除本机保存的播放记录", onClearRecent)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                SectionTitle("数据导出与导入")
+                val exportLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.CreateDocument("application/zip")
+                ) { uri ->
+                    if (uri != null) {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { writeDataZip(context, uri) }
+                            onToast(if (ok) "数据已导出为 zip" else "导出失败，请重试")
+                        }
+                    }
+                }
+                val importLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { readDataZip(context, uri) }
+                            onToast(if (ok) "导入完成，重启应用后生效" else "导入失败：不是 ZYMusic 数据 zip")
+                        }
+                    }
+                }
+                Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column {
+                        SettingsActionRow(
+                            title = "导出数据",
+                            subtitle = "歌单、收藏、设置与登录状态打包为 zip，请妥善保管",
+                            onClick = {
+                                val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.CHINA)
+                                    .format(java.util.Date())
+                                exportLauncher.launch("ZYMusic-data-$stamp.zip")
+                            }
+                        )
+                        SettingsActionRow(
+                            title = "导入数据",
+                            subtitle = "选择之前导出的 zip 恢复数据",
+                            onClick = { importLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }
+                        )
                     }
                 }
                 }
@@ -13555,83 +13809,30 @@ private fun SourceSettingsContent(
             onToast = onToast
         )
     }
-    SectionTitle("账号登录")
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column {
-            SettingsEntryRow(Icons.Outlined.MusicNote, "网易云音乐", if (neteaseLoggedIn) "已登录" else "未登录") {
-                if (!neteaseLoggedIn) showNeteaseQr = true else logoutTarget = "网易云音乐" to onNeteaseLogout
-            }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "QQ音乐", if (qqLoggedIn) qqNickname.ifBlank { "已登录" } else "未登录") {
-                if (!qqLoggedIn) showQqQr = true else logoutTarget = "QQ音乐" to onQqLogout
-            }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "酷狗概念版", if (kugouLoggedIn) "已登录" else "未登录") {
-                if (!kugouLoggedIn) showKugouQr = true else logoutTarget = "酷狗概念版" to onKugouLogout
-            }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "酷我音乐", if (kuwoLoggedIn) "已登录" else "未登录") {
-                if (!kuwoLoggedIn) showKuwoWeb = true else logoutTarget = "酷我音乐" to onKuwoLogout
-            }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "汽水音乐", if (sodaLoggedIn) "已登录" else "未登录") {
-                if (!sodaLoggedIn) showSodaWeb = true else logoutTarget = "汽水音乐" to onSodaLogout
-            }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "哔哩哔哩", if (biliLoggedIn) biliNickname.ifBlank { "已登录" } else "未登录") {
-                if (!biliLoggedIn) showBiliQr = true else logoutTarget = "哔哩哔哩" to onBiliLogout
-            }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "Apple Music", if (appleLoggedIn) "已登录" else "未登录") {
-                if (!appleLoggedIn) showAppleWeb = true else logoutTarget = "Apple Music" to {
-                    AppleMusic.logout()
-                    appleLoggedIn = false
-                }
-            }
-            SettingsEntryRow(Icons.Outlined.LibraryMusic, "YouTube Music", if (youtubeLoggedIn) "已登录" else "未登录") {
-                if (!youtubeLoggedIn) showYoutubeWeb = true else logoutTarget = "YouTube Music" to {
-                    YouTubeMusic.logout(sourceContext)
-                    youtubeLoggedIn = false
-                }
-            }
-            SettingsEntryRow(
-                Icons.Outlined.LibraryMusic, "Spotify",
-                if (spotifyLoggedIn) spotifyName.ifBlank { "已登录" } else "未登录"
-            ) {
-                if (!spotifyLoggedIn) showSpotifyRisk = true else logoutTarget = "Spotify" to {
-                    Spotify.logout(sourceContext)
-                    spotifyLoggedIn = false
-                    spotifyName = ""
-                }
-            }
-        }
-    }
     SectionTitle("结果返回")
-    Text("决定搜索、推荐歌单等结果从哪些平台返回，可多选组合，不影响播放地址从哪里获取。", color = Muted, fontSize = 12.sp)
-    Spacer(Modifier.height(8.dp))
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column {
-            listOf(
-                Triple("netease", "网易云", "搜索与推荐返回网易云的结果"),
-                Triple("qq", "QQ音乐", "搜索与推荐返回 QQ 音乐的结果"),
-                Triple("kugou", "酷狗", "搜索与推荐返回酷狗的结果"),
-                Triple("kuwo", "酷我", "搜索与推荐返回酷我的结果"),
-                Triple("soda", "汽水音乐", "搜索返回汽水音乐的结果（加密流播放已接）"),
-                Triple("bilibili", "哔哩哔哩", "搜索返回哔哩哔哩视频，点开导入播放"),
-                Triple("apple", "Apple Music", "搜索返回 Apple Music 的结果，网页播放器播放"),
-                Triple("youtube", "YouTube Music", "搜索返回 YouTube Music 的结果，网页播放器播放"),
-                Triple("spotify", "Spotify", "搜索返回 Spotify 的结果，网页播放器播放（需 Premium）"),
-                Triple("both", "综合", "网易云+QQ+酷狗+酷我+汽水合并返回，重复歌曲合并为一条")
-            ).forEach { (value, label, description) ->
-                val selected = if (value == "both") {
-                    musicSource == "both"
-                } else {
-                    value in resultSources(musicSource)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable {
+    Text("决定搜索、推荐歌单等结果从哪些平台返回，可多选组合。", color = Muted, fontSize = 12.sp)
+    Spacer(Modifier.height(10.dp))
+    val resultOptions = listOf(
+        "netease" to "网易云", "qq" to "QQ音乐", "kugou" to "酷狗",
+        "kuwo" to "酷我", "soda" to "汽水音乐", "bilibili" to "哔哩哔哩",
+        "apple" to "Apple Music", "youtube" to "YouTube", "spotify" to "Spotify",
+        "both" to "综合"
+    )
+    resultOptions.chunked(3).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            row.forEach { (value, label) ->
+                val selected = if (value == "both") musicSource == "both" else value in resultSources(musicSource)
+                Surface(
+                    color = if (selected) VinylOrange else CardBg,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.weight(1f).clickable {
                         if (value == "both") {
                             onMusicSourceChange("both")
                         } else {
                             val current = resultSources(musicSource).toMutableList()
                             if (value in current) {
-                                if (current.size == 1) {
-                                    onToast("至少保留一个结果返回平台")
-                                } else {
+                                if (current.size == 1) onToast("至少保留一个结果返回平台")
+                                else {
                                     current.remove(value)
                                     onMusicSourceChange(encodeResultSources(current))
                                 }
@@ -13641,54 +13842,103 @@ private fun SourceSettingsContent(
                             }
                         }
                     }
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(label, color = Ink, fontSize = 16.sp)
-                        Text(description, color = Muted, fontSize = 12.sp)
-                    }
-                    Icon(
-                        if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                        contentDescription = if (selected) "已选择" else null,
-                        tint = if (selected) VinylOrange else Muted
+                    Text(
+                        label,
+                        color = if (selected) Color.White else Ink,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)
                     )
                 }
             }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
         }
+        Spacer(Modifier.height(8.dp))
     }
+    Text("综合 = 网易云+QQ+酷狗+酷我+汽水合并返回。", color = Muted, fontSize = 12.sp)
     SectionTitle("当前音源")
-    Text("决定播放地址从哪里获取，和上面的结果返回互不影响。", color = Muted, fontSize = 12.sp)
-    Spacer(Modifier.height(8.dp))
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column {
-            listOf(
-                Triple("official", "官方", "用你登录的网易云 / QQ 账号获取播放地址，拿不到时依次用内置、插件兜底"),
-                Triple("plugin", "插件", "优先用你安装的洛雪插件获取播放地址，拿不到时依次用官方、内置兜底"),
-                Triple("builtin", "内置音源", "优先内置音源（主），拿不到时用内置音源（备），再依次用官方、插件兜底")
-            ).forEach { (value, label, description) ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onPlaySourceChange(value) }
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(label, color = Ink, fontSize = 16.sp)
-                        Text(description, color = Muted, fontSize = 12.sp)
-                    }
-                    Icon(
-                        if (playSource == value) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                        contentDescription = if (playSource == value) "已选择" else null,
-                        tint = if (playSource == value) VinylOrange else Muted
-                    )
-                }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        listOf("official" to "官方", "plugin" to "插件", "builtin" to "内置音源").forEach { (value, label) ->
+            val selected = playSource == value
+            Surface(
+                color = if (selected) VinylOrange else CardBg,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.weight(1f).clickable { onPlaySourceChange(value) }
+            ) {
+                Text(
+                    label,
+                    color = if (selected) Color.White else Ink,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(vertical = 10.dp)
+                )
             }
         }
     }
     Spacer(Modifier.height(8.dp))
-    Text("实际播放来源会在播放页音质处如实标注。", color = Muted, fontSize = 12.sp)
+    Text(
+        when (playSource) {
+            "plugin" -> "优先用你安装的洛雪插件获取播放地址，拿不到时依次用官方、内置兜底。"
+            "builtin" -> "优先内置音源（主），拿不到时用内置音源（备），再依次用官方、插件兜底。"
+            else -> "用你登录的账号获取播放地址，拿不到时依次用内置、插件兜底。"
+        },
+        color = Muted, fontSize = 12.sp, lineHeight = 18.sp
+    )
+    SectionTitle("账号登录")
+    val accountRows = listOf(
+        Triple("网易云音乐", if (neteaseLoggedIn) "已登录" else "未登录", neteaseLoggedIn),
+        Triple("QQ音乐", if (qqLoggedIn) qqNickname.ifBlank { "已登录" } else "未登录", qqLoggedIn),
+        Triple("酷狗概念版", if (kugouLoggedIn) "已登录" else "未登录", kugouLoggedIn),
+        Triple("酷我音乐", if (kuwoLoggedIn) "已登录" else "未登录", kuwoLoggedIn),
+        Triple("汽水音乐", if (sodaLoggedIn) "已登录" else "未登录", sodaLoggedIn),
+        Triple("哔哩哔哩", if (biliLoggedIn) biliNickname.ifBlank { "已登录" } else "未登录", biliLoggedIn),
+        Triple("Apple Music", if (appleLoggedIn) "已登录" else "未登录", appleLoggedIn),
+        Triple("YouTube Music", if (youtubeLoggedIn) "已登录" else "未登录", youtubeLoggedIn),
+        Triple("Spotify", if (spotifyLoggedIn) spotifyName.ifBlank { "已登录" } else "未登录", spotifyLoggedIn)
+    )
+    accountRows.chunked(2).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            row.forEach { (name, state, loggedIn) ->
+                Surface(
+                    color = CardBg, shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f).clickable {
+                        when (name) {
+                            "网易云音乐" -> if (!neteaseLoggedIn) showNeteaseQr = true else logoutTarget = name to onNeteaseLogout
+                            "QQ音乐" -> if (!qqLoggedIn) showQqQr = true else logoutTarget = name to onQqLogout
+                            "酷狗概念版" -> if (!kugouLoggedIn) showKugouQr = true else logoutTarget = name to onKugouLogout
+                            "酷我音乐" -> if (!kuwoLoggedIn) showKuwoWeb = true else logoutTarget = name to onKuwoLogout
+                            "汽水音乐" -> if (!sodaLoggedIn) showSodaWeb = true else logoutTarget = name to onSodaLogout
+                            "哔哩哔哩" -> if (!biliLoggedIn) showBiliQr = true else logoutTarget = name to onBiliLogout
+                            "Apple Music" -> if (!appleLoggedIn) showAppleWeb = true else logoutTarget = name to {
+                                AppleMusic.logout(); appleLoggedIn = false
+                            }
+                            "YouTube Music" -> if (!youtubeLoggedIn) showYoutubeWeb = true else logoutTarget = name to {
+                                YouTubeMusic.logout(sourceContext); youtubeLoggedIn = false
+                            }
+                            else -> if (!spotifyLoggedIn) showSpotifyRisk = true else logoutTarget = name to {
+                                Spotify.logout(sourceContext); spotifyLoggedIn = false; spotifyName = ""
+                            }
+                        }
+                    }
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        Text(name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(3.dp))
+                        Text(state, color = if (loggedIn) VinylOrange else Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+    Spacer(Modifier.height(8.dp))
+    Text("点已登录的平台可退出登录。", color = Muted, fontSize = 12.sp)
 }
-
 
 @Composable
 private fun BiliQrLoginDialog(
