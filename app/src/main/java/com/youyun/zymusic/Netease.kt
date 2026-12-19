@@ -339,8 +339,8 @@ object Netease {
         val candidates = qualityLevels.drop(start)
         val pool = Executors.newFixedThreadPool(candidates.size.coerceAtLeast(1))
         try {
-            val completion = ExecutorCompletionService<Pair<String, String>?>(pool)
-            candidates.forEach { (candidate, _) ->
+            val completion = ExecutorCompletionService<Triple<Int, String, String>?>(pool)
+            candidates.forEachIndexed { index, (candidate, _) ->
                 completion.submit {
                     val payload = JSONObject()
                         .put("ids", "[$songId]")
@@ -349,26 +349,33 @@ object Netease {
                     if (candidate == "sky") payload.put("immerseType", "c51")
                     val result = runCatching {
                         eapiPost("/api/song/enhance/player/url/v1", payload, cookie, androidClient = true)
-                    }.getOrNull() ?: return@submit null
+                    }.getOrNull() ?: return@submit Triple(index, "", "")
                     val json = runCatching { JSONObject(result.body.ifBlank { "{}" }) }.getOrNull()
-                        ?: return@submit null
-                    val item = json.optJSONArray("data")?.optJSONObject(0) ?: return@submit null
+                        ?: return@submit Triple(index, "", "")
+                    val item = json.optJSONArray("data")?.optJSONObject(0) ?: return@submit Triple(index, "", "")
                     val url = item.optString("url")
-                    if (url.isBlank()) return@submit null
+                    if (url.isBlank()) return@submit Triple(index, "", "")
                     if (!item.isNull("freeTrialInfo") && item.optJSONObject("freeTrialInfo") != null) {
-                        return@submit url to "trial"
+                        return@submit Triple(index, url, "trial")
                     }
-                    url to item.optString("level").ifBlank { candidate }
+                    Triple(index, url, item.optString("level").ifBlank { candidate })
                 }
             }
+            val finishedIndexes = mutableSetOf<Int>()
+            var bestComplete: Triple<Int, String, String>? = null
             repeat(candidates.size) {
                 val finished = runCatching { completion.take().get() }.getOrNull()
                 if (finished != null) {
-                    if (finished.second == "trial") {
-                        if (trialUrl == null) trialUrl = finished.first
-                    } else {
-                        return finished
+                    finishedIndexes.add(finished.first)
+                    if (finished.third == "trial") {
+                        if (trialUrl == null) trialUrl = finished.second
+                    } else if (bestComplete == null || finished.first < bestComplete!!.first) {
+                        bestComplete = finished
                     }
+                }
+                val best = bestComplete
+                if (best != null && (0 until best.first).all { it in finishedIndexes }) {
+                    return best.second to best.third
                 }
             }
         } finally {
