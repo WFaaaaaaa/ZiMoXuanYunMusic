@@ -14209,85 +14209,6 @@ private fun SourceSettingsContent(
             onToast = onToast
         )
     }
-    SectionTitle("结果返回")
-    Text("决定搜索、推荐歌单等结果从哪些平台返回，可多选组合。", color = Muted, fontSize = 12.sp)
-    Spacer(Modifier.height(10.dp))
-    val resultOptions = listOf(
-        "netease" to "网易云", "qq" to "QQ音乐", "kugou" to "酷狗", "kugou_concept" to "酷狗概念版",
-        "kuwo" to "酷我", "soda" to "汽水音乐", "bilibili" to "哔哩哔哩",
-        "apple" to "Apple Music", "youtube" to "YouTube", "spotify" to "Spotify", "musicfree" to "MusicFree",
-        "both" to "综合"
-    )
-    resultOptions.chunked(3).forEach { row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            row.forEach { (value, label) ->
-                val selected = if (value == "both") musicSource == "both" else value in resultSources(musicSource)
-                Surface(
-                    color = if (selected) VinylOrange else CardBg,
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.weight(1f).clickable {
-                        if (value == "both") {
-                            onMusicSourceChange("both")
-                        } else {
-                            val current = resultSources(musicSource).toMutableList()
-                            if (value in current) {
-                                if (current.size == 1) onToast("至少保留一个结果返回平台")
-                                else {
-                                    current.remove(value)
-                                    onMusicSourceChange(encodeResultSources(current))
-                                }
-                            } else {
-                                current.add(value)
-                                onMusicSourceChange(encodeResultSources(current))
-                            }
-                        }
-                    }
-                ) {
-                    Text(
-                        label,
-                        color = if (selected) Color.White else Ink,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)
-                    )
-                }
-            }
-            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-    Text("综合 = 网易云+QQ+酷狗+酷我+汽水合并返回。", color = Muted, fontSize = 12.sp)
-    SectionTitle("当前音源")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        listOf("official" to "官方", "plugin" to "插件", "builtin" to "内置音源").forEach { (value, label) ->
-            val selected = playSource == value
-            Surface(
-                color = if (selected) VinylOrange else CardBg,
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.weight(1f).clickable { onPlaySourceChange(value) }
-            ) {
-                Text(
-                    label,
-                    color = if (selected) Color.White else Ink,
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 10.dp)
-                )
-            }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-    Text(
-        when (playSource) {
-            "plugin" -> "优先用你安装的洛雪插件获取播放地址，拿不到时依次用官方、内置兜底。"
-            "builtin" -> "优先内置音源（主），拿不到时用内置音源（备），再依次用官方、插件兜底。"
-            else -> "用你登录的账号获取播放地址，拿不到时依次用内置、插件兜底。"
-        },
-        color = Muted, fontSize = 12.sp, lineHeight = 18.sp
-    )
     SectionTitle("账号登录")
     val accountRows = listOf(
         Triple("网易云音乐", if (neteaseLoggedIn) "已登录" else "未登录", neteaseLoggedIn),
@@ -14340,6 +14261,91 @@ private fun SourceSettingsContent(
     }
     Spacer(Modifier.height(8.dp))
     Text("点已登录的平台可退出登录。", color = Muted, fontSize = 12.sp)
+    SectionTitle("结果返回")
+    Text("决定搜索、推荐歌单等结果从哪些平台返回，可多选组合。", color = Muted, fontSize = 12.sp)
+    Spacer(Modifier.height(10.dp))
+    val resultOptions = listOf(
+        "netease" to "网易云", "qq" to "QQ音乐", "kugou" to "酷狗", "kugou_concept" to "酷狗概念版",
+        "kuwo" to "酷我", "soda" to "汽水音乐", "bilibili" to "哔哩哔哩",
+        "apple" to "Apple Music", "youtube" to "YouTube", "spotify" to "Spotify", "musicfree" to "MusicFree",
+        "both" to "综合"
+    )
+    resultOptions.chunked(2).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            row.forEach { (value, label) ->
+                val selected = if (value == "both") musicSource == "both" else value in resultSources(musicSource)
+                Surface(
+                    color = CardBg, shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f).clickable {
+                        if (value == "both") {
+                            onMusicSourceChange("both")
+                        } else {
+                            val current = resultSources(musicSource).toMutableList()
+                            if (value in current) {
+                                if (current.size == 1) onToast("至少保留一个结果返回平台")
+                                else {
+                                    current.remove(value)
+                                    onMusicSourceChange(encodeResultSources(current))
+                                }
+                            } else {
+                                current.add(value)
+                                onMusicSourceChange(encodeResultSources(current))
+                            }
+                        }
+                    }
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                            Text(label, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(3.dp))
+                            Text(if (selected) "已选择" else "未选择", color = if (selected) VinylOrange else Muted, fontSize = 12.sp, maxLines = 1)
+                        }
+                        if (selected) {
+                            Icon(
+                                Icons.Filled.CheckCircle,
+                                contentDescription = "已选择",
+                                tint = VinylOrange,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+    Text("综合 = 网易云+QQ+酷狗+酷我+汽水合并返回。", color = Muted, fontSize = 12.sp)
+    SectionTitle("当前音源")
+    Text("决定播放地址从哪里获取，和上面的结果返回互不影响。", color = Muted, fontSize = 12.sp)
+    Spacer(Modifier.height(8.dp))
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            listOf(
+                Triple("official", "官方", "用你登录的账号获取播放地址，拿不到时依次用内置、插件兜底"),
+                Triple("plugin", "插件", "优先用你安装的洛雪 / MusicFree 插件获取播放地址，拿不到时依次用官方、内置兜底"),
+                Triple("builtin", "内置音源", "优先内置音源（主），拿不到时用内置音源（备），再依次用官方、插件兜底")
+            ).forEach { (value, label, description) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onPlaySourceChange(value) }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(label, color = Ink, fontSize = 16.sp)
+                        Text(description, color = Muted, fontSize = 12.sp)
+                    }
+                    Icon(
+                        if (playSource == value) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                        contentDescription = if (playSource == value) "已选择" else null,
+                        tint = if (playSource == value) VinylOrange else Muted
+                    )
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Text("实际播放来源会在播放页音质处如实标注。", color = Muted, fontSize = 12.sp)
 }
 
 @Composable
