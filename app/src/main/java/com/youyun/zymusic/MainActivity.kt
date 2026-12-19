@@ -513,7 +513,7 @@ private fun ZyAlertDialog(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
-                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(20.dp))
+                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(24.dp))
                             .background(if (danger) Color(0xFFE5484D) else VinylOrange),
                         contentAlignment = Alignment.Center
                     ) {
@@ -2834,7 +2834,7 @@ fun SectionTitle(title: String, action: String = "", onAction: (() -> Unit)? = n
 fun PlaylistGridCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
     Column(modifier = Modifier.clickable { onClick() }) {
         Box {
-            CoverImage(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)), small = true)
+            CoverImage(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp)), small = true)
             Row(
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -2863,7 +2863,7 @@ fun TrackRow(track: NeteaseTrack, isCurrent: Boolean, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CoverImage(track.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+        CoverImage(track.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(track.name, color = if (isCurrent) VinylOrange else Ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -5173,16 +5173,16 @@ fun CapsulePlayer(
 private fun HomeFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         color = if (selected) VinylOrange else ChipBg,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         modifier = Modifier.clickable { onClick() }
     ) {
         Text(
             label,
             color = if (selected) Color.White else Ink,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            fontSize = 13.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp)
         )
     }
 }
@@ -5228,13 +5228,13 @@ private fun interleavePlaylists(
 private fun HomeSectionTitle(title: String, subtitle: String = "", onMore: (() -> Unit)? = null) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 12.dp)
+        modifier = Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 14.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Ink)
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Ink)
             if (subtitle.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(subtitle, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(3.dp))
+                Text(subtitle, color = Muted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (onMore != null) {
@@ -5284,10 +5284,10 @@ private fun HomePlaylistCard(playlist: NeteasePlaylist, widthDp: Int = 128, onCl
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
-            playlist.name, fontSize = 13.sp, color = Ink, maxLines = 2,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.height(36.dp)
+            playlist.name, fontSize = 13.5.sp, color = Ink, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, lineHeight = 18.sp, modifier = Modifier.height(38.dp)
         )
     }
 }
@@ -5295,8 +5295,8 @@ private fun HomePlaylistCard(playlist: NeteasePlaylist, widthDp: Int = 128, onCl
 @Composable
 private fun HomeWideCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
     Box(
-        modifier = Modifier.width(232.dp).height(148.dp)
-            .clip(RoundedCornerShape(20.dp)).clickable { onClick() }
+        modifier = Modifier.width(248.dp).height(156.dp)
+            .clip(RoundedCornerShape(22.dp)).clickable { onClick() }
     ) {
         CoverImage(playlist.coverUrl, Modifier.fillMaxSize())
         Box(
@@ -5317,9 +5317,9 @@ private fun HomeWideCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
             )
         }
-        Column(modifier = Modifier.align(Alignment.BottomStart).padding(14.dp)) {
+        Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
             Text(
-                playlist.name, color = Color.White, fontSize = 16.sp,
+                playlist.name, color = Color.White, fontSize = 17.sp,
                 fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(3.dp))
@@ -5337,17 +5337,17 @@ private fun HomeCompactRow(playlist: NeteasePlaylist, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .clickable { onClick() }.padding(6.dp)
+            .clickable { onClick() }.padding(horizontal = 7.dp, vertical = 8.dp)
     ) {
         CoverImage(
             playlist.coverUrl,
             Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
             small = true
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(11.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                playlist.name, color = Ink, fontSize = 14.sp,
+                playlist.name, color = Ink, fontSize = 14.5.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(2.dp))
@@ -5365,18 +5365,18 @@ private fun HomeRankRow(rank: Int, playlist: NeteasePlaylist, onClick: () -> Uni
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .clickable { onClick() }.padding(horizontal = 8.dp, vertical = 7.dp)
+            .clickable { onClick() }.padding(horizontal = 10.dp, vertical = 9.dp)
     ) {
         Text(
             rank.toString(),
             color = if (rank <= 3) VinylOrange else Muted,
             fontSize = if (rank <= 3) 20.sp else 16.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.width(30.dp)
+            modifier = Modifier.width(34.dp)
         )
         CoverImage(
             playlist.coverUrl,
-            Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+            Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
             small = true
         )
         Spacer(Modifier.width(12.dp))
@@ -5442,26 +5442,26 @@ fun HomeScreen(
             .take(3)
     }
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
         contentPadding = PaddingValues(bottom = 96.dp)
     ) {
         item {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(34.dp))
+                Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(32.dp))
                 Spacer(Modifier.width(10.dp))
                 Surface(
                     color = ChipBg, shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.weight(1f).clickable { onSearch() }
                 ) {
-                    Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Search, contentDescription = null, tint = Muted)
                         Spacer(Modifier.width(8.dp))
                         Text("搜索歌曲、歌手、专辑...", color = Muted, style = searchFieldTextStyle(14.sp))
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
             val bannerPagerState = rememberPagerState(pageCount = { 3 })
             LaunchedEffect(bannerPagerState) {
                 while (true) {
@@ -5483,16 +5483,16 @@ fun HomeScreen(
                 }
             }
             Box {
-                HorizontalPager(state = bannerPagerState, modifier = Modifier.fillMaxWidth().height(138.dp)) { page ->
+                HorizontalPager(state = bannerPagerState, modifier = Modifier.fillMaxWidth().height(144.dp)) { page ->
                     if (page == 0) {
                         Box(
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp))
                                 .background(Brush.horizontalGradient(listOf(lerp(VinylOrange, Color.White, 0.18f), lerp(VinylOrange, Color.White, 0.55f))))
                                 .clickable { onMorePlaylists() }
                                 .padding(20.dp)
                         ) {
                             Column(modifier = Modifier.align(Alignment.CenterStart)) {
-                                Text("与音乐相伴", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                Text("与音乐相伴", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(6.dp))
                                 Text("在旋律中，遇见更好的自己", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
                                 Spacer(Modifier.height(12.dp))
@@ -5508,13 +5508,13 @@ fun HomeScreen(
                         }
                     } else if (page == 1) {
                         Box(
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp))
                                 .background(Brush.horizontalGradient(listOf(lerp(VinylOrange, Color(0xFF8E6FD8), 0.45f), lerp(VinylOrange, Color(0xFFFF8FA3), 0.45f))))
                                 .clickable { onRadar() }
                                 .padding(20.dp)
                         ) {
                             Column(modifier = Modifier.align(Alignment.CenterStart)) {
-                                Text("私人雷达", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                Text("私人雷达", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(6.dp))
                                 Text("每日更新 · 35 首", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
                                 Spacer(Modifier.height(12.dp))
@@ -5530,7 +5530,7 @@ fun HomeScreen(
                         }
                     } else {
                         Box(
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp))
                                 .background(Brush.horizontalGradient(listOf(VinylOrange, lerp(VinylOrange, Color(0xFF8E6FD8), 0.55f))))
                                 .clickable {
                                     if (dailyTextVisible) {
@@ -5560,7 +5560,7 @@ fun HomeScreen(
                                 modifier = Modifier.align(Alignment.BottomStart)
                             ) {
                                 Column(modifier = Modifier.padding(start = 20.dp, bottom = 22.dp)) {
-                                    Text("每日美图", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                    Text("每日美图", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.height(4.dp))
                                     Text("点按隐藏文字", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
                                 }
@@ -5589,7 +5589,7 @@ fun HomeScreen(
             item(key = "home-platform-filter") {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(top = 10.dp)
+                    modifier = Modifier.padding(top = 14.dp)
                 ) {
                     item {
                         HomeFilterChip("全部平台", platformFilter == "all") { platformFilter = "all" }
@@ -5603,10 +5603,10 @@ fun HomeScreen(
         if (personal.isNotEmpty()) {
             item(key = "home-personal") {
                 HomeSectionTitle("为你准备", "每日推荐、我的歌单与收藏")
-                Surface(color = CardBg, shape = RoundedCornerShape(20.dp)) {
-                    Column(modifier = Modifier.padding(8.dp)) {
+                Surface(color = CardBg, shape = RoundedCornerShape(22.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
                         personal.chunked(2).forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 row.forEach { playlist ->
                                     Box(modifier = Modifier.weight(1f)) {
                                         HomeCompactRow(playlist) { onPlaylist(playlist) }
@@ -5622,7 +5622,7 @@ fun HomeScreen(
         if (featured.isNotEmpty()) {
             item(key = "home-featured") {
                 HomeSectionTitle("精选推荐", "各平台编辑精选与热门歌单", onMorePlaylists)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     items(
                         featured,
                         key = { it.source + ":" + it.id + ":" + it.extraId }
@@ -5635,8 +5635,8 @@ fun HomeScreen(
         if (charts.isNotEmpty()) {
             item(key = "home-charts") {
                 HomeSectionTitle("排行榜", "现在大家都在听什么")
-                Surface(color = CardBg, shape = RoundedCornerShape(20.dp)) {
-                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Surface(color = CardBg, shape = RoundedCornerShape(22.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
                         charts.forEachIndexed { index, playlist ->
                             HomeRankRow(index + 1, playlist) { onPlaylist(playlist) }
                         }
@@ -5655,11 +5655,11 @@ fun HomeScreen(
                         ) { selectedCategory = title }
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 activeCategory.second.take(9).chunked(3).forEach { row ->
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(bottom = 6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.padding(bottom = 8.dp)
                     ) {
                         row.forEach { playlist ->
                             Box(modifier = Modifier.weight(1f)) {
@@ -6841,7 +6841,7 @@ fun MorePlaylistsScreen(
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) { Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp)) }
-                Text("推荐歌单", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
+                Text("推荐歌单", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
                 IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, contentDescription = "换一批", tint = VinylOrange) }
             }
             Text("来自网易云的推荐，点任意歌单查看歌曲", color = Muted, fontSize = 13.sp)
@@ -6869,7 +6869,7 @@ fun SavedTracksScreen(
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) { Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp)) }
-                Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
+                Text(title, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
                 if (tracks.isNotEmpty()) {
                     TextButton(onClick = onClear) { Text("清空", color = Muted) }
                 }
@@ -9083,7 +9083,7 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
                     IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) {
                         Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
                     }
-                    Text("下载管理", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Text("下载管理", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
                 }
                 SectionTitle("正在下载 (${DownloadManager.tasks.size})")
                 if (DownloadManager.tasks.isEmpty()) {
@@ -9231,7 +9231,7 @@ fun PlayStatsScreen(onBack: () -> Unit) {
                     IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) {
                         Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
                     }
-                    Text("播放统计", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Text("播放统计", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
                 }
                 Spacer(Modifier.height(12.dp))
                 if (summary.totalPlays == 0 && summary.totalSeconds == 0L) {
@@ -15040,7 +15040,7 @@ fun NowPlayingScreen(
                     )
                 }
                 Box(
-                    modifier = Modifier.size(58.dp).clip(RoundedCornerShape(20.dp)).background(tonal)
+                    modifier = Modifier.size(58.dp).clip(RoundedCornerShape(24.dp)).background(tonal)
                         .clickable { engine.previous() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -15103,7 +15103,7 @@ fun NowPlayingScreen(
                     }
                 }
                 Box(
-                    modifier = Modifier.size(58.dp).clip(RoundedCornerShape(20.dp)).background(tonal)
+                    modifier = Modifier.size(58.dp).clip(RoundedCornerShape(24.dp)).background(tonal)
                         .clickable { engine.next() },
                     contentAlignment = Alignment.Center
                 ) {
