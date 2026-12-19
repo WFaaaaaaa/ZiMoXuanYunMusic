@@ -22,6 +22,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -85,6 +86,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.QueueMusic
@@ -1531,6 +1533,7 @@ class PlayerEngine {
         when {
             queue.isEmpty() -> {
                 index = -1
+                stopDlnaForLocalPlayback()
                 WebPlayer.stop()
                 webSource = ""
                 runCatching { player?.pause() }
@@ -1553,6 +1556,8 @@ class PlayerEngine {
     var currentQqMid by mutableStateOf("")
     var qualityLabel by mutableStateOf("")
     var currentPlayUrl by mutableStateOf("")
+    var dlnaActive by mutableStateOf(false)
+    var dlnaDeviceName by mutableStateOf("")
     var sleepTimerMinutes by mutableIntStateOf(0)
     var sleepTimerEndMs by mutableLongStateOf(0L)
     private var sleepTimerJob: Job? = null
@@ -1569,7 +1574,11 @@ class PlayerEngine {
         sleepTimerEndMs = System.currentTimeMillis() + minutes * 60_000L
         sleepTimerJob = scope?.launch {
             delay(minutes * 60_000L)
-            if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
+            if (dlnaActive) {
+                dlnaPositionBaseMs = dlnaPositionNow()
+                dlnaPlaying = false
+                scope?.launch(Dispatchers.IO) { Dlna.control("Pause") }
+            } else if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
             playing = false
             sleepTimerMinutes = 0
             sleepTimerEndMs = 0L
@@ -1706,7 +1715,7 @@ class PlayerEngine {
                     ducked = false
                     runCatching { player?.volume = 1f }
                 }
-                if (pausedByInterrupt && resumeAfterInterrupt) {
+                if (pausedByInterrupt && resumeAfterInterrupt && !dlnaActive) {
                     pausedByInterrupt = false
                     runCatching {
                         checkResumeMobileData()
@@ -1771,6 +1780,13 @@ class PlayerEngine {
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var scope: kotlinx.coroutines.CoroutineScope? = null
+    private var dlnaPlaying: Boolean = false
+    private var dlnaPositionBaseMs: Long = 0L
+    private var dlnaClockStartedAtMs: Long = 0L
+    private var dlnaLocalStale: Boolean = false
+    private var dlnaEndedAttempt: Int = -1
+    private var startPausedOnce: Boolean = false
+    private val dlnaMutex = kotlinx.coroutines.sync.Mutex()
 
     fun attach(scope: kotlinx.coroutines.CoroutineScope) {
         this.scope = scope
@@ -1829,8 +1845,19 @@ class PlayerEngine {
         }
         scope.launch {
             while (true) {
+                if (dlnaActive) {
+                    val pos = dlnaPositionNow()
+                    positionMs = if (durationMs > 0) pos.coerceAtMost(durationMs) else pos
+                    playing = dlnaPlaying
+                    if (dlnaPlaying && durationMs > 3000L && pos >= durationMs - 400L &&
+                        dlnaEndedAttempt != attemptId
+                    ) {
+                        dlnaEndedAttempt = attemptId
+                        if (repeatOne) playAt(index) else next()
+                    }
+                }
                 val p = player
-                if (p != null && webSource.isBlank()) {
+                if (!dlnaActive && p != null && webSource.isBlank()) {
                     runCatching {
                         positionMs = p.currentPosition
                         durationMs = p.duration.coerceAtLeast(0)
@@ -1859,6 +1886,190 @@ class PlayerEngine {
                     }
                 }
                 delay(50)
+            }
+        }
+    }
+
+    fun dlnaPositionNow(): Long {
+        val pos = if (dlnaPlaying) {
+            dlnaPositionBaseMs + (System.currentTimeMillis() - dlnaClockStartedAtMs).coerceAtLeast(0L)
+        } else dlnaPositionBaseMs
+        return pos.coerceAtLeast(0L)
+    }
+
+    fun castCurrentToDlna(device: Dlna.Device, onResult: (Boolean) -> Unit) {
+        val url = currentPlayUrl
+        if (url.isBlank()) { onResult(false); return }
+        val title = currentTitle
+        val artist = currentArtist
+        val album = currentAlbum
+        val cover = currentCover
+        val wasPlaying = playing || runCatching { player?.isPlaying == true }.getOrDefault(false)
+        val pos = if (dlnaActive) dlnaPositionNow()
+            else runCatching { player?.currentPosition ?: positionMs }.getOrDefault(positionMs)
+        val attempt = attemptId
+        val castStartedAt = System.currentTimeMillis()
+        scope?.launch {
+            val ok = kotlinx.coroutines.sync.withLock(dlnaMutex) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        Dlna.cast(device, url, title, artist, album, cover, pos, !wasPlaying)
+                    }.getOrDefault(false)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                if (ok && attempt == attemptId) {
+                    fadeJob?.cancel()
+                    pausedByInterrupt = false
+                    runCatching { player?.pause() }
+                    dlnaActive = true
+                    dlnaDeviceName = device.name
+                    dlnaPlaying = wasPlaying
+                    dlnaPositionBaseMs = pos + if (wasPlaying)
+                        (System.currentTimeMillis() - castStartedAt).coerceAtLeast(0L) else 0L
+                    dlnaClockStartedAtMs = System.currentTimeMillis()
+                    dlnaLocalStale = false
+                    playing = wasPlaying
+                    positionMs = dlnaPositionBaseMs
+                    AppLog.event(AppLog.PLAY, "dlna_local_paused",
+                        "device" to device.name, "positionMs" to pos, "wasPlaying" to wasPlaying)
+                    updateMediaService()
+                }
+                onResult(ok)
+            }
+        } ?: onResult(false)
+    }
+
+    fun controlDlna(action: String, onResult: (Boolean) -> Unit) {
+        if (action == "Stop") { stopDlna(onResult); return }
+        scope?.launch {
+            val ok = kotlinx.coroutines.sync.withLock(dlnaMutex) {
+                withContext(Dispatchers.IO) { runCatching { Dlna.control(action) }.getOrDefault(false) }
+            }
+            withContext(Dispatchers.Main) {
+                if (ok) {
+                    when (action) {
+                        "Pause" -> {
+                            dlnaPositionBaseMs = dlnaPositionNow()
+                            dlnaPlaying = false
+                            playing = false
+                        }
+                        "Play" -> {
+                            dlnaClockStartedAtMs = System.currentTimeMillis()
+                            dlnaPlaying = true
+                            playing = true
+                            started = true
+                        }
+                    }
+                    positionMs = dlnaPositionNow()
+                    updateMediaService()
+                }
+                onResult(ok)
+            }
+        } ?: onResult(false)
+    }
+
+    fun stopDlna(onResult: (Boolean) -> Unit) {
+        val pos = dlnaPositionNow()
+        val wasPlaying = dlnaPlaying
+        val stale = dlnaLocalStale
+        scope?.launch {
+            val ok = kotlinx.coroutines.sync.withLock(dlnaMutex) {
+                withContext(Dispatchers.IO) { runCatching { Dlna.control("Stop") }.getOrDefault(false) }
+            }
+            withContext(Dispatchers.Main) {
+                if (ok) {
+                    dlnaActive = false
+                    dlnaDeviceName = ""
+                    dlnaPlaying = false
+                    dlnaLocalStale = false
+                    AppLog.event(AppLog.PLAY, "dlna_stopped_resume_local",
+                        "positionMs" to pos, "wasPlaying" to wasPlaying, "localStale" to stale)
+                    if (stale || player == null) {
+                        if (index in queue.indices) {
+                            startPausedOnce = !wasPlaying
+                            playAt(index, pos)
+                        }
+                    } else {
+                        runCatching {
+                            player?.seekTo(pos)
+                            if (wasPlaying) {
+                                requestFocus()
+                                player?.play()
+                                started = true
+                            } else {
+                                player?.pause()
+                            }
+                        }
+                        positionMs = pos
+                        playing = wasPlaying
+                    }
+                    updateMediaService()
+                }
+                onResult(ok)
+            }
+        } ?: onResult(false)
+    }
+
+    private fun stopDlnaForLocalPlayback() {
+        if (!dlnaActive) return
+        dlnaActive = false
+        dlnaDeviceName = ""
+        dlnaPlaying = false
+        dlnaLocalStale = false
+        scope?.launch {
+            kotlinx.coroutines.sync.withLock(dlnaMutex) {
+                withContext(Dispatchers.IO) { runCatching { Dlna.control("Stop") } }
+            }
+        }
+    }
+
+    private fun followDlnaCast(item: QueueItem, url: String, attempt: Int, resumePositionMs: Long) {
+        val device = Dlna.connected
+        if (device == null) {
+            dlnaActive = false
+            dlnaDeviceName = ""
+            startPlayer(url, attempt, resumePositionMs)
+            return
+        }
+        val wasPlaying = dlnaPlaying
+        currentPlayUrl = url
+        if (item.durationMs > 0) durationMs = item.durationMs
+        positionMs = resumePositionMs.coerceAtLeast(0L)
+        playing = wasPlaying
+        started = true
+        startedAttempt = attempt
+        dlnaLocalStale = true
+        dlnaPositionBaseMs = resumePositionMs.coerceAtLeast(0L)
+        dlnaClockStartedAtMs = System.currentTimeMillis()
+        updateMediaService()
+        scope?.launch {
+            val ok = kotlinx.coroutines.sync.withLock(dlnaMutex) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        Dlna.cast(device, url, item.title, item.artist, item.album,
+                            item.coverUrl, resumePositionMs, !wasPlaying)
+                    }.getOrDefault(false)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                if (attempt != attemptId) return@withContext
+                if (ok) {
+                    dlnaPositionBaseMs = resumePositionMs.coerceAtLeast(0L)
+                    dlnaClockStartedAtMs = System.currentTimeMillis()
+                    AppLog.event(AppLog.PLAY, "dlna_follow_cast",
+                        "device" to device.name, "title" to item.title)
+                } else {
+                    dlnaActive = false
+                    dlnaDeviceName = ""
+                    dlnaPlaying = false
+                    dlnaLocalStale = false
+                    Dlna.disconnect()
+                    onError?.invoke("投屏下一首失败，已切回手机播放")
+                    startPausedOnce = !wasPlaying
+                    startPlayer(url, attempt, resumePositionMs)
+                }
+                updateMediaService()
             }
         }
     }
@@ -2082,6 +2293,7 @@ class PlayerEngine {
                 onError?.invoke("播放失败，这首歌没有可用的播放来源")
                 return
             }
+            stopDlnaForLocalPlayback()
             runCatching { player?.pause() }
             index = i
             currentTitle = item.title
@@ -2134,7 +2346,16 @@ class PlayerEngine {
                 onTrackStarted?.invoke(item)
                 positionMs = resumePositionMs.coerceAtLeast(0)
                 if (resumePositionMs <= 0) durationMs = 0
-                startPlayer(source, attempt, resumePositionMs)
+                val sourceUrl = source.toString()
+                if (dlnaActive && item.localUri == null &&
+                    (sourceUrl.startsWith("http://") || sourceUrl.startsWith("https://"))
+                ) {
+                    runCatching { player?.pause() }
+                    followDlnaCast(item, sourceUrl, attempt, resumePositionMs)
+                } else {
+                    if (dlnaActive) stopDlnaForLocalPlayback()
+                    startPlayer(source, attempt, resumePositionMs)
+                }
             }
         }
     }
@@ -2344,11 +2565,17 @@ class PlayerEngine {
                             positionMs = resumePositionMs.coerceAtMost(durationMs)
                         }
                         applyEffect()
-                        requestFocus()
                         started = true
                         startedAttempt = attempt
                         pendingError = null
-                        playing = true
+                        if (startPausedOnce) {
+                            startPausedOnce = false
+                            runCatching { mp.pause() }
+                            playing = false
+                        } else {
+                            requestFocus()
+                            playing = true
+                        }
                         AppLog.event(AppLog.PLAY, "playback_ready",
                             "title" to currentTitle, "qualityLabel" to qualityLabel,
                             "durationMs" to durationMs, "resumeMs" to resumePositionMs,
@@ -2393,7 +2620,7 @@ class PlayerEngine {
                 mp.setMediaItem(MediaItem.fromUri(uri))
             }
             mp.prepare()
-            mp.playWhenReady = true
+            mp.playWhenReady = !startPausedOnce
             armPlaybackTimeout(attempt)
         }.onFailure { error ->
             AppLog.error(AppLog.PLAY, "player_start_failed", error,
@@ -2488,6 +2715,12 @@ class PlayerEngine {
     }
 
     fun toggle() {
+        if (dlnaActive) {
+            controlDlna(if (dlnaPlaying) "Pause" else "Play") { ok ->
+                if (!ok) onError?.invoke("DLNA 设备没有响应")
+            }
+            return
+        }
         if (webSource.isNotBlank()) {
             val item = queue.getOrNull(index)
             if (playing) {
@@ -2567,6 +2800,17 @@ class PlayerEngine {
 
     fun seekTo(ms: Long) {
         val target = ms.coerceAtLeast(0)
+        if (dlnaActive) {
+            dlnaPositionBaseMs = target
+            dlnaClockStartedAtMs = System.currentTimeMillis()
+            positionMs = target
+            scope?.launch {
+                kotlinx.coroutines.sync.withLock(dlnaMutex) {
+                    withContext(Dispatchers.IO) { runCatching { Dlna.seek(target) } }
+                }
+            }
+            return
+        }
         if (webSource.isNotBlank()) WebPlayer.seek(target)
         else runCatching { player?.seekTo(target) }
         positionMs = target
@@ -17993,10 +18237,84 @@ fun NowPlayingScreen(
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    "把正在播放的音乐投到同一 Wi-Fi 下的电视、音箱等 DLNA 设备。蓝牙设备不用在这里连，在系统蓝牙里连接后，声音会自动走蓝牙输出。",
+                                    "把正在播放的音乐投到同一 Wi-Fi 下的电视、音箱等 DLNA 设备，投屏后手机暂停、切歌自动跟随。蓝牙音频在下方连接，连接后声音自动走蓝牙输出。",
                                     color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, lineHeight = 19.sp
                                 )
                                 Spacer(Modifier.height(14.dp))
+                                val bluetoothNames = remember(dlnaTick) {
+                                    runCatching {
+                                        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                                        am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                                            .filter {
+                                                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                                                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                                                    it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                                                    it.type == AudioDeviceInfo.TYPE_HEARING_AID
+                                            }
+                                            .map { it.productName?.toString()?.takeIf { n -> n.isNotBlank() } ?: "蓝牙音频设备" }
+                                            .distinct()
+                                    }.getOrDefault(emptyList())
+                                }
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Outlined.Bluetooth, contentDescription = null,
+                                                tint = Color.White, modifier = Modifier.size(24.dp))
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("蓝牙音频", color = Color.White, fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Bold)
+                                                Text(
+                                                    when {
+                                                        engine.dlnaActive -> "正在 DLNA 投屏，停止投屏后蓝牙才会出声"
+                                                        bluetoothNames.isNotEmpty() ->
+                                                            "已连接：${bluetoothNames.joinToString("、")}，播放声音走蓝牙输出"
+                                                        else -> "未检测到已连接的蓝牙音频设备"
+                                                    },
+                                                    color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp,
+                                                    lineHeight = 17.sp
+                                                )
+                                            }
+                                            if (bluetoothNames.isNotEmpty() && !engine.dlnaActive) {
+                                                Icon(Icons.Filled.CheckCircle, contentDescription = "已连接",
+                                                    tint = VinylOrange)
+                                            }
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Surface(
+                                                color = VinylOrange,
+                                                shape = RoundedCornerShape(999.dp),
+                                                modifier = Modifier.weight(1f).clickable {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(AndroidSettings.ACTION_BLUETOOTH_SETTINGS)
+                                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        )
+                                                    }.onFailure { onToast("打不开系统蓝牙设置") }
+                                                }
+                                            ) {
+                                                Text("打开系统蓝牙连接", color = Color.White, fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(vertical = 11.dp))
+                                            }
+                                            Surface(
+                                                color = Color.White.copy(alpha = 0.12f),
+                                                shape = RoundedCornerShape(999.dp),
+                                                modifier = Modifier.clickable { dlnaTick++ }
+                                            ) {
+                                                Text("刷新", color = Color.White, fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(16.dp))
                                 if (engine.currentPlayUrl.isBlank()) {
                                     Text(
                                         "当前歌曲没有可投屏的在线地址（本地音乐和网页平台歌曲不支持 DLNA 投屏）。",
@@ -18028,18 +18346,14 @@ fun NowPlayingScreen(
                                         modifier = Modifier.fillMaxWidth().clickable(enabled = dlnaBusy.isBlank()) {
                                             if (engine.currentPlayUrl.isBlank()) {
                                                 onToast("当前歌曲没有可投屏的在线地址")
-                                            } else dlnaScope.launch {
+                                            } else {
                                                 dlnaBusy = device.controlUrl
-                                                val ok = withContext(Dispatchers.IO) {
-                                                    runCatching {
-                                                        Dlna.cast(device, engine.currentPlayUrl,
-                                                            engine.currentTitle, engine.currentArtist,
-                                                            engine.currentAlbum, engine.currentCover)
-                                                    }.getOrDefault(false)
+                                                engine.castCurrentToDlna(device) { ok ->
+                                                    dlnaBusy = ""
+                                                    dlnaTick++
+                                                    onToast(if (ok) "已投屏到 ${device.name}，手机已暂停"
+                                                        else "投屏失败，请确认设备在同一 Wi-Fi")
                                                 }
-                                                dlnaBusy = ""
-                                                dlnaTick++
-                                                onToast(if (ok) "已投屏到 ${device.name}" else "投屏失败，请确认设备在同一 Wi-Fi")
                                             }
                                         }
                                     ) {
@@ -18055,7 +18369,7 @@ fun NowPlayingScreen(
                                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(
                                                     if (dlnaBusy == device.controlUrl) "正在连接…"
-                                                    else if (isConnected) "已连接，正在投屏" else "点按投屏当前歌曲",
+                                                    else if (isConnected) "已连接，正在投屏（手机暂停，切歌跟随）" else "点按投屏当前歌曲",
                                                     color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp
                                                 )
                                             }
@@ -18079,10 +18393,13 @@ fun NowPlayingScreen(
                                                 color = Color.White.copy(alpha = 0.12f),
                                                 shape = RoundedCornerShape(999.dp),
                                                 modifier = Modifier.weight(1f).clickable {
-                                                    dlnaScope.launch {
-                                                        val ok = withContext(Dispatchers.IO) { Dlna.control(action) }
+                                                    engine.controlDlna(action) { ok ->
                                                         dlnaTick++
-                                                        onToast(if (ok) "已$label" else "设备没有响应")
+                                                        onToast(when {
+                                                            ok && action == "Stop" -> "已停止投屏，手机继续播放"
+                                                            ok -> "已$label"
+                                                            else -> "设备没有响应"
+                                                        })
                                                     }
                                                 }
                                             ) {

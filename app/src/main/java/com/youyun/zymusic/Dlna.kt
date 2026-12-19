@@ -138,8 +138,32 @@ object Dlna {
         }
     }
 
+    private fun formatRelTime(positionMs: Long): String {
+        val totalSec = (positionMs.coerceAtLeast(0L) / 1000L)
+        val h = totalSec / 3600
+        val m = (totalSec % 3600) / 60
+        val sec = totalSec % 60
+        return "%d:%02d:%02d".format(h, m, sec)
+    }
+
+    fun seek(positionMs: Long): Boolean {
+        val device = connected ?: return false
+        val body = "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit>" +
+            "<Target>${formatRelTime(positionMs)}</Target>"
+        val code = runCatching { soap(device, "Seek", body) }.getOrDefault(-1)
+        AppLog.event(AppLog.SYSTEM, "dlna_seek", "device" to device.name,
+            "positionMs" to positionMs, "http" to code)
+        return code in 200..299
+    }
+
+    fun disconnect() {
+        connected = null
+    }
+
     fun cast(device: Device, url: String, title: String, artist: String,
-             album: String, coverUrl: String): Boolean {
+             album: String, coverUrl: String, positionMs: Long = 0L,
+             startPaused: Boolean = false): Boolean {
+        val castStartedAt = System.currentTimeMillis()
         val metadata = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" " +
             "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" " +
             "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">" +
@@ -163,9 +187,24 @@ object Dlna {
         }
         val playCode = soap(device, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>")
         val ok = playCode in 200..299
-        AppLog.event(AppLog.SYSTEM, if (ok) "dlna_cast" else "dlna_cast_failed",
-            "device" to device.name, "stage" to "Play", "http" to playCode, "title" to title)
         if (ok) connected = device
+        var seekOk = true
+        val targetMs = positionMs + if (startPaused) 0L
+            else (System.currentTimeMillis() - castStartedAt)
+        if (ok && targetMs > 1500L) {
+            seekOk = seek(targetMs)
+            if (!seekOk) {
+                runCatching { Thread.sleep(800L) }
+                seekOk = seek(targetMs + if (startPaused) 0L else 800L)
+            }
+        }
+        if (ok && startPaused) {
+            runCatching { soap(device, "Pause", "<InstanceID>0</InstanceID>") }
+        }
+        AppLog.event(AppLog.SYSTEM, if (ok) "dlna_cast" else "dlna_cast_failed",
+            "device" to device.name, "stage" to "Play", "http" to playCode,
+            "title" to title, "positionMs" to targetMs, "seekOk" to seekOk,
+            "startPaused" to startPaused)
         return ok
     }
 
