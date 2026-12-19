@@ -10652,7 +10652,7 @@ fun SettingsScreen(
             }
             item {
                 if (page == "quality") Spacer(Modifier.height(8.dp))
-                if (page == "equalizer" || page == "effect") {
+                if (page == "effect") {
                 SectionTitle("播放音效")
                 Text("切换后立即作用到正在播放的歌曲", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
@@ -11453,10 +11453,11 @@ private fun QualityPlatformCard(
     current: String,
     options: List<Triple<String, String, String>>,
     selected: String,
-    onSelect: (String) -> Unit
+    onSelect: (String) -> Unit,
+    embedded: Boolean = false
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+    Surface(color = if (embedded) Color.Transparent else CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Box {
             Row(
                 modifier = Modifier.fillMaxWidth().clickable { menuOpen = true }
@@ -11554,18 +11555,6 @@ private fun EqualizerSettingsContent(
     onToast: (String) -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
-    SectionTitle("均衡器引擎")
-    EqDropdownRow(
-        title = "均衡器引擎",
-        currentLabel = if (eqMode == "dsp") "自研 DSP" else "系统均衡器",
-        options = listOf(
-            Triple("system", "系统均衡器", "安卓系统 5 频段"),
-            Triple("dsp", "自研 DSP", "10 频段 · 15 预设")
-        ),
-        selected = eqMode,
-        onSelect = onEqModeChange
-    )
-    Spacer(Modifier.height(16.dp))
     val dsp = eqMode == "dsp"
     val frequencies = if (dsp) DspEqState.frequencyLabels else listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
     val range = if (dsp) 12 else 15
@@ -11585,7 +11574,6 @@ private fun EqualizerSettingsContent(
     }
     val gains = List(frequencies.size) { presetGains.getOrElse(it) { 0 } }
     val presetName = DspEqState.presets.firstOrNull { it.first == effect }?.second ?: "原声"
-    SectionTitle("音效预设")
     val presetSummaries = mapOf(
         "original" to "原始声音，不做修饰", "pop" to "人声靠前，流行耐听", "rock" to "乐器厚度，冲击更足",
         "classical" to "保留动态，层次分明", "vocal" to "突出人声，清晰靠前", "bass" to "低频下潜，重低音感",
@@ -11600,15 +11588,41 @@ private fun EqualizerSettingsContent(
             Triple("vocal", "人声", presetSummaries["vocal"] ?: ""), Triple("bass", "重低音", presetSummaries["bass"] ?: ""),
             Triple("custom", "自定义", presetSummaries["custom"] ?: "")
         )
-    EqDropdownRow(
-        title = "音效预设",
-        currentLabel = presetOptions.firstOrNull { it.first == effect }?.second ?: presetName,
-        options = presetOptions,
-        selected = effect,
-        onSelect = onEffectChange
-    )
-    Spacer(Modifier.height(8.dp))
-    Text(presetSummaries[effect] ?: "自研 DSP 预设", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp))
+    Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            EqDropdownRow(
+                title = "播放音效",
+                currentLabel = presetOptions.firstOrNull { it.first == effect }?.second ?: presetName,
+                options = presetOptions,
+                selected = effect,
+                onSelect = onEffectChange,
+                embedded = true
+            )
+            Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp).background(Muted.copy(alpha = 0.14f)))
+            EqDropdownRow(
+                title = "均衡器引擎",
+                currentLabel = if (eqMode == "dsp") "自研 DSP" else "系统均衡器",
+                options = listOf(
+                    Triple("system", "系统均衡器", "安卓系统 5 频段"),
+                    Triple("dsp", "自研 DSP", "10 频段 · 15 预设")
+                ),
+                selected = eqMode,
+                onSelect = onEqModeChange,
+                embedded = true
+            )
+            Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp).background(Muted.copy(alpha = 0.14f)))
+            EqDropdownRow(
+                title = "音效预设",
+                currentLabel = presetOptions.firstOrNull { it.first == effect }?.second ?: presetName,
+                options = presetOptions,
+                selected = effect,
+                onSelect = onEffectChange,
+                embedded = true
+            )
+            Text(presetSummaries[effect] ?: "自研 DSP 预设", color = Muted, fontSize = 12.sp,
+                modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 14.dp))
+        }
+    }
     Spacer(Modifier.height(18.dp))
     SectionTitle(if (dsp) "自研 DSP 均衡器" else "系统均衡器")
     Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
@@ -11681,28 +11695,31 @@ private fun EqualizerSettingsContent(
                         Text((if (value > 0) "+" else "") + value, color = if (value == 0) Muted else VinylOrange,
                             fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(6.dp))
+                        val gainsState = rememberUpdatedState(gains)
+                        val valueState = rememberUpdatedState(value)
                         BoxWithConstraints(
-                            modifier = Modifier.width(30.dp).height(168.dp)
-                                .clip(RoundedCornerShape(15.dp))
-                                .background(ChipBg)
+                            modifier = Modifier.width(26.dp).height(168.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(Muted.copy(alpha = 0.07f))
+                                .border(1.dp, Muted.copy(alpha = 0.16f), RoundedCornerShape(13.dp))
                                 .pointerInput(index, range, dsp) {
                                     detectTapGestures { offset ->
                                         val frac = 1f - (offset.y / size.height).coerceIn(0f, 1f)
-                                        val next = gains.toMutableList()
+                                        val next = gainsState.value.toMutableList()
                                         next[index] = ((frac * 2f - 1f) * range).toInt().coerceIn(-range, range)
                                         if (dsp) onDspEqChange(next) else onEqChange(next)
                                     }
                                 }
-                                .pointerInput(index, range, dsp, gains) {
-                                    var startValue = value
+                                .pointerInput(index, range, dsp) {
+                                    var startValue = 0
                                     var totalDrag = 0f
                                     detectVerticalDragGestures(
-                                        onDragStart = { startValue = value; totalDrag = 0f },
+                                        onDragStart = { startValue = valueState.value; totalDrag = 0f },
                                         onVerticalDrag = { change, dragAmount ->
                                             change.consume()
                                             totalDrag += dragAmount
                                             val delta = (-totalDrag / size.height * range * 2f).toInt()
-                                            val next = gains.toMutableList()
+                                            val next = gainsState.value.toMutableList()
                                             next[index] = (startValue + delta).coerceIn(-range, range)
                                             if (dsp) onDspEqChange(next) else onEqChange(next)
                                         }
