@@ -879,6 +879,12 @@ private fun renameCustomPlaylist(prefs: android.content.SharedPreferences, oldNa
     val cover = customPlaylistCoverPath(prefs, oldName)
     if (cover.isNotBlank()) saveCustomPlaylistCover(prefs, newName, cover)
     prefs.edit().remove(customPlaylistKey(oldName)).remove("custom_playlist_cover_" + oldName.hashCode().toString()).apply()
+    val remarks = loadPrefStringMap(prefs, "playlist_track_remarks")
+    val oldPrefix = "custom:$oldName|"
+    val migrated = remarks.mapKeys { (k, _) ->
+        if (k.startsWith(oldPrefix)) "custom:$newName|" + k.removePrefix(oldPrefix) else k
+    }
+    if (migrated != remarks) savePrefStringMap(prefs, "playlist_track_remarks", migrated)
     saveCustomPlaylistNames(prefs, names)
     return true
 }
@@ -903,6 +909,10 @@ private fun deleteCustomPlaylist(prefs: android.content.SharedPreferences, name:
     savePrefStringSet(prefs, "hidden_playlists", loadPrefStringSet(prefs, "hidden_playlists") - key)
     savePrefStringMap(prefs, "playlist_name_overrides", loadPrefStringMap(prefs, "playlist_name_overrides") - key)
     savePrefStringMap(prefs, "playlist_cover_overrides", loadPrefStringMap(prefs, "playlist_cover_overrides") - key)
+    savePrefStringMap(
+        prefs, "playlist_track_remarks",
+        loadPrefStringMap(prefs, "playlist_track_remarks").filterKeys { !it.startsWith("custom:$name|") }
+    )
     UiState.playlistVersion++
 }
 
@@ -8107,6 +8117,15 @@ fun SavedTracksScreen(
     onRemove: (SavedTrack) -> Unit,
     onClear: () -> Unit
 ) {
+    val savedContext = LocalContext.current
+    val savedPrefs = remember { savedContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    val remarkPlaylistKey = if (title == "我喜欢") "favorites" else "recent"
+    var trackRemarks by remember(remarkPlaylistKey) {
+        mutableStateOf(loadPrefStringMap(savedPrefs, "playlist_track_remarks"))
+    }
+    var remarkTrack by remember { mutableStateOf<SavedTrack?>(null) }
+    fun remarkFor(track: SavedTrack): String =
+        trackRemarks[remarkPlaylistKey + "|" + track.key()].orEmpty()
     Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
             Spacer(Modifier.height(10.dp))
@@ -8137,9 +8156,15 @@ fun SavedTracksScreen(
                     itemsIndexed(tracks, key = { index, track -> index.toString() + "|" + track.key() }) { index, track ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(modifier = Modifier.weight(1f)) {
-                                SavedTrackRow(track, engine.currentTitle == track.title && engine.playing) {
+                                SavedTrackRow(
+                                    track.copy(title = remarkFor(track).ifBlank { track.title }),
+                                    engine.currentTitle == track.title && engine.playing
+                                ) {
                                     engine.playQueue(tracks.map { it.toQueueItem() }, index)
                                 }
+                            }
+                            IconButton(onClick = { remarkTrack = track }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "添加备注", tint = Muted, modifier = Modifier.size(20.dp))
                             }
                             IconButton(onClick = { onRemove(track) }) {
                                 Icon(Icons.Filled.Close, contentDescription = "移除", tint = Muted, modifier = Modifier.size(18.dp))
@@ -8148,6 +8173,37 @@ fun SavedTracksScreen(
                     }
                     item { Spacer(Modifier.height(16.dp)) }
                 }
+            }
+        }
+    }
+    remarkTrack?.let { target ->
+        var remarkInput by remember(target) { mutableStateOf(remarkFor(target)) }
+        ZyAlertDialog(
+            icon = Icons.Outlined.Edit,
+            title = "歌曲备注",
+            confirmText = "保存",
+            dismissText = "取消",
+            onDismissRequest = { remarkTrack = null },
+            onConfirm = {
+                val key = remarkPlaylistKey + "|" + target.key()
+                val updated = trackRemarks.toMutableMap()
+                val trimmed = remarkInput.trim()
+                if (trimmed.isBlank()) updated.remove(key) else updated[key] = trimmed
+                trackRemarks = updated
+                savePrefStringMap(savedPrefs, "playlist_track_remarks", updated)
+                remarkTrack = null
+            }
+        ) {
+            Column {
+                Text("备注只在这个歌单里显示为歌名，不影响其他歌单和原歌名。清空保存则恢复原歌名。", color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = remarkInput, onValueChange = { remarkInput = it },
+                    placeholder = { Text(target.title, color = Muted, style = searchFieldTextStyle(16.sp)) },
+                    textStyle = searchFieldTextStyle(16.sp).copy(color = Ink),
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -8262,6 +8318,19 @@ fun PlaylistDetailScreen(
     var addToTracks by remember { mutableStateOf<List<NeteaseTrack>>(emptyList()) }
     var showAddToSheet by remember { mutableStateOf(false) }
     var showDetailMenu by remember { mutableStateOf(false) }
+    val remarkPlaylistKey = when {
+        customName != null -> "custom:$customName"
+        coverKind == "favorites" || isLocalFavorites -> "favorites"
+        coverKind == "recent" -> "recent"
+        else -> "$coverKind:${playlist.source}:${playlist.id}:${playlist.extraId}"
+    }
+    var trackRemarks by remember(remarkPlaylistKey) {
+        mutableStateOf(loadPrefStringMap(detailPrefs, "playlist_track_remarks"))
+    }
+    var remarkTrack by remember { mutableStateOf<NeteaseTrack?>(null) }
+    fun remarkFor(track: NeteaseTrack): String =
+        trackRemarks[remarkPlaylistKey + "|" + track.toQueueItem().toSavedTrack().key()].orEmpty()
+    fun displayNameFor(track: NeteaseTrack): String = remarkFor(track).ifBlank { track.name }
     var pendingCoverBitmap by remember { mutableStateOf<Bitmap?>(null) }
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && customName != null) {
@@ -8314,16 +8383,17 @@ fun PlaylistDetailScreen(
     }
     var showImportMusic by remember { mutableStateOf(false) }
     var importingMusic by remember { mutableStateOf(false) }
-    val displayTracks = remember(tracks.toList(), sortMode, searchQuery) {
+    val displayTracks = remember(tracks.toList(), sortMode, searchQuery, trackRemarks) {
         val indexed = tracks.mapIndexed { index, track -> index to track }
         val filtered = if (searchQuery.isBlank()) indexed else indexed.filter { (_, track) ->
             val word = searchQuery.trim()
             track.name.contains(word, ignoreCase = true) ||
+                remarkFor(track).contains(word, ignoreCase = true) ||
                 track.artists.contains(word, ignoreCase = true) ||
                 track.album.contains(word, ignoreCase = true)
         }
         when (sortMode) {
-            "name" -> filtered.sortedBy { it.second.name.lowercase() }
+            "name" -> filtered.sortedBy { displayNameFor(it.second).lowercase() }
             "album" -> filtered.sortedBy { it.second.album.lowercase() }
             "artist" -> filtered.sortedBy { it.second.artists.lowercase() }
             else -> filtered
@@ -8601,7 +8671,7 @@ fun PlaylistDetailScreen(
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                track.name,
+                                displayNameFor(track),
                                 color = if (engine.currentTitle == track.name && engine.playing) accentIcon else Ink,
                                 fontWeight = FontWeight.Bold, fontSize = 15.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -8871,7 +8941,7 @@ fun PlaylistDetailScreen(
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                if (opsTracks.size == 1) opsTracks.first().name else "已选 ${opsTracks.size} 首",
+                                if (opsTracks.size == 1) displayNameFor(opsTracks.first()) else "已选 ${opsTracks.size} 首",
                                 color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
@@ -8939,6 +9009,22 @@ fun PlaylistDetailScreen(
                             }
                         }
                     }
+                    if (opsTracks.size == 1) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                remarkTrack = opsTracks.first()
+                                showOpsSheet = false
+                            }.padding(vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(18.dp))
+                            Text(
+                                if (remarkFor(opsTracks.first()).isBlank()) "添加备注" else "修改备注",
+                                color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                     if (customName != null || isLocalFavorites) {
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable {
@@ -8970,6 +9056,38 @@ fun PlaylistDetailScreen(
                         }
                     }
                     Spacer(Modifier.height(18.dp))
+                }
+            }
+        }
+        remarkTrack?.let { target ->
+            var remarkInput by remember(target) { mutableStateOf(remarkFor(target)) }
+            ZyAlertDialog(
+                icon = Icons.Outlined.Edit,
+                title = "歌曲备注",
+                confirmText = "保存",
+                dismissText = "取消",
+                onDismissRequest = { remarkTrack = null },
+                onConfirm = {
+                    val key = remarkPlaylistKey + "|" + target.toQueueItem().toSavedTrack().key()
+                    val updated = trackRemarks.toMutableMap()
+                    val trimmed = remarkInput.trim()
+                    if (trimmed.isBlank()) updated.remove(key) else updated[key] = trimmed
+                    trackRemarks = updated
+                    savePrefStringMap(detailPrefs, "playlist_track_remarks", updated)
+                    remarkTrack = null
+                    onToast(if (trimmed.isBlank()) "已清除备注" else "备注已保存")
+                }
+            ) {
+                Column {
+                    Text("备注只在这个歌单里显示为歌名，不影响其他歌单和原歌名。清空保存则恢复原歌名。", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = remarkInput, onValueChange = { remarkInput = it },
+                        placeholder = { Text(target.name, color = Muted, style = searchFieldTextStyle(16.sp)) },
+                        textStyle = searchFieldTextStyle(16.sp).copy(color = Ink),
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
@@ -9731,7 +9849,7 @@ fun UserCenterScreen(
     fun collectPlaylists(): JSONObject {
         val obj = JSONObject()
         obj.put("favorite_tracks", stripLocalTracks(centerPrefs.getString("favorite_tracks", "") ?: ""))
-        listOf("collected_playlists", "custom_playlist_names", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides").forEach { k ->
+        listOf("collected_playlists", "custom_playlist_names", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides", "playlist_track_remarks").forEach { k ->
             obj.put(k, centerPrefs.getString(k, "") ?: "")
         }
         val names = loadCustomPlaylistNames(centerPrefs)
@@ -9842,7 +9960,7 @@ fun UserCenterScreen(
         listOf("pinned_playlists", "hidden_playlists").forEach { k ->
             if (obj.has(k)) e.putString(k, mergeNames(centerPrefs.getString(k, "") ?: "", obj.optString(k)))
         }
-        listOf("playlist_name_overrides", "playlist_cover_overrides").forEach { k ->
+        listOf("playlist_name_overrides", "playlist_cover_overrides", "playlist_track_remarks").forEach { k ->
             if (obj.has(k)) e.putString(k, mergeMap(centerPrefs.getString(k, "") ?: "", obj.optString(k)))
         }
         e.apply()
@@ -9852,7 +9970,7 @@ fun UserCenterScreen(
     fun collectSettings(): JSONObject {
         val obj = JSONObject()
         centerPrefs.all.forEach { (k, v) ->
-            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("password") || k.contains("local") || k in listOf("downloaded_items", "recent_tracks", "favorite_tracks", "collected_playlists", "custom_playlist_names", "synced_platform_playlists", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides") || k.startsWith("custom_playlist_")) return@forEach
+            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("password") || k.contains("local") || k in listOf("downloaded_items", "recent_tracks", "favorite_tracks", "collected_playlists", "custom_playlist_names", "synced_platform_playlists", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides", "playlist_track_remarks") || k.startsWith("custom_playlist_")) return@forEach
             when (v) {
                 is String -> obj.put(k, JSONObject().put("t", "s").put("v", v))
                 is Boolean -> obj.put(k, JSONObject().put("t", "b").put("v", v))
@@ -9868,7 +9986,7 @@ fun UserCenterScreen(
         val it = obj.keys()
         while (it.hasNext()) {
             val k = it.next()
-            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("local") || k in listOf("downloaded_items", "recent_tracks", "favorite_tracks", "collected_playlists", "custom_playlist_names", "synced_platform_playlists")) continue
+            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("local") || k in listOf("downloaded_items", "recent_tracks", "favorite_tracks", "collected_playlists", "custom_playlist_names", "synced_platform_playlists", "playlist_track_remarks")) continue
             val o = obj.optJSONObject(k) ?: continue
             when (o.optString("t")) {
                 "s" -> e.putString(k, o.optString("v"))
