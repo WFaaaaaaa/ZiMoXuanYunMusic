@@ -571,6 +571,7 @@ object WebPlayer {
     private var spotifyDeviceId: String = ""
     private var pendingSpotify: Pair<String, Long>? = null
     private var spotifyGeneration = 0
+    private var wantPlaying = false
 
     var activeSource: String = ""
         private set
@@ -588,8 +589,11 @@ object WebPlayer {
     fun play(context: Context, source: String, id: String, positionMs: Long) {
         activeSource = source
         activeId = id
+        wantPlaying = true
+        spotifyGeneration++
         main.post {
             if (source == "spotify") {
+                pendingApple = null
                 pauseApple()
                 pauseYoutube()
                 val view = spotifyView ?: createSpotify(context.applicationContext)
@@ -597,24 +601,27 @@ object WebPlayer {
                 if (spotifyDeviceId.isNotBlank()) startSpotifyTrack(context.applicationContext)
                 else view.evaluateJavascript("window.startSpotify && window.startSpotify()", null)
             } else if (source == "apple") {
+                pendingSpotify = null
                 pauseYoutube()
                 pauseSpotify()
                 val view = appleView ?: createApple(context.applicationContext)
+                pendingApple = id to positionMs.coerceAtLeast(0)
                 if (appleReady) {
+                    pendingApple = null
                     view.evaluateJavascript(
                         "window.zyam && zyam.play(${JSONObject.quote(id)}, ${positionMs.coerceAtLeast(0)})",
                         null
                     )
-                } else {
-                    pendingApple = id to positionMs.coerceAtLeast(0)
                 }
             } else if (source == "youtube") {
+                pendingApple = null
+                pendingSpotify = null
                 pauseApple()
                 pauseSpotify()
                 val view = youtubeView ?: createYoutube(context.applicationContext)
                 val safeId = id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
-                view.loadUrl("https://music.youtube.com/watch?v=$safeId")
                 youtubeWantedMs = positionMs.coerceAtLeast(0)
+                view.loadUrl("https://music.youtube.com/watch?v=$safeId")
             }
         }
     }
@@ -622,12 +629,12 @@ object WebPlayer {
     private var youtubeWantedMs: Long = 0L
 
     fun pause() {
+        wantPlaying = false
+        spotifyGeneration++
         main.post {
-            when (activeSource) {
-                "apple" -> pauseApple()
-                "spotify" -> pauseSpotify()
-                else -> pauseYoutube()
-            }
+            pauseApple()
+            pauseYoutube()
+            pauseSpotify()
         }
     }
 
@@ -636,14 +643,30 @@ object WebPlayer {
             play(context, source, id, positionMs)
             return
         }
+        wantPlaying = true
         main.post {
             if (source == "apple") {
-                appleView?.evaluateJavascript(
-                    "window.zyam && zyam.resume(${JSONObject.quote(id)}, ${positionMs.coerceAtLeast(0)})",
-                    null
-                )
+                val pending = pendingApple
+                if (pending != null && appleReady) {
+                    pendingApple = null
+                    appleView?.evaluateJavascript(
+                        "window.zyam && zyam.play(${JSONObject.quote(pending.first)}, ${positionMs.coerceAtLeast(0)})",
+                        null
+                    )
+                } else if (pending == null) {
+                    appleView?.evaluateJavascript(
+                        "window.zyam && zyam.resume(${JSONObject.quote(id)}, ${positionMs.coerceAtLeast(0)})",
+                        null
+                    )
+                }
             } else if (source == "spotify") {
-                spotifyView?.evaluateJavascript("window.zysp && zysp.resume()", null)
+                if (pendingSpotify != null) {
+                    pendingSpotify = id to positionMs.coerceAtLeast(0)
+                    if (spotifyDeviceId.isNotBlank()) startSpotifyTrack(context.applicationContext)
+                    else spotifyView?.evaluateJavascript("window.startSpotify && window.startSpotify()", null)
+                } else {
+                    spotifyView?.evaluateJavascript("window.zysp && zysp.resume()", null)
+                }
             } else {
                 youtubeWantedMs = positionMs.coerceAtLeast(0)
                 youtubeView?.evaluateJavascript(
@@ -655,6 +678,8 @@ object WebPlayer {
     }
 
     fun seek(positionMs: Long) {
+        pendingApple?.let { pendingApple = it.first to positionMs.coerceAtLeast(0) }
+        pendingSpotify?.let { pendingSpotify = it.first to positionMs.coerceAtLeast(0) }
         main.post {
             if (activeSource == "apple") {
                 appleView?.evaluateJavascript("window.zyam && zyam.seek(${positionMs.coerceAtLeast(0)})", null)
@@ -668,6 +693,10 @@ object WebPlayer {
     }
 
     fun stop() {
+        wantPlaying = false
+        spotifyGeneration++
+        pendingApple = null
+        pendingSpotify = null
         main.post {
             pauseApple()
             pauseYoutube()
@@ -690,6 +719,7 @@ object WebPlayer {
     }
 
     private fun startSpotifyTrack(context: Context) {
+        if (!wantPlaying || activeSource != "spotify") return
         val pending = pendingSpotify ?: return
         val device = spotifyDeviceId
         if (device.isBlank()) return
@@ -698,8 +728,17 @@ object WebPlayer {
             val result = runCatching {
                 Spotify.playOnDevice(context, device, pending.first, pending.second)
             }
+            if (result.isSuccess &&
+                (generation != spotifyGeneration || !wantPlaying || activeSource != "spotify")
+            ) {
+                Spotify.pauseOnDevice(context, device)
+            }
             main.post {
                 if (generation != spotifyGeneration || activeSource != "spotify") return@post
+                if (result.isSuccess) {
+                    if (wantPlaying && pendingSpotify == pending) pendingSpotify = null
+                    return@post
+                }
                 result.onFailure { e ->
                     if (e is Spotify.DeviceUnavailable) {
                         spotifyDeviceId = ""
@@ -731,7 +770,10 @@ object WebPlayer {
             fun onState(paused: Boolean, position: Double, duration: Double, trackId: String, ended: Boolean) {
                 main.post {
                     if (spotifyView !== view || activeSource != "spotify") return@post
-                    if (ended) onEnded?.invoke()
+                    if (!wantPlaying && !paused && !ended) {
+                        pauseSpotify()
+                        onState?.invoke(true, position.toLong(), duration.toLong())
+                    } else if (ended) onEnded?.invoke()
                     else onState?.invoke(paused, position.toLong(), duration.toLong())
                 }
             }
@@ -902,8 +944,8 @@ object WebPlayer {
                     }
                     appleReady = true
                     val pending = pendingApple
-                    pendingApple = null
-                    if (pending != null && activeSource == "apple") {
+                    if (pending != null && activeSource == "apple" && wantPlaying) {
+                        pendingApple = null
                         view.evaluateJavascript(
                             "window.zyam && zyam.play(${JSONObject.quote(pending.first)}, ${pending.second})",
                             null
@@ -917,7 +959,10 @@ object WebPlayer {
                 main.post {
                     if (!trusted(view.url, "music.apple.com")) return@post
                     if (activeSource != "apple") return@post
-                    if (ended) onEnded?.invoke()
+                    if (!wantPlaying && !paused && !ended) {
+                        pauseApple()
+                        onState?.invoke(true, position.toLong(), duration.toLong())
+                    } else if (ended) onEnded?.invoke()
                     else onState?.invoke(paused, position.toLong(), duration.toLong())
                 }
             }
@@ -988,7 +1033,10 @@ object WebPlayer {
                 main.post {
                     if (!trusted(view.url, "music.youtube.com")) return@post
                     if (activeSource != "youtube") return@post
-                    if (ended) onEnded?.invoke()
+                    if (!wantPlaying && !paused && !ended) {
+                        pauseYoutube()
+                        onState?.invoke(true, position.toLong(), duration.toLong())
+                    } else if (ended) onEnded?.invoke()
                     else onState?.invoke(paused, position.toLong(), duration.toLong())
                 }
             }
@@ -1007,7 +1055,7 @@ object WebPlayer {
                 if (trusted(url, "music.youtube.com")) {
                     val want = activeId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
                     view.evaluateJavascript(
-                        "window.zyytWant = {id: '$want', ms: $youtubeWantedMs, play: true};",
+                        "window.zyytWant = {id: '$want', ms: $youtubeWantedMs, play: $wantPlaying};",
                         null
                     )
                     view.evaluateJavascript(YOUTUBE_CONTROL, null)
@@ -1139,6 +1187,7 @@ object WebPlayer {
               if (w.ms > 1500) seekTo(w.ms);
               if (w.play) playIt(); else pauseIt();
             }
+            if (w && !w.play && !v.paused) pauseIt();
             if (!v.paused) wasPlaying = true;
             var ended = wasPlaying && v.ended;
             ZyYouTube.onState(v.paused, (v.currentTime || 0) * 1000,

@@ -1027,11 +1027,20 @@ object DownloadManager {
 
     fun enqueue(context: Context, tracks: List<NeteaseTrack>, neteaseCookie: String, qqCookie: String) {
         ensureLoaded(context)
-        if (tracks.isNotEmpty()) {
-            toast(context, if (tracks.size == 1) "开始下载：${tracks.first().name}" else "开始下载 ${tracks.size} 首歌曲")
+        val downloadable = tracks.filter { it.source !in listOf("apple", "youtube", "spotify") }
+        val skipped = tracks.size - downloadable.size
+        if (skipped > 0) {
+            toast(
+                context,
+                if (downloadable.isEmpty()) "Apple Music / YouTube Music / Spotify 歌曲不支持下载"
+                else "已跳过 $skipped 首不支持下载的网页平台歌曲"
+            )
+        }
+        if (downloadable.isNotEmpty()) {
+            toast(context, if (downloadable.size == 1) "开始下载：${downloadable.first().name}" else "开始下载 ${downloadable.size} 首歌曲")
         }
         val appContext = context.applicationContext
-        tracks.forEach { track ->
+        downloadable.forEach { track ->
             val safeName = (track.name + " - " + track.artists)
                 .replace(Regex("[\\/:*?\"<>|]"), "_").take(80)
             val task = Task(nextId++, track.name, track.artists, track.coverUrl, safeName)
@@ -3306,15 +3315,21 @@ fun ZYMusicApp() {
 
     fun currentSavedTrack(): SavedTrack? {
         if (engine.currentTitle.isBlank()) return null
+        val item = engine.queue.getOrNull(engine.index)
+        if (item != null) {
+            return item.toSavedTrack().copy(
+                title = engine.currentTitle,
+                artist = engine.currentArtist,
+                coverUrl = engine.currentCover.ifBlank { item.coverUrl },
+                album = engine.currentAlbum.ifBlank { item.album }
+            )
+        }
         return SavedTrack(
             title = engine.currentTitle,
             artist = engine.currentArtist,
             neteaseId = engine.currentNeteaseId,
-            localUri = engine.queue.getOrNull(engine.index)?.localUri?.toString().orEmpty(),
             coverUrl = engine.currentCover,
-            album = engine.currentAlbum,
-            qqMid = engine.queue.getOrNull(engine.index)?.qqMid.orEmpty(),
-            qqMediaMid = engine.queue.getOrNull(engine.index)?.qqMediaMid.orEmpty()
+            album = engine.currentAlbum
         )
     }
 
@@ -12334,6 +12349,7 @@ private fun SodaWebLoginDialog(
                     return@LaunchedEffect
                 }
                 SodaPassport.QrState.Scanned -> status = "已扫码，请在汽水音乐 App 里确认登录"
+                is SodaPassport.QrState.Retrying -> status = state.message
                 SodaPassport.QrState.Waiting -> Unit
                 SodaPassport.QrState.Expired -> {
                     status = "二维码已过期，请刷新"

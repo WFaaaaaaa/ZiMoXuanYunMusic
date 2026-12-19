@@ -355,4 +355,10 @@ object Spotify {
             else -> throw IOException("Spotify 播放失败（$code）")
         }
     }
+
+    fun pauseOnDevice(context: Context, deviceId: String) {
+        runCatching {
+            request(context, "PUT", "$API/me/player/pause?device_id=${enc(deviceId)}")
+        }
+    }
 }

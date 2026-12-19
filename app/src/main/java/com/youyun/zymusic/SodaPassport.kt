@@ -90,7 +90,9 @@ object SodaPassport {
         val trace: String,
         val douyinScanUrl: String = "",
         val seedCookies: Map<String, String> = emptyMap()
-    )
+    ) {
+        var confirmMisses: Int = 0
+    }
 
     sealed class QrState {
         object Waiting : QrState()
@@ -98,6 +100,7 @@ object SodaPassport {
         object Expired : QrState()
         data class Success(val cookie: String) : QrState()
         data class Failed(val message: String) : QrState()
+        data class Retrying(val message: String) : QrState()
     }
 
     private fun loadIdentity(context: Context): Identity {
@@ -787,18 +790,42 @@ window.__zySecurityReady = function () {
                     }
                 }
                 if (cookie == null) {
-                    QrState.Failed("汽水授权完成，但未返回账号会话，请刷新二维码重试")
-                } else if (withContext(Dispatchers.IO) { verifyCookie(cookie) }) {
-                    QrState.Success(cookie)
+                    ticket.confirmMisses++
+                    if (ticket.confirmMisses < 4) {
+                        QrState.Retrying("已确认登录，正在获取账号会话…")
+                    } else {
+                        QrState.Failed("汽水授权完成，但未返回账号会话，请刷新二维码重试")
+                    }
                 } else {
-                    QrState.Failed("汽水登录会话验证失败，请刷新二维码重试")
+                    val sessionCookie = cookie
+                    var verified = false
+                    repeat(3) {
+                        if (!verified) {
+                            verified = withContext(Dispatchers.IO) { verifyCookie(sessionCookie) }
+                            if (!verified) delay(1200)
+                        }
+                    }
+                    if (verified) {
+                        QrState.Success(cookie)
+                    } else {
+                        ticket.confirmMisses++
+                        if (ticket.confirmMisses < 3) {
+                            QrState.Retrying("已确认登录，正在验证账号会话…")
+                        } else {
+                            QrState.Failed("汽水登录会话验证失败，请刷新二维码重试")
+                        }
+                    }
                 }
             }
             errorCode != 0 -> QrState.Failed("汽水扫码确认失败（$errorCode），请刷新二维码")
             status in listOf("1", "scanned") -> QrState.Scanned
             else -> QrState.Waiting
         }
-    }.getOrElse { QrState.Failed(it.message ?: "汽水登录请求失败") }
+    }.getOrElse { e ->
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        runCatching { destroyWebView() }
+        QrState.Retrying("网络或安全组件波动，正在自动重试…")
+    }
 
     fun normalizeManualCookie(raw: String): String? {
         val cleaned = raw.trim()
