@@ -228,8 +228,26 @@ object AppleMusic {
     }
 
     fun dynamicCoverUrl(context: Context, title: String, artist: String, album: String): String? {
+        if (title.isBlank() || artist.isBlank()) return null
+        fun norm(v: String): String = v.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+        fun coreTitle(v: String): String {
+            var s = v.replace(Regex("[\\(（\\[【][^\\)）\\]】]*(?i:feat\\.?|ft\\.?|featuring|with|prod\\.?)[^\\)）\\]】]*[\\)）\\]】]"), " ")
+            s = s.replace(Regex("(?i)\\b(feat\\.|ft\\.|featuring)\\b.*$"), " ")
+            return norm(s)
+        }
+        fun artistNames(v: String): List<String> =
+            v.split(Regex("[/、,，&+]|(?i)\\b(?:feat\\.|ft\\.|featuring)\\b"))
+                .map { norm(it) }.filter { it.isNotBlank() }
+        val wantTitle = coreTitle(title)
+        val wantTitleFull = norm(title)
+        val wantArtists = artistNames(artist)
+        if (wantTitle.isBlank() || wantArtists.isEmpty()) return null
+        fun titleMatches(candidate: String): Boolean =
+            coreTitle(candidate) == wantTitle || norm(candidate) == wantTitleFull
+        fun artistMatches(candidate: String): Boolean =
+            wantArtists.first() in artistNames(candidate)
         val cachePrefs = context.getSharedPreferences("dynamic_cover_cache", Context.MODE_PRIVATE)
-        val cacheKey = (artist.trim().lowercase() + "|" + album.ifBlank { title }.trim().lowercase())
+        val cacheKey = "v2|" + norm(artist) + "|" + norm(title) + "|" + norm(album)
         cachePrefs.getString(cacheKey, null)?.let { cached ->
             if (cached.isBlank()) return null
             if (cached.startsWith("http")) return cached
@@ -237,29 +255,57 @@ object AppleMusic {
             if (f.isFile && f.length() > 0L) return cached
         }
         val queries = listOf(
-            listOf(artist, album).filter { it.isNotBlank() }.joinToString(" "),
-            listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
+            listOf(artist, title).filter { it.isNotBlank() }.joinToString(" "),
+            title
         ).filter { it.isNotBlank() }.distinct()
-        fun norm(v: String): String = v.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
-        var found: String? = null
-        outer@ for (query in queries) {
-            val albums = runCatching {
-                searchResults(context, query, "albums").obj("albums")?.arr("data")?.objects().orEmpty()
-            }.getOrDefault(emptyList())
-            val sorted = albums.sortedByDescending { row ->
-                val attrs = row.obj("attributes") ?: return@sortedByDescending -1
-                var score = 0
-                if (album.isNotBlank() && norm(attrs.optString("name")) == norm(album)) score += 4
-                if (artist.isNotBlank() && norm(attrs.optString("artistName")).contains(norm(artist).take(6))) score += 3
-                if (album.isNotBlank() && norm(attrs.optString("name")).contains(norm(album).take(6))) score += 2
-                score
+        var searchedOk = false
+        val matched = LinkedHashMap<String, Pair<String, String>>()
+        for (query in queries) {
+            val songs = runCatching {
+                searchResults(context, query, "songs").obj("songs")?.arr("data")?.objects().orEmpty()
+            }.onSuccess { searchedOk = true }.getOrDefault(emptyList())
+            for (row in songs) {
+                val attrs = row.obj("attributes") ?: continue
+                if (!titleMatches(attrs.optString("name"))) continue
+                if (!artistMatches(attrs.optString("artistName"))) continue
+                val songId = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val relAlbumId = row.obj("relationships")?.obj("albums")?.arr("data")?.objects()
+                    ?.firstOrNull()?.optString("id").orEmpty()
+                if (songId !in matched) matched[songId] = attrs.optString("albumName") to relAlbumId
             }
-            for (row in sorted.take(5)) {
-                val albumId = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+            if (matched.isNotEmpty()) break
+        }
+        val ordered = matched.entries.sortedByDescending { entry ->
+            if (album.isNotBlank() && coreTitle(entry.value.first) == coreTitle(album)) 1 else 0
+        }
+        var found: String? = null
+        outer@ for ((songId, albumInfo) in ordered.take(5)) {
+            val albumIds = mutableListOf<String>()
+            if (albumInfo.second.isNotBlank()) albumIds.add(albumInfo.second)
+            if (albumIds.isEmpty()) {
+                runCatching { catalog(context, "songs/$songId?include=albums") }.getOrNull()
+                    ?.arr("data")?.objects()?.firstOrNull()
+                    ?.obj("relationships")?.obj("albums")?.arr("data")?.objects()
+                    ?.forEach { rel -> rel.optString("id").takeIf { it.isNotBlank() }?.let { albumIds.add(it) } }
+            }
+            if (albumIds.isEmpty() && albumInfo.first.isNotBlank()) {
+                val albumQuery = listOf(artist, albumInfo.first).joinToString(" ")
+                val albums = runCatching {
+                    searchResults(context, albumQuery, "albums").obj("albums")?.arr("data")?.objects().orEmpty()
+                }.getOrDefault(emptyList())
+                for (row in albums) {
+                    val attrs = row.obj("attributes") ?: continue
+                    if (coreTitle(attrs.optString("name")) != coreTitle(albumInfo.first)) continue
+                    if (!artistMatches(attrs.optString("artistName"))) continue
+                    row.optString("id").takeIf { it.isNotBlank() }?.let { albumIds.add(it) }
+                }
+            }
+            for (albumId in albumIds.distinct()) {
                 val detail = runCatching {
                     catalog(context, "albums/$albumId?extend=editorialVideo")
                 }.getOrNull() ?: continue
                 val attrs = detail.arr("data").objects().firstOrNull()?.obj("attributes") ?: continue
+                if (!artistMatches(attrs.optString("artistName"))) continue
                 val video = attrs.obj("editorialVideo") ?: continue
                 for (key in listOf("motionDetailSquare", "motionDetailTall", "motionSquareVideo1x1", "motionTallVideo3x4")) {
                     val url = video.obj(key)?.optString("video").orEmpty()
@@ -269,7 +315,9 @@ object AppleMusic {
         }
         val local = found?.let { downloadDynamicCover(context, cacheKey, it) }
         val result = local ?: found
-        cachePrefs.edit().putString(cacheKey, result.orEmpty()).apply()
+        if (result != null || searchedOk) {
+            cachePrefs.edit().putString(cacheKey, result.orEmpty()).apply()
+        }
         return result
     }
 
