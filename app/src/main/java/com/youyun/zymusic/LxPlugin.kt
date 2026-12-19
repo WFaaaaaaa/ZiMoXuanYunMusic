@@ -191,15 +191,31 @@ object LxPluginEngine {
     ): LxPlayResult {
         val plugins = withContext(Dispatchers.IO) { LxPluginStore.list(context).filter { it.enabled && it.kind == "lx" } }
         if (plugins.isEmpty()) return LxPlayResult(null, "")
-        val lxSource = if (platform == "qq") "tx" else "wy"
+        val lxSource = mapOf(
+            "netease" to "wy", "wy" to "wy", "qq" to "tx", "tx" to "tx",
+            "kugou" to "kg", "kugou_concept" to "kg", "kg" to "kg",
+            "kuwo" to "kw", "kw" to "kw", "migu" to "mg", "mg" to "mg"
+        )[platform] ?: return LxPlayResult(null, "")
+        val pluginId = musicInfo.optString("id").ifBlank { musicInfo.optString("songmid") }
+        if (pluginId.isBlank()) return LxPlayResult(null, "")
         val errors = mutableListOf<String>()
         for (plugin in plugins) {
+            val declared = runCatching { JSONObject(plugin.sourcesJson) }.getOrNull()
+            if (declared != null && declared.length() > 0 && !declared.has(lxSource)) continue
             val script = withContext(Dispatchers.IO) { LxPluginStore.script(context, plugin.id) }
             if (script.isBlank()) continue
             val result = runPlugin(context, plugin, script, lxSource, musicInfo, preferQuality)
             if (!result.url.isNullOrBlank()) return result
-            if (result.error.isNotBlank()) errors.add("${plugin.name}：${result.error}")
+            val readableError = when {
+                result.error.contains("<html", true) || result.error.contains("Unexpected token '<'") ->
+                    "服务器返回了网页而不是数据，请稍后重试"
+                result.error.contains("is not valid JSON") -> "服务器返回数据异常，请稍后重试"
+                result.error.contains("id missing", true) -> ""
+                else -> result.error
+            }
+            if (readableError.isNotBlank()) errors.add("${plugin.name}：$readableError")
         }
+        if (errors.isEmpty()) return LxPlayResult(null, "")
         return LxPlayResult(null, if (errors.isEmpty()) "插件拿不到播放地址" else "插件失败（" + errors.joinToString("；") + "）")
     }
 

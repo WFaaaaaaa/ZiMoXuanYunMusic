@@ -360,9 +360,14 @@ object Netease {
                     val result = runCatching {
                         eapiPost("/api/song/enhance/player/url/v1", payload, cookie, androidClient = true)
                     }.getOrElse { error ->
-                        AppLog.error(AppLog.PLAY, "url_candidate_failed", error,
-                            "platform" to "netease", "songId" to songId, "level" to candidate,
-                            "elapsedMs" to (System.currentTimeMillis() - candidateStartedAt))
+                        val interrupted = error is java.io.InterruptedIOException ||
+                            error is InterruptedException ||
+                            (error.message?.contains("interrupted", true) == true)
+                        if (!interrupted) {
+                            AppLog.error(AppLog.PLAY, "url_candidate_failed", error,
+                                "platform" to "netease", "songId" to songId, "level" to candidate,
+                                "elapsedMs" to (System.currentTimeMillis() - candidateStartedAt))
+                        }
                         return@submit Triple(index, "", "")
                     }
                     val json = runCatching { JSONObject(result.body.ifBlank { "{}" }) }.getOrNull()
@@ -384,24 +389,42 @@ object Netease {
             }
             val finishedIndexes = mutableSetOf<Int>()
             var bestComplete: Triple<Int, String, String>? = null
-            repeat(candidates.size) {
-                val finished = runCatching { completion.take().get() }.getOrNull()
-                if (finished != null) {
-                    finishedIndexes.add(finished.first)
-                    if (finished.third == "trial") {
-                        if (trialUrl == null) trialUrl = finished.second
-                    } else if (bestComplete == null || finished.first < bestComplete!!.first) {
+            var bestActualIndex = Int.MAX_VALUE
+            while (finishedIndexes.size < candidates.size) {
+                val waitMs = if (bestComplete == null) 10000L
+                    else (fetchStartedAt + 4000L - System.currentTimeMillis()).coerceAtLeast(0L)
+                if (waitMs <= 0L) break
+                val finished = runCatching {
+                    completion.poll(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)?.get()
+                }.getOrNull() ?: break
+                finishedIndexes.add(finished.first)
+                if (finished.third == "trial") {
+                    if (trialUrl == null) trialUrl = finished.second
+                } else if (finished.second.isNotBlank()) {
+                    val actualIndex = qualityLevels.indexOfFirst { it.first == finished.third }
+                        .takeIf { it >= 0 } ?: (start + finished.first)
+                    if (actualIndex < bestActualIndex) {
+                        bestActualIndex = actualIndex
                         bestComplete = finished
                     }
                 }
                 val best = bestComplete
-                if (best != null && (0 until best.first).all { it in finishedIndexes }) {
+                val higherCandidates = candidates.indices.filter { start + it < bestActualIndex }
+                if (best != null && higherCandidates.all { it in finishedIndexes }) {
                     AppLog.event(AppLog.PLAY, "url_fetch_done", "platform" to "netease",
                         "songId" to songId, "requestedLevel" to level,
                         "chosenLevel" to best.third, "trial" to false,
                         "elapsedMs" to (System.currentTimeMillis() - fetchStartedAt))
                     return best.second to best.third
                 }
+            }
+            val bestAfterWait = bestComplete
+            if (bestAfterWait != null) {
+                AppLog.event(AppLog.PLAY, "url_fetch_done", "platform" to "netease",
+                    "songId" to songId, "requestedLevel" to level,
+                    "chosenLevel" to bestAfterWait.third, "trial" to false,
+                    "elapsedMs" to (System.currentTimeMillis() - fetchStartedAt))
+                return bestAfterWait.second to bestAfterWait.third
             }
         } finally {
             pool.shutdownNow()

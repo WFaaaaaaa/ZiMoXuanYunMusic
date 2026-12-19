@@ -1742,6 +1742,8 @@ class PlayerEngine {
         private set
     private var lastPlayKey: String = ""
     private var lastPlayAtMs: Long = 0L
+    private var inFlightPlayKey: String = ""
+    private var inFlightAttempt: Int = -1
     var currentTitle by mutableStateOf("")
     var currentArtist by mutableStateOf("")
     var currentCover by mutableStateOf("")
@@ -2485,12 +2487,28 @@ class PlayerEngine {
         val playKey = listOf(item.source, item.neteaseId?.toString().orEmpty(), item.qqMid,
             item.extraId, item.localUri?.toString().orEmpty(), item.title, item.artist).joinToString("|")
         val nowMs = System.currentTimeMillis()
-        val attemptInFlight = !started && !failureReported && attemptRequestedAt > 0L
-        if (resumePositionMs <= 0L && playKey == lastPlayKey && nowMs - lastPlayAtMs < 1500L &&
-            (attemptInFlight || wantPlaying || playing)
+        val livePlayer = player
+        val currentReady = i == index && playKey == lastPlayKey && livePlayer != null &&
+            (livePlayer.playbackState == Player.STATE_READY || livePlayer.playbackState == Player.STATE_BUFFERING) &&
+            (livePlayer.isPlaying || livePlayer.playWhenReady || wantPlaying || started)
+        if (resumePositionMs <= 0L && currentReady) {
+            wantPlaying = true
+            runCatching { livePlayer?.play() }
+            playing = true
+            AppLog.event(AppLog.PLAY, "play_request_deduped", "title" to item.title,
+                "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs), "reason" to "already_ready")
+            return
+        }
+        if (resumePositionMs <= 0L && playKey == inFlightPlayKey && inFlightAttempt == attemptId && !failureReported) {
+            AppLog.event(AppLog.PLAY, "play_request_deduped", "title" to item.title,
+                "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs), "reason" to "in_flight")
+            return
+        }
+        if (resumePositionMs <= 0L && playKey == lastPlayKey && nowMs - lastPlayAtMs < 3000L &&
+            !(failureReported && !started)
         ) {
             AppLog.event(AppLog.PLAY, "play_request_deduped", "title" to item.title,
-                "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs))
+                "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs), "reason" to "recent")
             return
         }
         lastPlayKey = playKey
@@ -2514,6 +2532,8 @@ class PlayerEngine {
             }
         }
         val attempt = beginAttempt(item, resumePositionMs)
+        inFlightPlayKey = playKey
+        inFlightAttempt = attempt
         if (item.source == "apple" || item.source == "youtube" || item.source == "spotify") {
             if (item.extraId.isBlank()) {
                 failureReported = true
@@ -2553,12 +2573,26 @@ class PlayerEngine {
                 }
             }
             if (attempt != attemptId) return@launch
+            if (inFlightAttempt == attempt) { inFlightPlayKey = ""; inFlightAttempt = -1 }
             if (source == null) {
+                val live = player
+                val actuallyPlaying = runCatching {
+                    live != null && (live.isPlaying ||
+                        (live.playbackState == Player.STATE_READY && (live.playWhenReady || started)))
+                }.getOrDefault(false)
+                if (actuallyPlaying) {
+                    started = true
+                    wantPlaying = true
+                    playing = true
+                    if (startedAttempt >= 0) attemptId = startedAttempt
+                    AppLog.event(AppLog.PLAY, "play_failure_suppressed", "title" to item.title,
+                        "reason" to "already_playing")
+                    return@launch
+                }
                 failureReported = true
-                started = runCatching { player?.isPlaying == true }.getOrDefault(false)
-                wantPlaying = started
-                if (started && startedAttempt >= 0) attemptId = startedAttempt
-                playing = started
+                started = false
+                wantPlaying = false
+                playing = false
                 onError?.invoke(failureMessage ?: "播放失败，拿不到播放地址")
                 return@launch
             }
@@ -4120,13 +4154,26 @@ fun ZYMusicApp() {
         engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "qq96" else qqQuality) }
         engine.playSource = playSource
         engine.onNeedPluginUrl = { item ->
-            val platform = if (item.qqMid.isNotBlank()) "qq" else "netease"
+            val platform = when {
+                item.qqMid.isNotBlank() -> "qq"
+                item.source in listOf("kugou", "kugou_concept", "kuwo", "bilibili", "soda", "apple", "youtube", "spotify", "musicfree", "local") -> item.source
+                item.neteaseId != null -> "netease"
+                else -> item.source
+            }
+            val lxSource = mapOf("netease" to "wy", "qq" to "tx", "kugou" to "kg", "kugou_concept" to "kg", "kuwo" to "kw")[platform].orEmpty()
+            val pluginId = when (platform) {
+                "qq" -> item.qqMid
+                "netease" -> item.neteaseId?.toString().orEmpty()
+                else -> item.extraId
+            }
             val info = org.json.JSONObject()
                 .put("name", item.title)
                 .put("singer", item.artist)
-                .put("source", if (platform == "qq") "tx" else "wy")
-                .put("songmid", if (platform == "qq") item.qqMid else item.neteaseId?.toString().orEmpty())
-                .put("id", if (platform == "qq") item.qqMid else item.neteaseId?.toString().orEmpty())
+                .put("source", lxSource)
+                .put("songmid", pluginId)
+                .put("id", pluginId)
+                .put("hash", if (platform == "kugou" || platform == "kugou_concept") item.extraId else "")
+                .put("rid", if (platform == "kuwo") item.extraId else "")
                 .put("strMediaMid", item.qqMediaMid)
                 .put("albumName", item.album)
                 .put("album", item.album)
@@ -4329,13 +4376,26 @@ fun ZYMusicApp() {
     LaunchedEffect(playSource) {
         engine.playSource = playSource
         engine.onNeedPluginUrl = { item ->
-            val platform = if (item.qqMid.isNotBlank()) "qq" else "netease"
+            val platform = when {
+                item.qqMid.isNotBlank() -> "qq"
+                item.source in listOf("kugou", "kugou_concept", "kuwo", "bilibili", "soda", "apple", "youtube", "spotify", "musicfree", "local") -> item.source
+                item.neteaseId != null -> "netease"
+                else -> item.source
+            }
+            val lxSource = mapOf("netease" to "wy", "qq" to "tx", "kugou" to "kg", "kugou_concept" to "kg", "kuwo" to "kw")[platform].orEmpty()
+            val pluginId = when (platform) {
+                "qq" -> item.qqMid
+                "netease" -> item.neteaseId?.toString().orEmpty()
+                else -> item.extraId
+            }
             val info = org.json.JSONObject()
                 .put("name", item.title)
                 .put("singer", item.artist)
-                .put("source", if (platform == "qq") "tx" else "wy")
-                .put("songmid", if (platform == "qq") item.qqMid else item.neteaseId?.toString().orEmpty())
-                .put("id", if (platform == "qq") item.qqMid else item.neteaseId?.toString().orEmpty())
+                .put("source", lxSource)
+                .put("songmid", pluginId)
+                .put("id", pluginId)
+                .put("hash", if (platform == "kugou" || platform == "kugou_concept") item.extraId else "")
+                .put("rid", if (platform == "kuwo") item.extraId else "")
                 .put("strMediaMid", item.qqMediaMid)
                 .put("albumName", item.album)
                 .put("album", item.album)
@@ -19582,9 +19642,9 @@ fun NowPlayingScreen(
                         val item = engine.queue.getOrNull(engine.index)
                         val isLocalSong = item?.localUri != null || item?.source == "local"
 
-                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 36.dp)) {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 26.dp, bottom = 40.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CoverImage(engine.currentCover, Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)))
+                                    CoverImage(engine.currentCover, Modifier.size(60.dp).clip(RoundedCornerShape(16.dp)))
                                     Spacer(Modifier.width(16.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(engine.currentTitle.ifBlank { "未在播放" }, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -19598,7 +19658,7 @@ fun NowPlayingScreen(
                                         Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(22.dp))
                                     }
                                 }
-                                Spacer(Modifier.height(28.dp))
+                                Spacer(Modifier.height(34.dp))
                                 Row(modifier = Modifier.fillMaxWidth()) {
                                     Column(
                                         modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable(enabled = !isLocalSong && item != null) {
@@ -19610,114 +19670,65 @@ fun NowPlayingScreen(
                                             )
                                             DownloadManager.enqueue(context.applicationContext, listOf(track), cookie, qqCookie)
                                             showMoreSheet = false
-                                        }.padding(vertical = 10.dp),
+                                        }.padding(vertical = 14.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         Icon(Icons.Outlined.Download, contentDescription = null,
-                                            tint = Color.White.copy(alpha = if (isLocalSong) 0.35f else 1f), modifier = Modifier.size(30.dp))
-                                        Spacer(Modifier.height(9.dp))
-                                        Text("下载", color = Color.White.copy(alpha = if (isLocalSong) 0.35f else 0.88f), fontSize = 14.sp)
+                                            tint = Color.White.copy(alpha = if (isLocalSong) 0.35f else 1f), modifier = Modifier.size(26.dp))
+                                        Spacer(Modifier.height(10.dp))
+                                        Text("下载", color = Color.White.copy(alpha = if (isLocalSong) 0.35f else 0.88f), fontSize = 13.sp)
                                     }
                                     Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showCommentSheet = true }.padding(vertical = 10.dp),
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showCommentSheet = true }.padding(vertical = 14.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-                                        Spacer(Modifier.height(9.dp))
-                                        Text("评论", color = Color.White.copy(alpha = 0.88f), fontSize = 14.sp)
+                                        Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                        Spacer(Modifier.height(10.dp))
+                                        Text("评论", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
                                     }
                                     Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showLyricSheet = true }.padding(vertical = 10.dp),
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showLyricSheet = true }.padding(vertical = 14.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Icon(Icons.Outlined.Lyrics, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-                                        Spacer(Modifier.height(9.dp))
-                                        Text("歌词", color = Color.White.copy(alpha = 0.88f), fontSize = 14.sp)
+                                        Icon(Icons.Outlined.Lyrics, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                        Spacer(Modifier.height(10.dp))
+                                        Text("歌词", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
                                     }
                                     Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showTimerSheet = true }.padding(vertical = 10.dp),
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showTimerSheet = true }.padding(vertical = 14.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-                                        Spacer(Modifier.height(9.dp))
+                                        Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                        Spacer(Modifier.height(10.dp))
                                         Text(
                                             if (engine.sleepTimerMinutes > 0) "定时 ${engine.sleepTimerRemainingMinutes()}分" else "定时",
                                             color = Color.White.copy(alpha = 0.88f), fontSize = 14.sp, maxLines = 1
                                         )
                                     }
                                     Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showAddToSheet = true }.padding(vertical = 10.dp),
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showAddToSheet = true }.padding(vertical = 14.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-                                        Spacer(Modifier.height(9.dp))
-                                        Text("加到歌单", color = Color.White.copy(alpha = 0.88f), fontSize = 14.sp)
+                                        Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                        Spacer(Modifier.height(10.dp))
+                                        Text("加到歌单", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
                                     }
                                 }
-                                Spacer(Modifier.height(24.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                                        .background(Color.White.copy(alpha = 0.07f)).padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
-                                            .background(if (!engine.shuffle && !engine.repeatOne) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                                            .clickable { engine.shuffle = false; engine.repeatOne = false }.padding(vertical = 12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Icon(Icons.Outlined.QueueMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                        Spacer(Modifier.height(6.dp))
-                                        Text("顺序", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
-                                            .background(if (engine.repeatOne) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                                            .clickable { engine.repeatOne = true; engine.shuffle = false }.padding(vertical = 12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Icon(Icons.Filled.RepeatOne, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                        Spacer(Modifier.height(6.dp))
-                                        Text("单曲循环", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
-                                            .background(if (engine.shuffle) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                                            .clickable { engine.shuffle = true; engine.repeatOne = false }.padding(vertical = 12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Icon(Icons.Filled.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                        Spacer(Modifier.height(6.dp))
-                                        Text("随机", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
-                                            .clickable { showMoreSheet = false; showSpeedSheet = true }.padding(vertical = 12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(
-                                            "${engine.playbackSpeed}x".replace(".0x", "x"),
-                                            color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold
-                                        )
-                                        Spacer(Modifier.height(6.dp))
-                                        Text("倍速", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
-                                    }
-                                }
-                                Spacer(Modifier.height(20.dp))
+                                Spacer(Modifier.height(30.dp))
                                 Column(
                                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                                        .background(Color.White.copy(alpha = 0.07f)).padding(horizontal = 20.dp, vertical = 8.dp)
+                                        .background(Color.White.copy(alpha = 0.07f)).padding(horizontal = 22.dp, vertical = 10.dp)
                                 ) {
                                     Row(modifier = Modifier.fillMaxWidth()) {
                                         Row(
                                             modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                                .clickable { showVocalSheet = true }.padding(vertical = 18.dp),
+                                                .clickable { showVocalSheet = true }.padding(vertical = 20.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-                                            Spacer(Modifier.width(14.dp))
+                                            Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                            Spacer(Modifier.width(12.dp))
                                             Column {
-                                                Text("人声分离", color = Color.White, fontSize = 16.sp)
+                                                Text("人声分离", color = Color.White, fontSize = 15.sp)
                                                 Text(
                                                     if (VocalSeparation.appliedModel(context) == null) "未下载模型"
                                                     else if (VocalSeparation.enabled) "已开启" else "未开启",
@@ -19727,13 +19738,13 @@ fun NowPlayingScreen(
                                         }
                                         Row(
                                             modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                                .clickable { showThemeSheet = true }.padding(vertical = 18.dp),
+                                                .clickable { showThemeSheet = true }.padding(vertical = 20.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(Icons.Outlined.Album, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-                                            Spacer(Modifier.width(14.dp))
+                                            Icon(Icons.Outlined.Album, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                            Spacer(Modifier.width(12.dp))
                                             Column {
-                                                Text("播放页主题", color = Color.White, fontSize = 16.sp)
+                                                Text("播放页主题", color = Color.White, fontSize = 15.sp)
                                                 Text(
                                                     when { posterStyle -> "海报"; md3Style -> "MD3"; tileStyle -> "平铺封面"; else -> "经典" },
                                                     color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
@@ -19744,13 +19755,13 @@ fun NowPlayingScreen(
                                     Row(modifier = Modifier.fillMaxWidth()) {
                                         Row(
                                             modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                                .clickable { showSourceSheet = true }.padding(vertical = 18.dp),
+                                                .clickable { showSourceSheet = true }.padding(vertical = 20.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(Icons.Outlined.LibraryMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-                                            Spacer(Modifier.width(14.dp))
+                                            Icon(Icons.Outlined.LibraryMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                            Spacer(Modifier.width(12.dp))
                                             Column {
-                                                Text("播放音源", color = Color.White, fontSize = 16.sp)
+                                                Text("播放音源", color = Color.White, fontSize = 15.sp)
                                                 Text(
                                                     when (playSource) { "plugin" -> "插件"; "builtin" -> "内置音源"; else -> "官方" },
                                                     color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
@@ -19759,13 +19770,13 @@ fun NowPlayingScreen(
                                         }
                                         Row(
                                             modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                                .clickable { showDlnaSheet = true }.padding(vertical = 18.dp),
+                                                .clickable { showDlnaSheet = true }.padding(vertical = 20.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-                                            Spacer(Modifier.width(14.dp))
+                                            Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                            Spacer(Modifier.width(12.dp))
                                             Column {
-                                                Text("DLNA连接", color = Color.White, fontSize = 16.sp)
+                                                Text("DLNA连接", color = Color.White, fontSize = 15.sp)
                                                 Text(
                                                     Dlna.connected?.name ?: "未连接",
                                                     color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp,
