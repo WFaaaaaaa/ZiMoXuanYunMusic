@@ -5990,7 +5990,8 @@ fun LyricKtLyricsView(
     fontScale: Float = 1f,
     mainMode: String = "original",
     onLongPressLine: ((Int) -> Unit)? = null,
-    selectedBegins: Set<Long> = emptySet()
+    selectedBegins: Set<Long> = emptySet(),
+    selectionMode: Boolean = false
 ) {
     val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, lyricAlign, mainMode) { buildLyricSong(lyrics, lyricAlign, mainMode) }
     AndroidView(
@@ -6012,6 +6013,7 @@ fun LyricKtLyricsView(
         },
         update = { view ->
             view.onSeek = onSeek
+            view.selectionMode = selectionMode
             view.selectedLineBegins = selectedBegins
             view.onLyricLongPress = if (onLongPressLine == null) null else { begin ->
                 val idx = lyrics.indexOfFirst { it.timeMs == begin }
@@ -17120,7 +17122,8 @@ fun NowPlayingScreen(
                                 fontScale = lyricFontScale,
                                 mainMode = lyricMainMode,
                                 onLongPressLine = { startLyricSelect(it) },
-                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet()
+                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(),
+                                selectionMode = lyricSelectMode
                             )
                         }
                     }
@@ -17271,7 +17274,8 @@ fun NowPlayingScreen(
                                     fontScale = lyricFontScale,
                                     mainMode = lyricMainMode,
                                     onLongPressLine = { startLyricSelect(it) },
-                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet()
+                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(),
+                                selectionMode = lyricSelectMode
                                 )
                             }
                         }
@@ -17540,7 +17544,8 @@ fun NowPlayingScreen(
                                     fontScale = lyricFontScale,
                                     mainMode = lyricMainMode,
                                     onLongPressLine = { startLyricSelect(it) },
-                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet()
+                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(),
+                                selectionMode = lyricSelectMode
                                 )
                             }
                         }
@@ -17966,7 +17971,8 @@ fun NowPlayingScreen(
                             fontScale = lyricFontScale,
                             mainMode = lyricMainMode,
                             onLongPressLine = { startLyricSelect(it) },
-                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet()
+                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(),
+                                selectionMode = lyricSelectMode
                         )
                     }
                 }
@@ -18342,7 +18348,8 @@ fun NowPlayingScreen(
                                         fontScale = lyricFontScale,
                                         mainMode = lyricMainMode,
                                         onLongPressLine = { startLyricSelect(it) },
-                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet()
+                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(),
+                                selectionMode = lyricSelectMode
                                     )
                                 }
                             }

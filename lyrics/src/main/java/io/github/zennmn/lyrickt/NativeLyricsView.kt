@@ -359,11 +359,24 @@ open class NativeLyricsView @JvmOverloads constructor(
     /** The callback delegates a freshly previewed seek to the host. */
     var onSeek: ((Long) -> Unit)? = null
     var onLyricLongPress: ((Long) -> Boolean)? = null
+    var selectionMode: Boolean = false
+    private val checkAnimStarts = HashMap<Long, Long>()
+    private val checkFadeStarts = HashMap<Long, Long>()
     var selectedLineBegins: Set<Long> = emptySet()
         set(value) {
             if (field != value) {
+                val now = SystemClock.uptimeMillis()
+                for (begin in value) if (begin !in field) {
+                    checkAnimStarts[begin] = now
+                    checkFadeStarts.remove(begin)
+                }
+                for (begin in field) if (begin !in value) {
+                    checkFadeStarts[begin] = now
+                    checkAnimStarts.remove(begin)
+                }
                 field = value
                 invalidate()
+                postInvalidateOnAnimation()
             }
         }
     private val selectCheckPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1525,28 +1538,52 @@ open class NativeLyricsView @JvmOverloads constructor(
     }
 
     private fun drawSelectedChecks(canvas: Canvas) {
-        if (selectedLineBegins.isEmpty()) return
-        val radius = dp(11f).toFloat()
+        if (selectedLineBegins.isEmpty() && checkFadeStarts.isEmpty()) return
+        val now = SystemClock.uptimeMillis()
+        val baseRadius = dp(11f).toFloat()
         val cx = width - dp(28f).toFloat()
+        val mainSp = typography.mainTextSizeSp ?: LyricMotion.karaokeMainSp
+        val centerOffset = dp(2f + mainSp * 0.62f).toFloat()
+        var animating = false
         for (i in 0 until childCount) {
             val child = getChildAt(i)
             val pos = getChildAdapterPosition(child)
             if (pos == NO_POSITION) continue
             val lineIndex = rows.getOrNull(pos)?.line ?: continue
             val begin = displayLines.getOrNull(lineIndex)?.begin ?: continue
-            if (begin !in selectedLineBegins) continue
-            val cy = child.top + child.translationY + dp(27f).toFloat()
+            val selected = begin in selectedLineBegins
+            val fadeStart = checkFadeStarts[begin]
+            if (!selected && fadeStart == null) continue
+            val progress: Float
+            val alphaScale: Float
+            if (selected) {
+                val start = checkAnimStarts[begin]
+                progress = if (start == null) 1f else ((now - start) / 180f).coerceIn(0f, 1f)
+                if (progress < 1f) animating = true else checkAnimStarts.remove(begin)
+                alphaScale = progress
+            } else {
+                progress = 1f - ((now - (fadeStart ?: now)) / 160f).coerceIn(0f, 1f)
+                if (progress <= 0f) {
+                    checkFadeStarts.remove(begin)
+                    continue
+                }
+                animating = true
+                alphaScale = progress
+            }
+            val eased = 1f - (1f - progress) * (1f - progress)
+            val radius = baseRadius * (0.55f + 0.45f * eased)
+            val cy = child.top + child.translationY + centerOffset
             selectCheckPaint.style = Paint.Style.FILL
-            selectCheckPaint.color = Color.argb(72, 255, 255, 255)
+            selectCheckPaint.color = Color.argb((72 * alphaScale).toInt(), 255, 255, 255)
             canvas.drawCircle(cx, cy, radius, selectCheckPaint)
             selectCheckPaint.style = Paint.Style.STROKE
             selectCheckPaint.strokeWidth = dp(1f).toFloat().coerceAtLeast(1f)
-            selectCheckPaint.color = Color.argb(150, 255, 255, 255)
+            selectCheckPaint.color = Color.argb((150 * alphaScale).toInt(), 255, 255, 255)
             canvas.drawCircle(cx, cy, radius, selectCheckPaint)
             selectCheckPaint.strokeWidth = dp(2f).toFloat().coerceAtLeast(2f)
             selectCheckPaint.strokeCap = Paint.Cap.ROUND
             selectCheckPaint.strokeJoin = Paint.Join.ROUND
-            selectCheckPaint.color = Color.argb(215, 255, 255, 255)
+            selectCheckPaint.color = Color.argb((215 * alphaScale).toInt(), 255, 255, 255)
             val path = android.graphics.Path().apply {
                 moveTo(cx - radius * 0.45f, cy + radius * 0.02f)
                 lineTo(cx - radius * 0.12f, cy + radius * 0.38f)
@@ -1554,6 +1591,7 @@ open class NativeLyricsView @JvmOverloads constructor(
             }
             canvas.drawPath(path, selectCheckPaint)
         }
+        if (animating) postInvalidateOnAnimation()
     }
 
     private fun fadeOverlapsVisibleContent(): Boolean {
@@ -1955,12 +1993,16 @@ open class NativeLyricsView @JvmOverloads constructor(
                     view.setOnClickListener {
                         val callback = onSeek
                         if (callback != null && generation == serial && view.rowActivationAllowed) {
-                            traced("LyricKt.seek.tap") {
-                                previewSeek(line.begin)
-                                clickPreviewDeadline = SystemClock.uptimeMillis() + CLICK_CONFIRM_TIMEOUT_MS
-                                removeCallbacks(expireClickPreview)
-                                postDelayed(expireClickPreview, CLICK_CONFIRM_TIMEOUT_MS)
+                            if (selectionMode) {
                                 callback(line.begin)
+                            } else {
+                                traced("LyricKt.seek.tap") {
+                                    previewSeek(line.begin)
+                                    clickPreviewDeadline = SystemClock.uptimeMillis() + CLICK_CONFIRM_TIMEOUT_MS
+                                    removeCallbacks(expireClickPreview)
+                                    postDelayed(expireClickPreview, CLICK_CONFIRM_TIMEOUT_MS)
+                                    callback(line.begin)
+                                }
                             }
                         }
                     }
