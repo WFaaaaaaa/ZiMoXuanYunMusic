@@ -1861,6 +1861,7 @@ class PlayerEngine {
     }
 
     fun playQueue(items: List<QueueItem>, startIndex: Int) {
+        items.getOrNull(startIndex)?.let { AppLog.log(AppLog.PLAY, "播放 " + it.title + " - " + it.artist + "（" + it.source + "）") }
         queue = items
         playAt(startIndex)
     }
@@ -2797,6 +2798,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         handleAuthIntent(intent)
         AppContextHolder.context = applicationContext
+        AppLog.init(this)
+        AppLog.log(AppLog.SYSTEM, "应用启动")
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
@@ -3051,6 +3054,10 @@ fun ZYMusicApp() {
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var toast by remember { mutableStateOf("") }
+    LaunchedEffect(toast) {
+        if (toast.contains("登录")) AppLog.log(AppLog.LOGIN, toast)
+        else if (toast.contains("播放失败") || toast.contains("拿不到")) AppLog.log(AppLog.PLAY, toast)
+    }
     val routeStack = remember { mutableStateListOf<AppRoute>() }
 
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
@@ -10245,6 +10252,7 @@ fun SettingsScreen(
                             "source" -> "音源"
                             "models" -> "模型"
                             "debug" -> "DebugGing"
+                            "logs" -> "日志"
                             else -> "设置"
                         },
                         fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink,
@@ -10278,7 +10286,10 @@ fun SettingsScreen(
                     Text("数据", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
                     Spacer(Modifier.height(10.dp))
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                        SettingsEntryRow(Icons.Outlined.Delete, "数据与缓存", "") { settingsPage = "data" }
+                        Column {
+                            SettingsEntryRow(Icons.Outlined.Delete, "数据与缓存", "") { settingsPage = "data" }
+                            SettingsEntryRow(Icons.Outlined.Info, "日志", if (AppLog.isEnabled(context)) "已开启" else "已关闭") { settingsPage = "logs" }
+                        }
                     }
                     Spacer(Modifier.height(24.dp))
                     Text("关于", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
@@ -10291,6 +10302,66 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+
+                if (page == "logs") {
+                    var logEnabled by remember { mutableStateOf(AppLog.isEnabled(context)) }
+                    var logFilter by remember { mutableStateOf("all") }
+                    var logTick by remember { mutableIntStateOf(0) }
+                    val logLines = remember(logFilter, logTick, logEnabled) { AppLog.read(context, logFilter) }
+                    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
+                            SettingsSwitchLine("记录日志", logEnabled) { value ->
+                                logEnabled = value
+                                AppLog.setEnabled(context, value)
+                                logTick++
+                            }
+                            Text("默认关闭，关闭时不记录任何日志。开启后记录登录、播放、崩溃和系统日志，只保存在本机。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                            Spacer(Modifier.height(12.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("all" to "全部", AppLog.LOGIN to "登录", AppLog.PLAY to "播放", AppLog.CRASH to "崩溃", AppLog.SYSTEM to "系统").forEach { (value, label) ->
+                            val selected = logFilter == value
+                            Surface(
+                                color = if (selected) VinylOrange else ChipBg,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f).clickable { logFilter = value }
+                            ) {
+                                Text(label, color = if (selected) Color.White else Ink, fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { logTick++ }) {
+                            Text("刷新", color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                        }
+                        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { AppLog.clear(context); logTick++ }) {
+                            Text("清空日志", color = Color(0xFFD64545), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    if (logLines.isEmpty()) {
+                        EmptyText(if (logEnabled) "暂无日志" else "日志已关闭，开启后开始记录")
+                    } else {
+                        Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                logLines.take(200).forEach { line ->
+                                    val parts = line.split("|", limit = 3)
+                                    Text((parts.getOrNull(0) ?: "") + "  " + when (parts.getOrNull(1)) {
+                                        AppLog.LOGIN -> "登录"; AppLog.PLAY -> "播放"; AppLog.CRASH -> "崩溃"; else -> "系统"
+                                    }, color = Muted, fontSize = 11.sp)
+                                    Text(parts.getOrNull(2) ?: line, color = Ink, fontSize = 13.sp, lineHeight = 18.sp)
+                                    Spacer(Modifier.height(10.dp))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
                 }
                 if (page == "models") {
                     VocalSeparation.init(context)
