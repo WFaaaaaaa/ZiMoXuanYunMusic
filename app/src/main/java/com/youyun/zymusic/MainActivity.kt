@@ -159,6 +159,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -18495,6 +18496,7 @@ fun NowPlayingScreen(
                     else -> "more"
                 }
                 ModalBottomSheet(
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     onDismissRequest = {
                         showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
                         showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false; showCommentSheet = false
@@ -19564,7 +19566,7 @@ fun NowPlayingScreen(
                                     commentLoading = false
                                 }
                             }
-                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 30.dp)) {
+                            Column(modifier = Modifier.fillMaxHeight(0.92f).padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 30.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(onClick = { showCommentSheet = false }) {
                                         Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
@@ -19617,7 +19619,9 @@ fun NowPlayingScreen(
                                         color = Color.White.copy(alpha = 0.62f), fontSize = 15.sp,
                                         modifier = Modifier.padding(vertical = 36.dp)
                                     )
-                                    else -> LazyColumn(modifier = Modifier.heightIn(max = 520.dp)) {
+                                    else -> Box(modifier = Modifier.weight(1f)) {
+                                    CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+                                    LazyColumn(modifier = Modifier.fillMaxSize()) {
                                         items(commentList) { c ->
                                             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                                                 CoverImage(c.avatar, Modifier.size(42.dp).clip(CircleShape))
@@ -19673,6 +19677,8 @@ fun NowPlayingScreen(
                                             }
                                         }
                                     }
+                                    }
+                                    }
                                 }
                             }
                             }
@@ -19696,131 +19702,104 @@ fun NowPlayingScreen(
                                         Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(22.dp))
                                     }
                                 }
-                                Spacer(Modifier.height(34.dp))
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable(enabled = !isLocalSong && item != null) {
-                                            val track = NeteaseTrack(
-                                                id = item!!.neteaseId ?: 0L, name = item.title, artists = item.artist,
-                                                album = item.album, coverUrl = item.coverUrl, durationMs = engine.durationMs,
-                                                source = item.source, qqMid = item.qqMid, qqMediaMid = item.qqMediaMid,
-                                                extraId = item.extraId
-                                            )
-                                            DownloadManager.enqueue(context.applicationContext, listOf(track), cookie, qqCookie)
-                                            showMoreSheet = false
-                                        }.padding(vertical = 14.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
+                                Spacer(Modifier.height(28.dp))
+                                data class MoreSheetItem(
+                                    val icon: ImageVector,
+                                    val title: String,
+                                    val subtitle: String,
+                                    val enabled: Boolean = true,
+                                    val action: () -> Unit
+                                )
+                                val moreSheetItems = listOf(
+                                    MoreSheetItem(
+                                        Icons.Outlined.Download, "下载",
+                                        if (isLocalSong) "本地歌曲无需下载" else "保存到本地",
+                                        enabled = !isLocalSong && item != null
                                     ) {
-                                        Icon(Icons.Outlined.Download, contentDescription = null,
-                                            tint = Color.White.copy(alpha = if (isLocalSong) 0.35f else 1f), modifier = Modifier.size(26.dp))
-                                        Spacer(Modifier.height(10.dp))
-                                        Text("下载", color = Color.White.copy(alpha = if (isLocalSong) 0.35f else 0.88f), fontSize = 13.sp)
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showCommentSheet = true }.padding(vertical = 14.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-                                        Spacer(Modifier.height(10.dp))
-                                        Text("评论", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showLyricSheet = true }.padding(vertical = 14.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Icon(Icons.Outlined.Lyrics, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-                                        Spacer(Modifier.height(10.dp))
-                                        Text("歌词", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showTimerSheet = true }.padding(vertical = 14.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Icon(Icons.Outlined.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-                                        Spacer(Modifier.height(10.dp))
-                                        Text(
-                                            if (engine.sleepTimerMinutes > 0) "定时 ${engine.sleepTimerRemainingMinutes()}分" else "定时",
-                                            color = Color.White.copy(alpha = 0.88f), fontSize = 14.sp, maxLines = 1
+                                        val track = NeteaseTrack(
+                                            id = item!!.neteaseId ?: 0L, name = item.title, artists = item.artist,
+                                            album = item.album, coverUrl = item.coverUrl, durationMs = engine.durationMs,
+                                            source = item.source, qqMid = item.qqMid, qqMediaMid = item.qqMediaMid,
+                                            extraId = item.extraId
                                         )
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showAddToSheet = true }.padding(vertical = 14.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
+                                        DownloadManager.enqueue(context.applicationContext, listOf(track), cookie, qqCookie)
+                                        showMoreSheet = false
+                                    },
+                                    MoreSheetItem(Icons.Outlined.ChatBubbleOutline, "评论", "查看歌曲评论") {
+                                        showCommentSheet = true
+                                    },
+                                    MoreSheetItem(Icons.Outlined.Lyrics, "歌词", "歌词显示设置") {
+                                        showLyricSheet = true
+                                    },
+                                    MoreSheetItem(
+                                        Icons.Outlined.Timer, "定时",
+                                        if (engine.sleepTimerMinutes > 0) "剩余 ${engine.sleepTimerRemainingMinutes()} 分钟" else "未开启"
                                     ) {
-                                        Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-                                        Spacer(Modifier.height(10.dp))
-                                        Text("加到歌单", color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp)
+                                        showTimerSheet = true
+                                    },
+                                    MoreSheetItem(Icons.Outlined.PlaylistAdd, "加到歌单", "添加到自建歌单") {
+                                        showAddToSheet = true
+                                    },
+                                    MoreSheetItem(
+                                        Icons.Outlined.GraphicEq, "人声分离",
+                                        if (VocalSeparation.appliedModel(context) == null) "未下载模型"
+                                        else if (VocalSeparation.enabled) "已开启" else "未开启"
+                                    ) {
+                                        showVocalSheet = true
+                                    },
+                                    MoreSheetItem(
+                                        Icons.Outlined.Album, "播放页主题",
+                                        when { posterStyle -> "海报"; md3Style -> "MD3"; tileStyle -> "平铺封面"; else -> "经典" }
+                                    ) {
+                                        showThemeSheet = true
+                                    },
+                                    MoreSheetItem(
+                                        Icons.Outlined.LibraryMusic, "播放音源",
+                                        when (playSource) { "plugin" -> "插件"; "builtin" -> "内置音源"; else -> "官方" }
+                                    ) {
+                                        showSourceSheet = true
+                                    },
+                                    MoreSheetItem(
+                                        Icons.Outlined.Cast, "DLNA连接",
+                                        Dlna.connected?.name ?: "未连接"
+                                    ) {
+                                        showDlnaSheet = true
                                     }
-                                }
-                                Spacer(Modifier.height(30.dp))
+                                )
                                 Column(
                                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
                                         .background(Color.White.copy(alpha = 0.07f)).padding(horizontal = 22.dp, vertical = 10.dp)
                                 ) {
-                                    Row(modifier = Modifier.fillMaxWidth()) {
-                                        Row(
-                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                                .clickable { showVocalSheet = true }.padding(vertical = 20.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                            Spacer(Modifier.width(12.dp))
-                                            Column {
-                                                Text("人声分离", color = Color.White, fontSize = 15.sp)
-                                                Text(
-                                                    if (VocalSeparation.appliedModel(context) == null) "未下载模型"
-                                                    else if (VocalSeparation.enabled) "已开启" else "未开启",
-                                                    color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
-                                                )
+                                    moreSheetItems.chunked(2).forEach { rowItems ->
+                                        Row(modifier = Modifier.fillMaxWidth()) {
+                                            rowItems.forEach { entry ->
+                                                Row(
+                                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                                                        .clickable(enabled = entry.enabled) { entry.action() }
+                                                        .padding(vertical = 20.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(
+                                                        entry.icon, contentDescription = null,
+                                                        tint = Color.White.copy(alpha = if (entry.enabled) 1f else 0.35f),
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                    Spacer(Modifier.width(12.dp))
+                                                    Column {
+                                                        Text(
+                                                            entry.title,
+                                                            color = Color.White.copy(alpha = if (entry.enabled) 1f else 0.35f),
+                                                            fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            entry.subtitle,
+                                                            color = Color.White.copy(alpha = if (entry.enabled) 0.55f else 0.3f),
+                                                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
                                             }
-                                        }
-                                        Row(
-                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                                .clickable { showThemeSheet = true }.padding(vertical = 20.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(Icons.Outlined.Album, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                            Spacer(Modifier.width(12.dp))
-                                            Column {
-                                                Text("播放页主题", color = Color.White, fontSize = 15.sp)
-                                                Text(
-                                                    when { posterStyle -> "海报"; md3Style -> "MD3"; tileStyle -> "平铺封面"; else -> "经典" },
-                                                    color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Row(modifier = Modifier.fillMaxWidth()) {
-                                        Row(
-                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                                .clickable { showSourceSheet = true }.padding(vertical = 20.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(Icons.Outlined.LibraryMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                            Spacer(Modifier.width(12.dp))
-                                            Column {
-                                                Text("播放音源", color = Color.White, fontSize = 15.sp)
-                                                Text(
-                                                    when (playSource) { "plugin" -> "插件"; "builtin" -> "内置音源"; else -> "官方" },
-                                                    color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
-                                                )
-                                            }
-                                        }
-                                        Row(
-                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                                .clickable { showDlnaSheet = true }.padding(vertical = 20.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                                            Spacer(Modifier.width(12.dp))
-                                            Column {
-                                                Text("DLNA连接", color = Color.White, fontSize = 15.sp)
-                                                Text(
-                                                    Dlna.connected?.name ?: "未连接",
-                                                    color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp,
-                                                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
+                                            if (rowItems.size == 1) Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }
