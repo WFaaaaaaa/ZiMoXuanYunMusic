@@ -10,6 +10,8 @@ import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
@@ -334,26 +336,43 @@ object Netease {
     fun fetchSongUrl(songId: Long, cookie: String?, level: String = "exhigh"): Pair<String, String>? {
         var trialUrl: String? = null
         val start = qualityLevels.indexOfFirst { it.first == level }.takeIf { it >= 0 } ?: 5
-        for ((candidate, _) in qualityLevels.drop(start)) {
-            val payload = JSONObject()
-                .put("ids", "[$songId]")
-                .put("level", candidate)
-                .put("encodeType", if (candidate == "sky") "mp3" else "flac")
-            if (candidate == "sky") payload.put("immerseType", "c51")
-            val result = runCatching {
-                eapiPost("/api/song/enhance/player/url/v1", payload, cookie, androidClient = true)
-            }.getOrNull() ?: continue
-            val json = runCatching { JSONObject(result.body.ifBlank { "{}" }) }.getOrNull() ?: continue
-            val item = json.optJSONArray("data")?.optJSONObject(0) ?: continue
-            val url = item.optString("url")
-            if (!item.isNull("freeTrialInfo") && item.optJSONObject("freeTrialInfo") != null) {
-                if (url.isNotBlank() && trialUrl == null) trialUrl = url
-                continue
+        val candidates = qualityLevels.drop(start)
+        val pool = Executors.newFixedThreadPool(candidates.size.coerceAtLeast(1))
+        try {
+            val completion = ExecutorCompletionService<Pair<String, String>?>(pool)
+            candidates.forEach { (candidate, _) ->
+                completion.submit {
+                    val payload = JSONObject()
+                        .put("ids", "[$songId]")
+                        .put("level", candidate)
+                        .put("encodeType", if (candidate == "sky") "mp3" else "flac")
+                    if (candidate == "sky") payload.put("immerseType", "c51")
+                    val result = runCatching {
+                        eapiPost("/api/song/enhance/player/url/v1", payload, cookie, androidClient = true)
+                    }.getOrNull() ?: return@submit null
+                    val json = runCatching { JSONObject(result.body.ifBlank { "{}" }) }.getOrNull()
+                        ?: return@submit null
+                    val item = json.optJSONArray("data")?.optJSONObject(0) ?: return@submit null
+                    val url = item.optString("url")
+                    if (url.isBlank()) return@submit null
+                    if (!item.isNull("freeTrialInfo") && item.optJSONObject("freeTrialInfo") != null) {
+                        return@submit url to "trial"
+                    }
+                    url to item.optString("level").ifBlank { candidate }
+                }
             }
-            if (url.isNotBlank()) {
-                val actual = item.optString("level").ifBlank { candidate }
-                return url to actual
+            repeat(candidates.size) {
+                val finished = runCatching { completion.take().get() }.getOrNull()
+                if (finished != null) {
+                    if (finished.second == "trial") {
+                        if (trialUrl == null) trialUrl = finished.first
+                    } else {
+                        return finished
+                    }
+                }
             }
+        } finally {
+            pool.shutdownNow()
         }
         val plain = runCatching {
             getJson(
