@@ -86,6 +86,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Language
@@ -15858,6 +15860,9 @@ fun NowPlayingScreen(
     var showVocalSheet by rememberSaveable { mutableStateOf(false) }
     var showSourceSheet by rememberSaveable { mutableStateOf(false) }
     var showDlnaSheet by rememberSaveable { mutableStateOf(false) }
+    var showDeviceSheet by remember { mutableStateOf(false) }
+    var deviceSheetDlna by remember { mutableStateOf<Dlna.Device?>(null) }
+    var deviceSheetBt by remember { mutableStateOf<BluetoothAudio.BtDevice?>(null) }
     var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
     var playerStyle by rememberSaveable { mutableStateOf("classic") }
     var lyricAlign by rememberSaveable { mutableStateOf("left") }
@@ -17657,7 +17662,7 @@ fun NowPlayingScreen(
                     onToast = onToast
                 )
             }
-            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet) {
+            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet) {
                 val moreSheetPage = when {
                     showThemeSheet -> "theme"
                     showLyricSheet -> "lyric"
@@ -17665,13 +17670,14 @@ fun NowPlayingScreen(
                     showAddToSheet -> "add"
                     showVocalSheet -> "vocal"
                     showSourceSheet -> "source"
+                    showDeviceSheet -> "device"
                     showDlnaSheet -> "dlna"
                     else -> "more"
                 }
                 ModalBottomSheet(
                     onDismissRequest = {
                         showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
-                        showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false
+                        showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false
                     },
                     containerColor = Color(0xFF1B1B1D),
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -17681,7 +17687,7 @@ fun NowPlayingScreen(
                     AnimatedContent(
                         targetState = moreSheetPage,
                         transitionSpec = {
-                            if (targetState == "more") {
+                            if (targetState == "more" || (targetState == "dlna" && initialState == "device")) {
                                 (slideInHorizontally(tween(300)) { -it } + fadeIn(tween(220))) togetherWith
                                     (slideOutHorizontally(tween(300)) { it } + fadeOut(tween(180)))
                             } else {
@@ -18213,6 +18219,221 @@ fun NowPlayingScreen(
                             }
 
                             }
+                            "device" -> {
+                            val deviceScope = rememberCoroutineScope()
+                            val dlnaDevice = deviceSheetDlna
+                            val btDevice = deviceSheetBt
+                            var deviceVolume by remember(dlnaDevice?.controlUrl, btDevice?.address) {
+                                mutableFloatStateOf(50f)
+                            }
+                            var deviceVolumeKnown by remember(dlnaDevice?.controlUrl, btDevice?.address) {
+                                mutableStateOf(false)
+                            }
+                            var deviceMuted by remember(dlnaDevice?.controlUrl, btDevice?.address) {
+                                mutableStateOf(false)
+                            }
+                            var deviceBusy by remember { mutableStateOf(false) }
+                            LaunchedEffect(dlnaDevice?.controlUrl, btDevice?.address) {
+                                if (dlnaDevice != null) {
+                                    val current = withContext(Dispatchers.IO) {
+                                        Dlna.getVolume(dlnaDevice)
+                                    }
+                                    if (current in 0..100) {
+                                        deviceVolume = current.toFloat()
+                                        deviceVolumeKnown = true
+                                    }
+                                    deviceMuted = withContext(Dispatchers.IO) {
+                                        Dlna.getMute(dlnaDevice)
+                                    } ?: false
+                                } else if (btDevice != null) {
+                                    val audioManager = context.getSystemService(
+                                        Context.AUDIO_SERVICE) as? AudioManager
+                                    val maxVolume = (audioManager?.getStreamMaxVolume(
+                                        AudioManager.STREAM_MUSIC) ?: 1).coerceAtLeast(1)
+                                    val current = audioManager?.getStreamVolume(
+                                        AudioManager.STREAM_MUSIC) ?: 0
+                                    deviceVolume = current * 100f / maxVolume
+                                    deviceVolumeKnown = true
+                                    deviceMuted = current <= 0
+                                }
+                            }
+                            fun applyDeviceVolume() {
+                                val target = deviceVolume.toInt().coerceIn(0, 100)
+                                if (dlnaDevice != null) {
+                                    deviceScope.launch {
+                                        val ok = withContext(Dispatchers.IO) {
+                                            Dlna.setVolume(dlnaDevice, target)
+                                        }
+                                        if (ok) deviceVolumeKnown = true
+                                        else onToast("这台设备不支持在应用里调音量")
+                                    }
+                                } else if (btDevice != null) {
+                                    val audioManager = context.getSystemService(
+                                        Context.AUDIO_SERVICE) as? AudioManager
+                                    val maxVolume = (audioManager?.getStreamMaxVolume(
+                                        AudioManager.STREAM_MUSIC) ?: 1).coerceAtLeast(1)
+                                    audioManager?.setStreamVolume(
+                                        AudioManager.STREAM_MUSIC,
+                                        (target * maxVolume / 100f).toInt().coerceIn(0, maxVolume), 0)
+                                }
+                            }
+                            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 26.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { showDeviceSheet = false }) {
+                                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                    Text("设备控制", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { showDeviceSheet = false; showDlnaSheet = false; showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(24.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            if (dlnaDevice != null) Icons.Outlined.Cast
+                                            else Icons.Outlined.Bluetooth,
+                                            contentDescription = null, tint = VinylOrange,
+                                            modifier = Modifier.size(26.dp))
+                                        Spacer(Modifier.width(14.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(dlnaDevice?.name ?: btDevice?.name ?: "设备",
+                                                color = Color.White, fontSize = 16.sp,
+                                                fontWeight = FontWeight.Bold, maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                when {
+                                                    dlnaDevice != null && engine.currentTitle.isNotBlank() ->
+                                                        "Wi-Fi 投屏中 · ${engine.currentTitle}"
+                                                    dlnaDevice != null -> "Wi-Fi 投屏中，音乐在设备上单独播放"
+                                                    else -> "蓝牙已连接，播放声音走蓝牙输出"
+                                                },
+                                                color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Icon(Icons.Filled.CheckCircle, contentDescription = "已连接",
+                                            tint = VinylOrange)
+                                    }
+                                }
+                                Spacer(Modifier.height(18.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        if (deviceMuted || deviceVolume <= 0f) Icons.Outlined.VolumeOff
+                                        else Icons.Outlined.VolumeUp,
+                                        contentDescription = null, tint = Color.White,
+                                        modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Text("设备音量", color = Color.White, fontSize = 15.sp,
+                                        modifier = Modifier.weight(1f))
+                                    Text(
+                                        if (deviceMuted) "已静音"
+                                        else if (deviceVolumeKnown) "${deviceVolume.toInt()}%"
+                                        else "读取中…",
+                                        color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
+                                }
+                                Slider(
+                                    value = if (deviceMuted) 0f else deviceVolume,
+                                    onValueChange = {
+                                        deviceVolume = it
+                                        if (it > 0f) deviceMuted = false
+                                    },
+                                    onValueChangeFinished = { applyDeviceVolume() },
+                                    valueRange = 0f..100f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = VinylOrange, activeTrackColor = VinylOrange,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.18f))
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Surface(
+                                        color = Color.White.copy(alpha = 0.12f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier.weight(1f).clickable(enabled = !deviceBusy) {
+                                            if (dlnaDevice != null) {
+                                                deviceBusy = true
+                                                engine.controlDlna(
+                                                    if (engine.playing) "Pause" else "Play") { ok ->
+                                                    deviceBusy = false
+                                                    if (!ok) onToast("设备没有响应")
+                                                }
+                                            } else {
+                                                engine.toggle()
+                                            }
+                                        }
+                                    ) {
+                                        Text(if (engine.playing) "暂停" else "播放",
+                                            color = Color.White, fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 12.dp))
+                                    }
+                                    Surface(
+                                        color = Color.White.copy(alpha = 0.12f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier.weight(1f).clickable(enabled = !deviceBusy) {
+                                            val targetMute = !deviceMuted
+                                            if (dlnaDevice != null) {
+                                                deviceBusy = true
+                                                deviceScope.launch {
+                                                    val ok = withContext(Dispatchers.IO) {
+                                                        Dlna.setMute(dlnaDevice, targetMute)
+                                                    }
+                                                    deviceBusy = false
+                                                    if (ok) deviceMuted = targetMute
+                                                    else onToast("这台设备不支持在应用里静音")
+                                                }
+                                            } else {
+                                                val audioManager = context.getSystemService(
+                                                    Context.AUDIO_SERVICE) as? AudioManager
+                                                val maxVolume = (audioManager?.getStreamMaxVolume(
+                                                    AudioManager.STREAM_MUSIC) ?: 1).coerceAtLeast(1)
+                                                audioManager?.setStreamVolume(
+                                                    AudioManager.STREAM_MUSIC,
+                                                    if (targetMute) 0 else
+                                                        (deviceVolume * maxVolume / 100f).toInt()
+                                                            .coerceIn(1, maxVolume), 0)
+                                                deviceMuted = targetMute
+                                            }
+                                        }
+                                    ) {
+                                        Text(if (deviceMuted) "取消静音" else "静音",
+                                            color = Color.White, fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 12.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                Surface(
+                                    color = Color(0xFF3A2226),
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !deviceBusy) {
+                                        if (dlnaDevice != null) {
+                                            deviceBusy = true
+                                            engine.controlDlna("Stop") { ok ->
+                                                deviceBusy = false
+                                                showDeviceSheet = false
+                                                onToast(if (ok) "已断开连接，手机继续播放"
+                                                    else "设备没有响应，已切回手机播放")
+                                            }
+                                        } else if (btDevice != null) {
+                                            onToast(BluetoothAudio.disconnect(context, btDevice.address))
+                                            showDeviceSheet = false
+                                        }
+                                    }
+                                ) {
+                                    Text("断开连接", color = Color(0xFFFF8A80), fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 13.dp))
+                                }
+                            }
+
+                            }
                             "dlna" -> {
                             val dlnaScope = rememberCoroutineScope()
                             var dlnaDevices by remember { mutableStateOf<List<Dlna.Device>>(emptyList()) }
@@ -18363,10 +18584,12 @@ fun NowPlayingScreen(
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth()
                                                         .clickable(enabled = btBusy.isBlank()) {
-                                                            btBusy = bt.address
                                                             if (bt.connected) {
-                                                                onToast(BluetoothAudio.disconnect(context, bt.address))
+                                                                deviceSheetBt = bt
+                                                                deviceSheetDlna = null
+                                                                showDeviceSheet = true
                                                             } else {
+                                                                btBusy = bt.address
                                                                 if (engine.dlnaActive) {
                                                                     engine.controlDlna("Stop") { dlnaTick++ }
                                                                 }
@@ -18392,7 +18615,7 @@ fun NowPlayingScreen(
                                                         Text(
                                                             when {
                                                                 btBusy == bt.address -> "处理中…"
-                                                                bt.connected -> "已连接，点按断开"
+                                                                bt.connected -> "已连接，点按打开设备控制"
                                                                 bt.bonded -> "已配对，点按连接"
                                                                 else -> "未配对，点按配对连接"
                                                             },
@@ -18435,13 +18658,48 @@ fun NowPlayingScreen(
                                         }
                                     }) { Text("重新搜索", color = VinylOrange) }
                                 }
+                                val connectedDlna = Dlna.connected
+                                if (connectedDlna != null &&
+                                    dlnaDevices.none { it.controlUrl == connectedDlna.controlUrl }) {
+                                    Surface(
+                                        color = Color(0xFF2C2C2E),
+                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            deviceSheetDlna = connectedDlna
+                                            deviceSheetBt = null
+                                            showDeviceSheet = true
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Outlined.Cast, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(connectedDlna.name, color = Color.White, fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Bold, maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis)
+                                                Text("已连接，正在投屏，点按打开设备控制",
+                                                    color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp)
+                                            }
+                                            Icon(Icons.Filled.CheckCircle,
+                                                contentDescription = "已连接", tint = VinylOrange)
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                }
                                 dlnaDevices.forEach { device ->
                                     val isConnected = Dlna.connected?.controlUrl == device.controlUrl
                                     Surface(
                                         color = if (isConnected) Color(0xFF2C2C2E) else Color.Transparent,
                                         shape = RoundedCornerShape(18.dp),
                                         modifier = Modifier.fillMaxWidth().clickable(enabled = dlnaBusy.isBlank()) {
-                                            if (engine.currentPlayUrl.isBlank()) {
+                                            if (isConnected) {
+                                                deviceSheetDlna = device
+                                                deviceSheetBt = null
+                                                showDeviceSheet = true
+                                            } else if (engine.currentPlayUrl.isBlank()) {
                                                 onToast("当前歌曲没有可投屏的在线地址")
                                             } else {
                                                 dlnaBusy = device.controlUrl
@@ -18466,7 +18724,7 @@ fun NowPlayingScreen(
                                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(
                                                     if (dlnaBusy == device.controlUrl) "正在连接…"
-                                                    else if (isConnected) "已连接，正在投屏（手机暂停，切歌跟随）" else "点按投屏当前歌曲",
+                                                    else if (isConnected) "已连接，正在投屏，点按打开设备控制" else "点按投屏当前歌曲",
                                                     color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp
                                                 )
                                             }
@@ -18481,31 +18739,6 @@ fun NowPlayingScreen(
                                         "没搜到 DLNA 设备。确认电视/音箱已开机、开启 DLNA 或投屏功能，并和手机连同一个 Wi-Fi。",
                                         color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, lineHeight = 19.sp
                                     )
-                                }
-                                if (Dlna.connected != null) {
-                                    Spacer(Modifier.height(10.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        listOf("Play" to "播放", "Pause" to "暂停", "Stop" to "停止投屏").forEach { (action, label) ->
-                                            Surface(
-                                                color = Color.White.copy(alpha = 0.12f),
-                                                shape = RoundedCornerShape(999.dp),
-                                                modifier = Modifier.weight(1f).clickable {
-                                                    engine.controlDlna(action) { ok ->
-                                                        dlnaTick++
-                                                        onToast(when {
-                                                            ok && action == "Stop" -> "已停止投屏，手机继续播放"
-                                                            ok -> "已$label"
-                                                            else -> "设备没有响应"
-                                                        })
-                                                    }
-                                                }
-                                            ) {
-                                                Text(label, color = Color.White, fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                                                    modifier = Modifier.padding(vertical = 12.dp))
-                                            }
-                                        }
-                                    }
                                 }
                             }
 

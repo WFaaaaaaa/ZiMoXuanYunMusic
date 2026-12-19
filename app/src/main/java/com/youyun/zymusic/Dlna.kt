@@ -16,7 +16,9 @@ object Dlna {
         val name: String,
         val location: String,
         val controlUrl: String,
-        val serviceType: String
+        val serviceType: String,
+        val renderingControlUrl: String = "",
+        val renderingServiceType: String = ""
     )
 
     @Volatile var connected: Device? = null
@@ -109,33 +111,91 @@ object Dlna {
         if (controlPath.isBlank()) return null
         val urlBase = tagValue(xml, "URLBase").ifBlank { location }
         val controlUrl = URL(URL(urlBase), controlPath).toString()
+        val rendering = serviceBlocks.firstOrNull {
+            tagValue(it, "serviceType").contains("RenderingControl")
+        }
+        val renderingPath = rendering?.let { tagValue(it, "controlURL") }.orEmpty()
+        val renderingUrl = if (renderingPath.isBlank()) ""
+            else URL(URL(urlBase), renderingPath).toString()
+        val renderingType = rendering?.let { tagValue(it, "serviceType") }
+            ?.ifBlank { "urn:schemas-upnp-org:service:RenderingControl:1" }.orEmpty()
         val name = tagValue(xml, "friendlyName").ifBlank { URL(location).host }
-        return Device(name, location, controlUrl, serviceType)
+        return Device(name, location, controlUrl, serviceType, renderingUrl, renderingType)
     }
 
-    private fun soap(device: Device, action: String, body: String): Int {
+    private fun soapText(controlUrl: String, serviceType: String,
+                         action: String, body: String): Pair<Int, String> {
         val envelope = "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
             "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" " +
             "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">" +
-            "<s:Body><u:$action xmlns:u=\"${device.serviceType}\">$body</u:$action></s:Body></s:Envelope>"
-        val conn = URL(device.controlUrl).openConnection() as HttpURLConnection
+            "<s:Body><u:$action xmlns:u=\"$serviceType\">$body</u:$action></s:Body></s:Envelope>"
+        val conn = URL(controlUrl).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.connectTimeout = 6000
         conn.readTimeout = 6000
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"")
-        conn.setRequestProperty("SOAPAction", "\"${device.serviceType}#$action\"")
+        conn.setRequestProperty("SOAPAction", "\"$serviceType#$action\"")
         try {
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(envelope) }
             val code = conn.responseCode
-            runCatching {
+            val text = runCatching {
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 stream?.bufferedReader()?.use { it.readText() }
-            }
-            return code
+            }.getOrNull().orEmpty()
+            return code to text
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun soap(device: Device, action: String, body: String): Int =
+        soapText(device.controlUrl, device.serviceType, action, body).first
+
+    private fun renderingSoap(device: Device, action: String,
+                              body: String): Pair<Int, String> {
+        if (device.renderingControlUrl.isBlank() ||
+            device.renderingServiceType.isBlank()) return -1 to ""
+        return runCatching {
+            soapText(device.renderingControlUrl, device.renderingServiceType, action, body)
+        }.getOrDefault(-1 to "")
+    }
+
+    fun getVolume(device: Device): Int {
+        val (code, text) = renderingSoap(device, "GetVolume",
+            "<InstanceID>0</InstanceID><Channel>Master</Channel>")
+        val volume = if (code in 200..299)
+            tagValue(text, "CurrentVolume").toIntOrNull() ?: -1 else -1
+        AppLog.event(AppLog.SYSTEM, "dlna_get_volume", "device" to device.name,
+            "http" to code, "volume" to volume)
+        return volume
+    }
+
+    fun setVolume(device: Device, volume: Int): Boolean {
+        val target = volume.coerceIn(0, 100)
+        val (code, _) = renderingSoap(device, "SetVolume",
+            "<InstanceID>0</InstanceID><Channel>Master</Channel>" +
+                "<DesiredVolume>$target</DesiredVolume>")
+        AppLog.event(AppLog.SYSTEM, "dlna_set_volume", "device" to device.name,
+            "http" to code, "volume" to target)
+        return code in 200..299
+    }
+
+    fun getMute(device: Device): Boolean? {
+        val (code, text) = renderingSoap(device, "GetMute",
+            "<InstanceID>0</InstanceID><Channel>Master</Channel>")
+        if (code !in 200..299) return null
+        val value = tagValue(text, "CurrentMute").trim().lowercase()
+        return value == "1" || value == "true"
+    }
+
+    fun setMute(device: Device, mute: Boolean): Boolean {
+        val (code, _) = renderingSoap(device, "SetMute",
+            "<InstanceID>0</InstanceID><Channel>Master</Channel>" +
+                "<DesiredMute>${if (mute) 1 else 0}</DesiredMute>")
+        AppLog.event(AppLog.SYSTEM, "dlna_set_mute", "device" to device.name,
+            "http" to code, "mute" to mute)
+        return code in 200..299
     }
 
     private fun formatRelTime(positionMs: Long): String {
