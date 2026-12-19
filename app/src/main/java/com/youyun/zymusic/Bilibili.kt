@@ -68,26 +68,23 @@ object Bilibili {
             shortLinkHosts.any { t.contains(it) }
     }
 
-    private fun resolveLink(text: String): Pair<String, Int>? {
-        extractBvid(text)?.let { bvid ->
-            val p = Regex("""[?&]p=(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            return bvid to p
-        }
+    private fun resolveLink(text: String): String? {
+        extractBvid(text)?.let { return it }
         val url = Regex("""https?://[^\s，。；;]+""").find(text)?.value ?: return null
         var current = url
         repeat(5) {
-            extractBvid(current)?.let { return it to 0 }
+            extractBvid(current)?.let { return it }
             val conn = open(current, follow = false)
             val location = conn.getHeaderField("Location").orEmpty()
             runCatching { conn.disconnect() }
             if (location.isBlank()) return null
             current = if (location.startsWith("http")) location else URL(URL(current), location).toString()
         }
-        return extractBvid(current)?.let { it to 0 }
+        return extractBvid(current)
     }
 
     fun fetchTracks(link: String): List<NeteaseTrack> {
-        val (bvid, page) = resolveLink(link) ?: return emptyList()
+        val bvid = resolveLink(link) ?: return emptyList()
         val root = runCatching {
             getJson("https://api.bilibili.com/x/web-interface/view?bvid=$bvid")
         }.getOrNull() ?: return emptyList()
@@ -110,8 +107,7 @@ object Bilibili {
             val cid = data.optLong("cid")
             if (cid > 0) parts.add(Triple(cid, "", data.optLong("duration") * 1000))
         }
-        val chosen = if (page in 1..parts.size) listOf(parts[page - 1]) else parts
-        return chosen.map { (cid, part, durationMs) ->
+        return parts.map { (cid, part, durationMs) ->
             NeteaseTrack(
                 id = 0L,
                 name = if (parts.size > 1 && part.isNotBlank()) part else title,
