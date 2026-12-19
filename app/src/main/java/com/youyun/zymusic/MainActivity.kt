@@ -2083,7 +2083,7 @@ class PlayerEngine {
                         }
                     }
                 }
-                delay(50)
+                delay(100)
             }
         }
     }
@@ -2814,6 +2814,12 @@ class PlayerEngine {
                     }
                 })
             val mp = ExoPlayer.Builder(ctx, renderersFactory)
+                .setLoadControl(
+                    androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(60000, 120000, 3000, 8000)
+                        .setPrioritizeTimeOverSizeThresholds(true)
+                        .build()
+                )
                 .setAudioAttributes(
                     androidx.media3.common.AudioAttributes.Builder()
                         .setUsage(androidx.media3.common.C.USAGE_MEDIA)
@@ -4127,17 +4133,33 @@ fun ZYMusicApp() {
         saveSavedTracks(prefs, "favorite_tracks", favoriteTracks)
     }
 
-    fun savePlaybackState() {
+    var lastSavedQueueRef: List<QueueItem>? = null
+    var lastPlaybackSaveAt = 0L
+    fun savePlaybackState(force: Boolean = false) {
         if (engine.queue.isEmpty() || engine.index !in engine.queue.indices) return
-        saveSavedTracks(prefs, "playback_queue", engine.queue.map { it.toSavedTrack() })
-        prefs.edit()
-            .putInt("playback_index", engine.index)
-            .putLong("playback_position", engine.positionMs)
-            .putLong("playback_duration", engine.durationMs)
-            .putString("playback_quality_label", engine.qualityLabel)
-            .putBoolean("playback_shuffle", engine.shuffle)
-            .putBoolean("playback_repeat_one", engine.repeatOne)
-            .apply()
+        val now = System.currentTimeMillis()
+        if (!force && now - lastPlaybackSaveAt < 10000L) return
+        lastPlaybackSaveAt = now
+        val queueRef = engine.queue
+        val queueChanged = queueRef !== lastSavedQueueRef
+        if (queueChanged) lastSavedQueueRef = queueRef
+        val index = engine.index
+        val position = engine.positionMs
+        val duration = engine.durationMs
+        val quality = engine.qualityLabel
+        val shuffle = engine.shuffle
+        val repeat = engine.repeatOne
+        scope.launch(Dispatchers.IO) {
+            if (queueChanged) saveSavedTracks(prefs, "playback_queue", queueRef.map { it.toSavedTrack() })
+            prefs.edit()
+                .putInt("playback_index", index)
+                .putLong("playback_position", position)
+                .putLong("playback_duration", duration)
+                .putString("playback_quality_label", quality)
+                .putBoolean("playback_shuffle", shuffle)
+                .putBoolean("playback_repeat_one", repeat)
+                .apply()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -4265,6 +4287,15 @@ fun ZYMusicApp() {
         var lastKey = ""
         var rankTrack: SavedTrack? = null
         var rankPendingSeconds = 0
+        var statsTrack: SavedTrack? = null
+        var statsPendingSeconds = 0
+        fun flushStatsSeconds() {
+            val track = statsTrack
+            val seconds = statsPendingSeconds
+            statsPendingSeconds = 0
+            if (track == null || seconds <= 0) return
+            scope.launch(Dispatchers.IO) { PlayStats.recordSeconds(prefs, track, seconds) }
+        }
         fun flushRankSeconds() {
             val track = rankTrack
             val seconds = rankPendingSeconds
@@ -4292,7 +4323,12 @@ fun ZYMusicApp() {
                 val elapsedSec = if (saved.key() == lastKey) {
                     ((nowMs - lastTickMs) / 1000L).toInt().coerceIn(0, 3600)
                 } else 1
-                if (elapsedSec > 0) PlayStats.recordSeconds(prefs, saved, elapsedSec)
+                if (statsTrack?.key() != saved.key()) {
+                    flushStatsSeconds()
+                    statsTrack = saved
+                }
+                if (elapsedSec > 0) statsPendingSeconds += elapsedSec
+                if (statsPendingSeconds >= 15) flushStatsSeconds()
                 if (rankTrack?.key() != saved.key()) {
                     flushRankSeconds()
                     rankTrack = saved
@@ -4302,7 +4338,9 @@ fun ZYMusicApp() {
                 lastKey = saved.key()
             } else {
                 flushRankSeconds()
+                flushStatsSeconds()
                 rankTrack = null
+                statsTrack = null
                 lastKey = ""
             }
             lastTickMs = nowMs

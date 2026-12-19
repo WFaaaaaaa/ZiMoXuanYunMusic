@@ -15,6 +15,9 @@ object AppLog {
     @Volatile private var enabled = false
     @Volatile private var appContext: Context? = null
     private var crashInstalled = false
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "zymusic-log-writer").apply { isDaemon = true }
+    }
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -51,20 +54,20 @@ object AppLog {
         return File(dir, "app.log")
     }
 
-    @Synchronized
     fun log(category: String, message: String) {
         val context = appContext ?: runCatching { AppContextHolder.context }.getOrNull() ?: return
         appContext = context.applicationContext
-        enabled = prefs(context).getBoolean("log_enabled", false)
         if (!enabled) return
-        runCatching {
-            val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.CHINA).format(Date())
-            val line = time + "|" + category + "|" + message.replace("\n", " / ") + "\n"
-            val f = file(context)
-            f.appendText(line)
-            if (f.length() > 512 * 1024) {
-                val lines = f.readLines()
-                f.writeText(lines.takeLast(800).joinToString("\n") + "\n")
+        val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.CHINA).format(Date())
+        val line = time + "|" + category + "|" + message.replace("\n", " / ") + "\n"
+        writer.execute {
+            runCatching {
+                val f = file(context)
+                f.appendText(line)
+                if (f.length() > 512 * 1024) {
+                    val lines = f.readLines()
+                    f.writeText(lines.takeLast(800).joinToString("\n") + "\n")
+                }
             }
         }
     }
