@@ -315,6 +315,7 @@ object Netease {
             }.getOrNull() ?: continue
             val json = runCatching { JSONObject(result.body.ifBlank { "{}" }) }.getOrNull() ?: continue
             val item = json.optJSONArray("data")?.optJSONObject(0) ?: continue
+            if (!item.isNull("freeTrialInfo") && item.optJSONObject("freeTrialInfo") != null) continue
             val url = item.optString("url")
             if (url.isNotBlank()) {
                 val actual = item.optString("level").ifBlank { candidate }
@@ -328,6 +329,7 @@ object Netease {
             )
         }.getOrNull() ?: return null
         val item = plain.optJSONArray("data")?.optJSONObject(0) ?: return null
+        if (!item.isNull("freeTrialInfo") && item.optJSONObject("freeTrialInfo") != null) return null
         val url = item.optString("url")
         return if (url.isBlank()) null else url to "standard"
     }

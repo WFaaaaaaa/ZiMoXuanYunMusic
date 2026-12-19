@@ -114,7 +114,7 @@ object Bilibili {
         return chosen.map { (cid, part, durationMs) ->
             NeteaseTrack(
                 id = 0L,
-                name = if (chosen.size > 1 && part.isNotBlank()) "$title · $part" else title,
+                name = if (parts.size > 1 && part.isNotBlank()) part else title,
                 artists = owner,
                 album = "哔哩哔哩",
                 coverUrl = cover,

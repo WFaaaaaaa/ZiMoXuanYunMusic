@@ -583,6 +583,22 @@ window.__zySecurityReady = function () {
         return params.entries.joinToString("&") { "${it.key}=${enc(it.value)}" }
     }
 
+
+    private fun douyinScanUrl(indexUrl: String, token: String): String {
+        if (token.isBlank()) return indexUrl
+        val base = indexUrl.ifBlank {
+            "https://bff-pc.qishui.com/ucenter_web/app/sdk-next?device_platform=PC" +
+                "&next_url=https%3A%2F%2Fbff-pc.qishui.com%2Fucenter_web%2Fapp%2Fsdk-next"
+        }
+        if (base.contains("uc_sdk=scan-auth")) return base
+        val fixed = base.replace(
+            "next_url=https%3A%2F%2Fbff-pc.qishui.com%2Fucenter&",
+            "next_url=https%3A%2F%2Fbff-pc.qishui.com%2Fucenter_web%2Fapp%2Fsdk-next&"
+        )
+        val sep = if (fixed.contains("?")) "&" else "?"
+        return fixed + sep + "qr_source_aid=386088&token=" + enc(token) + "&uc_sdk=scan-auth"
+    }
+
     private fun createQrNative(context: Context, trace: String): QrTicket? = runCatching {
         if (!::identity.isInitialized) identity = loadIdentity(context.applicationContext)
         val query = passportQuery(
@@ -627,7 +643,7 @@ window.__zySecurityReady = function () {
             scanUrl = qishuiUrl,
             frontier = false,
             trace = trace,
-            douyinScanUrl = passportUrl.ifBlank { qishuiUrl },
+            douyinScanUrl = douyinScanUrl(passportUrl, urlToken),
             seedCookies = cookies
         )
     }.getOrNull()
@@ -684,7 +700,7 @@ window.__zySecurityReady = function () {
         val scanUrl = "https://bff-pc.qishui.com/light/invoke/scan_login?token=${enc(scanToken)}" +
             "&os=Windows&computer_name=ZYMusic"
         val frontier = data.optString("is_frontier").lowercase() in listOf("true", "1")
-        return QrTicket(token, scanUrl, frontier, trace, douyinScanUrl = indexUrl.ifBlank { scanUrl })
+        return QrTicket(token, scanUrl, frontier, trace, douyinScanUrl = douyinScanUrl(indexUrl, scanToken))
     }
 
     private fun pickSessionCookie(raw: String): String? {

@@ -701,6 +701,10 @@ object QqMusic {
                 firstTip = info.optString("tips")
             }
             val purl = info.optString("purl")
+            if (purl.isNotBlank() && (info.optString("tips").contains("试听") || purl.contains("trial", true))) {
+                firstTip = "QQ 音乐当前只能试听，已切换内置音源"
+                continue
+            }
             if (purl.isNotBlank()) {
                 val label = candidates.getOrNull(i)?.second ?: "QQ音乐"
                 return QqPlayResult(if (purl.startsWith("http")) purl else sip + purl, "", label)
