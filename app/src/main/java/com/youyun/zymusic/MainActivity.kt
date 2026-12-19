@@ -5483,7 +5483,7 @@ fun HomeScreen(
                 }
             }
             Box {
-                HorizontalPager(state = bannerPagerState, modifier = Modifier.fillMaxWidth().height(150.dp)) { page ->
+                HorizontalPager(state = bannerPagerState, modifier = Modifier.fillMaxWidth().height(138.dp)) { page ->
                     if (page == 0) {
                         Box(
                             modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
@@ -5582,30 +5582,6 @@ fun HomeScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val entries = listOf(
-                    Triple(Icons.Filled.MusicNote, "全部歌曲", onLocal),
-                    Triple(Icons.Filled.Album, "专辑", onAlbums),
-                    Triple(Icons.Filled.Folder, "本地音乐", onLocal),
-                    Triple(Icons.Filled.Favorite, "我喜欢", onFavorites)
-                )
-                entries.forEach { (icon, label, action) ->
-                    Surface(
-                        color = ChipBg, shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.weight(1f).clickable { action() }
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(icon, contentDescription = label, tint = Ink, modifier = Modifier.size(28.dp))
-                            Spacer(Modifier.height(8.dp))
-                            Text(label, fontSize = 13.sp, color = Ink)
-                        }
-                    }
-                }
-            }
             Spacer(Modifier.height(4.dp))
         }
 
@@ -5613,7 +5589,7 @@ fun HomeScreen(
             item(key = "home-platform-filter") {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(top = 18.dp)
+                    modifier = Modifier.padding(top = 10.dp)
                 ) {
                     item {
                         HomeFilterChip("全部平台", platformFilter == "all") { platformFilter = "all" }
@@ -15615,7 +15591,7 @@ fun NowPlayingScreen(
                         Md3PlayerLayout()
                     } else {
                     val largeCoverSize = minOf(maxWidth, (maxHeight - 312.dp).coerceAtLeast(180.dp))
-                    val coverTop = (maxHeight - 306.dp - largeCoverSize).coerceAtLeast(8.dp)
+                    val coverTop = (maxHeight - 334.dp - largeCoverSize).coerceAtLeast(8.dp)
                     val density = androidx.compose.ui.platform.LocalDensity.current
                     val morphScale = (56f / largeCoverSize.value) * morph + (1f - morph)
                     val pauseFactor = 1f - (1f - pauseScale) * (1f - morph)
