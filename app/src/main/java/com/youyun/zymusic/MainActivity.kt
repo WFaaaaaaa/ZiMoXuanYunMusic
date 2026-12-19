@@ -1583,6 +1583,7 @@ class PlayerEngine {
     private var pendingBiliUrl: String? = null
     private var attemptId = 0
     private var attemptStartedAt = 0L
+    private var attemptRequestedAt = 0L
     private var attemptItem: QueueItem? = null
     private var attemptResumeMs = 0L
     private var attemptBuiltin: BuiltinPlayResult? = null
@@ -1922,6 +1923,7 @@ class PlayerEngine {
         attemptId++
         val attempt = attemptId
         attemptStartedAt = 0L
+        attemptRequestedAt = System.currentTimeMillis()
         attemptItem = item
         attemptResumeMs = resumePositionMs
         attemptBuiltin = null
@@ -1941,7 +1943,12 @@ class PlayerEngine {
             delay(5000)
             if (attempt == attemptId && !started && !failureReported) {
                 val actuallyPlaying = runCatching { player?.isPlaying == true }.getOrDefault(false)
-                if (!actuallyPlaying) handlePlaybackFailure(attempt)
+                if (!actuallyPlaying) {
+                    AppLog.event(AppLog.PLAY, "playback_timeout", "title" to currentTitle,
+                        "qualityLabel" to qualityLabel, "timeoutMs" to 5000,
+                        "totalElapsedMs" to (System.currentTimeMillis() - attemptRequestedAt))
+                    handlePlaybackFailure(attempt)
+                }
             }
         }
     }
@@ -2050,7 +2057,11 @@ class PlayerEngine {
         if (i !in queue.indices) return
         val item = queue[i]
         if (resumePositionMs <= 0L) {
-            AppLog.log(AppLog.PLAY, "播放 " + item.title + " - " + item.artist + "（" + item.source + "）")
+            AppLog.event(AppLog.PLAY, "play_request", "title" to item.title,
+                "artist" to item.artist, "source" to item.source, "playSource" to playSource,
+                "neteaseId" to item.neteaseId, "qqMid" to item.qqMid,
+                "extraId" to item.extraId, "local" to (item.localUri != null),
+                "queueIndex" to i, "queueSize" to queue.size)
         }
         runCatching {
             val ctx = AppContextHolder.context
@@ -2258,6 +2269,12 @@ class PlayerEngine {
             }
             onFailure("播放失败：" + parts.filter { it.isNotBlank() }.joinToString("；"))
         }
+        AppLog.event(AppLog.PLAY, "url_resolved", "platform" to platform,
+            "songId" to songId, "playSource" to playSource,
+            "tried" to attemptTried.joinToString(","), "qualityLabel" to qualityLabel,
+            "success" to (url != null), "officialError" to officialError,
+            "builtinError" to builtinError, "pluginError" to pluginError,
+            "elapsedMs" to (System.currentTimeMillis() - attemptRequestedAt))
         return url
     }
 
@@ -2327,6 +2344,11 @@ class PlayerEngine {
                         startedAttempt = attempt
                         pendingError = null
                         playing = true
+                        AppLog.event(AppLog.PLAY, "playback_ready",
+                            "title" to currentTitle, "qualityLabel" to qualityLabel,
+                            "durationMs" to durationMs, "resumeMs" to resumePositionMs,
+                            "prepareElapsedMs" to (System.currentTimeMillis() - attemptStartedAt),
+                            "totalElapsedMs" to (System.currentTimeMillis() - attemptRequestedAt))
                         updateMediaService()
                     } else if (state == Player.STATE_ENDED) {
                         if (repeatOne) playAt(index) else next()
@@ -2334,6 +2356,11 @@ class PlayerEngine {
                 }
                 override fun onPlayerError(error: PlaybackException) {
                     if (attempt != attemptId) return
+                    AppLog.error(AppLog.PLAY, "player_error", error,
+                        "title" to currentTitle, "qualityLabel" to qualityLabel,
+                        "errorCode" to error.errorCode, "errorCodeName" to error.errorCodeName,
+                        "started" to started,
+                        "elapsedMs" to (System.currentTimeMillis() - attemptRequestedAt))
                     if (started || mp.isPlaying) {
                         started = true
                         pendingError = null
@@ -2363,7 +2390,10 @@ class PlayerEngine {
             mp.prepare()
             mp.playWhenReady = true
             armPlaybackTimeout(attempt)
-        }.onFailure {
+        }.onFailure { error ->
+            AppLog.error(AppLog.PLAY, "player_start_failed", error,
+                "title" to currentTitle,
+                "elapsedMs" to (System.currentTimeMillis() - attemptRequestedAt))
             recordPendingError(attempt, "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
         }
     }
@@ -2801,7 +2831,12 @@ class MainActivity : ComponentActivity() {
         handleAuthIntent(intent)
         AppContextHolder.context = applicationContext
         AppLog.init(this)
-        AppLog.log(AppLog.SYSTEM, "应用启动")
+        AppLog.event(AppLog.SYSTEM, "app_start",
+            "android" to android.os.Build.VERSION.SDK_INT,
+            "device" to android.os.Build.MODEL,
+            "versionCode" to runCatching {
+                packageManager.getPackageInfo(packageName, 0).longVersionCode
+            }.getOrDefault(-1L))
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
@@ -3057,8 +3092,10 @@ fun ZYMusicApp() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var toast by remember { mutableStateOf("") }
     LaunchedEffect(toast) {
-        if (toast.contains("登录")) AppLog.log(AppLog.LOGIN, toast)
-        else if (toast.contains("播放失败") || toast.contains("拿不到")) AppLog.log(AppLog.PLAY, toast)
+        if (toast.contains("登录")) AppLog.event(AppLog.LOGIN, "login_result",
+            "success" to toast.contains("成功"), "message" to toast)
+        else if (toast.contains("播放失败") || toast.contains("拿不到"))
+            AppLog.event(AppLog.PLAY, "play_failure_toast", "message" to toast)
     }
     val routeStack = remember { mutableStateListOf<AppRoute>() }
 
@@ -10327,7 +10364,7 @@ fun SettingsScreen(
                                 AppLog.setEnabled(context, value)
                                 logTick++
                             }
-                            Text("默认关闭，关闭时不记录任何日志。开启后记录登录、播放、崩溃和系统日志，只保存在本机。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                            Text("默认关闭，关闭时不记录任何日志。开启后记录结构化诊断日志（时间、类别、取链档位与返回码、试听判定、起播耗时、失败原因、登录状态码、崩溃堆栈），只保存在本机。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
                             Spacer(Modifier.height(12.dp))
                         }
                     }
@@ -15454,17 +15491,17 @@ private fun buildLyricShareImage(
     textPaint.textSize = 58f
     canvas.drawText("ZYMusic", 72f, 130f, textPaint)
     val fontSize = when {
-        lines.size <= 2 -> 72f
-        lines.size <= 4 -> 62f
-        lines.size <= 6 -> 52f
-        else -> 44f
+        lines.size <= 2 -> 82f
+        lines.size <= 4 -> 72f
+        lines.size <= 6 -> 60f
+        else -> 52f
     }
     textPaint.textSize = fontSize
     var y = 300f
     val maxY = height - 330f
     lines.forEachIndexed { index, line ->
         if (y > maxY) return@forEachIndexed
-        textPaint.alpha = if (index == highlightIndex) 255 else 140
+        textPaint.alpha = if (index == highlightIndex) 255 else 95
         val layout = android.text.StaticLayout.Builder
             .obtain(line, 0, line.length, textPaint, width - 168)
             .setLineSpacing(10f, 1.12f)
@@ -17318,13 +17355,6 @@ fun NowPlayingScreen(
                         .padding(horizontal = 16.dp, vertical = 18.dp)
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-                        Text(
-                            if (lyricSelected.isEmpty()) "点歌词选择要分享的句子"
-                            else lyricSelected.sorted().mapNotNull { lyrics.getOrNull(it)?.text }.joinToString(" / "),
-                            color = Color.White, fontSize = 13.sp, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("已选 " + lyricSelected.size + " 句 · 最多 8 句",
                                 color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,

@@ -300,6 +300,11 @@ object Bilibili {
         val root = runCatching { JSONObject(body) }.getOrNull()
             ?: return QrState.Failed("哔哩哔哩登录轮询失败")
         val data = root.optJSONObject("data") ?: return QrState.Failed(root.optString("message").ifBlank { "哔哩哔哩登录失败" })
+        if (data.optInt("code", -1) !in listOf(86090, 86101)) {
+            AppLog.event(AppLog.LOGIN, "qr_poll", "platform" to "bilibili",
+                "http" to code, "code" to data.optInt("code", -1),
+                "message" to data.optString("message"))
+        }
         return when (data.optInt("code", -1)) {
             0 -> {
                 val cookie = setCookies.distinctBy { it.substringBefore("=") }.joinToString("; ")

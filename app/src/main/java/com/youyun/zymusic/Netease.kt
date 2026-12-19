@@ -85,7 +85,7 @@ object Netease {
         return map
     }
 
-    private data class HttpResult(val body: String, val setCookies: List<String>)
+    private data class HttpResult(val body: String, val setCookies: List<String>, val code: Int = 0)
 
     private fun postForm(url: String, form: Map<String, String>, headers: Map<String, String>): HttpResult {
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -99,7 +99,8 @@ object Netease {
             "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}"
         }
         OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
-        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        val httpCode = conn.responseCode
+        val stream = if (httpCode in 200..299) conn.inputStream else conn.errorStream
         val text = stream?.let {
             BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
         }.orEmpty()
@@ -113,7 +114,7 @@ object Netease {
             i++
         }
         conn.disconnect()
-        return HttpResult(text, cookies)
+        return HttpResult(text, cookies, httpCode)
     }
 
     private fun getJson(url: String, cookie: String?): JSONObject {
@@ -195,6 +196,11 @@ object Netease {
         val payload = JSONObject().put("key", key).put("type", 3)
         val result = eapiPost("/api/login/qrcode/client/login", payload)
         val json = JSONObject(result.body.ifBlank { "{}" })
+        if (json.optInt("code") !in listOf(801, 802)) {
+            AppLog.event(AppLog.LOGIN, "qr_poll", "platform" to "netease",
+                "http" to result.code, "code" to json.optInt("code"),
+                "message" to json.optString("message"))
+        }
         return when (json.optInt("code")) {
             800 -> QrState.Expired
             801 -> QrState.Waiting
@@ -334,6 +340,9 @@ object Netease {
     )
 
     fun fetchSongUrl(songId: Long, cookie: String?, level: String = "exhigh"): Pair<String, String>? {
+        val fetchStartedAt = System.currentTimeMillis()
+        AppLog.event(AppLog.PLAY, "url_fetch_start", "platform" to "netease",
+            "songId" to songId, "requestedLevel" to level, "loggedIn" to !cookie.isNullOrBlank())
         var trialUrl: String? = null
         val start = qualityLevels.indexOfFirst { it.first == level }.takeIf { it >= 0 } ?: 5
         val candidates = qualityLevels.drop(start)
@@ -347,17 +356,29 @@ object Netease {
                         .put("level", candidate)
                         .put("encodeType", if (candidate == "sky") "mp3" else "flac")
                     if (candidate == "sky") payload.put("immerseType", "c51")
+                    val candidateStartedAt = System.currentTimeMillis()
                     val result = runCatching {
                         eapiPost("/api/song/enhance/player/url/v1", payload, cookie, androidClient = true)
-                    }.getOrNull() ?: return@submit Triple(index, "", "")
-                    val json = runCatching { JSONObject(result.body.ifBlank { "{}" }) }.getOrNull()
-                        ?: return@submit Triple(index, "", "")
-                    val item = json.optJSONArray("data")?.optJSONObject(0) ?: return@submit Triple(index, "", "")
-                    val url = item.optString("url")
-                    if (url.isBlank()) return@submit Triple(index, "", "")
-                    if (!item.isNull("freeTrialInfo") && item.optJSONObject("freeTrialInfo") != null) {
-                        return@submit Triple(index, url, "trial")
+                    }.getOrElse { error ->
+                        AppLog.error(AppLog.PLAY, "url_candidate_failed", error,
+                            "platform" to "netease", "songId" to songId, "level" to candidate,
+                            "elapsedMs" to (System.currentTimeMillis() - candidateStartedAt))
+                        return@submit Triple(index, "", "")
                     }
+                    val json = runCatching { JSONObject(result.body.ifBlank { "{}" }) }.getOrNull()
+                    val item = json?.optJSONArray("data")?.optJSONObject(0)
+                    val url = item?.optString("url").orEmpty()
+                    val trial = item != null && !item.isNull("freeTrialInfo") &&
+                        item.optJSONObject("freeTrialInfo") != null
+                    AppLog.event(AppLog.PLAY, "url_candidate", "platform" to "netease",
+                        "songId" to songId, "level" to candidate, "http" to result.code,
+                        "code" to (json?.optInt("code") ?: -1),
+                        "actualLevel" to item?.optString("level").orEmpty(),
+                        "fee" to (item?.optInt("fee", -1) ?: -1),
+                        "trial" to trial, "hasUrl" to url.isNotBlank(),
+                        "elapsedMs" to (System.currentTimeMillis() - candidateStartedAt))
+                    if (item == null || url.isBlank()) return@submit Triple(index, "", "")
+                    if (trial) return@submit Triple(index, url, "trial")
                     Triple(index, url, item.optString("level").ifBlank { candidate })
                 }
             }
@@ -375,6 +396,10 @@ object Netease {
                 }
                 val best = bestComplete
                 if (best != null && (0 until best.first).all { it in finishedIndexes }) {
+                    AppLog.event(AppLog.PLAY, "url_fetch_done", "platform" to "netease",
+                        "songId" to songId, "requestedLevel" to level,
+                        "chosenLevel" to best.third, "trial" to false,
+                        "elapsedMs" to (System.currentTimeMillis() - fetchStartedAt))
                     return best.second to best.third
                 }
             }
@@ -389,7 +414,12 @@ object Netease {
         }.getOrNull() ?: return trialUrl?.let { it to "trial" }
         val item = plain.optJSONArray("data")?.optJSONObject(0) ?: return trialUrl?.let { it to "trial" }
         val url = item.optString("url")
-        if (!item.isNull("freeTrialInfo") && item.optJSONObject("freeTrialInfo") != null) {
+        val plainTrial = !item.isNull("freeTrialInfo") && item.optJSONObject("freeTrialInfo") != null
+        AppLog.event(AppLog.PLAY, "url_fallback_plain", "platform" to "netease",
+            "songId" to songId, "code" to plain.optInt("code"), "trial" to plainTrial,
+            "hasUrl" to url.isNotBlank(),
+            "elapsedMs" to (System.currentTimeMillis() - fetchStartedAt))
+        if (plainTrial) {
             val fallback = trialUrl ?: url.takeIf { it.isNotBlank() }
             return fallback?.let { it to "trial" }
         }

@@ -157,7 +157,15 @@ object QqMusic {
         }.getOrElse { return QqQrState.Failed("QQ 登录轮询失败：${it.message}") }
         mergeCookies(ticket.cookies, resp.setCookies)
         val values = Regex("'([^']*)'").findAll(resp.body).map { it.groupValues[1] }.toList()
-        if (values.size < 5) return QqQrState.Failed("QQ 登录状态返回格式异常")
+        if (values.size < 5) {
+            AppLog.event(AppLog.LOGIN, "qr_poll", "platform" to "qq",
+                "http" to resp.code, "code" to "format_error")
+            return QqQrState.Failed("QQ 登录状态返回格式异常")
+        }
+        if (values[0] !in listOf("66", "67")) {
+            AppLog.event(AppLog.LOGIN, "qr_poll", "platform" to "qq",
+                "http" to resp.code, "code" to values[0], "message" to values[4])
+        }
         return when (values[0]) {
             "65" -> QqQrState.Expired
             "66" -> QqQrState.Waiting
@@ -610,6 +618,7 @@ object QqMusic {
     }
 
     fun fetchSongUrl(mid: String, mediaMid: String, cookie: String?, preferQuality: String = "qqflac"): QqPlayResult {
+        val fetchStartedAt = System.currentTimeMillis()
         if (mid.isBlank()) return QqPlayResult(null, "QQ 音乐缺少歌曲标识")
         val uin = normalizedUin(cookie)
         val key = musicKey(cookie)
@@ -677,12 +686,20 @@ object QqMusic {
         )
         val safe = safeCookie(cookie)
         if (safe.isNotBlank()) headers["Cookie"] = safe
+        AppLog.event(AppLog.PLAY, "url_fetch_start", "platform" to "qq",
+            "songId" to mid, "requestedLevel" to preferQuality, "loggedIn" to loggedIn,
+            "candidates" to candidates.joinToString(",") { it.second })
         val resp = runCatching {
             request(
                 "https://u.y.qq.com/cgi-bin/musicu.fcg", method = "POST", body = payload,
                 contentType = "application/x-www-form-urlencoded", headers = headers
             )
-        }.getOrElse { return QqPlayResult(null, "QQ 音乐播放地址请求失败：${it.message}") }
+        }.getOrElse { error ->
+            AppLog.error(AppLog.PLAY, "url_fetch_failed", error, "platform" to "qq",
+                "songId" to mid, "requestedLevel" to preferQuality,
+                "elapsedMs" to (System.currentTimeMillis() - fetchStartedAt))
+            return QqPlayResult(null, "QQ 音乐播放地址请求失败：${error.message}")
+        }
         val root = runCatching { JSONObject(resp.body) }.getOrNull()
             ?: return QqPlayResult(null, "QQ 音乐播放接口返回格式异常（HTTP ${resp.code}）")
         val req = root.optJSONObject("req_0") ?: root.optJSONObject("req")
@@ -702,13 +719,25 @@ object QqMusic {
                 firstTip = info.optString("tips")
             }
             val purl = info.optString("purl")
-            if (purl.isNotBlank() && (info.optString("tips").contains("试听") || purl.contains("trial", true))) {
+            val candidateTrial = purl.isNotBlank() &&
+                (info.optString("tips").contains("试听") || purl.contains("trial", true))
+            AppLog.event(AppLog.PLAY, "url_candidate", "platform" to "qq",
+                "songId" to mid, "level" to (candidates.getOrNull(i)?.second ?: i.toString()),
+                "http" to resp.code, "result" to info.optInt("result", -1),
+                "tips" to info.optString("tips"), "trial" to candidateTrial,
+                "hasUrl" to purl.isNotBlank(),
+                "elapsedMs" to (System.currentTimeMillis() - fetchStartedAt))
+            if (candidateTrial) {
                 firstTip = "QQ 音乐当前只能试听，已切换内置音源"
                 if (trialUrl == null) trialUrl = if (purl.startsWith("http")) purl else sip + purl
                 continue
             }
             if (purl.isNotBlank()) {
                 val label = candidates.getOrNull(i)?.second ?: "QQ音乐"
+                AppLog.event(AppLog.PLAY, "url_fetch_done", "platform" to "qq",
+                    "songId" to mid, "requestedLevel" to preferQuality,
+                    "chosenLevel" to label, "trial" to false,
+                    "elapsedMs" to (System.currentTimeMillis() - fetchStartedAt))
                 return QqPlayResult(if (purl.startsWith("http")) purl else sip + purl, "", label)
             }
         }
@@ -718,6 +747,10 @@ object QqMusic {
             firstResult == 104003 -> "这首歌需要绿钻会员或受版权限制（result=104003）"
             else -> "QQ 音乐没有返回播放地址（retcode=${data.optInt("retcode")}，result=$firstResult）"
         }
+        AppLog.event(AppLog.PLAY, "url_fetch_done", "platform" to "qq",
+            "songId" to mid, "requestedLevel" to preferQuality, "chosenLevel" to "none",
+            "trial" to (trialUrl != null), "reason" to reason,
+            "elapsedMs" to (System.currentTimeMillis() - fetchStartedAt))
         return QqPlayResult(null, "QQ 音乐无法播放：$reason", trialUrl = trialUrl)
     }
 
