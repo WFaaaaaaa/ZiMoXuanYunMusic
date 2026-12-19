@@ -118,6 +118,8 @@ import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Email
@@ -1584,13 +1586,6 @@ class PlayerEngine {
     private var attemptItem: QueueItem? = null
     private var attemptResumeMs = 0L
     private var attemptBuiltin: BuiltinPlayResult? = null
-    private data class PreloadedUrl(
-        val url: String, val quality: String, val kind: String,
-        val builtin: BuiltinPlayResult? = null, val soda: SodaStream? = null,
-        val bili: Boolean = false, val at: Long = System.currentTimeMillis()
-    )
-    private val preloadCache = mutableMapOf<String, PreloadedUrl>()
-    private var preloadJob: kotlinx.coroutines.Job? = null
     private val attemptTried = mutableSetOf<String>()
     private var fallbackInProgress = false
     private var pendingError: String? = null
@@ -1600,13 +1595,6 @@ class PlayerEngine {
     var onNeedUrl: (suspend (Long) -> Pair<String, String>?)? = null
     var onNeedQqUrl: (suspend (String, String) -> QqPlayResult?)? = null
     var playSource: String = "official"
-        set(value) {
-            if (field != value) {
-                field = value
-                preloadCache.clear()
-                BuiltinSource.clearCaches()
-            }
-        }
     var onNeedPluginUrl: (suspend (QueueItem) -> LxPlayResult?)? = null
     var resumeAfterInterrupt: Boolean = true
     var simultaneousPlay: Boolean = false
@@ -1982,7 +1970,6 @@ class PlayerEngine {
     private fun handlePlaybackFailure(attempt: Int) {
         if (attempt != attemptId || started || failureReported || fallbackInProgress) return
         val item = attemptItem
-        if (item != null) preloadCache.remove(preloadKey(item))
         if (item == null || item.localUri != null) {
             failureReported = true
             playing = false
@@ -2097,29 +2084,12 @@ class PlayerEngine {
             requestFocus()
             WebPlayer.play(AppContextHolder.context, item.source, item.extraId, resumePositionMs)
             updateMediaService()
-            preloadNext(i)
             return
         }
         scope?.launch {
             var failureMessage: String? = null
-            val preloaded = takePreloaded(item)
             val source: Any? = when {
                 item.localUri != null -> item.localUri
-                preloaded != null -> {
-                    if (attempt == attemptId) {
-                        qualityLabel = preloaded.quality
-                        attemptBuiltin = preloaded.builtin
-                        pendingSoda = preloaded.soda
-                        pendingBiliUrl = if (preloaded.bili) preloaded.url else null
-                        attemptTried.add(preloaded.kind)
-                        if (preloaded.kind == "official" || preloaded.kind == "trial") {
-                            attemptOfficialUrl = preloaded.url
-                            if (preloaded.kind == "trial") attemptPreviewChecked = true
-                        }
-                        if (preloaded.builtin?.kind == "backup") attemptTried.add("backup")
-                    }
-                    preloaded.url
-                }
                 item.qqMid.isNotBlank() || item.neteaseId != null || item.extraId.isNotBlank() ->
                     resolvePlayUrl(item, attempt) { failureMessage = it }
                 else -> {
@@ -2149,109 +2119,8 @@ class PlayerEngine {
                 positionMs = resumePositionMs.coerceAtLeast(0)
                 if (resumePositionMs <= 0) durationMs = 0
                 startPlayer(source, attempt, resumePositionMs)
-                preloadNext(i)
             }
         }
-    }
-
-    private fun preloadKey(item: QueueItem): String {
-        val prefs = runCatching { AppContextHolder.context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }.getOrNull()
-        return listOf(item.source, item.neteaseId?.toString().orEmpty(), item.qqMid, item.extraId,
-            item.title, item.artist, playSource,
-            prefs?.getString("netease_quality", "").orEmpty(),
-            prefs?.getString("qq_quality", "").orEmpty(),
-            prefs?.getString("plugin_quality", "").orEmpty(),
-            gdBr().toString()).joinToString("|")
-    }
-
-    private fun takePreloaded(item: QueueItem): PreloadedUrl? {
-        val key = preloadKey(item)
-        val hit = preloadCache[key] ?: return null
-        if (System.currentTimeMillis() - hit.at >= 10 * 60_000L) {
-            preloadCache.remove(key)
-            return null
-        }
-        return hit
-    }
-
-    private fun preloadNext(fromIndex: Int) {
-        if (queue.size < 2 || shuffle || repeatOne) return
-        preloadJob?.cancel()
-        preloadJob = scope?.launch(Dispatchers.IO) {
-            for (offset in 1..10) {
-                if (offset >= queue.size) break
-                val nextItem = queue.getOrNull((fromIndex + offset) % queue.size) ?: continue
-                if (nextItem.localUri != null || nextItem.source in listOf("apple", "youtube", "spotify")) continue
-                val key = preloadKey(nextItem)
-                val cached = preloadCache[key]
-                if (cached != null && System.currentTimeMillis() - cached.at < 10 * 60_000L) continue
-                val resolved = runCatching { resolvePreload(nextItem) }.getOrNull() ?: continue
-                if (queue.any { preloadKey(it) == key }) preloadCache[key] = resolved
-            }
-            val now = System.currentTimeMillis()
-            preloadCache.entries.removeAll { now - it.value.at >= 10 * 60_000L }
-        }
-    }
-
-    private suspend fun resolvePreload(item: QueueItem): PreloadedUrl? {
-        val (platform, songId) = platformAndId(item)
-        var trial: PreloadedUrl? = null
-        suspend fun official(): PreloadedUrl? {
-            when (platform) {
-                "bilibili" -> {
-                    val result = Bilibili.playUrl(item.extraId)
-                    if (!result.first.isNullOrBlank()) return PreloadedUrl(result.first!!, result.second, "official", bili = true)
-                }
-                "soda" -> {
-                    val result = Platforms.sodaResolve(item.extraId)
-                    val stream = result.first ?: return null
-                    if (stream.preview) {
-                        trial = PreloadedUrl(stream.url, "试听", "trial", soda = stream)
-                        return null
-                    }
-                    return PreloadedUrl(stream.url, result.second, "official", soda = stream)
-                }
-                "kugou", "kuwo" -> {
-                    val result = if (platform == "kuwo") Platforms.kuwoPlayUrl(item.extraId)
-                        else Platforms.kugouPlayUrl(item.extraId)
-                    if (!result.first.isNullOrBlank()) return PreloadedUrl(result.first!!, result.second, "official")
-                }
-                "qq" -> {
-                    val result = onNeedQqUrl?.invoke(item.qqMid, item.qqMediaMid)
-                    if (!result?.url.isNullOrBlank()) return PreloadedUrl(result!!.url!!, result.qualityLabel, "official")
-                    if (!result?.trialUrl.isNullOrBlank()) trial = PreloadedUrl(result!!.trialUrl!!, "试听", "trial")
-                }
-                else -> {
-                    val id = item.neteaseId ?: return null
-                    val resolved = onNeedUrl?.invoke(id)
-                    if (!resolved?.first.isNullOrBlank()) {
-                        if (resolved!!.second == "trial") {
-                            trial = PreloadedUrl(resolved.first, "试听", "trial")
-                        } else {
-                            val label = Netease.qualityLevels.firstOrNull { it.first == resolved.second }?.second.orEmpty()
-                            return PreloadedUrl(resolved.first, label, "official")
-                        }
-                    }
-                }
-            }
-            return null
-        }
-        suspend fun builtin(): PreloadedUrl? {
-            val result = BuiltinSource.fetchSongUrl(platform, songId, item.title, item.artist, item.album, gdBr())
-            val url = result.url
-            return if (url.isNullOrBlank()) null else PreloadedUrl(url, result.qualityLabel, "builtin", builtin = result)
-        }
-        suspend fun plugin(): PreloadedUrl? {
-            val result = onNeedPluginUrl?.invoke(item)
-            val url = result?.url
-            return if (url.isNullOrBlank()) null
-                else PreloadedUrl(url, result.qualityLabel.ifBlank { "插件" }, "plugin")
-        }
-        return when (playSource) {
-            "plugin" -> plugin() ?: official() ?: builtin()
-            "builtin" -> builtin() ?: official() ?: plugin()
-            else -> official() ?: builtin() ?: plugin()
-        } ?: trial
     }
 
     private suspend fun resolvePlayUrl(item: QueueItem, attempt: Int, excludeBuiltin: Boolean = false, onFailure: (String) -> Unit): String? {
@@ -2392,20 +2261,6 @@ class PlayerEngine {
     @androidx.media3.common.util.UnstableApi
     private fun startPlayer(source: Any, attempt: Int, resumePositionMs: Long = 0L) {
         if (attempt != attemptId) return
-        val cacheItem = attemptItem
-        val cacheUrl = source as? String
-        if (cacheItem != null && cacheItem.localUri == null && !cacheUrl.isNullOrBlank() && cacheUrl.startsWith("http")) {
-            val kind = when {
-                attemptBuiltin != null -> "builtin"
-                qualityLabel == "试听" -> "trial"
-                else -> "official"
-            }
-            preloadCache[preloadKey(cacheItem)] = PreloadedUrl(
-                cacheUrl, qualityLabel, kind,
-                builtin = attemptBuiltin, soda = pendingSoda,
-                bili = pendingBiliUrl == cacheUrl
-            )
-        }
         if (webSource.isNotBlank()) {
             WebPlayer.stop()
             webSource = ""
@@ -3153,6 +3008,7 @@ private sealed class AppRoute(val key: String) {
     data class Search(val initialTab: Int) : AppRoute("search-$initialTab-${System.nanoTime()}")
     object Player : AppRoute("player")
     object Stats : AppRoute("stats")
+    object Rank : AppRoute("rank")
     object Downloads : AppRoute("downloads")
     object UserCenter : AppRoute("user-center")
 }
@@ -3730,6 +3586,19 @@ fun ZYMusicApp() {
         engine.onTrackStarted = { item ->
             val saved = item.toSavedTrack()
             PlayStats.recordPlay(prefs, saved)
+            val rankToken = prefs.getString("zy_token", "") ?: ""
+            if (rankToken.isNotBlank() && saved.localUri.isBlank()) {
+                scope.launch {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            zyApiJson("rank/report", rankToken, JSONObject()
+                                .put("key", saved.key()).put("title", saved.title)
+                                .put("artist", saved.artist).put("cover", saved.coverUrl)
+                                .put("source", saved.source).put("plays", 1).put("seconds", 0))
+                        }
+                    }
+                }
+            }
             recentTracks.removeAll { it.key() == saved.key() }
             recentTracks.add(0, saved)
             while (recentTracks.size > 50) recentTracks.removeAt(recentTracks.lastIndex)
@@ -3779,6 +3648,26 @@ fun ZYMusicApp() {
     LaunchedEffect(Unit) {
         var lastTickMs = android.os.SystemClock.elapsedRealtime()
         var lastKey = ""
+        var rankTrack: SavedTrack? = null
+        var rankPendingSeconds = 0
+        fun flushRankSeconds() {
+            val track = rankTrack
+            val seconds = rankPendingSeconds
+            rankPendingSeconds = 0
+            if (track == null || seconds <= 0 || track.localUri.isNotBlank()) return
+            val rankToken = prefs.getString("zy_token", "") ?: ""
+            if (rankToken.isBlank()) return
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        zyApiJson("rank/report", rankToken, JSONObject()
+                            .put("key", track.key()).put("title", track.title)
+                            .put("artist", track.artist).put("cover", track.coverUrl)
+                            .put("source", track.source).put("plays", 0).put("seconds", seconds))
+                    }
+                }
+            }
+        }
         while (true) {
             delay(1000)
             val nowMs = android.os.SystemClock.elapsedRealtime()
@@ -3789,8 +3678,16 @@ fun ZYMusicApp() {
                     ((nowMs - lastTickMs) / 1000L).toInt().coerceIn(0, 3600)
                 } else 1
                 if (elapsedSec > 0) PlayStats.recordSeconds(prefs, saved, elapsedSec)
+                if (rankTrack?.key() != saved.key()) {
+                    flushRankSeconds()
+                    rankTrack = saved
+                }
+                rankPendingSeconds += elapsedSec
+                if (rankPendingSeconds >= 30) flushRankSeconds()
                 lastKey = saved.key()
             } else {
+                flushRankSeconds()
+                rankTrack = null
                 lastKey = ""
             }
             lastTickMs = nowMs
@@ -4039,6 +3936,7 @@ fun ZYMusicApp() {
                             onSettings = { push(AppRoute.Settings()) },
                             onPlaylists = { tab = 1 },
                             onStats = { push(AppRoute.Stats) },
+                            onRank = { push(AppRoute.Rank) },
                             onDownloads = { push(AppRoute.Downloads) },
                             onToast = { toast = it }
                         )
@@ -4403,6 +4301,7 @@ fun ZYMusicApp() {
                             }
                         )
                         AppRoute.Stats -> PlayStatsScreen(onBack = { popRoute() })
+                        AppRoute.Rank -> PlayRankScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it })
                         AppRoute.Downloads -> DownloadManagerScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it })
                         AppRoute.UserCenter -> UserCenterScreen(
                             zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyCreated = zyCreated, zyToken = zyToken, zyPro = zyPro,
@@ -8585,6 +8484,7 @@ fun MineScreen(
     onSettings: () -> Unit,
     onPlaylists: () -> Unit,
     onStats: () -> Unit = {},
+    onRank: () -> Unit = {},
     onDownloads: () -> Unit = {},
     onToast: (String) -> Unit
 ) {
@@ -8712,6 +8612,30 @@ fun MineScreen(
                         Text("播放统计", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
                         Spacer(Modifier.height(3.dp))
                         Text("聆听时长、时光藏馆与常听排行", color = Muted, fontSize = 13.sp)
+                    }
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                color = CardBg, shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth().clickable { onRank() }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.EmojiEvents, contentDescription = "播放排行", tint = VinylOrange, modifier = Modifier.size(23.dp))
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("播放排行", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Spacer(Modifier.height(3.dp))
+                        Text("每日、每周、每月与总榜，每 3 分钟刷新", color = Muted, fontSize = 13.sp)
                     }
                     Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                 }
@@ -9692,6 +9616,181 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+
+private data class RankItem(val key: String, val title: String, val artist: String, val cover: String, val source: String, val plays: Int, val seconds: Long)
+
+@Composable
+fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -> Unit = {}) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    var period by remember { mutableStateOf("day") }
+    var metric by remember { mutableStateOf("plays") }
+    var items by remember { mutableStateOf<List<RankItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var localFallback by remember { mutableStateOf(false) }
+    var updatedAt by remember { mutableStateOf("") }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(period, metric, refreshTick) {
+        while (true) {
+            loading = items.isEmpty()
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    zyApiJson("rank/list&period=" + period + "&metric=" + metric + "&limit=50")
+                }
+            }
+            val json = result.getOrNull()
+            if (json != null) {
+                val arr = json.optJSONArray("items")
+                val list = mutableListOf<RankItem>()
+                if (arr != null) for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    list += RankItem(o.optString("key"), o.optString("title"), o.optString("artist"),
+                        o.optString("cover"), o.optString("source"), o.optInt("plays"), o.optLong("seconds"))
+                }
+                items = list
+                localFallback = false
+                updatedAt = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+            } else {
+                val summary = runCatching { PlayStats.summary(prefs) }.getOrNull()
+                val songs = summary?.songs.orEmpty()
+                items = (if (metric == "seconds") songs.sortedByDescending { it.seconds } else songs.sortedByDescending { it.plays })
+                    .take(50).map { RankItem("", it.title, it.artist, it.cover, "", it.plays, it.seconds) }
+                localFallback = true
+            }
+            loading = false
+            kotlinx.coroutines.delay(180000)
+        }
+    }
+    fun playItem(item: RankItem) {
+        val track = when {
+            item.key.startsWith("n:") -> SavedTrack(item.title, item.artist,
+                neteaseId = item.key.removePrefix("n:").toLongOrNull(), coverUrl = item.cover, source = "netease")
+            item.key.startsWith("q:") -> SavedTrack(item.title, item.artist,
+                coverUrl = item.cover, qqMid = item.key.removePrefix("q:"), source = "qq")
+            item.key.contains(":") -> SavedTrack(item.title, item.artist, coverUrl = item.cover,
+                source = item.key.substringBefore(":"), extraId = item.key.substringAfter(":"))
+            else -> null
+        }
+        if (track == null || (track.neteaseId == null && track.qqMid.isBlank() && track.extraId.isBlank())) {
+            onToast("这首歌暂时不能直接播放")
+            return
+        }
+        engine.playQueue(listOf(track.toQueueItem()), 0)
+    }
+    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
+            item {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) {
+                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("播放排行", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Text(
+                            if (localFallback) "服务器排行暂未连接，显示本机总排行" else "全站排行，每 3 分钟自动刷新" + if (updatedAt.isNotBlank()) " · 更新于 " + updatedAt else "",
+                            color = Muted, fontSize = 12.sp
+                        )
+                    }
+                    IconButton(onClick = { refreshTick++ }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "刷新排行", tint = Ink)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("day" to "每日", "week" to "每周", "month" to "每月", "all" to "总榜").forEach { (value, label) ->
+                        val selected = period == value
+                        Surface(
+                            color = if (selected) VinylOrange else ChipBg,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.weight(1f).clickable { period = value }
+                        ) {
+                            Text(label, color = if (selected) Color.White else Ink, fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 9.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("plays" to "播放次数榜", "seconds" to "播放时长榜").forEach { (value, label) ->
+                        val selected = metric == value
+                        Surface(
+                            color = if (selected) SoftBlue else CardBg,
+                            shape = RoundedCornerShape(16.dp),
+                            border = if (selected) BorderStroke(1.5.dp, VinylOrange) else BorderStroke(1.dp, Muted.copy(alpha = 0.14f)),
+                            modifier = Modifier.weight(1f).clickable { metric = value }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(if (value == "plays") Icons.Filled.PlayArrow else Icons.Filled.Schedule,
+                                    contentDescription = null, tint = if (selected) VinylOrange else Muted,
+                                    modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(label, color = Ink, fontSize = 14.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                if (loading) {
+                    Text("正在加载排行…", color = Muted, fontSize = 14.sp)
+                    Spacer(Modifier.height(16.dp))
+                } else if (items.isEmpty()) {
+                    EmptyText("这个榜单还没有数据，听几首歌再来看看")
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+            items(items.size) { index ->
+                val item = items[index]
+                Surface(
+                    color = CardBg, shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth().clickable { playItem(item) }
+                ) {
+                    Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            (index + 1).toString(),
+                            color = if (index < 3) VinylOrange else Muted,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (index < 3) 20.sp else 16.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.width(34.dp)
+                        )
+                        if (item.cover.isNotBlank()) {
+                            CoverImage(item.cover, Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)), small = true)
+                        } else {
+                            Box(Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange)
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                            Text(item.artist, color = Muted, fontSize = 12.sp, maxLines = 1)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                if (metric == "seconds") formatListenDuration(item.seconds) else item.plays.toString() + " 次",
+                                color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp
+                            )
+                            Text(
+                                if (metric == "seconds") item.plays.toString() + " 次播放" else formatListenDuration(item.seconds),
+                                color = Muted, fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
             }
         }
     }
@@ -11365,45 +11464,57 @@ private fun EqualizerSettingsContent(
             Triple("vocal", "人声", listOf(-2, 2, 6, 5, 1)), Triple("bass", "重低音", listOf(8, 6, 2, 0, -1)),
             Triple("custom", "自定义", eqGains)
         )
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        items(presetCards, key = { it.first }) { (value, label, cardGains) ->
-            val selected = effect == value
-            Surface(
-                color = if (selected) SoftBlue else CardBg,
-                shape = RoundedCornerShape(22.dp),
-                border = if (selected) BorderStroke(2.dp, VinylOrange) else BorderStroke(1.dp, Muted.copy(alpha = 0.18f)),
-                modifier = Modifier.width(138.dp).height(132.dp).clickable { onEffectChange(value) }
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.GraphicEq, contentDescription = null,
-                            tint = if (selected) VinylOrange else Muted, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.weight(1f))
-                        if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "已选择",
-                            tint = VinylOrange, modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Canvas(modifier = Modifier.fillMaxWidth().height(34.dp)) {
-                        val w = size.width; val h = size.height; val midY = h / 2f
-                        drawLine(Muted.copy(alpha = 0.25f), Offset(0f, midY), Offset(w, midY), strokeWidth = 1.5f)
-                        val pts = cardGains.mapIndexed { i, g ->
-                            Offset(if (cardGains.size == 1) w / 2f else w * i / (cardGains.size - 1),
-                                midY - g.toFloat() / range * (h / 2f - 3f))
-                        }
-                        val path = androidx.compose.ui.graphics.Path()
-                        pts.forEachIndexed { i, pt ->
-                            if (i == 0) path.moveTo(pt.x, pt.y) else {
-                                val prev = pts[i - 1]; val cx = (prev.x + pt.x) / 2f
-                                path.cubicTo(cx, prev.y, cx, pt.y, pt.x, pt.y)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        presetCards.chunked(2).forEach { rowCards ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                rowCards.forEach { (value, label, cardGains) ->
+                    val selected = effect == value
+                    Surface(
+                        color = if (selected) SoftBlue else CardBg,
+                        shape = RoundedCornerShape(20.dp),
+                        border = if (selected) BorderStroke(1.5.dp, VinylOrange) else BorderStroke(1.dp, Muted.copy(alpha = 0.14f)),
+                        modifier = Modifier.weight(1f).clickable { onEffectChange(value) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier.size(38.dp).clip(CircleShape).background(if (selected) VinylOrange.copy(alpha = 0.16f) else ChipBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.size(width = 24.dp, height = 16.dp)) {
+                                    val w = size.width; val h = size.height; val midY = h / 2f
+                                    val pts = cardGains.mapIndexed { i, g ->
+                                        Offset(if (cardGains.size == 1) w / 2f else w * i / (cardGains.size - 1),
+                                            midY - g.toFloat() / range * (h / 2f - 2f))
+                                    }
+                                    val path = androidx.compose.ui.graphics.Path()
+                                    pts.forEachIndexed { i, pt ->
+                                        if (i == 0) path.moveTo(pt.x, pt.y) else {
+                                            val prev = pts[i - 1]; val cx = (prev.x + pt.x) / 2f
+                                            path.cubicTo(cx, prev.y, cx, pt.y, pt.x, pt.y)
+                                        }
+                                    }
+                                    drawPath(path, color = if (selected) VinylOrange else Muted,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
+                                }
                             }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(label, color = Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                                Text(presetSummaries[value] ?: "自研 DSP 预设", color = Muted, fontSize = 10.sp, maxLines = 1)
+                            }
+                            Icon(
+                                if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                contentDescription = if (selected) "已选择" else null,
+                                tint = if (selected) VinylOrange else Muted.copy(alpha = 0.55f),
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
-                        drawPath(path, color = if (selected) VinylOrange else Muted,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.5f))
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(label, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
-                    Text(presetSummaries[value] ?: "自研 DSP 预设", color = Muted, fontSize = 11.sp, maxLines = 1)
                 }
+                if (rowCards.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -11466,24 +11577,7 @@ private fun EqualizerSettingsContent(
                         modifier = Modifier.weight(1f))
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val presets = if (dsp) DspEqState.presets.map { it.first to it.second }
-                    else listOf("original" to "原声", "pop" to "流行", "rock" to "摇滚",
-                        "classical" to "古典", "vocal" to "人声", "bass" to "重低音", "custom" to "自定义")
-                items(presets, key = { it.first }) { (value, label) ->
-                    val selected = effect == value
-                    Surface(
-                        color = if (selected) VinylOrange else ChipBg,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.clickable { onEffectChange(value) }
-                    ) {
-                        Text(label, color = if (selected) Color.White else Ink, fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
             frequencies.forEachIndexed { index, label ->
                 val value = gains.getOrElse(index) { 0 }
                 Row(verticalAlignment = Alignment.CenterVertically) {

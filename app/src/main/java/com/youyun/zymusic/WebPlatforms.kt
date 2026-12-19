@@ -228,99 +228,185 @@ object AppleMusic {
     }
 
     fun dynamicCoverUrl(context: Context, title: String, artist: String, album: String): String? {
-        if (title.isBlank() || artist.isBlank()) return null
-        fun norm(v: String): String = v.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
-        fun coreTitle(v: String): String {
-            var s = v.replace(Regex("[\\(（\\[【][^\\)）\\]】]*(?i:feat\\.?|ft\\.?|featuring|with|prod\\.?)[^\\)）\\]】]*[\\)）\\]】]"), " ")
-            s = s.replace(Regex("(?i)\\b(feat\\.|ft\\.|featuring)\\b.*$"), " ")
-            return norm(s)
-        }
-        fun artistNames(v: String): List<String> =
-            v.split(Regex("[/、,，&+]|(?i)\\b(?:feat\\.|ft\\.|featuring)\\b"))
-                .map { norm(it) }.filter { it.isNotBlank() }
-        val wantTitle = coreTitle(title)
-        val wantTitleFull = norm(title)
-        val wantArtists = artistNames(artist)
-        if (wantTitle.isBlank() || wantArtists.isEmpty()) return null
-        fun titleMatches(candidate: String): Boolean =
-            coreTitle(candidate) == wantTitle || norm(candidate) == wantTitleFull
-        fun artistMatches(candidate: String): Boolean =
-            wantArtists.first() in artistNames(candidate)
-        val cachePrefs = context.getSharedPreferences("dynamic_cover_cache", Context.MODE_PRIVATE)
-        val cacheKey = "v2|" + norm(artist) + "|" + norm(title) + "|" + norm(album)
-        cachePrefs.getString(cacheKey, null)?.let { cached ->
-            if (cached.isBlank()) return null
-            if (cached.startsWith("http")) return cached
-            val f = File(cached)
-            if (f.isFile && f.length() > 0L) return cached
-        }
-        val queries = listOf(
-            listOf(artist, title).filter { it.isNotBlank() }.joinToString(" "),
-            title
-        ).filter { it.isNotBlank() }.distinct()
-        var searchedOk = false
-        val matched = LinkedHashMap<String, Pair<String, String>>()
-        for (query in queries) {
-            val songs = runCatching {
-                searchResults(context, query, "songs").obj("songs")?.arr("data")?.objects().orEmpty()
-            }.onSuccess { searchedOk = true }.getOrDefault(emptyList())
-            for (row in songs) {
-                val attrs = row.obj("attributes") ?: continue
-                if (!titleMatches(attrs.optString("name"))) continue
-                if (!artistMatches(attrs.optString("artistName"))) continue
-                val songId = row.optString("id").takeIf { it.isNotBlank() } ?: continue
-                val relAlbumId = row.obj("relationships")?.obj("albums")?.arr("data")?.objects()
-                    ?.firstOrNull()?.optString("id").orEmpty()
-                if (songId !in matched) matched[songId] = attrs.optString("albumName") to relAlbumId
-            }
-            if (matched.isNotEmpty()) break
-        }
-        val ordered = matched.entries.sortedByDescending { entry ->
-            if (album.isNotBlank() && coreTitle(entry.value.first) == coreTitle(album)) 1 else 0
-        }
-        var found: String? = null
-        outer@ for ((songId, albumInfo) in ordered.take(5)) {
-            val albumIds = mutableListOf<String>()
-            if (albumInfo.second.isNotBlank()) albumIds.add(albumInfo.second)
-            if (albumIds.isEmpty()) {
-                runCatching { catalog(context, "songs/$songId?include=albums") }.getOrNull()
-                    ?.arr("data")?.objects()?.firstOrNull()
-                    ?.obj("relationships")?.obj("albums")?.arr("data")?.objects()
-                    ?.forEach { rel -> rel.optString("id").takeIf { it.isNotBlank() }?.let { albumIds.add(it) } }
-            }
-            if (albumIds.isEmpty() && albumInfo.first.isNotBlank()) {
-                val albumQuery = listOf(artist, albumInfo.first).joinToString(" ")
-                val albums = runCatching {
-                    searchResults(context, albumQuery, "albums").obj("albums")?.arr("data")?.objects().orEmpty()
-                }.getOrDefault(emptyList())
-                for (row in albums) {
-                    val attrs = row.obj("attributes") ?: continue
-                    if (coreTitle(attrs.optString("name")) != coreTitle(albumInfo.first)) continue
-                    if (!artistMatches(attrs.optString("artistName"))) continue
-                    row.optString("id").takeIf { it.isNotBlank() }?.let { albumIds.add(it) }
-                }
-            }
-            for (albumId in albumIds.distinct()) {
-                val detail = runCatching {
-                    catalog(context, "albums/$albumId?extend=editorialVideo")
-                }.getOrNull() ?: continue
-                val attrs = detail.arr("data").objects().firstOrNull()?.obj("attributes") ?: continue
-                if (!artistMatches(attrs.optString("artistName"))) continue
-                val video = attrs.obj("editorialVideo") ?: continue
-                for (key in listOf("motionDetailSquare", "motionDetailTall", "motionSquareVideo1x1", "motionTallVideo3x4")) {
-                    val url = video.obj(key)?.optString("video").orEmpty()
-                    if (url.isNotBlank()) { found = url; break@outer }
-                }
-            }
-        }
-        val local = found?.let { downloadDynamicCover(context, cacheKey, it) }
-        val result = local ?: found
-        if (result != null || searchedOk) {
-            cachePrefs.edit().putString(cacheKey, result.orEmpty()).apply()
-        }
-        return result
-    }
-
+if (title.isBlank() || artist.isBlank()) return null
+fun norm(v: String): String {
+val decomposed = java.text.Normalizer.normalize(v, java.text.Normalizer.Form.NFKD)
+return decomposed.replace(Regex("\\p{Mn}+"), "").lowercase()
+.replace("&", "and").replace(Regex("[^\\p{L}\\p{N}]"), "")
+}
+fun coreTitle(v: String): String {
+var s = v
+s = s.replace(Regex("[\\u0028\\uFF08\\u005B\\u3010][^\\u0029\\uFF09\\u005D\\u3011]*(?i:feat\.?|ft\.?|featuring|with|prod\.?|explicit|clean|remaster(?:ed)?|single|ep|version|mono|stereo|bonus)[^\\u0029\\uFF09\\u005D\\u3011]*[\\u0029\\uFF09\\u005D\\u3011]"), " ")
+s = s.replace(Regex("(?i)\\s[-–—]\\s*(remaster(?:ed)?|single|ep|explicit|clean|mono|stereo|.*version).*$"), " ")
+s = s.replace(Regex("(?i)\\b(feat\\.|ft\\.|featuring)\\b.*$"), " ")
+return norm(s)
+}
+val aliases = mapOf(
+"周杰伦" to listOf("jaychou"), "林俊杰" to listOf("jjlin"), "陈奕迅" to listOf("easonchan"),
+"邓紫棋" to listOf("gem", "gemtang"), "蔡依林" to listOf("jolintsai"), "五月天" to listOf("mayday"),
+"薛之谦" to listOf("jokerxue"), "李荣浩" to listOf("ronghaoli"), "周深" to listOf("zhoushen", "charliezhou"),
+"毛不易" to listOf("maobuyi"), "华晨宇" to listOf("huachenyu"), "张杰" to listOf("jasonzhang"),
+"汪苏泷" to listOf("silencewang"), "徐佳莹" to listOf("lalahsu"), "孙燕姿" to listOf("stefaniesun"),
+"王力宏" to listOf("leehomwang", "wangleehom"), "陶喆" to listOf("davidtao"), "方大同" to listOf("khalilfong"),
+"梁静茹" to listOf("fishleong"), "田馥甄" to listOf("hebetien"), "萧敬腾" to listOf("jamhsiao"),
+"杨丞琳" to listOf("rainieyang"), "罗志祥" to listOf("showlo"), "潘玮柏" to listOf("wilberpan"),
+"张惠妹" to listOf("amei", "amit"), "莫文蔚" to listOf("karenmok"), "李宇春" to listOf("chrislee"),
+"许嵩" to listOf("vaexu", "xusong"), "汪峰" to listOf("wangfeng"), "朴树" to listOf("pushu"),
+"李健" to listOf("lijian"), "赵雷" to listOf("zhaolei"), "陈粒" to listOf("chenli"),
+"郭顶" to listOf("guoding"), "颜人中" to listOf("yanrenzhong"), "邓典" to listOf("dengdian"),
+"单依纯" to listOf("shanyichun"), "袁娅维" to listOf("tiaray"), "刘宪华" to listOf("henrylau"),
+"王嘉尔" to listOf("jacksonwang"), "张艺兴" to listOf("layzhang", "lay"), "鹿晗" to listOf("luhan"),
+"吴亦凡" to listOf("krisswu"), "黄子韬" to listOf("ztao"), "蔡徐坤" to listOf("caixukun", "kun"),
+"肖战" to listOf("xiaozhan"), "王一博" to listOf("wangyibo"), "易烊千玺" to listOf("jacksonyee"),
+"王俊凯" to listOf("karrywang"), "王源" to listOf("roywang"), "刘德华" to listOf("andylau"),
+"张学友" to listOf("jackycheung"), "郭富城" to listOf("aaronkwok"), "黎明" to listOf("leonlai"),
+"周华健" to listOf("emilchau", "wakinchau"), "任贤齐" to listOf("richiejen"), "伍佰" to listOf("wubai"),
+"苏打绿" to listOf("sodagreen"), "告五人" to listOf("accusefive"), "茄子蛋" to listOf("eggplantegg"),
+"林宥嘉" to listOf("yogalin"), "卢广仲" to listOf("crowdlu"), "魏如萱" to listOf("waawei"),
+"艾怡良" to listOf("eveai"), "徐若瑄" to listOf("vivianhsu"), "王心凌" to listOf("cyndiwang"),
+"杨宗纬" to listOf("asikayang"), "张震岳" to listOf("ayuechang"), "谢霆锋" to listOf("nicholastse"),
+"陈冠希" to listOf("edisonchen"), "容祖儿" to listOf("joeyyung"), "杨千嬅" to listOf("miriamyeung"),
+"古巨基" to listOf("leoku"), "梁咏琪" to listOf("gigileung"), "郑秀文" to listOf("sammicheng"),
+"凤凰传奇" to listOf("phoenixlegend"), "刀郎" to listOf("daolang"), "韩红" to listOf("hanhong"),
+"那英" to listOf("naying"), "孙楠" to listOf("sunnan"), "毛阿敏" to listOf("maoamin"),
+"腾格尔" to listOf("tengger"), "降央卓玛" to listOf("jamyangdolma"), "李玉刚" to listOf("liyugang"),
+"龚琳娜" to listOf("gonglinna"), "萨顶顶" to listOf("sadingding"), "谭维维" to listOf("tanweiwei"),
+"张靓颖" to listOf("janezhang"), "尚雯婕" to listOf("laureshang"), "周笔畅" to listOf("bibizhou"),
+"郁可唯" to listOf("yisayu"), "张碧晨" to listOf("diamondzhang"), "黄龄" to listOf("huangling"),
+"金志文" to listOf("jinzhiwen"), "胡彦斌" to listOf("tigerhu"), "阿杜" to listOf("adu"),
+"林志炫" to listOf("terrylin"), "齐秦" to listOf("chyiqin"), "童安格" to listOf("angustung"),
+"费玉清" to listOf("feiyuching"), "蔡琴" to listOf("tsaichin"), "邓丽君" to listOf("teresateng"),
+"罗大佑" to listOf("lotayu"), "李宗盛" to listOf("jonathanlee"), "张雨生" to listOf("tomchang"),
+"黄家驹" to listOf("wongkarkui"), "beyond" to listOf("beyond乐队"),
+"米津玄师" to listOf("kenshiyonezu"), "宇多田光" to listOf("hikaruutada"),
+"滨崎步" to listOf("ayumihamasaki"), "安室奈美惠" to listOf("namieamuro"),
+"久石让" to listOf("joehisaishi"), "坂本龙一" to listOf("ryuichisakamoto"),
+"防弹少年团" to listOf("bts"), "粉墨" to listOf("blackpink")
+)
+fun artistNames(v: String): List<String> =
+v.split(Regex("[/、,，&+]|(?i)\\b(?:feat\\.|ft\\.|featuring|with|x)\\b"))
+.map { norm(it)}.filter { it.isNotBlank()}
+fun expand(names: List<String>): Set<String> {
+val out = mutableSetOf<String>()
+for (n in names) {
+out += n
+aliases[n]?.let { out += it}
+for ((k, vs) in aliases) if (n in vs) out += k
+}
+return out
+}
+val wantTitle = coreTitle(title)
+val wantTitleFull = norm(title)
+val wantArtists = expand(artistNames(artist))
+val wantAlbum = coreTitle(album)
+if (wantTitle.isBlank() || wantArtists.isEmpty()) return null
+fun titleScore(candidate: String): Int {
+val c = coreTitle(candidate)
+if (c.isBlank()) return 0
+if (c == wantTitle || norm(candidate) == wantTitleFull) return 3
+val shorter = minOf(c.length, wantTitle.length)
+if (shorter >= 4 && (c.contains(wantTitle) || wantTitle.contains(c))) return 2
+return 0
+}
+fun artistScore(candidate: String): Int {
+val names = expand(artistNames(candidate))
+if (names.any { it in wantArtists}) return 3
+if (names.any { n -> n.length >= 3 && wantArtists.any { w -> w.length >= 3 && (n.contains(w) || w.contains(n))}}) return 2
+return 0
+}
+val cachePrefs = context.getSharedPreferences("dynamic_cover_cache", Context.MODE_PRIVATE)
+val cacheKey = "v3|" + norm(artist) + "|" + norm(title) + "|" + norm(album)
+cachePrefs.getString(cacheKey, null)?.let { cached ->
+val nl = cached.indexOf('\n')
+if (nl > 0) {
+val at = cached.substring(0, nl).toLongOrNull()?: 0L
+val value = cached.substring(nl + 1)
+val age = System.currentTimeMillis() - at
+if (value.isBlank()) {
+if (age < 6 * 3600_000L) return null
+} else if (age < 30L * 24 * 3600_000L) {
+if (value.startsWith("http")) return value
+val f = File(value)
+if (f.isFile && f.length() > 0L) return value
+}
+}
+}
+val queries = listOf(
+listOf(artist, title).filter { it.isNotBlank()}.joinToString(" "),
+listOf(title, album).filter { it.isNotBlank()}.joinToString(" "),
+listOf(artist, album).filter { it.isNotBlank()}.joinToString(" "),
+title
+).filter { it.isNotBlank()}.distinct()
+var searchedOk = false
+val matched = LinkedHashMap<String, Triple<String, String, Int>>()
+for (query in queries) {
+val songs = runCatching {
+searchResults(context, query, "songs").obj("songs")?.arr("data")?.objects().orEmpty()
+}.onSuccess { searchedOk = true}.getOrDefault(emptyList())
+for (row in songs) {
+val attrs = row.obj("attributes")?: continue
+val tScore = titleScore(attrs.optString("name"))
+if (tScore == 0) continue
+val aScore = artistScore(attrs.optString("artistName"))
+val albumName = attrs.optString("albumName")
+val albumHit = wantAlbum.isNotBlank() && coreTitle(albumName) == wantAlbum
+val total = tScore + aScore + if (albumHit) 2 else 0
+if (!(tScore >= 2 && aScore >= 2) &&!(tScore == 3 && albumHit)) continue
+val songId = row.optString("id").takeIf { it.isNotBlank()}?: continue
+val relAlbumId = row.obj("relationships")?.obj("albums")?.arr("data")?.objects()
+?.firstOrNull()?.optString("id").orEmpty()
+val old = matched[songId]
+if (old == null || total > old.third) matched[songId] = Triple(albumName, relAlbumId, total)
+}
+if (matched.values.any { it.third >= 6}) break
+}
+val ordered = matched.entries.sortedByDescending { it.value.third}
+var found: String? = null
+outer@ for ((songId, albumInfo) in ordered.take(6)) {
+val albumIds = mutableListOf<String>()
+if (albumInfo.second.isNotBlank()) albumIds.add(albumInfo.second)
+if (albumIds.isEmpty()) {
+runCatching { catalog(context, "songs/$songId?include=albums")}.getOrNull()
+?.arr("data")?.objects()?.firstOrNull()
+?.obj("relationships")?.obj("albums")?.arr("data")?.objects()
+?.forEach { rel -> rel.optString("id").takeIf { it.isNotBlank()}?.let { albumIds.add(it)}}
+}
+if (albumIds.isEmpty() && albumInfo.first.isNotBlank()) {
+val albumQuery = listOf(artist, albumInfo.first).joinToString(" ")
+val albums = runCatching {
+searchResults(context, albumQuery, "albums").obj("albums")?.arr("data")?.objects().orEmpty()
+}.getOrDefault(emptyList())
+for (row in albums) {
+val attrs = row.obj("attributes")?: continue
+if (coreTitle(attrs.optString("name"))!= coreTitle(albumInfo.first)) continue
+if (artistScore(attrs.optString("artistName")) == 0 &&
+!(wantAlbum.isNotBlank() && coreTitle(attrs.optString("name")) == wantAlbum)) continue
+row.optString("id").takeIf { it.isNotBlank()}?.let { albumIds.add(it)}
+}
+}
+for (albumId in albumIds.distinct()) {
+val detail = runCatching {
+catalog(context, "albums/$albumId?extend=editorialVideo")
+}.getOrNull()?: continue
+val attrs = detail.arr("data").objects().firstOrNull()?.obj("attributes")?: continue
+val albumArtist = attrs.optString("artistName")
+val albumName = attrs.optString("name")
+if (artistScore(albumArtist) == 0 && norm(albumArtist)!= "variousartists" &&
+!(wantAlbum.isNotBlank() && coreTitle(albumName) == wantAlbum)) continue
+val video = attrs.obj("editorialVideo")?: continue
+for (key in listOf("motionDetailSquare", "motionDetailTall", "motionSquareVideo1x1", "motionTallVideo3x4")) {
+val url = video.obj(key)?.optString("video").orEmpty()
+if (url.isNotBlank()) { found = url; break@outer}
+}
+}
+}
+val local = found?.let { downloadDynamicCover(context, cacheKey, it)}
+val result = local?: found
+if (result!= null || searchedOk) {
+cachePrefs.edit().putString(cacheKey, System.currentTimeMillis().toString() + "\n" + result.orEmpty()).apply()
+}
+return result
+}
 
     private fun fetchBytesText(url: String): String? = runCatching {
         val conn = URL(url).openConnection() as HttpURLConnection

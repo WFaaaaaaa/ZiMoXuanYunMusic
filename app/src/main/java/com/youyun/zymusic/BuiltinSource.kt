@@ -23,13 +23,11 @@ data class BuiltinPlayResult(
 object BuiltinSource {
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     private val searchCache = ConcurrentHashMap<String, String>()
-    private val urlCache = ConcurrentHashMap<String, BuiltinPlayResult>()
     private val pool = Executors.newFixedThreadPool(4) { r -> Thread(r, "gd-source").apply { isDaemon = true } }
     @Volatile private var rateLimitedUntil = 0L
 
     fun clearCaches() {
         searchCache.clear()
-        urlCache.clear()
     }
 
     private data class HttpResult(val code: Int, val body: String)
@@ -90,8 +88,6 @@ object BuiltinSource {
 
     private fun gdUrl(source: String, id: String, br: Int): BuiltinPlayResult? {
         if (id.isBlank()) return null
-        val cacheKey = "$source|$id|$br"
-        urlCache[cacheKey]?.let { return it }
         if (System.currentTimeMillis() < rateLimitedUntil) {
             return BuiltinPlayResult(null, "内置音源（主）请求频繁，已被限流", kind = "gd", rateLimited = true)
         }
@@ -116,7 +112,6 @@ object BuiltinSource {
             else -> "内置音源（主）"
         }
         return BuiltinPlayResult(url, qualityLabel = label, kind = "gd", gdSource = source, gdId = id, br = br)
-            .also { urlCache[cacheKey] = it }
     }
 
     private fun gdSearch(source: String, title: String, artist: String, album: String): String {
