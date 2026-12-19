@@ -1071,13 +1071,14 @@ private fun encodeResultSources(selected: List<String>): String {
 }
 
 private fun resultSourceLabel(musicSource: String): String {
-    if (musicSource == "both" || musicSource == "builtin") return "综合"
+    if (musicSource == "both" || musicSource == "builtin") return "结果 综合"
     val selected = resultSources(musicSource)
-    return when {
-        selected.size == 1 -> platformLabel(selected.first())
-        selected.size <= 3 -> selected.joinToString("+") { platformLabel(it) }
-        else -> selected.take(2).joinToString("+") { platformLabel(it) } + " 等${selected.size}个"
+    if (selected.size > 2) {
+        val numerals = listOf("零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二", "十三", "十四")
+        val count = numerals.getOrElse(selected.size) { selected.size.toString() }
+        return "结果 · 共${count}个平台"
     }
+    return "结果 " + selected.joinToString("+") { platformLabel(it) }
 }
 
 
@@ -11531,7 +11532,7 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
                             SettingsEntryRow(Icons.Outlined.MusicNote, "状态栏歌词", if (statusLyricsEnabled) "已开启" else "已关闭") { settingsPage = "statuslyrics" }
-                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + resultSourceLabel(musicSource) + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
+                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", resultSourceLabel(musicSource) + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
                             SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { pluginRepoOpen = false; settingsPage = "plugins" }
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "模型", VocalSeparation.appliedModel(context)?.name ?: "人声分离") { settingsPage = "models" }
                             SettingsEntryRow(Icons.Outlined.Download, "下载", "路径与下载音质") { settingsPage = "download" }
