@@ -359,6 +359,14 @@ open class NativeLyricsView @JvmOverloads constructor(
     /** The callback delegates a freshly previewed seek to the host. */
     var onSeek: ((Long) -> Unit)? = null
     var onLyricLongPress: ((Long) -> Boolean)? = null
+    var selectedLineBegins: Set<Long> = emptySet()
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    private val selectCheckPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     var onUserScroll: (() -> Unit)? = null
 
     val visibleLyricCount: Int
@@ -1504,6 +1512,7 @@ open class NativeLyricsView @JvmOverloads constructor(
 
     private fun drawRowsAndDots(canvas: Canvas) {
         super.dispatchDraw(canvas)
+        drawSelectedChecks(canvas)
         val dismissal = gapDismissal ?: return
         val opacity = if (presentationPlaying && animate) interludeDismissalAlpha(SystemClock.uptimeMillis() - dismissal.startedAt)
             else 0f
@@ -1513,6 +1522,38 @@ open class NativeLyricsView @JvmOverloads constructor(
         }
         dismissal.dots.draw(canvas, dismissal.top, opacity)
         postInvalidateOnAnimation()
+    }
+
+    private fun drawSelectedChecks(canvas: Canvas) {
+        if (selectedLineBegins.isEmpty()) return
+        val radius = dp(11f).toFloat()
+        val cx = width - dp(28f).toFloat()
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            val pos = getChildAdapterPosition(child)
+            if (pos == NO_POSITION) continue
+            val lineIndex = rows.getOrNull(pos)?.line ?: continue
+            val begin = displayLines.getOrNull(lineIndex)?.begin ?: continue
+            if (begin !in selectedLineBegins) continue
+            val cy = child.top + child.translationY + dp(27f).toFloat()
+            selectCheckPaint.style = Paint.Style.FILL
+            selectCheckPaint.color = Color.argb(72, 255, 255, 255)
+            canvas.drawCircle(cx, cy, radius, selectCheckPaint)
+            selectCheckPaint.style = Paint.Style.STROKE
+            selectCheckPaint.strokeWidth = dp(1f).toFloat().coerceAtLeast(1f)
+            selectCheckPaint.color = Color.argb(150, 255, 255, 255)
+            canvas.drawCircle(cx, cy, radius, selectCheckPaint)
+            selectCheckPaint.strokeWidth = dp(2f).toFloat().coerceAtLeast(2f)
+            selectCheckPaint.strokeCap = Paint.Cap.ROUND
+            selectCheckPaint.strokeJoin = Paint.Join.ROUND
+            selectCheckPaint.color = Color.argb(215, 255, 255, 255)
+            val path = android.graphics.Path().apply {
+                moveTo(cx - radius * 0.45f, cy + radius * 0.02f)
+                lineTo(cx - radius * 0.12f, cy + radius * 0.38f)
+                lineTo(cx + radius * 0.48f, cy - radius * 0.36f)
+            }
+            canvas.drawPath(path, selectCheckPaint)
+        }
     }
 
     private fun fadeOverlapsVisibleContent(): Boolean {

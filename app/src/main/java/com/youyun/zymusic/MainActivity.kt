@@ -5195,7 +5195,8 @@ fun LyricKtLyricsView(
     lyricAlign: String = "left",
     fontScale: Float = 1f,
     mainMode: String = "original",
-    onLongPressLine: ((Int) -> Unit)? = null
+    onLongPressLine: ((Int) -> Unit)? = null,
+    selectedBegins: Set<Long> = emptySet()
 ) {
     val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, lyricAlign, mainMode) { buildLyricSong(lyrics, lyricAlign, mainMode) }
     AndroidView(
@@ -5217,6 +5218,7 @@ fun LyricKtLyricsView(
         },
         update = { view ->
             view.onSeek = onSeek
+            view.selectedLineBegins = selectedBegins
             view.onLyricLongPress = if (onLongPressLine == null) null else { begin ->
                 val idx = lyrics.indexOfFirst { it.timeMs == begin }
                 if (idx >= 0) { onLongPressLine(idx); true } else false
@@ -15435,7 +15437,8 @@ private fun buildLyricShareImage(
     artist: String,
     coverUrl: String,
     palette: FlowPalette,
-    lightTone: Boolean
+    lightTone: Boolean,
+    highlightIndex: Int = 0
 ): File {
     val width = 1080
     val height = 1350
@@ -15448,8 +15451,8 @@ private fun buildLyricShareImage(
     val textPaint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     textPaint.color = android.graphics.Color.WHITE
     textPaint.typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
-    textPaint.textSize = 46f
-    canvas.drawText("ZYMusic", 72f, 118f, textPaint)
+    textPaint.textSize = 58f
+    canvas.drawText("ZYMusic", 72f, 130f, textPaint)
     val fontSize = when {
         lines.size <= 2 -> 72f
         lines.size <= 4 -> 62f
@@ -15461,7 +15464,7 @@ private fun buildLyricShareImage(
     val maxY = height - 330f
     lines.forEachIndexed { index, line ->
         if (y > maxY) return@forEachIndexed
-        textPaint.alpha = when (index) { 0 -> 255; 1 -> 225; 2 -> 195; else -> 170 }
+        textPaint.alpha = if (index == highlightIndex) 255 else 140
         val layout = android.text.StaticLayout.Builder
             .obtain(line, 0, line.length, textPaint, width - 168)
             .setLineSpacing(10f, 1.12f)
@@ -15483,7 +15486,16 @@ private fun buildLyricShareImage(
         }
         canvas.save()
         canvas.clipPath(path)
+        paint.colorFilter = android.graphics.ColorMatrixColorFilter(
+            android.graphics.ColorMatrix(floatArrayOf(
+                1.22f, 0f, 0f, 0f, 14f,
+                0f, 1.22f, 0f, 0f, 14f,
+                0f, 0f, 1.22f, 0f, 14f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+        )
         canvas.drawBitmap(cover, null, android.graphics.RectF(48f, barTop + 39f, 48f + thumb, barTop + 39f + thumb), paint)
+        paint.colorFilter = null
         canvas.restore()
     }
     textPaint.textSize = 46f
@@ -15543,7 +15555,7 @@ fun NowPlayingScreen(
 ) {
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var lyricSelectMode by remember { mutableStateOf(false) }
-    var lyricSelected by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var lyricSelected by remember { mutableStateOf<List<Int>>(emptyList()) }
     var lyricShareFile by remember { mutableStateOf<File?>(null) }
     var lyricGenerating by remember { mutableStateOf(false) }
     var lyricsControlsVisible by rememberSaveable { mutableStateOf(false) }
@@ -15763,7 +15775,7 @@ fun NowPlayingScreen(
 
     fun startLyricSelect(index: Int) {
         lyricSelectMode = true
-        lyricSelected = setOf(index)
+        lyricSelected = listOf(index)
     }
 
     fun toggleLyricSelect(timeMs: Long) {
@@ -15879,7 +15891,8 @@ fun NowPlayingScreen(
                                 lyricAlign = lyricAlign,
                                 fontScale = lyricFontScale,
                                 mainMode = lyricMainMode,
-                                onLongPressLine = { startLyricSelect(it) }
+                                onLongPressLine = { startLyricSelect(it) },
+                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet()
                             )
                         }
                     }
@@ -16029,7 +16042,8 @@ fun NowPlayingScreen(
                                     lyricAlign = lyricAlign,
                                     fontScale = lyricFontScale,
                                     mainMode = lyricMainMode,
-                                    onLongPressLine = { startLyricSelect(it) }
+                                    onLongPressLine = { startLyricSelect(it) },
+                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet()
                                 )
                             }
                         }
@@ -16297,7 +16311,8 @@ fun NowPlayingScreen(
                                     lyricAlign = lyricAlign,
                                     fontScale = lyricFontScale,
                                     mainMode = lyricMainMode,
-                                    onLongPressLine = { startLyricSelect(it) }
+                                    onLongPressLine = { startLyricSelect(it) },
+                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet()
                                 )
                             }
                         }
@@ -16722,7 +16737,8 @@ fun NowPlayingScreen(
                             lyricAlign = lyricAlign,
                             fontScale = lyricFontScale,
                             mainMode = lyricMainMode,
-                            onLongPressLine = { startLyricSelect(it) }
+                            onLongPressLine = { startLyricSelect(it) },
+                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet()
                         )
                     }
                 }
@@ -17097,7 +17113,8 @@ fun NowPlayingScreen(
                                         lyricAlign = lyricAlign,
                                         fontScale = lyricFontScale,
                                         mainMode = lyricMainMode,
-                                        onLongPressLine = { startLyricSelect(it) }
+                                        onLongPressLine = { startLyricSelect(it) },
+                                selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet()
                                     )
                                 }
                             }
@@ -17312,7 +17329,7 @@ fun NowPlayingScreen(
                             Text("已选 " + lyricSelected.size + " 句 · 最多 8 句",
                                 color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
                                 modifier = Modifier.weight(1f))
-                            TextButton(onClick = { lyricSelectMode = false; lyricSelected = emptySet() }) {
+                            TextButton(onClick = { lyricSelectMode = false; lyricSelected = emptyList() }) {
                                 Text("取消", color = Color.White)
                             }
                             Surface(
@@ -17320,7 +17337,9 @@ fun NowPlayingScreen(
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier.clickable(enabled = lyricSelected.isNotEmpty() && !lyricGenerating) {
                                     lyricGenerating = true
-                                    val lines = lyricSelected.sorted()
+                                    val sortedSelected = lyricSelected.sorted()
+                                    val highlightIndex = sortedSelected.indexOf(lyricSelected.first()).coerceAtLeast(0)
+                                    val lines = sortedSelected
                                         .mapNotNull { lyrics.getOrNull(it)?.text?.trim() }
                                         .filter { it.isNotBlank() }
                                     shareScope.launch {
@@ -17330,7 +17349,7 @@ fun NowPlayingScreen(
                                                     shareContext.applicationContext, lines,
                                                     engine.currentTitle, engine.currentArtist,
                                                     engine.currentCover, coverPalette,
-                                                    flowTone != "dark"
+                                                    flowTone != "dark", highlightIndex
                                                 )
                                             }.getOrNull()
                                         }
