@@ -565,8 +565,12 @@ object WebPlayer {
     private val main = Handler(Looper.getMainLooper())
     private var appleView: WebView? = null
     private var youtubeView: WebView? = null
+    private var spotifyView: WebView? = null
     private var appleReady = false
     private var pendingApple: Pair<String, Long>? = null
+    private var spotifyDeviceId: String = ""
+    private var pendingSpotify: Pair<String, Long>? = null
+    private var spotifyGeneration = 0
 
     var activeSource: String = ""
         private set
@@ -585,8 +589,16 @@ object WebPlayer {
         activeSource = source
         activeId = id
         main.post {
-            if (source == "apple") {
+            if (source == "spotify") {
+                pauseApple()
                 pauseYoutube()
+                val view = spotifyView ?: createSpotify(context.applicationContext)
+                pendingSpotify = id to positionMs.coerceAtLeast(0)
+                if (spotifyDeviceId.isNotBlank()) startSpotifyTrack(context.applicationContext)
+                else view.evaluateJavascript("window.startSpotify && window.startSpotify()", null)
+            } else if (source == "apple") {
+                pauseYoutube()
+                pauseSpotify()
                 val view = appleView ?: createApple(context.applicationContext)
                 if (appleReady) {
                     view.evaluateJavascript(
@@ -598,6 +610,7 @@ object WebPlayer {
                 }
             } else if (source == "youtube") {
                 pauseApple()
+                pauseSpotify()
                 val view = youtubeView ?: createYoutube(context.applicationContext)
                 val safeId = id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
                 view.loadUrl("https://music.youtube.com/watch?v=$safeId")
@@ -610,7 +623,11 @@ object WebPlayer {
 
     fun pause() {
         main.post {
-            if (activeSource == "apple") pauseApple() else pauseYoutube()
+            when (activeSource) {
+                "apple" -> pauseApple()
+                "spotify" -> pauseSpotify()
+                else -> pauseYoutube()
+            }
         }
     }
 
@@ -625,6 +642,8 @@ object WebPlayer {
                     "window.zyam && zyam.resume(${JSONObject.quote(id)}, ${positionMs.coerceAtLeast(0)})",
                     null
                 )
+            } else if (source == "spotify") {
+                spotifyView?.evaluateJavascript("window.zysp && zysp.resume()", null)
             } else {
                 youtubeWantedMs = positionMs.coerceAtLeast(0)
                 youtubeView?.evaluateJavascript(
@@ -639,6 +658,8 @@ object WebPlayer {
         main.post {
             if (activeSource == "apple") {
                 appleView?.evaluateJavascript("window.zyam && zyam.seek(${positionMs.coerceAtLeast(0)})", null)
+            } else if (activeSource == "spotify") {
+                spotifyView?.evaluateJavascript("window.zysp && zysp.seek(${positionMs.coerceAtLeast(0)})", null)
             } else {
                 youtubeWantedMs = positionMs.coerceAtLeast(0)
                 youtubeView?.evaluateJavascript("window.zyyt && zyyt.seek(${positionMs.coerceAtLeast(0)})", null)
@@ -650,6 +671,7 @@ object WebPlayer {
         main.post {
             pauseApple()
             pauseYoutube()
+            pauseSpotify()
         }
         activeSource = ""
         activeId = ""
@@ -662,6 +684,193 @@ object WebPlayer {
     private fun pauseYoutube() {
         youtubeView?.evaluateJavascript("window.zyyt && zyyt.pause()", null)
     }
+
+    private fun pauseSpotify() {
+        spotifyView?.evaluateJavascript("window.zysp && zysp.pause()", null)
+    }
+
+    private fun startSpotifyTrack(context: Context) {
+        val pending = pendingSpotify ?: return
+        val device = spotifyDeviceId
+        if (device.isBlank()) return
+        val generation = ++spotifyGeneration
+        Thread {
+            val result = runCatching {
+                Spotify.playOnDevice(context, device, pending.first, pending.second)
+            }
+            main.post {
+                if (generation != spotifyGeneration || activeSource != "spotify") return@post
+                result.onFailure { e ->
+                    if (e is Spotify.DeviceUnavailable) {
+                        spotifyDeviceId = ""
+                        spotifyView?.destroy()
+                        spotifyView = null
+                        createSpotify(context)
+                    } else {
+                        onError?.invoke(e.message ?: "Spotify 播放失败")
+                    }
+                }
+            }
+        }.start()
+    }
+
+    @SuppressLint("JavascriptInterface")
+    private fun createSpotify(context: Context): WebView {
+        val view = baseView(context, YouTubeMusic.UA)
+        view.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun onReady(deviceId: String) {
+                main.post {
+                    if (spotifyView !== view) return@post
+                    spotifyDeviceId = deviceId
+                    if (activeSource == "spotify") startSpotifyTrack(context)
+                }
+            }
+
+            @JavascriptInterface
+            fun onState(paused: Boolean, position: Double, duration: Double, trackId: String, ended: Boolean) {
+                main.post {
+                    if (spotifyView !== view || activeSource != "spotify") return@post
+                    if (ended) onEnded?.invoke()
+                    else onState?.invoke(paused, position.toLong(), duration.toLong())
+                }
+            }
+
+            @JavascriptInterface
+            fun onError(kind: String) {
+                main.post {
+                    if (spotifyView !== view || activeSource != "spotify") return@post
+                    onError?.invoke(
+                        when (kind) {
+                            "account_error" -> "Spotify 播放需要 Premium 账号"
+                            "authentication_error" -> "Spotify 登录已失效，请在设置-音源重新登录"
+                            "initialization_error" -> "当前 WebView 不支持 Spotify 播放"
+                            "autoplay_failed" -> "Spotify 自动播放被拦截，请再点一次播放"
+                            "connect" -> "Spotify 播放器连接失败，请检查网络后重试"
+                            else -> "Spotify 播放失败（$kind）"
+                        }
+                    )
+                }
+            }
+
+            @JavascriptInterface
+            fun requestToken() {
+                Thread {
+                    val token = runCatching { Spotify.accessToken(context) }.getOrNull()
+                    main.post {
+                        if (spotifyView !== view) return@post
+                        if (token.isNullOrBlank()) {
+                            if (activeSource == "spotify") {
+                                onError?.invoke("Spotify 登录已失效，请在设置-音源重新登录")
+                            }
+                        } else {
+                            view.evaluateJavascript(
+                                "window.zyspToken && zyspToken(${JSONObject.quote(token)})", null
+                            )
+                        }
+                    }
+                }.start()
+            }
+        }, "ZySpotify")
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                request.isForMainFrame
+
+            override fun onPageFinished(view: WebView, url: String) {
+                view.evaluateJavascript("window.startSpotify && window.startSpotify()", null)
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: android.webkit.RenderProcessGoneDetail
+            ): Boolean {
+                if (spotifyView === view) {
+                    spotifyView = null
+                    spotifyDeviceId = ""
+                    if (activeSource == "spotify") onError?.invoke("Spotify 播放进程已退出，请重试")
+                }
+                view.destroy()
+                return true
+            }
+        }
+        view.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val media = PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+                val origin = request.origin?.toString().orEmpty()
+                if (media in request.resources &&
+                    (origin.startsWith("https://sdk.scdn.co") || origin.startsWith("https://open.spotify.com") ||
+                        origin.startsWith("https://zymusic.cv"))
+                ) {
+                    request.grant(arrayOf(media))
+                } else {
+                    request.deny()
+                }
+            }
+        }
+        spotifyView = view
+        view.loadDataWithBaseURL("https://zymusic.cv/", SPOTIFY_PAGE, "text/html", "utf-8", null)
+        return view
+    }
+
+    private val SPOTIFY_PAGE = """
+        <!DOCTYPE html><html><head><meta charset="utf-8"></head><body>
+        <script>
+        var tokenCallbacks = [];
+        window.zyspToken = function (t) {
+          var cbs = tokenCallbacks; tokenCallbacks = [];
+          cbs.forEach(function (cb) { cb(t); });
+        };
+        var booted = false, sdkStarted = false;
+        window.startSpotify = function () {
+          if (booted) return;
+          booted = true;
+          var sdk = document.createElement('script');
+          sdk.onerror = function () { ZySpotify.onError('connect'); };
+          sdk.src = 'https://sdk.scdn.co/spotify-player.js';
+          document.head.appendChild(sdk);
+        };
+        window.onSpotifyWebPlaybackSDKReady = function () {
+          if (sdkStarted) return;
+          sdkStarted = true;
+          try {
+            var player = new Spotify.Player({
+              name: 'ZYMusic',
+              volume: 1.0,
+              getOAuthToken: function (cb) { tokenCallbacks.push(cb); ZySpotify.requestToken(); }
+            });
+            var wasPlaying = false, lastPos = 0, lastDur = 0;
+            function report(s) {
+              if (!s) return;
+              var t = s.track_window && s.track_window.current_track;
+              var ended = wasPlaying && s.paused && s.position === 0 && lastDur > 0 && lastPos >= lastDur - 1500;
+              if (!s.paused) wasPlaying = true;
+              lastPos = s.position; lastDur = s.duration;
+              ZySpotify.onState(s.paused, s.position, s.duration,
+                (t && (t.linked_from && t.linked_from.id || t.id)) || '', !!ended);
+              if (ended) wasPlaying = false;
+            }
+            window.zysp = {
+              pause: function () { player.pause(); },
+              resume: function () { player.resume(); },
+              seek: function (ms) { player.seek(ms); }
+            };
+            player.addListener('ready', function (e) { ZySpotify.onReady(e.device_id); });
+            player.addListener('not_ready', function (e) { ZySpotify.onError('connect'); });
+            ['initialization_error', 'authentication_error', 'account_error', 'playback_error', 'autoplay_failed']
+              .forEach(function (k) { player.addListener(k, function (e) { ZySpotify.onError(k); }); });
+            player.addListener('player_state_changed', report);
+            setInterval(function () {
+              player.getCurrentState().then(report).catch(function () {});
+            }, 1000);
+            if (player.activateElement) player.activateElement();
+            player.connect().then(function (ok) {
+              if (!ok) ZySpotify.onError('connect');
+            }).catch(function (e) { ZySpotify.onError('connect'); });
+          } catch (e) { ZySpotify.onError('initialization_error'); }
+        };
+        </script>
+        </body></html>
+    """.trimIndent()
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun baseView(context: Context, ua: String): WebView = WebView(context).apply {

@@ -928,6 +928,7 @@ private fun platformLabel(source: String): String = when (source) {
     "bilibili" -> "哔哩哔哩"
     "apple" -> "Apple Music"
     "youtube" -> "YouTube Music"
+    "spotify" -> "Spotify"
     "local" -> "本地"
     else -> "网易云"
 }
@@ -1980,7 +1981,7 @@ class PlayerEngine {
             }
         }
         val attempt = beginAttempt(item, resumePositionMs)
-        if (item.source == "apple" || item.source == "youtube") {
+        if (item.source == "apple" || item.source == "youtube" || item.source == "spotify") {
             if (item.extraId.isBlank()) {
                 failureReported = true
                 onError?.invoke("播放失败，这首歌没有可用的播放来源")
@@ -3047,7 +3048,7 @@ fun ZYMusicApp() {
         Bilibili.loginCookie = biliCookie
     }
     LaunchedEffect(Unit) {
-        if (musicSource !in listOf("netease", "qq", "kugou", "kuwo", "soda", "bilibili", "apple", "youtube", "both")) {
+        if (musicSource !in listOf("netease", "qq", "kugou", "kuwo", "soda", "bilibili", "apple", "youtube", "spotify", "both")) {
             musicSource = "netease"
             prefs.edit().putString("result_source", "netease").apply()
         }
@@ -3273,6 +3274,7 @@ fun ZYMusicApp() {
                     "soda", "bilibili" -> emptyList()
                     "apple" -> runCatching { AppleMusic.libraryPlaylists() }.getOrDefault(emptyList())
                     "youtube" -> runCatching { YouTubeMusic.libraryPlaylists() }.getOrDefault(emptyList())
+                    "spotify" -> runCatching { Spotify.libraryPlaylists(context) }.getOrDefault(emptyList())
                     "both" -> {
                         val netease = Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 18)
                         val qq = QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 18)
@@ -3294,7 +3296,7 @@ fun ZYMusicApp() {
             if (list.isNotEmpty()) {
                 recommended.clear()
                 recommended.addAll(list)
-            } else if (musicSource in listOf("soda", "bilibili", "apple", "youtube")) {
+            } else if (musicSource in listOf("soda", "bilibili", "apple", "youtube", "spotify")) {
                 recommended.clear()
             }
             recommendedLoading = false
@@ -3954,6 +3956,7 @@ fun ZYMusicApp() {
                                                     "kuwo" -> Platforms.kuwoAlbumTracks(route.playlist.name, "")
                                                     "apple" -> AppleMusic.albumTracks(context, route.playlist.extraId)
                                                     "youtube" -> YouTubeMusic.browseTracks(route.playlist.extraId)
+                                                    "spotify" -> Spotify.albumTracks(context, route.playlist.extraId)
                                                     "soda" -> Platforms.sodaSearch(route.playlist.name).filter { it.album == route.playlist.name }
                                                         .ifEmpty { Platforms.sodaSearch(route.playlist.name) }
                                                     else -> Netease.fetchAlbumTracks(route.playlist.id, cookie.ifBlank { null })
@@ -3974,6 +3977,7 @@ fun ZYMusicApp() {
                                                     "kuwo" -> Platforms.kuwoArtistTracks(route.playlist.name)
                                                     "apple" -> AppleMusic.artistTopSongs(context, route.playlist.extraId)
                                                     "youtube" -> YouTubeMusic.browseTracks(route.playlist.extraId)
+                                                    "spotify" -> Spotify.artistTopSongs(context, route.playlist.extraId)
                                                     "soda" -> Platforms.sodaSearch(route.playlist.name)
                                                     else -> Netease.fetchArtistTopSongs(route.playlist.id, cookie.ifBlank { null })
                                                 }
@@ -5420,6 +5424,7 @@ fun PlaylistsScreen(
                         "bilibili" -> Bilibili.fetchFavTracks(playlist.id)
                         "apple" -> AppleMusic.playlistTracks(context, playlist.extraId)
                         "youtube" -> YouTubeMusic.playlistTracks(playlist.extraId)
+                        "spotify" -> Spotify.playlistTracks(context, playlist.extraId)
                         else -> Netease.fetchPlaylistTracks(playlist.id, cookie)
                     }
                 }
@@ -6547,6 +6552,7 @@ fun PlaylistDetailScreen(
                     "bilibili" -> Bilibili.fetchFavTracks(playlist.id)
                     "apple" -> AppleMusic.playlistTracks(AppContextHolder.context, playlist.extraId)
                     "youtube" -> YouTubeMusic.playlistTracks(playlist.extraId)
+                    "spotify" -> Spotify.playlistTracks(AppContextHolder.context, playlist.extraId)
                     else -> Netease.fetchPlaylistTracks(playlist.id, cookie)
                 }
             }
@@ -7483,6 +7489,7 @@ fun SearchScreen(
                             "bilibili" -> Bilibili.searchVideos(word)
                             "apple" -> AppleMusic.searchSongs(context, word)
                             "youtube" -> YouTubeMusic.searchSongs(word)
+                            "spotify" -> Spotify.searchSongs(context, word)
                             "both", "builtin" -> {
                                 val neteaseSongs = Netease.searchSongs(word, cookie.ifBlank { null })
                                 val qqSongs = QqMusic.searchSongs(word, qqCookie.ifBlank { null })
@@ -7505,6 +7512,7 @@ fun SearchScreen(
                             "soda" -> Platforms.sodaSearchAlbums(word)
                             "apple" -> AppleMusic.searchAlbums(context, word)
                             "youtube" -> YouTubeMusic.searchAlbums(word)
+                            "spotify" -> Spotify.searchAlbums(context, word)
                             "bilibili" -> emptyList()
                             "both", "builtin" -> Netease.searchAlbums(word, cookie.ifBlank { null }) +
                                 QqMusic.searchAlbums(word, qqCookie.ifBlank { null }) +
@@ -7520,6 +7528,7 @@ fun SearchScreen(
                             "soda" -> Platforms.sodaSearchArtists(word)
                             "apple" -> AppleMusic.searchArtists(context, word)
                             "youtube" -> YouTubeMusic.searchArtists(word)
+                            "spotify" -> Spotify.searchArtists(context, word)
                             "bilibili" -> emptyList()
                             "both", "builtin" -> Netease.searchArtists(word, cookie.ifBlank { null }) +
                                 QqMusic.searchArtists(word, qqCookie.ifBlank { null }) +
@@ -7534,6 +7543,7 @@ fun SearchScreen(
                             "kuwo" -> Platforms.kuwoSearchPlaylists(word)
                             "apple" -> AppleMusic.searchPlaylists(context, word)
                             "youtube" -> YouTubeMusic.searchPlaylists(word)
+                            "spotify" -> Spotify.searchPlaylists(context, word)
                             "soda", "bilibili" -> emptyList()
                             "both", "builtin" -> Netease.searchPlaylists(word, cookie.ifBlank { null }) +
                                 QqMusic.searchPlaylists(word, qqCookie.ifBlank { null }) +
@@ -9166,7 +9176,7 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
                             SettingsEntryRow(Icons.Outlined.MusicNote, "状态栏歌词", if (statusLyricsEnabled) "已开启" else "已关闭") { settingsPage = "statuslyrics" }
-                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + when (musicSource) { "qq" -> "QQ音乐"; "kugou" -> "酷狗"; "kuwo" -> "酷我"; "soda" -> "汽水音乐"; "bilibili" -> "哔哩哔哩"; "apple" -> "Apple Music"; "youtube" -> "YouTube Music"; "both" -> "综合"; else -> "网易云" } + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
+                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + when (musicSource) { "qq" -> "QQ音乐"; "kugou" -> "酷狗"; "kuwo" -> "酷我"; "soda" -> "汽水音乐"; "bilibili" -> "哔哩哔哩"; "apple" -> "Apple Music"; "youtube" -> "YouTube Music"; "spotify" -> "Spotify"; "both" -> "综合"; else -> "网易云" } + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
                             SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { pluginRepoOpen = false; settingsPage = "plugins" }
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "模型", VocalSeparation.appliedModel(context)?.name ?: "人声分离") { settingsPage = "models" }
                         }
@@ -11510,9 +11520,13 @@ private fun SourceSettingsContent(
     var showBiliQr by remember { mutableStateOf(false) }
     var showAppleWeb by remember { mutableStateOf(false) }
     var showYoutubeWeb by remember { mutableStateOf(false) }
+    var showSpotifyRisk by remember { mutableStateOf(false) }
+    var showSpotifyGuide by remember { mutableStateOf(false) }
     val sourceContext = LocalContext.current
     var appleLoggedIn by remember { mutableStateOf(AppleMusic.loggedIn()) }
     var youtubeLoggedIn by remember { mutableStateOf(YouTubeMusic.loggedIn(sourceContext)) }
+    var spotifyLoggedIn by remember { mutableStateOf(Spotify.loggedIn(sourceContext)) }
+    var spotifyName by remember { mutableStateOf(Spotify.profileName(sourceContext)) }
     var logoutTarget by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     logoutTarget?.let { (platformName, action) ->
         ZyAlertDialog(
@@ -11620,6 +11634,37 @@ private fun SourceSettingsContent(
             onToast = onToast
         )
     }
+    if (showSpotifyRisk) {
+        ZyAlertDialog(
+            icon = Icons.Outlined.LibraryMusic,
+            title = "Spotify 登录风险提示",
+            confirmText = "确定",
+            dismissText = "取消",
+            onDismissRequest = { showSpotifyRisk = false },
+            onConfirm = {
+                showSpotifyRisk = false
+                showSpotifyGuide = true
+            }
+        ) {
+            ZyDialogBodyText(
+                "Spotify 官方政策限制与其他音乐服务及歌词整合，个人 Client ID 不代表获得整合或分发授权。" +
+                    "继续即表示你自行承担账号与应用被限制的风险。播放需要 Premium 账号，" +
+                    "请勿在 Client ID 输入框填写 Client Secret、令牌或密码。"
+            )
+        }
+    }
+    if (showSpotifyGuide) {
+        SpotifyGuideDialog(
+            onDismiss = { showSpotifyGuide = false },
+            onSuccess = {
+                showSpotifyGuide = false
+                spotifyLoggedIn = true
+                spotifyName = Spotify.profileName(sourceContext)
+                onToast("Spotify 登录成功")
+            },
+            onToast = onToast
+        )
+    }
     SectionTitle("账号登录")
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column {
@@ -11653,6 +11698,16 @@ private fun SourceSettingsContent(
                     youtubeLoggedIn = false
                 }
             }
+            SettingsEntryRow(
+                Icons.Outlined.LibraryMusic, "Spotify",
+                if (spotifyLoggedIn) spotifyName.ifBlank { "已登录" } else "未登录"
+            ) {
+                if (!spotifyLoggedIn) showSpotifyRisk = true else logoutTarget = "Spotify" to {
+                    Spotify.logout(sourceContext)
+                    spotifyLoggedIn = false
+                    spotifyName = ""
+                }
+            }
         }
     }
     SectionTitle("结果返回")
@@ -11669,6 +11724,7 @@ private fun SourceSettingsContent(
                 Triple("bilibili", "哔哩哔哩", "搜索返回哔哩哔哩视频，点开导入播放"),
                 Triple("apple", "Apple Music", "搜索返回 Apple Music 的结果，网页播放器播放"),
                 Triple("youtube", "YouTube Music", "搜索返回 YouTube Music 的结果，网页播放器播放"),
+                Triple("spotify", "Spotify", "搜索返回 Spotify 的结果，网页播放器播放（需 Premium）"),
                 Triple("both", "综合", "多平台合并返回，重复歌曲合并为一条")
             ).forEach { (value, label, description) ->
                 Row(
@@ -11926,6 +11982,195 @@ private fun KugouQrLoginDialog(
     }
 }
 
+
+
+@Composable
+private fun SpotifyGuideDialog(
+    onDismiss: () -> Unit,
+    onSuccess: () -> Unit,
+    onToast: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var clientId by remember { mutableStateOf(Spotify.clientId(context)) }
+    var status by remember { mutableStateOf("") }
+    var showOAuth by remember { mutableStateOf(false) }
+    var oauthUrl by remember { mutableStateOf("") }
+    val exampleBitmap = remember {
+        runCatching {
+            val encoded = context.assets.open("spotify_tutorial.jpg.b64")
+                .bufferedReader().use { it.readText() }.trim()
+            val bytes = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+    if (showOAuth) {
+        SpotifyOAuthDialog(
+            startUrl = oauthUrl,
+            onDismiss = { showOAuth = false },
+            onRedirect = { url ->
+                showOAuth = false
+                status = "正在完成登录…"
+                scope.launch {
+                    runCatching {
+                        withContext(Dispatchers.IO) { Spotify.finishLogin(context, url) }
+                    }.onSuccess { onSuccess() }
+                        .onFailure { status = it.message ?: "Spotify 登录失败，请重试" }
+                }
+            }
+        )
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(color = Paper, modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Spotify 登录教程", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                        Text("用你自己的开发者应用登录", color = Muted, fontSize = 12.sp)
+                    }
+                    ZyDialogButton("取消", primary = false) { onDismiss() }
+                }
+                Column(
+                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                ) {
+                    listOf(
+                        "1. 点下方按钮打开 Spotify 开发者控制台，登录你的 Spotify 账号，点 Create app 创建应用。",
+                        "2. 应用名称和应用描述都填 ZYMusic（如下图），网站可以不填。",
+                        "3. 重定向 URI 填 http://127.0.0.1:8989/login，点添加后保存。",
+                        "4. 打开应用详情，复制 Client ID（32 位），粘贴到下面输入框。",
+                        "5. 点保存并登录，在授权页登录并同意即可。播放需要 Premium 账号。"
+                    ).forEach { step ->
+                        Text(step, color = Ink, fontSize = 14.sp, lineHeight = 21.sp)
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    if (exampleBitmap != null) {
+                        Image(
+                            bitmap = exampleBitmap.asImageBitmap(),
+                            contentDescription = "Spotify 应用创建示例图",
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text("示例图：应用名称、描述填 ZYMusic，重定向 URI 填 http://127.0.0.1:8989/login",
+                            color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                        Spacer(Modifier.height(16.dp))
+                    }
+                    ZyDialogButton("打开 Spotify 开发者控制台", primary = false, modifier = Modifier.fillMaxWidth()) {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://developer.spotify.com/dashboard"))
+                            )
+                        }.onFailure { onToast("打开浏览器失败") }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedTextField(
+                        value = clientId,
+                        onValueChange = { clientId = it.trim() },
+                        label = { Text("Client ID") },
+                        placeholder = { Text("32 位字母数字") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("只填 Client ID，不要填 Client Secret、令牌或密码。", color = Muted, fontSize = 12.sp)
+                    if (status.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(status, color = Color(0xFFE5484D), fontSize = 13.sp, lineHeight = 19.sp)
+                    }
+                    Spacer(Modifier.height(20.dp))
+                }
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    ZyDialogButton(
+                        "保存并登录", primary = true, modifier = Modifier.fillMaxWidth(),
+                        enabled = Spotify.validClientId(clientId)
+                    ) {
+                        runCatching {
+                            Spotify.configure(context, clientId)
+                            oauthUrl = Spotify.authorizeUrl(context)
+                            status = ""
+                            showOAuth = true
+                        }.onFailure { status = it.message ?: "Client ID 不正确" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotifyOAuthDialog(
+    startUrl: String,
+    onDismiss: () -> Unit,
+    onRedirect: (String) -> Unit
+) {
+    var captured by remember { mutableStateOf(false) }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(color = Color.White, modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Spotify 授权登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                        Text("登录并同意后自动返回", color = Muted, fontSize = 12.sp)
+                    }
+                    ZyDialogButton("取消", primary = false) { onDismiss() }
+                }
+                Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color.White)) {
+                    androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { ctx ->
+                            android.webkit.WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.userAgentString =
+                                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+                                val cookieManager = android.webkit.CookieManager.getInstance()
+                                cookieManager.setAcceptCookie(true)
+                                cookieManager.setAcceptThirdPartyCookies(this, true)
+                                webViewClient = object : android.webkit.WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: android.webkit.WebView?,
+                                        request: android.webkit.WebResourceRequest?
+                                    ): Boolean {
+                                        val url = request?.url?.toString().orEmpty()
+                                        if (Spotify.isRedirect(url)) {
+                                            if (!captured) {
+                                                captured = true
+                                                onRedirect(url)
+                                            }
+                                            return true
+                                        }
+                                        return false
+                                    }
+                                }
+                                loadUrl(startUrl)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun WebPlatformLoginDialog(
@@ -15888,9 +16133,9 @@ fun NowPlayingScreen(
                 val isKugou = currentSource == "kugou"
                 val isKuwo = currentSource == "kuwo"
                 val isSoda = currentSource == "soda"
-                val isWeb = currentSource == "apple" || currentSource == "youtube"
+                val isWeb = currentSource == "apple" || currentSource == "youtube" || currentSource == "spotify"
                 val isLocal = engine.currentNeteaseId == null && engine.currentQqMid.isBlank() &&
-                    currentSource !in listOf("bilibili", "kugou", "kuwo", "soda", "apple", "youtube")
+                    currentSource !in listOf("bilibili", "kugou", "kuwo", "soda", "apple", "youtube", "spotify")
                 val pluginName = engine.qualityLabel.removePrefix("插件 · ").substringBeforeLast(" ").ifBlank { "插件" }
                 val sheetTitle = when {
                     isPlugin -> "插件音质选择-$pluginName"
@@ -15929,7 +16174,7 @@ fun NowPlayingScreen(
                     )
                     isWeb -> listOf(
                         QualityOption(
-                            if (currentSource == "apple") "A" else "Y",
+                            when (currentSource) { "apple" -> "A"; "spotify" -> "S"; else -> "Y" },
                             engine.qualityLabel.ifBlank { platformLabel(currentSource) },
                             currentSource,
                             true
