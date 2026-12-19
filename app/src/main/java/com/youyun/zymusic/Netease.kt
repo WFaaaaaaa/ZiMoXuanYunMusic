@@ -155,8 +155,8 @@ object Netease {
     fun expandShareLink(text: String): String {
         val raw = Regex("""https?://[^\s，。；、）)】"']+""").find(text)?.value?.trimEnd('.', ',', ';') ?: return text
         val host = runCatching { URL(raw).host.lowercase() }.getOrDefault("")
-        val shortHosts = listOf("163cn.tv", "y.music.163.com", "c.y.qq.com", "y.qq.com", "b23.tv", "bili2233.cn")
-        val hasId = Regex("""(?:song|playlist|album|disstid|dissid|songmid|songDetail)""").containsMatchIn(raw)
+        val shortHosts = listOf("163cn.tv", "y.music.163.com", "c.y.qq.com", "y.qq.com", "b23.tv", "bili2233.cn", "c.migu.cn", "qishui.douyin.com", "spotify.link", "spotify.app.link", "youtu.be", "apple.co", "t1.kugou.com", "t3.kugou.com", "t4.kugou.com")
+        val hasId = Regex("""(?:song|playlist|album|disstid|dissid|songmid|songDetail|track|artist|watch|browse|channel)""").containsMatchIn(raw)
         if (host !in shortHosts && hasId) return text
         if (host.isBlank()) return text
         var current = raw

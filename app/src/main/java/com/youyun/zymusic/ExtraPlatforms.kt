@@ -56,8 +56,9 @@ object Migu {
             (0 until singers.length()).mapNotNull { singers.optJSONObject(it)?.optString("name") }
                 .filter { it.isNotBlank() }.joinToString(" / ")
         } else o.optString("txt2")
-        val cover = o.optString("img3").ifBlank { o.optString("img2") }
+        val rawCover = o.optString("img3").ifBlank { o.optString("img2") }
             .ifBlank { o.optString("img1") }.replace("http://", "https://")
+        val cover = if (rawCover.startsWith("/")) "https://d.musicapp.migu.cn$rawCover" else rawCover
         return NeteaseTrack(
             id = contentId.hashCode().toLong(), name = name, artists = artist,
             album = o.optString("album").ifBlank { o.optString("txt3") },
@@ -84,6 +85,13 @@ object Migu {
         )
         tracksOf(JSONArray(text))
     }.getOrDefault(emptyList())
+
+    fun songDetailByContentId(contentId: String): NeteaseTrack? = runCatching {
+        val root = getJson(
+            "https://app.c.nf.migu.cn/MIGUM3.0/resource/song/by-contentids/v2.0?contentId=$contentId"
+        )
+        tracksOf(root.optJSONArray("data")).firstOrNull()
+    }.getOrNull()
 
     fun playlistTracks(id: Long): List<NeteaseTrack> = runCatching {
         val out = mutableListOf<NeteaseTrack>()
@@ -474,6 +482,12 @@ object Qianqian {
             )
         }
     }.getOrDefault(emptyList())
+
+    fun songDetail(tsid: String): NeteaseTrack? = runCatching {
+        val root = request("/v1/song/info", linkedMapOf("TSID" to tsid))
+        tracksOf(root.optJSONArray("data") ?: dataOf(root).optJSONArray("list")).firstOrNull()
+            ?: trackOf(dataOf(root))
+    }.getOrNull()
 
     fun playlistTracks(id: Long): List<NeteaseTrack> = runCatching {
         val out = mutableListOf<NeteaseTrack>()

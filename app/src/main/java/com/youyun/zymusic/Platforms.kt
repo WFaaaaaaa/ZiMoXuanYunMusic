@@ -451,7 +451,7 @@ object Platforms {
     }.getOrDefault("")
 
     fun kugouPlaylistTracks(id: Long, concept: Boolean = false): List<NeteaseTrack> = runCatching {
-        val body = get("http://mobilecdn.kugou.com/api/v3/special/song?format=json&specialid=$id&page=1&pagesize=100&area_code=1&version=9108&with_res_tag=1")
+        val body = get("http://mobilecdn.kugou.com/api/v3/special/song?format=json&specialid=$id&page=1&pagesize=500&area_code=1&version=9108&with_res_tag=1")
         val info = JSONObject(body).optJSONObject("data")?.optJSONArray("info") ?: return emptyList()
         (0 until info.length()).mapNotNull { i ->
             val o = info.optJSONObject(i) ?: return@mapNotNull null
@@ -648,7 +648,7 @@ object Platforms {
 
     fun kuwoPlaylistTracks(id: Long): List<NeteaseTrack> = runCatching {
         val body = get(
-            "https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=$id&pn=0&rn=200&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1",
+            "https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=$id&pn=0&rn=500&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1",
             if (kuwoCookie.isNotBlank()) mapOf("Cookie" to kuwoCookie) else emptyMap()
         )
         val arr = JSONObject(body).optJSONArray("musiclist") ?: return emptyList()
@@ -1368,7 +1368,12 @@ object Platforms {
     }
 
     private fun sodaCoverUrl(o: JSONObject): String =
-        o.optJSONObject("cover")?.optString("url").orEmpty()
+        o.optJSONObject("url_cover")?.let { cover ->
+            val urls = cover.optJSONArray("urls")
+            val uri = cover.optString("uri")
+            if (urls != null && urls.length() > 0 && uri.isNotBlank()) urls.optString(0) + uri else ""
+        }.orEmpty()
+            .ifBlank { o.optJSONObject("cover")?.optString("url").orEmpty() }
             .ifBlank { o.optString("cover_url") }
             .ifBlank { o.optJSONObject("image")?.optString("url").orEmpty() }
             .ifBlank { o.optString("image_url") }
@@ -1411,7 +1416,9 @@ object Platforms {
     }
 
     private fun sodaTrackFrom(o: JSONObject): NeteaseTrack? {
-        val track = o.optJSONObject("track") ?: o
+        val unwrapped = o.optJSONObject("entity")?.optJSONObject("track_wrapper")?.optJSONObject("track")
+            ?: o.optJSONObject("track_wrapper")?.optJSONObject("track")
+        val track = unwrapped ?: o.optJSONObject("track") ?: o
         val trackId = track.optString("id").ifBlank { track.optString("track_id") }
             .ifBlank { o.optString("track_id") }.ifBlank { o.optString("item_id") }
         val name = track.optString("name").ifBlank { track.optString("title") }
@@ -1432,7 +1439,7 @@ object Platforms {
         return NeteaseTrack(
             id = 0, name = name, artists = artists,
             album = album?.optString("name").orEmpty().ifBlank { track.optString("album_name") },
-            coverUrl = album?.optJSONObject("cover")?.optString("url").orEmpty()
+            coverUrl = album?.let { sodaCoverUrl(it) }.orEmpty()
                 .ifBlank { sodaCoverUrl(track) }.ifBlank { sodaCoverUrl(o) },
             durationMs = if (duration in 1..9999) duration * 1000 else duration,
             source = "soda", extraId = trackId
@@ -1506,7 +1513,9 @@ object Platforms {
         for (url in urls) {
             val tracks = runCatching {
                 val root = JSONObject(get(url, sodaHeaders()))
-                val direct = findObjectArray(root, "tracks", "track_list", "songs", "items", "list")
+                val direct = findObjectArray(
+                    root, "media_resources", "tracks", "track_list", "songs", "items", "list"
+                )
                     .mapNotNull { sodaTrackFrom(it) }
                 if (direct.isNotEmpty()) return@runCatching direct.distinctBy { it.extraId }
                 val playlist = root.optJSONObject("data")?.optJSONObject("playlist")
@@ -1521,6 +1530,64 @@ object Platforms {
         }
         emptyList()
     }.getOrDefault(emptyList())
+
+
+    fun kugouSongFromSharePage(url: String, concept: Boolean = false): NeteaseTrack? = runCatching {
+        val html = get(url)
+        fun field(name: String): String =
+            Regex(""""$name"\s*:\s*"([^"]*)"""").find(html)?.groupValues?.get(1).orEmpty()
+                .replace("\\/", "/")
+        val hash = field("hash").ifBlank {
+            Regex("""hash=([0-9A-Fa-f]{32})""").find(url)?.groupValues?.get(1).orEmpty()
+        }
+        val name = field("songName").ifBlank { field("song_name") }
+            .ifBlank { Regex("""<title>([^<]+)</title>""").find(html)?.groupValues?.get(1)
+                ?.substringBefore("-")?.trim().orEmpty() }
+        if (hash.isBlank() || name.isBlank()) return@runCatching null
+        val albumId = field("album_id").ifBlank {
+            Regex("""album_id=(\d+)""").find(url)?.groupValues?.get(1).orEmpty()
+        }
+        NeteaseTrack(
+            id = field("audio_id").toLongOrNull() ?: field("album_audio_id").toLongOrNull() ?: 0L,
+            name = name,
+            artists = field("singerName").ifBlank { field("author_name") },
+            album = field("album_name"),
+            coverUrl = field("imgUrl").ifBlank { field("img") }
+                .replace("{size}", "400").replace("http://", "https://"),
+            durationMs = (field("timeLength").toLongOrNull() ?: 0L) * 1000,
+            source = kugouSource(concept), extraId = "$hash|$albumId"
+        )
+    }.getOrNull()
+
+    fun kugouGcidSpecialId(gcid: String): Long? = runCatching {
+        val html = get("https://m.kugou.com/songlist/$gcid/")
+        Regex(""""specialid"\s*:\s*(\d+)""").find(html)?.groupValues?.get(1)?.toLongOrNull()
+    }.getOrNull()
+
+    fun kuwoSongDetail(rid: String): NeteaseTrack? = runCatching {
+        val body = get("https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=$rid&httpsStatus=1")
+        val info = JSONObject(body.substring(body.indexOf('{')))
+            .optJSONObject("data")?.optJSONObject("songinfo") ?: return@runCatching null
+        val name = info.optString("songName").ifBlank { info.optString("name") }
+        if (name.isBlank()) return@runCatching null
+        NeteaseTrack(
+            id = rid.toLongOrNull() ?: 0L, name = name,
+            artists = info.optString("artist"), album = info.optString("album"),
+            coverUrl = info.optString("pic").replace("http://", "https://"),
+            durationMs = (info.optString("duration").toLongOrNull() ?: info.optLong("duration")) * 1000,
+            source = "kuwo", extraId = rid
+        )
+    }.getOrNull()
+
+    fun sodaSongDetail(trackId: String): NeteaseTrack? = runCatching {
+        val root = JSONObject(get(
+            "https://api.qishui.com/luna/track?track_id=${enc(trackId)}&aid=386088&media_type=track",
+            sodaHeaders()
+        ))
+        val track = root.optJSONObject("track") ?: root.optJSONObject("data")?.optJSONObject("track")
+            ?: return@runCatching null
+        sodaTrackFrom(track) ?: sodaTrackFrom(root)
+    }.getOrNull()
 
     fun parseLrc(lrc: String): List<Netease.LyricLine> {
         val regex = Regex("""\[(\d+):(\d+)(?:\.(\d+))?]""")

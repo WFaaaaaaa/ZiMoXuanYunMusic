@@ -563,6 +563,10 @@ return result
         }
     }
 
+    fun songById(context: Context, songId: String): NeteaseTrack? = runCatching {
+        catalog(context, "songs/$songId").arr("data").objects().firstOrNull()?.let { song(it) }
+    }.getOrNull()
+
     fun albumTracks(context: Context, albumId: String): List<NeteaseTrack> =
         pagedTracks(context, "/v1/catalog/${storefront(context)}/albums/$albumId/tracks?limit=100", false)
 
@@ -1052,6 +1056,31 @@ object YouTubeMusic {
     }
 
     fun playlistTracks(playlistId: String): List<NeteaseTrack> = browseTracks("VL$playlistId")
+
+    fun fetchSong(videoId: String): NeteaseTrack? = runCatching {
+        val url = "https://www.youtube.com/oembed?url=" +
+            java.net.URLEncoder.encode("https://www.youtube.com/watch?v=$videoId", "UTF-8") +
+            "&format=json"
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 12000
+        conn.readTimeout = 12000
+        conn.setRequestProperty("User-Agent", UA)
+        val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        conn.disconnect()
+        val root = JSONObject(text)
+        val title = root.optString("title").takeIf { it.isNotBlank() } ?: return@runCatching null
+        NeteaseTrack(
+            id = videoId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+            name = title,
+            artists = root.optString("author_name"),
+            album = "",
+            coverUrl = root.optString("thumbnail_url")
+                .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+            durationMs = 0L,
+            source = "youtube",
+            extraId = videoId
+        )
+    }.getOrNull()
 
     fun libraryPlaylists(): List<NeteasePlaylist> {
         val root = browse("FEmusic_liked_playlists")

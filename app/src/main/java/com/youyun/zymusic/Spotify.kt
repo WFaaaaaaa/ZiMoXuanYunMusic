@@ -251,6 +251,10 @@ object Spotify {
         get(context, "$API/search?q=${enc(query)}&type=$type&limit=25&market=from_token")
             .optJSONObject(type + "s") ?: JSONObject()
 
+    fun trackById(context: Context, trackId: String): NeteaseTrack? = runCatching {
+        track(get(context, "$API/tracks/$trackId?market=from_token"))
+    }.getOrNull()
+
     fun searchSongs(context: Context, query: String): List<NeteaseTrack> =
         search(context, query, "track").arr("items").objects().mapNotNull { track(it) }
 

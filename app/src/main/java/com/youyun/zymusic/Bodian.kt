@@ -284,6 +284,10 @@ object Bodian {
         }
     }.getOrDefault(emptyList())
 
+    fun songDetail(id: Long): NeteaseTrack? = runCatching {
+        trackOf(dataOf(request("/api/service/music/$id")))
+    }.getOrNull()
+
     fun playlistTracks(id: Long, source: String): List<NeteaseTrack> = runCatching {
         val out = mutableListOf<NeteaseTrack>()
         var pn = 1

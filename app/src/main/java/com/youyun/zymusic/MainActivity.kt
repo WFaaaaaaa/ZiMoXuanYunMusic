@@ -7430,57 +7430,28 @@ fun PlaylistsScreen(
             onDismissRequest = { showImportDialog = false },
             onConfirm = {
                 scope.launch {
-                    val text = withContext(Dispatchers.IO) { Netease.expandShareLink(link.trim()) }
-                    val qqSongMid = Regex("""(?:songDetail/|songmid=)([A-Za-z0-9]{10,})""").find(text)
-                        ?.groupValues?.get(1)
-                    val neteaseSongId = Regex("""(?:song\?id=|song/)(\d+)""").find(text)
-                        ?.groupValues?.get(1)?.toLongOrNull()
-                    when {
-                        Bilibili.isBiliLink(text) || qqSongMid != null || neteaseSongId != null -> {
-                            scope.launch {
-                                val imported = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        when {
-                                            Bilibili.isBiliLink(text) -> Bilibili.fetchTracks(text)
-                                            qqSongMid != null -> listOfNotNull(QqMusic.fetchSongDetail(qqSongMid))
-                                            else -> listOfNotNull(
-                                                Netease.fetchSongDetail(neteaseSongId!!, cookie.ifBlank { null })
-                                            )
-                                        }
-                                    }.getOrDefault(emptyList())
-                                }
-                                if (imported.isEmpty()) {
-                                    onToast("没认出这个链接，或拿不到歌曲，换个分享链接试试")
-                                } else {
-                                    val targetName = if (Bilibili.isBiliLink(text)) "哔哩哔哩导入" else "链接导入"
-                                    val added = addTracksToCustomPlaylist(
-                                        prefs, targetName,
-                                        imported.map { it.toQueueItem().toSavedTrack() }
-                                    )
-                                    customNames = loadCustomPlaylistNames(prefs)
-                                    showImportDialog = false
-                                    onToast(if (added > 0) "已导入 $added 首到「$targetName」" else "这些歌已经在「$targetName」里了")
-                                    onOpenCustom(targetName)
-                                }
-                            }
-                        }
-                        else -> {
-                            val id = Regex("""(?:id=|playlist/|disstid=)(\d+)""").find(text)?.groupValues?.get(1)?.toLongOrNull()
-                                ?: text.toLongOrNull()
-                            if (id == null || id <= 0) {
-                                onToast("没认出歌单 ID，换个链接试试")
-                            } else {
-                                val source = if (text.contains("qq.com") || text.contains("disstid")) "qq" else "netease"
-                                showImportDialog = false
-                                onPlaylist(NeteasePlaylist(id, "导入歌单", "", 0, 0L, source = source))
-                            }
-                        }
+                    val imported = withContext(Dispatchers.IO) {
+                        runCatching {
+                            LinkImport.resolve(context, link.trim(), cookie, qqCookie)
+                        }.getOrDefault(emptyList())
+                    }
+                    if (imported.isEmpty()) {
+                        onToast("没认出这个链接，或拿不到歌曲，换个分享链接试试")
+                    } else {
+                        val added = addTracksToCustomPlaylist(
+                            prefs, "链接导入",
+                            imported.map { it.toQueueItem().toSavedTrack() }
+                        )
+                        customNames = loadCustomPlaylistNames(prefs)
+                        showImportDialog = false
+                        onToast(if (added > 0) "已导入 $added 首到「链接导入」" else "这些歌已经在「链接导入」里了")
+                        onOpenCustom("链接导入")
                     }
                 }
             }
         ) {
                 Column {
-                    Text("粘贴网易云 / QQ 音乐歌单链接、单曲链接，或哔哩哔哩分享链接", color = Muted, fontSize = 13.sp)
+                    Text("粘贴各平台歌单/单曲分享链接（网易云、QQ、酷狗、酷我、汽水、波点、咪咕、千千、B站、Apple、YouTube、Spotify）", color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = link, onValueChange = { link = it },
@@ -8564,37 +8535,7 @@ fun PlaylistDetailScreen(
         detailScope.launch {
             val imported = withContext(Dispatchers.IO) {
                 runCatching {
-                    val text = Netease.expandShareLink(text)
-                    when {
-                        Bilibili.isBiliLink(text) -> Bilibili.fetchTracks(text)
-                        text.contains("qq.com") -> {
-                            val dissId = Regex("""(?:disstid=|dissid=|playlist/)(\d+)""").find(text)
-                                ?.groupValues?.get(1)?.toLongOrNull()
-                            val songMid = Regex("""(?:songDetail/|songmid=|mid=)([A-Za-z0-9]{10,})""").find(text)
-                                ?.groupValues?.get(1)
-                            when {
-                                dissId != null && dissId > 0 ->
-                                    QqMusic.fetchPlaylistTracks(dissId, qqCookie.ifBlank { null })
-                                !songMid.isNullOrBlank() ->
-                                    listOfNotNull(QqMusic.fetchSongDetail(songMid))
-                                else -> emptyList()
-                            }
-                        }
-                        else -> {
-                            val playlistId = Regex("""(?:playlist\?id=|playlist/)(\d+)""").find(text)
-                                ?.groupValues?.get(1)?.toLongOrNull()
-                            val songId = Regex("""(?:song\?id=|song/)(\d+)""").find(text)
-                                ?.groupValues?.get(1)?.toLongOrNull()
-                                ?: Regex("""id=(\d+)""").find(text)?.groupValues?.get(1)?.toLongOrNull()
-                            when {
-                                playlistId != null && playlistId > 0 ->
-                                    Netease.fetchPlaylistTracks(playlistId, cookie)
-                                songId != null && songId > 0 ->
-                                    listOfNotNull(Netease.fetchSongDetail(songId, cookie.ifBlank { null }))
-                                else -> emptyList()
-                            }
-                        }
-                    }
+                    LinkImport.resolve(detailContext, text, cookie, qqCookie)
                 }.getOrDefault(emptyList())
             }
             importingMusic = false
