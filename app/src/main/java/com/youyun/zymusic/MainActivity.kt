@@ -11507,10 +11507,11 @@ private fun EqDropdownRow(
     currentLabel: String,
     options: List<Triple<String, String, String>>,
     selected: String,
-    onSelect: (String) -> Unit
+    onSelect: (String) -> Unit,
+    embedded: Boolean = false
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+    Surface(color = if (embedded) Color.Transparent else CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Box {
             Row(
                 modifier = Modifier.fillMaxWidth().clickable { menuOpen = true }
