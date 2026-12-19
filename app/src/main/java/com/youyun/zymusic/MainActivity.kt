@@ -1861,7 +1861,6 @@ class PlayerEngine {
     }
 
     fun playQueue(items: List<QueueItem>, startIndex: Int) {
-        items.getOrNull(startIndex)?.let { AppLog.log(AppLog.PLAY, "播放 " + it.title + " - " + it.artist + "（" + it.source + "）") }
         queue = items
         playAt(startIndex)
     }
@@ -2050,6 +2049,9 @@ class PlayerEngine {
     fun playAt(i: Int, resumePositionMs: Long = 0L) {
         if (i !in queue.indices) return
         val item = queue[i]
+        if (resumePositionMs <= 0L) {
+            AppLog.log(AppLog.PLAY, "播放 " + item.title + " - " + item.artist + "（" + item.source + "）")
+        }
         runCatching {
             val ctx = AppContextHolder.context
             if (item.localUri == null && isMobileDataNetwork(ctx)) {
@@ -10308,6 +10310,13 @@ fun SettingsScreen(
                     var logEnabled by remember { mutableStateOf(AppLog.isEnabled(context)) }
                     var logFilter by remember { mutableStateOf("all") }
                     var logTick by remember { mutableIntStateOf(0) }
+                    val logClipboard = LocalClipboardManager.current
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            delay(1000)
+                            logTick++
+                        }
+                    }
                     val logLines = remember(logFilter, logTick, logEnabled) { AppLog.read(context, logFilter) }
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
@@ -10321,24 +10330,33 @@ fun SettingsScreen(
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf("all" to "全部", AppLog.LOGIN to "登录", AppLog.PLAY to "播放", AppLog.CRASH to "崩溃", AppLog.SYSTEM to "系统").forEach { (value, label) ->
-                            val selected = logFilter == value
-                            Surface(
-                                color = if (selected) VinylOrange else ChipBg,
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1f).clickable { logFilter = value }
-                            ) {
-                                Text(label, color = if (selected) Color.White else Ink, fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp))
-                            }
-                        }
-                    }
+                    EqDropdownRow(
+                        title = "日志筛选",
+                        currentLabel = when (logFilter) {
+                            AppLog.LOGIN -> "登录"; AppLog.PLAY -> "播放"
+                            AppLog.CRASH -> "崩溃"; AppLog.SYSTEM -> "系统"; else -> "全部"
+                        },
+                        options = listOf(
+                            Triple("all", "全部", ""), Triple(AppLog.LOGIN, "登录", ""),
+                            Triple(AppLog.PLAY, "播放", ""), Triple(AppLog.CRASH, "崩溃", ""),
+                            Triple(AppLog.SYSTEM, "系统", "")
+                        ),
+                        selected = logFilter,
+                        onSelect = { logFilter = it }
+                    )
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { logTick++ }) {
                             Text("刷新", color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
+                        }
+                        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable {
+                            if (logLines.isEmpty()) onToast("暂无日志可复制")
+                            else {
+                                logClipboard.setText(AnnotatedString(logLines.reversed().joinToString("\n")))
+                                onToast("日志已复制")
+                            }
+                        }) {
+                            Text("复制日志", color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
                         }
                         Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { AppLog.clear(context); logTick++ }) {
                             Text("清空日志", color = Color(0xFFD64545), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))

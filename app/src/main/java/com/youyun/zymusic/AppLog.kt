@@ -38,7 +38,7 @@ object AppLog {
 
     fun setEnabled(context: Context, value: Boolean) {
         enabled = value
-        prefs(context).edit().putBoolean("log_enabled", value).apply()
+        prefs(context).edit().putBoolean("log_enabled", value).commit()
         if (value) log(SYSTEM, "日志已开启")
     }
 
@@ -53,8 +53,10 @@ object AppLog {
 
     @Synchronized
     fun log(category: String, message: String) {
+        val context = appContext ?: runCatching { AppContextHolder.context }.getOrNull() ?: return
+        appContext = context.applicationContext
+        enabled = prefs(context).getBoolean("log_enabled", false)
         if (!enabled) return
-        val context = appContext ?: return
         runCatching {
             val time = SimpleDateFormat("MM-dd HH:mm:ss", Locale.CHINA).format(Date())
             val line = time + "|" + category + "|" + message.replace("\n", " / ") + "\n"
