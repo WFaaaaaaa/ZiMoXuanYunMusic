@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -1981,6 +1982,7 @@ class PlayerEngine {
     private fun handlePlaybackFailure(attempt: Int) {
         if (attempt != attemptId || started || failureReported || fallbackInProgress) return
         val item = attemptItem
+        if (item != null) preloadCache.remove(preloadKey(item))
         if (item == null || item.localUri != null) {
             failureReported = true
             playing = false
@@ -2164,21 +2166,30 @@ class PlayerEngine {
 
     private fun takePreloaded(item: QueueItem): PreloadedUrl? {
         val key = preloadKey(item)
-        val hit = preloadCache.remove(key) ?: return null
-        return if (System.currentTimeMillis() - hit.at < 10 * 60_000L) hit else null
+        val hit = preloadCache[key] ?: return null
+        if (System.currentTimeMillis() - hit.at >= 10 * 60_000L) {
+            preloadCache.remove(key)
+            return null
+        }
+        return hit
     }
 
     private fun preloadNext(fromIndex: Int) {
         if (queue.size < 2 || shuffle || repeatOne) return
-        val nextItem = queue.getOrNull((fromIndex + 1) % queue.size) ?: return
-        if (nextItem.localUri != null || nextItem.source in listOf("apple", "youtube", "spotify")) return
-        val key = preloadKey(nextItem)
-        val cached = preloadCache[key]
-        if (cached != null && System.currentTimeMillis() - cached.at < 10 * 60_000L) return
         preloadJob?.cancel()
         preloadJob = scope?.launch(Dispatchers.IO) {
-            val resolved = runCatching { resolvePreload(nextItem) }.getOrNull() ?: return@launch
-            if (queue.any { preloadKey(it) == key }) preloadCache[key] = resolved
+            for (offset in 1..10) {
+                if (offset >= queue.size) break
+                val nextItem = queue.getOrNull((fromIndex + offset) % queue.size) ?: continue
+                if (nextItem.localUri != null || nextItem.source in listOf("apple", "youtube", "spotify")) continue
+                val key = preloadKey(nextItem)
+                val cached = preloadCache[key]
+                if (cached != null && System.currentTimeMillis() - cached.at < 10 * 60_000L) continue
+                val resolved = runCatching { resolvePreload(nextItem) }.getOrNull() ?: continue
+                if (queue.any { preloadKey(it) == key }) preloadCache[key] = resolved
+            }
+            val now = System.currentTimeMillis()
+            preloadCache.entries.removeAll { now - it.value.at >= 10 * 60_000L }
         }
     }
 
@@ -2381,6 +2392,20 @@ class PlayerEngine {
     @androidx.media3.common.util.UnstableApi
     private fun startPlayer(source: Any, attempt: Int, resumePositionMs: Long = 0L) {
         if (attempt != attemptId) return
+        val cacheItem = attemptItem
+        val cacheUrl = source as? String
+        if (cacheItem != null && cacheItem.localUri == null && !cacheUrl.isNullOrBlank() && cacheUrl.startsWith("http")) {
+            val kind = when {
+                attemptBuiltin != null -> "builtin"
+                qualityLabel == "试听" -> "trial"
+                else -> "official"
+            }
+            preloadCache[preloadKey(cacheItem)] = PreloadedUrl(
+                cacheUrl, qualityLabel, kind,
+                builtin = attemptBuiltin, soda = pendingSoda,
+                bili = pendingBiliUrl == cacheUrl
+            )
+        }
         if (webSource.isNotBlank()) {
             WebPlayer.stop()
             webSource = ""
@@ -5977,7 +6002,18 @@ fun HomeScreen(
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         contentPadding = PaddingValues(start = 20.dp, end = 0.dp),
-                        modifier = Modifier.requiredWidth(maxWidth + 40.dp).offset(x = (-20).dp)
+                        modifier = Modifier.layout { measurable, constraints ->
+                            val extra = 40.dp.roundToPx()
+                            val placeable = measurable.measure(
+                                constraints.copy(
+                                    minWidth = constraints.maxWidth + extra,
+                                    maxWidth = constraints.maxWidth + extra
+                                )
+                            )
+                            layout(constraints.maxWidth, placeable.height) {
+                                placeable.placeRelative(-extra / 2, 0)
+                            }
+                        }
                     ) {
                     items(
                         featured,
@@ -6393,7 +6429,8 @@ fun PlaylistsScreen(
             dismissText = "取消",
             onDismissRequest = { showImportDialog = false },
             onConfirm = {
-                    val text = link.trim()
+                scope.launch {
+                    val text = withContext(Dispatchers.IO) { Netease.expandShareLink(link.trim()) }
                     val qqSongMid = Regex("""(?:songDetail/|songmid=)([A-Za-z0-9]{10,})""").find(text)
                         ?.groupValues?.get(1)
                     val neteaseSongId = Regex("""(?:song\?id=|song/)(\d+)""").find(text)
@@ -6439,6 +6476,7 @@ fun PlaylistsScreen(
                             }
                         }
                     }
+                }
             }
         ) {
                 Column {
@@ -7461,6 +7499,7 @@ fun PlaylistDetailScreen(
         detailScope.launch {
             val imported = withContext(Dispatchers.IO) {
                 runCatching {
+                    val text = Netease.expandShareLink(text)
                     when {
                         Bilibili.isBiliLink(text) -> Bilibili.fetchTracks(text)
                         text.contains("qq.com") -> {
@@ -15023,31 +15062,48 @@ fun NowPlayingScreen(
     @Composable
     fun PlayerCover(modifier: Modifier, large: Boolean = false) {
         val url = dynamicCoverUrl
-        if (dynamicCoverEnabled && !url.isNullOrBlank()) {
+        var videoDone by remember(url) { mutableStateOf(false) }
+        if (dynamicCoverEnabled && !url.isNullOrBlank() && !videoDone) {
             Box(modifier = modifier.clip(RoundedCornerShape(0.dp))) {
                 CoverImage(engine.currentCover, Modifier.fillMaxSize(), large = large)
                 AndroidView(
                     factory = { ctx ->
-                        android.widget.VideoView(ctx).apply {
-                            setVideoPath(url)
-                            setOnPreparedListener { mp ->
-                                mp.isLooping = true
-                                mp.setVolume(0f, 0f)
-                                start()
-                            }
-                            setOnErrorListener { _, _, _ -> true }
+                        android.view.SurfaceView(ctx).apply {
+                            alpha = 0f
+                            val exo = ExoPlayer.Builder(ctx).build()
+                            tag = exo
+                            exo.volume = 0f
+                            exo.repeatMode = Player.REPEAT_MODE_OFF
+                            exo.setVideoSurfaceView(this)
+                            exo.addListener(object : Player.Listener {
+                                override fun onRenderedFirstFrame() {
+                                    alpha = 1f
+                                }
+                                override fun onPlaybackStateChanged(state: Int) {
+                                    if (state == Player.STATE_ENDED) videoDone = true
+                                }
+                                override fun onPlayerError(error: PlaybackException) {
+                                    videoDone = true
+                                }
+                            })
+                            exo.setMediaItem(MediaItem.fromUri(url))
+                            exo.prepare()
+                            exo.playWhenReady = true
                         }
                     },
                     update = { view ->
-                        if (view.tag != url) {
-                            view.tag = url
-                            view.setVideoPath(url)
-                            view.setOnPreparedListener { mp ->
-                                mp.isLooping = true
-                                mp.setVolume(0f, 0f)
-                                view.start()
-                            }
+                        val exo = view.tag as? ExoPlayer
+                        val current = exo?.currentMediaItem?.localConfiguration?.uri?.toString()
+                        if (exo != null && current != url) {
+                            view.alpha = 0f
+                            exo.setMediaItem(MediaItem.fromUri(url))
+                            exo.prepare()
+                            exo.playWhenReady = true
                         }
+                    },
+                    onRelease = { view ->
+                        (view.tag as? ExoPlayer)?.release()
+                        view.tag = null
                     },
                     modifier = Modifier.fillMaxSize()
                 )

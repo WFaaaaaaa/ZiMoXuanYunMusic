@@ -149,6 +149,35 @@ object Netease {
         )
     }
 
+    fun expandShareLink(text: String): String {
+        val raw = Regex("""https?://[^\s，。；、）)】"']+""").find(text)?.value?.trimEnd('.', ',', ';') ?: return text
+        val host = runCatching { URL(raw).host.lowercase() }.getOrDefault("")
+        val shortHosts = listOf("163cn.tv", "y.music.163.com", "c.y.qq.com", "y.qq.com", "b23.tv", "bili2233.cn")
+        val hasId = Regex("""(?:song|playlist|album|disstid|dissid|songmid|songDetail)""").containsMatchIn(raw)
+        if (host !in shortHosts && hasId) return text
+        if (host.isBlank()) return text
+        var current = raw
+        repeat(6) {
+            val next = runCatching {
+                val conn = URL(current).openConnection() as HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+                val code = conn.responseCode
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (code in 300..399 && !location.isNullOrBlank()) {
+                    if (location.startsWith("http")) location else URL(URL(current), location).toString()
+                } else null
+            }.getOrNull() ?: return current
+            if (next == current) return current
+            current = next
+        }
+        return current
+    }
+
     fun createQrKey(): String {
         val payload = JSONObject().put("type", 3)
         val result = eapiPost("/api/login/qrcode/unikey", payload)
