@@ -19015,7 +19015,6 @@ fun NowPlayingScreen(
                     else -> "more"
                 }
                 ModalBottomSheet(
-                   sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     onDismissRequest = {
                         showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
