@@ -933,6 +933,33 @@ private fun platformLabel(source: String): String = when (source) {
     else -> "网易云"
 }
 
+private val resultSourceOrder = listOf(
+    "netease", "qq", "kugou", "kuwo", "soda", "bilibili", "apple", "youtube", "spotify"
+)
+private val combinedResultSources = listOf("netease", "qq", "kugou", "kuwo", "soda")
+
+private fun resultSources(musicSource: String): List<String> {
+    if (musicSource == "both" || musicSource == "builtin") return combinedResultSources
+    val selected = musicSource.split(",").map { it.trim() }
+        .filter { it in resultSourceOrder }.distinct()
+    return selected.ifEmpty { listOf("netease") }
+}
+
+private fun encodeResultSources(selected: List<String>): String {
+    val ordered = resultSourceOrder.filter { it in selected }
+    return if (ordered == combinedResultSources) "both" else ordered.joinToString(",")
+}
+
+private fun resultSourceLabel(musicSource: String): String {
+    if (musicSource == "both" || musicSource == "builtin") return "综合"
+    val selected = resultSources(musicSource)
+    return when {
+        selected.size == 1 -> platformLabel(selected.first())
+        selected.size <= 3 -> selected.joinToString("+") { platformLabel(it) }
+        else -> selected.take(2).joinToString("+") { platformLabel(it) } + " 等${selected.size}个"
+    }
+}
+
 
 @Composable
 private fun SelectCircle(selected: Boolean) {
@@ -3057,7 +3084,9 @@ fun ZYMusicApp() {
         Bilibili.loginCookie = biliCookie
     }
     LaunchedEffect(Unit) {
-        if (musicSource !in listOf("netease", "qq", "kugou", "kuwo", "soda", "bilibili", "apple", "youtube", "spotify", "both")) {
+        val valid = musicSource == "both" || musicSource.split(",")
+            .all { it.trim() in resultSourceOrder }
+        if (!valid || musicSource.isBlank()) {
             musicSource = "netease"
             prefs.edit().putString("result_source", "netease").apply()
         }
@@ -3275,37 +3304,33 @@ fun ZYMusicApp() {
     fun loadRecommended() {
         recommendedLoading = true
         scope.launch {
-            val list = withContext(Dispatchers.IO) {
-                when (musicSource) {
-                    "qq" -> QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 30)
-                    "kugou" -> Platforms.kugouRecommended()
-                    "kuwo" -> Platforms.kuwoRecommended()
-                    "soda", "bilibili" -> emptyList()
-                    "apple" -> runCatching { AppleMusic.libraryPlaylists() }.getOrDefault(emptyList())
-                    "youtube" -> runCatching { YouTubeMusic.libraryPlaylists() }.getOrDefault(emptyList())
-                    "spotify" -> runCatching { Spotify.libraryPlaylists(context) }.getOrDefault(emptyList())
-                    "both" -> {
-                        val netease = Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 18)
-                        val qq = QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 18)
-                        val kugou = Platforms.kugouRecommended()
-                        val kuwo = Platforms.kuwoRecommended()
-                        val merged = mutableListOf<NeteasePlaylist>()
-                        val maxSize = maxOf(netease.size, qq.size, kugou.size, kuwo.size)
-                        for (i in 0 until maxSize) {
-                            netease.getOrNull(i)?.let { merged.add(it) }
-                            qq.getOrNull(i)?.let { merged.add(it) }
-                            kugou.getOrNull(i)?.let { merged.add(it) }
-                            kuwo.getOrNull(i)?.let { merged.add(it) }
+            val selected = resultSources(musicSource)
+            val perSource = withContext(Dispatchers.IO) {
+                selected.map { source ->
+                    runCatching {
+                        when (source) {
+                            "qq" -> QqMusic.fetchRecommendedPlaylists(qqCookie.ifBlank { null }, 30)
+                            "kugou" -> Platforms.kugouRecommended()
+                            "kuwo" -> Platforms.kuwoRecommended()
+                            "soda", "bilibili" -> emptyList()
+                            "apple" -> AppleMusic.libraryPlaylists()
+                            "youtube" -> YouTubeMusic.libraryPlaylists()
+                            "spotify" -> Spotify.libraryPlaylists(context)
+                            else -> Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 30)
                         }
-                        merged.distinctBy { it.source + ":" + it.id }
-                    }
-                    else -> Netease.fetchRecommendedPlaylists(cookie.ifBlank { null }, 30)
+                    }.getOrDefault(emptyList())
                 }
             }
+            val merged = mutableListOf<NeteasePlaylist>()
+            val maxSize = perSource.maxOfOrNull { it.size } ?: 0
+            for (i in 0 until maxSize) {
+                perSource.forEach { list -> list.getOrNull(i)?.let { merged.add(it) } }
+            }
+            val list = merged.distinctBy { it.source + ":" + it.id + ":" + it.extraId }
             if (list.isNotEmpty()) {
                 recommended.clear()
                 recommended.addAll(list)
-            } else if (musicSource in listOf("soda", "bilibili", "apple", "youtube", "spotify")) {
+            } else if (selected.none { it in listOf("netease", "qq", "kugou", "kuwo") }) {
                 recommended.clear()
             }
             recommendedLoading = false
@@ -7495,83 +7520,84 @@ fun SearchScreen(
         searchJob = scope.launch {
             runCatching {
                 coroutineScope {
+                    val selectedSources = resultSources(musicSource)
                     val songsDeferred = async(Dispatchers.IO) {
-                        when (musicSource) {
-                            "qq" -> QqMusic.searchSongs(word, qqCookie.ifBlank { null })
-                            "kugou" -> Platforms.kugouSearch(word)
-                            "kuwo" -> Platforms.kuwoSearch(word)
-                            "soda" -> Platforms.sodaSearch(word)
-                            "bilibili" -> Bilibili.searchVideos(word)
-                            "apple" -> AppleMusic.searchSongs(context, word)
-                            "youtube" -> YouTubeMusic.searchSongs(word)
-                            "spotify" -> Spotify.searchSongs(context, word)
-                            "both", "builtin" -> {
-                                val neteaseSongs = Netease.searchSongs(word, cookie.ifBlank { null })
-                                val qqSongs = QqMusic.searchSongs(word, qqCookie.ifBlank { null })
-                                val kugouSongs = Platforms.kugouSearch(word)
-                                val sodaSongs = Platforms.sodaSearch(word)
-                                val kuwoSongs = Platforms.kuwoSearch(word)
-                                val seen = mutableSetOf<String>()
-                                (neteaseSongs + qqSongs + kugouSongs + kuwoSongs + sodaSongs).filter { track ->
-                                    seen.add(track.name.trim().lowercase() + "|" + track.artists.trim().lowercase())
+                        val perSource = selectedSources.map { source ->
+                            runCatching {
+                                when (source) {
+                                    "qq" -> QqMusic.searchSongs(word, qqCookie.ifBlank { null })
+                                    "kugou" -> Platforms.kugouSearch(word)
+                                    "kuwo" -> Platforms.kuwoSearch(word)
+                                    "soda" -> Platforms.sodaSearch(word)
+                                    "bilibili" -> Bilibili.searchVideos(word)
+                                    "apple" -> AppleMusic.searchSongs(context, word)
+                                    "youtube" -> YouTubeMusic.searchSongs(word)
+                                    "spotify" -> Spotify.searchSongs(context, word)
+                                    else -> Netease.searchSongs(word, cookie.ifBlank { null })
                                 }
-                            }
-                            else -> Netease.searchSongs(word, cookie.ifBlank { null })
+                            }.getOrDefault(emptyList())
+                        }
+                        val seen = mutableSetOf<String>()
+                        perSource.flatten().filter { track ->
+                            seen.add(track.name.trim().lowercase() + "|" + track.artists.trim().lowercase())
                         }
                     }
                     val albumsDeferred = async(Dispatchers.IO) {
-                        when (musicSource) {
-                            "qq" -> QqMusic.searchAlbums(word, qqCookie.ifBlank { null })
-                            "kugou" -> Platforms.kugouSearchAlbums(word)
-                            "kuwo" -> Platforms.kuwoSearchAlbums(word)
-                            "soda" -> Platforms.sodaSearchAlbums(word)
-                            "apple" -> AppleMusic.searchAlbums(context, word)
-                            "youtube" -> YouTubeMusic.searchAlbums(word)
-                            "spotify" -> Spotify.searchAlbums(context, word)
-                            "bilibili" -> emptyList()
-                            "both", "builtin" -> Netease.searchAlbums(word, cookie.ifBlank { null }) +
-                                QqMusic.searchAlbums(word, qqCookie.ifBlank { null }) +
-                                Platforms.kugouSearchAlbums(word) + Platforms.kuwoSearchAlbums(word) + Platforms.sodaSearchAlbums(word)
-                            else -> Netease.searchAlbums(word, cookie.ifBlank { null })
-                        }
+                        selectedSources.flatMap { source ->
+                            runCatching {
+                                when (source) {
+                                    "qq" -> QqMusic.searchAlbums(word, qqCookie.ifBlank { null })
+                                    "kugou" -> Platforms.kugouSearchAlbums(word)
+                                    "kuwo" -> Platforms.kuwoSearchAlbums(word)
+                                    "soda" -> Platforms.sodaSearchAlbums(word)
+                                    "apple" -> AppleMusic.searchAlbums(context, word)
+                                    "youtube" -> YouTubeMusic.searchAlbums(word)
+                                    "spotify" -> Spotify.searchAlbums(context, word)
+                                    "bilibili" -> emptyList()
+                                    else -> Netease.searchAlbums(word, cookie.ifBlank { null })
+                                }
+                            }.getOrDefault(emptyList())
+                        }.distinctBy { it.source + ":" + it.id + ":" + it.extraId }
                     }
                     val artistsDeferred = async(Dispatchers.IO) {
-                        when (musicSource) {
-                            "qq" -> QqMusic.searchArtists(word, qqCookie.ifBlank { null })
-                            "kugou" -> Platforms.kugouSearchArtists(word)
-                            "kuwo" -> Platforms.kuwoSearchArtists(word)
-                            "soda" -> Platforms.sodaSearchArtists(word)
-                            "apple" -> AppleMusic.searchArtists(context, word)
-                            "youtube" -> YouTubeMusic.searchArtists(word)
-                            "spotify" -> Spotify.searchArtists(context, word)
-                            "bilibili" -> emptyList()
-                            "both", "builtin" -> Netease.searchArtists(word, cookie.ifBlank { null }) +
-                                QqMusic.searchArtists(word, qqCookie.ifBlank { null }) +
-                                Platforms.kugouSearchArtists(word) + Platforms.kuwoSearchArtists(word) + Platforms.sodaSearchArtists(word)
-                            else -> Netease.searchArtists(word, cookie.ifBlank { null })
-                        }
+                        selectedSources.flatMap { source ->
+                            runCatching {
+                                when (source) {
+                                    "qq" -> QqMusic.searchArtists(word, qqCookie.ifBlank { null })
+                                    "kugou" -> Platforms.kugouSearchArtists(word)
+                                    "kuwo" -> Platforms.kuwoSearchArtists(word)
+                                    "soda" -> Platforms.sodaSearchArtists(word)
+                                    "apple" -> AppleMusic.searchArtists(context, word)
+                                    "youtube" -> YouTubeMusic.searchArtists(word)
+                                    "spotify" -> Spotify.searchArtists(context, word)
+                                    "bilibili" -> emptyList()
+                                    else -> Netease.searchArtists(word, cookie.ifBlank { null })
+                                }
+                            }.getOrDefault(emptyList())
+                        }.distinctBy { it.source + ":" + it.id + ":" + it.extraId }
                     }
                     val playlistsDeferred = async(Dispatchers.IO) {
-                        when (musicSource) {
-                            "qq" -> QqMusic.searchPlaylists(word, qqCookie.ifBlank { null })
-                            "kugou" -> Platforms.kugouSearchPlaylists(word)
-                            "kuwo" -> Platforms.kuwoSearchPlaylists(word)
-                            "apple" -> AppleMusic.searchPlaylists(context, word)
-                            "youtube" -> YouTubeMusic.searchPlaylists(word)
-                            "spotify" -> Spotify.searchPlaylists(context, word)
-                            "soda", "bilibili" -> emptyList()
-                            "both", "builtin" -> Netease.searchPlaylists(word, cookie.ifBlank { null }) +
-                                QqMusic.searchPlaylists(word, qqCookie.ifBlank { null }) +
-                                Platforms.kugouSearchPlaylists(word) + Platforms.kuwoSearchPlaylists(word)
-                            else -> Netease.searchPlaylists(word, cookie.ifBlank { null })
-                        }
+                        selectedSources.flatMap { source ->
+                            runCatching {
+                                when (source) {
+                                    "qq" -> QqMusic.searchPlaylists(word, qqCookie.ifBlank { null })
+                                    "kugou" -> Platforms.kugouSearchPlaylists(word)
+                                    "kuwo" -> Platforms.kuwoSearchPlaylists(word)
+                                    "apple" -> AppleMusic.searchPlaylists(context, word)
+                                    "youtube" -> YouTubeMusic.searchPlaylists(word)
+                                    "spotify" -> Spotify.searchPlaylists(context, word)
+                                    "soda", "bilibili" -> emptyList()
+                                    else -> Netease.searchPlaylists(word, cookie.ifBlank { null })
+                                }
+                            }.getOrDefault(emptyList())
+                        }.distinctBy { it.source + ":" + it.id + ":" + it.extraId }
                     }
                     val songList = songsDeferred.await()
                     val albumList = albumsDeferred.await()
                     val artistList = artistsDeferred.await()
                     val playlistList = playlistsDeferred.await()
-                    if (musicSource != "netease" && songList.isEmpty()) {
-                        onToast("该平台搜索没有返回结果，可能需要登录或接口受限")
+                    if (resultSources(musicSource) != listOf("netease") && songList.isEmpty()) {
+                        onToast("所选平台搜索没有返回结果，可能需要登录或接口受限")
                     }
                     songs.clear(); songs.addAll(songList)
                     albums.clear(); albums.addAll(albumList)
@@ -9191,7 +9217,7 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
                             SettingsEntryRow(Icons.Outlined.MusicNote, "状态栏歌词", if (statusLyricsEnabled) "已开启" else "已关闭") { settingsPage = "statuslyrics" }
-                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + when (musicSource) { "qq" -> "QQ音乐"; "kugou" -> "酷狗"; "kuwo" -> "酷我"; "soda" -> "汽水音乐"; "bilibili" -> "哔哩哔哩"; "apple" -> "Apple Music"; "youtube" -> "YouTube Music"; "spotify" -> "Spotify"; "both" -> "综合"; else -> "网易云" } + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
+                            SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", "结果 " + resultSourceLabel(musicSource) + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
                             SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { pluginRepoOpen = false; settingsPage = "plugins" }
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "模型", VocalSeparation.appliedModel(context)?.name ?: "人声分离") { settingsPage = "models" }
                         }
@@ -11726,24 +11752,46 @@ private fun SourceSettingsContent(
         }
     }
     SectionTitle("结果返回")
-    Text("决定搜索、推荐歌单等结果从哪个平台返回，不影响播放地址从哪里获取。", color = Muted, fontSize = 12.sp)
+    Text("决定搜索、推荐歌单等结果从哪些平台返回，可多选组合，不影响播放地址从哪里获取。", color = Muted, fontSize = 12.sp)
     Spacer(Modifier.height(8.dp))
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column {
             listOf(
-                Triple("netease", "网易云", "搜索与推荐只返回网易云的结果"),
-                Triple("qq", "QQ音乐", "搜索与推荐只返回 QQ 音乐的结果"),
-                Triple("kugou", "酷狗", "搜索与推荐只返回酷狗的结果"),
-                Triple("kuwo", "酷我", "搜索与推荐只返回酷我的结果"),
+                Triple("netease", "网易云", "搜索与推荐返回网易云的结果"),
+                Triple("qq", "QQ音乐", "搜索与推荐返回 QQ 音乐的结果"),
+                Triple("kugou", "酷狗", "搜索与推荐返回酷狗的结果"),
+                Triple("kuwo", "酷我", "搜索与推荐返回酷我的结果"),
                 Triple("soda", "汽水音乐", "搜索返回汽水音乐的结果（加密流播放已接）"),
                 Triple("bilibili", "哔哩哔哩", "搜索返回哔哩哔哩视频，点开导入播放"),
                 Triple("apple", "Apple Music", "搜索返回 Apple Music 的结果，网页播放器播放"),
                 Triple("youtube", "YouTube Music", "搜索返回 YouTube Music 的结果，网页播放器播放"),
                 Triple("spotify", "Spotify", "搜索返回 Spotify 的结果，网页播放器播放（需 Premium）"),
-                Triple("both", "综合", "多平台合并返回，重复歌曲合并为一条")
+                Triple("both", "综合", "网易云+QQ+酷狗+酷我+汽水合并返回，重复歌曲合并为一条")
             ).forEach { (value, label, description) ->
+                val selected = if (value == "both") {
+                    musicSource == "both"
+                } else {
+                    value in resultSources(musicSource)
+                }
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onMusicSourceChange(value) }
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        if (value == "both") {
+                            onMusicSourceChange("both")
+                        } else {
+                            val current = resultSources(musicSource).toMutableList()
+                            if (value in current) {
+                                if (current.size == 1) {
+                                    onToast("至少保留一个结果返回平台")
+                                } else {
+                                    current.remove(value)
+                                    onMusicSourceChange(encodeResultSources(current))
+                                }
+                            } else {
+                                current.add(value)
+                                onMusicSourceChange(encodeResultSources(current))
+                            }
+                        }
+                    }
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -11752,9 +11800,9 @@ private fun SourceSettingsContent(
                         Text(description, color = Muted, fontSize = 12.sp)
                     }
                     Icon(
-                        if (musicSource == value) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                        contentDescription = if (musicSource == value) "已选择" else null,
-                        tint = if (musicSource == value) VinylOrange else Muted
+                        if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                        contentDescription = if (selected) "已选择" else null,
+                        tint = if (selected) VinylOrange else Muted
                     )
                 }
             }
