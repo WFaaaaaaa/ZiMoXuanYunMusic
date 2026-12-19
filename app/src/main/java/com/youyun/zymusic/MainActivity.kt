@@ -363,6 +363,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
@@ -1910,7 +1911,7 @@ class PlayerEngine {
         val attempt = attemptId
         val castStartedAt = System.currentTimeMillis()
         scope?.launch {
-            val ok = kotlinx.coroutines.sync.withLock(dlnaMutex) {
+            val ok = dlnaMutex.withLock {
                 withContext(Dispatchers.IO) {
                     runCatching {
                         Dlna.cast(device, url, title, artist, album, cover, pos, !wasPlaying)
@@ -1943,7 +1944,7 @@ class PlayerEngine {
     fun controlDlna(action: String, onResult: (Boolean) -> Unit) {
         if (action == "Stop") { stopDlna(onResult); return }
         scope?.launch {
-            val ok = kotlinx.coroutines.sync.withLock(dlnaMutex) {
+            val ok = dlnaMutex.withLock {
                 withContext(Dispatchers.IO) { runCatching { Dlna.control(action) }.getOrDefault(false) }
             }
             withContext(Dispatchers.Main) {
@@ -1974,7 +1975,7 @@ class PlayerEngine {
         val wasPlaying = dlnaPlaying
         val stale = dlnaLocalStale
         scope?.launch {
-            val ok = kotlinx.coroutines.sync.withLock(dlnaMutex) {
+            val ok = dlnaMutex.withLock {
                 withContext(Dispatchers.IO) { runCatching { Dlna.control("Stop") }.getOrDefault(false) }
             }
             withContext(Dispatchers.Main) {
@@ -2018,7 +2019,7 @@ class PlayerEngine {
         dlnaPlaying = false
         dlnaLocalStale = false
         scope?.launch {
-            kotlinx.coroutines.sync.withLock(dlnaMutex) {
+            dlnaMutex.withLock {
                 withContext(Dispatchers.IO) { runCatching { Dlna.control("Stop") } }
             }
         }
@@ -2044,7 +2045,7 @@ class PlayerEngine {
         dlnaClockStartedAtMs = System.currentTimeMillis()
         updateMediaService()
         scope?.launch {
-            val ok = kotlinx.coroutines.sync.withLock(dlnaMutex) {
+            val ok = dlnaMutex.withLock {
                 withContext(Dispatchers.IO) {
                     runCatching {
                         Dlna.cast(device, url, item.title, item.artist, item.album,
@@ -2805,7 +2806,7 @@ class PlayerEngine {
             dlnaClockStartedAtMs = System.currentTimeMillis()
             positionMs = target
             scope?.launch {
-                kotlinx.coroutines.sync.withLock(dlnaMutex) {
+                dlnaMutex.withLock {
                     withContext(Dispatchers.IO) { runCatching { Dlna.seek(target) } }
                 }
             }
