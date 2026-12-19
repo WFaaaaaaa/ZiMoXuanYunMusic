@@ -14506,6 +14506,10 @@ private fun SourceSettingsContent(
     var showKugouQr by remember { mutableStateOf(false) }
     var showKugouConceptQr by remember { mutableStateOf(false) }
     var showBodianQr by remember { mutableStateOf(false) }
+    var showMiguQr by remember { mutableStateOf(false) }
+    var showMiguWeb by remember { mutableStateOf(false) }
+    var showQianqianWeb by remember { mutableStateOf(false) }
+    var loginChoiceTarget by remember { mutableStateOf<String?>(null) }
     var showSodaWeb by remember { mutableStateOf(false) }
     var showKuwoWeb by remember { mutableStateOf(false) }
     var showBiliQr by remember { mutableStateOf(false) }
@@ -14580,6 +14584,100 @@ private fun SourceSettingsContent(
         ) {
             ZyDialogBodyText("确定要退出${platformName}账号吗？")
         }
+    }
+    loginChoiceTarget?.let { platform ->
+        ZyDialog(onDismissRequest = { loginChoiceTarget = null }) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(24.dp)) {
+                    Text(
+                        if (platform == "migu") "咪咕音乐登录" else "千千音乐登录",
+                        fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    if (platform == "migu") {
+                        ZyDialogButton("扫码登录", primary = true, modifier = Modifier.fillMaxWidth()) {
+                            loginChoiceTarget = null; showMiguQr = true
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    ZyDialogButton("网页登录", primary = platform != "migu", modifier = Modifier.fillMaxWidth()) {
+                        loginChoiceTarget = null
+                        if (platform == "migu") showMiguWeb = true else showQianqianWeb = true
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    ZyDialogButton("手动粘贴 token", primary = false, modifier = Modifier.fillMaxWidth()) {
+                        loginChoiceTarget = null; tokenTarget = platform
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    ZyDialogButton("取消", primary = false, modifier = Modifier.fillMaxWidth()) {
+                        loginChoiceTarget = null
+                    }
+                }
+            }
+        }
+    }
+    if (showMiguQr) {
+        MiguQrLoginDialog(
+            onDismiss = { showMiguQr = false },
+            onSuccess = { value ->
+                showMiguQr = false
+                miguToken = value; Migu.token = value
+                sourcePrefs.edit().putString("migu_token", value).apply()
+                onToast("咪咕音乐登录成功")
+            },
+            onToast = onToast
+        )
+    }
+    if (showMiguWeb) {
+        TokenWebLoginDialog(
+            title = "咪咕音乐登录",
+            startUrl = "https://passport.migu.cn/login?sourceid=204040&apptype=2&forceAuthn=true&isPassive=false&display=wap&relayState=&logintype=3",
+            cookieUrls = listOf(
+                "https://music.migu.cn", "https://passport.migu.cn",
+                "https://c.musicapp.migu.cn", "https://migu.cn"
+            ),
+            autoClickLogin = false,
+            resolve = { cookies, url ->
+                val direct = cookies["pacmtoken"]?.takeIf { it.isNotBlank() }
+                if (direct != null) direct
+                else {
+                    val loginToken = Migu.loginTokenFromUrl(url)
+                    if (loginToken.isBlank()) null
+                    else Migu.exchangeLoginToken(loginToken).takeIf { it.isNotBlank() }
+                }
+            },
+            onDismiss = { showMiguWeb = false },
+            onSuccess = { value ->
+                showMiguWeb = false
+                miguToken = value; Migu.token = value
+                sourcePrefs.edit().putString("migu_token", value).apply()
+                onToast("咪咕音乐登录成功")
+            },
+            onToast = onToast
+        )
+    }
+    if (showQianqianWeb) {
+        TokenWebLoginDialog(
+            title = "千千音乐登录",
+            startUrl = "https://music.91q.com/",
+            cookieUrls = listOf(
+                "https://music.91q.com", "https://91q.com", "https://music.taihe.com"
+            ),
+            autoClickLogin = true,
+            resolve = { cookies, _ ->
+                val access = cookies["access_token"]?.takeIf { it.isNotBlank() }
+                if (access == null) null
+                else (cookies["token_type"]?.takeIf { it.isNotBlank() } ?: "Bearer") + " " + access
+            },
+            onDismiss = { showQianqianWeb = false },
+            onSuccess = { value ->
+                showQianqianWeb = false
+                qianqianToken = value; Qianqian.token = value
+                sourcePrefs.edit().putString("qianqian_token", value).apply()
+                onToast("千千音乐登录成功")
+            },
+            onToast = onToast
+        )
     }
     if (showKugouQr) {
         KugouQrLoginDialog(
@@ -14754,11 +14852,11 @@ private fun SourceSettingsContent(
                             "酷狗音乐" -> if (!kugouLoggedIn) showKugouQr = true else logoutTarget = name to onKugouLogout
                             "酷狗概念版" -> if (!kugouConceptLoggedIn) showKugouConceptQr = true else logoutTarget = name to onKugouConceptLogout
                             "波点音乐" -> if (!bodianLoggedIn) showBodianQr = true else logoutTarget = name to onBodianLogout
-                            "咪咕音乐" -> if (miguToken.isBlank()) tokenTarget = "migu" else logoutTarget = name to {
+                            "咪咕音乐" -> if (miguToken.isBlank()) loginChoiceTarget = "migu" else logoutTarget = name to {
                                 miguToken = ""; Migu.token = ""
                                 sourcePrefs.edit().remove("migu_token").apply()
                             }
-                            "千千音乐" -> if (qianqianToken.isBlank()) tokenTarget = "qianqian" else logoutTarget = name to {
+                            "千千音乐" -> if (qianqianToken.isBlank()) loginChoiceTarget = "qianqian" else logoutTarget = name to {
                                 qianqianToken = ""; Qianqian.token = ""
                                 sourcePrefs.edit().remove("qianqian_token").apply()
                             }
@@ -15021,6 +15119,216 @@ private fun QqQrLoginDialog(
     }
 }
 
+
+@Composable
+private fun MiguQrLoginDialog(
+    onDismiss: () -> Unit,
+    onSuccess: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    var ticket by remember { mutableStateOf<Migu.QrTicket?>(null) }
+    var status by remember { mutableStateOf("正在获取二维码…") }
+    var round by remember { mutableIntStateOf(0) }
+    LaunchedEffect(round) {
+        ticket = null
+        status = "正在获取二维码…"
+        val created = runCatching { withContext(Dispatchers.IO) { Migu.createQr() } }
+            .getOrElse {
+                status = "获取二维码失败：${it.message}"
+                return@LaunchedEffect
+            }
+        ticket = created
+        status = "请用咪咕音乐 App 扫码登录"
+        while (true) {
+            delay(2000)
+            when (val state = withContext(Dispatchers.IO) { Migu.checkQr(created) }) {
+                is Migu.QrState.Waiting -> status = "请用咪咕音乐 App 扫码登录"
+                is Migu.QrState.Scanned -> status = "已扫码，请在手机上确认登录"
+                is Migu.QrState.Expired -> {
+                    status = "二维码已过期，正在刷新…"
+                    delay(1000)
+                    round++
+                    return@LaunchedEffect
+                }
+                is Migu.QrState.Success -> {
+                    onSuccess(state.token)
+                    return@LaunchedEffect
+                }
+                is Migu.QrState.Failed -> {
+                    status = state.message
+                    onToast(state.message)
+                    return@LaunchedEffect
+                }
+            }
+        }
+    }
+    ZyDialog(onDismissRequest = onDismiss) {
+        ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("咪咕音乐扫码登录", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                Spacer(Modifier.height(16.dp))
+                Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+                    val image = ticket?.image
+                    if (image != null) {
+                        Image(bitmap = image.asImageBitmap(), contentDescription = "咪咕音乐登录二维码", modifier = Modifier.fillMaxSize())
+                    } else {
+                        CircularProgressIndicator(color = VinylOrange)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(status, color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ZyDialogButton("取消", primary = false, modifier = Modifier.weight(1f)) { onDismiss() }
+                    ZyDialogButton("刷新二维码", primary = true, modifier = Modifier.weight(1f)) { round++ }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TokenWebLoginDialog(
+    title: String,
+    startUrl: String,
+    cookieUrls: List<String>,
+    autoClickLogin: Boolean,
+    resolve: suspend (Map<String, String>, String) -> String?,
+    onDismiss: () -> Unit,
+    onSuccess: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    var status by remember { mutableStateOf("请在页面里完成登录，成功后自动返回") }
+    var captured by remember { mutableStateOf(false) }
+    var currentUrl by remember { mutableStateOf(startUrl) }
+    fun collectCookies(): Map<String, String> {
+        val cookieManager = android.webkit.CookieManager.getInstance()
+        val merged = linkedMapOf<String, String>()
+        (cookieUrls + currentUrl).forEach { u ->
+            if (u.isBlank()) return@forEach
+            runCatching { cookieManager.getCookie(u) }.getOrNull()?.split(";")?.forEach { part ->
+                val kv = part.trim().split("=", limit = 2)
+                if (kv.size == 2 && kv[0].isNotBlank()) merged[kv[0]] = kv[1]
+            }
+        }
+        return merged
+    }
+    suspend fun checkLogin(): Boolean {
+        if (captured) return true
+        val value = runCatching {
+            withContext(Dispatchers.IO) { resolve(collectCookies(), currentUrl) }
+        }.getOrNull()
+        if (!value.isNullOrBlank()) {
+            captured = true
+            status = "登录成功，正在返回…"
+            android.webkit.CookieManager.getInstance().flush()
+            onSuccess(value)
+            return true
+        }
+        return false
+    }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        while (!captured) {
+            delay(1500)
+            if (checkLogin()) break
+        }
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(color = Color.White, modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                        Text(status, color = Muted, fontSize = 12.sp)
+                    }
+                    ZyDialogButton("取消", primary = false) { onDismiss() }
+                }
+                Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color.White)) {
+                    androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { ctx ->
+                            android.webkit.WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.javaScriptCanOpenWindowsAutomatically = true
+                                settings.setSupportMultipleWindows(true)
+                                settings.userAgentString =
+                                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                settings.setSupportZoom(true)
+                                settings.builtInZoomControls = true
+                                settings.displayZoomControls = false
+                                val cookieManager = android.webkit.CookieManager.getInstance()
+                                cookieManager.setAcceptCookie(true)
+                                cookieManager.setAcceptThirdPartyCookies(this, true)
+                                webViewClient = object : android.webkit.WebViewClient() {
+                                    override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        if (!url.isNullOrBlank()) currentUrl = url
+                                        if (autoClickLogin) {
+                                            view?.evaluateJavascript(
+                                                "(function(){var els=document.querySelectorAll('a,button,span,div');for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();if(t==='登录'||t==='登录 / 注册'||t==='立即登录'){els[i].click();return 'clicked';}}return 'notfound';})()",
+                                                null
+                                            )
+                                        }
+                                        scope.launch { checkLogin() }
+                                    }
+                                }
+                                webChromeClient = object : android.webkit.WebChromeClient() {
+                                    override fun onCreateWindow(
+                                        view: android.webkit.WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: android.os.Message?
+                                    ): Boolean {
+                                        val transport = resultMsg?.obj as? android.webkit.WebView.WebViewTransport
+                                            ?: return false
+                                        val child = android.webkit.WebView(ctx).apply {
+                                            settings.javaScriptEnabled = true
+                                            settings.domStorageEnabled = true
+                                            settings.userAgentString =
+                                                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                                            cookieManager.setAcceptThirdPartyCookies(this, true)
+                                            webViewClient = object : android.webkit.WebViewClient() {
+                                                override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                                    super.onPageFinished(view, url)
+                                                    if (!url.isNullOrBlank()) currentUrl = url
+                                                    scope.launch { checkLogin() }
+                                                }
+                                            }
+                                        }
+                                        transport.webView = child
+                                        resultMsg.sendToTarget()
+                                        return true
+                                    }
+                                }
+                                loadUrl(startUrl)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    ZyDialogButton("我已登录完成", primary = true, modifier = Modifier.fillMaxWidth()) {
+                        scope.launch {
+                            if (!checkLogin()) onToast("还没有拿到登录状态，请先在页面里完成登录")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun BodianQrLoginDialog(

@@ -207,6 +207,180 @@ object Migu {
         if (lrcUrl.isBlank()) return emptyList()
         Netease.parseLrcLines(httpGet(lrcUrl.replace("http://", "https://"), headers()))
     }.getOrDefault(emptyList())
+
+    data class QrTicket(
+        val sessionId: String,
+        val image: android.graphics.Bitmap?,
+        val cookies: MutableMap<String, String>,
+        val callbackUrl: String,
+        val relayState: String
+    )
+
+    sealed class QrState {
+        object Waiting : QrState()
+        object Scanned : QrState()
+        object Expired : QrState()
+        data class Success(val token: String) : QrState()
+        data class Failed(val message: String) : QrState()
+    }
+
+    private val loginPageUrl =
+        "https://passport.migu.cn/login?sourceid=204040&apptype=2&forceAuthn=true&isPassive=false&display=wap&relayState=&logintype=3"
+
+    private fun authGet(
+        url: String,
+        cookies: MutableMap<String, String>,
+        accept: String = "application/json, text/plain, */*"
+    ): Pair<String, String> {
+        var current = url
+        repeat(8) {
+            val conn = URL(current).openConnection() as HttpURLConnection
+            conn.connectTimeout = 15000
+            conn.readTimeout = 15000
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
+            )
+            conn.setRequestProperty("Accept", accept)
+            conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9")
+            conn.setRequestProperty("Referer", loginPageUrl)
+            conn.setRequestProperty("X-Requested-With", "XMLHttpRequest")
+            if (cookies.isNotEmpty()) {
+                conn.setRequestProperty(
+                    "Cookie",
+                    cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+                )
+            }
+            conn.headerFields["Set-Cookie"]?.forEach { raw ->
+                val pair = raw.substringBefore(';')
+                val name = pair.substringBefore('=').trim()
+                val value = pair.substringAfter('=', "").trim()
+                if (name.isNotBlank()) cookies[name] = value
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val location = conn.getHeaderField("Location")
+                runCatching { conn.inputStream?.close() }
+                if (location.isNullOrBlank()) return "" to current
+                current = URL(URL(current), location).toString()
+                return@repeat
+            }
+            val stream = if (code in 200..399) conn.inputStream else conn.errorStream
+            val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            val body = if (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
+                GZIPInputStream(bytes.inputStream()).bufferedReader().use { it.readText() }
+            } else String(bytes, Charsets.UTF_8)
+            return body to current
+        }
+        return "" to current
+    }
+
+    fun createQr(): QrTicket {
+        val cookies = linkedMapOf<String, String>()
+        val loginBody = authGet(loginPageUrl, cookies, "text/html,application/xhtml+xml").first
+        fun hidden(id: String): String =
+            Regex("""<input[^>]*\bid=["']$id["'][^>]*>""", RegexOption.IGNORE_CASE)
+                .find(loginBody)?.value
+                ?.let { Regex("""\bvalue=["']([^"']*)["']""").find(it)?.groupValues?.get(1) }
+                ?: ""
+        val body = authGet(
+            "https://passport.migu.cn/api/qrcWeb/qrcLogin?sourceid=204040", cookies
+        ).first
+        val root = JSONObject(body)
+        if (root.optInt("status") != 2000) {
+            throw IllegalStateException(root.optString("message").ifBlank { "咪咕没有返回二维码" })
+        }
+        val result = root.optJSONObject("result") ?: JSONObject()
+        val sessionId = result.optString("qrc_sessionid")
+        if (sessionId.isBlank()) throw IllegalStateException("咪咕二维码缺少会话编号")
+        val qrcUrl = result.optString("qrcUrl")
+        val image = runCatching {
+            val payload = qrcUrl.substringAfter(',', "")
+            val bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+        return QrTicket(sessionId, image, cookies, hidden("callbackURL"), hidden("relayState"))
+    }
+
+    fun checkQr(ticket: QrTicket): QrState = runCatching {
+        val body = authGet(
+            "https://passport.migu.cn/api/qrcWeb/qrcquery?qrc_sessionid=${enc(ticket.sessionId)}",
+            ticket.cookies
+        ).first
+        val root = JSONObject(body)
+        when (root.optInt("status")) {
+            4074 -> QrState.Waiting
+            4073 -> QrState.Scanned
+            4072 -> QrState.Expired
+            2000 -> {
+                val result = root.optJSONObject("result") ?: JSONObject()
+                val loginToken = result.optString("token")
+                val redirect = result.optString("redirectURL")
+                val pac = completeLogin(loginToken, redirect, ticket)
+                if (pac.isBlank()) QrState.Failed("咪咕登录成功但没有取得 pacmtoken，请改用网页登录或手动粘贴")
+                else QrState.Success(pac)
+            }
+            else -> QrState.Failed(root.optString("message").ifBlank { "咪咕扫码状态异常" })
+        }
+    }.getOrElse { QrState.Failed("咪咕扫码查询失败") }
+
+    private fun completeLogin(loginToken: String, redirectUrl: String, ticket: QrTicket): String {
+        if (loginToken.isNotBlank()) {
+            val pac = exchangeLoginToken(loginToken)
+            if (pac.isNotBlank()) return pac
+        }
+        if (redirectUrl.isNotBlank()) {
+            val sep = if (redirectUrl.contains('?')) "&" else "?"
+            val target = redirectUrl + sep +
+                "callbackURL=${enc(ticket.callbackUrl)}&relayState=${enc(ticket.relayState)}" +
+                "&token=${enc(loginToken)}&qrclogin=1&logintype=QRCSSO"
+            authGet(target, ticket.cookies, "text/html,application/xhtml+xml")
+            ticket.cookies["pacmtoken"]?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return ticket.cookies["pacmtoken"] ?: ""
+    }
+
+    fun exchangeLoginToken(loginToken: String): String = runCatching {
+        val url = "https://c.musicapp.migu.cn/user/h5/token-validate/v3.0" +
+            "?token=${enc(loginToken)}&type=2&sourceId=220029"
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15000
+        conn.readTimeout = 15000
+        conn.setRequestProperty(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
+        )
+        conn.setRequestProperty("Accept", "application/json, text/plain, */*")
+        conn.setRequestProperty("Origin", "https://music.migu.cn")
+        conn.setRequestProperty("Referer", "https://music.migu.cn/")
+        conn.setRequestProperty("deviceId", java.util.UUID.randomUUID().toString())
+        val headerToken = conn.getHeaderField("pacmtoken")
+        val stream = if (conn.responseCode in 200..399) conn.inputStream else conn.errorStream
+        val body = stream?.use { it.readBytes() }?.let { String(it, Charsets.UTF_8) } ?: ""
+        if (!headerToken.isNullOrBlank()) return@runCatching headerToken
+        conn.headerFields["Set-Cookie"]?.forEach { raw ->
+            val pair = raw.substringBefore(';')
+            if (pair.substringBefore('=').trim() == "pacmtoken") {
+                val value = pair.substringAfter('=', "").trim()
+                if (value.isNotBlank()) return@runCatching value
+            }
+        }
+        val data = runCatching { JSONObject(body).optJSONObject("data") }.getOrNull()
+        data?.optString("pacmtoken")?.takeIf { it.isNotBlank() }
+            ?: data?.optString("pacToken") ?: ""
+    }.getOrDefault("")
+
+    fun loginTokenFromUrl(url: String): String {
+        for (key in listOf("token", "utoken", "miguToken", "ptoken")) {
+            val value = Regex("""[?&#]$key=([^&#]+)""").find(url)?.groupValues?.get(1)
+            if (!value.isNullOrBlank()) {
+                return runCatching { java.net.URLDecoder.decode(value, "UTF-8") }
+                    .getOrDefault(value)
+            }
+        }
+        return ""
+    }
 }
 
 object Qianqian {
