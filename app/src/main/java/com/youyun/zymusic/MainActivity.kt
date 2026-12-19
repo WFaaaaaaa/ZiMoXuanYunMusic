@@ -18238,23 +18238,56 @@ fun NowPlayingScreen(
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    "把正在播放的音乐投到同一 Wi-Fi 下的电视、音箱等 DLNA 设备，投屏后手机暂停、切歌自动跟随。蓝牙音频在下方连接，连接后声音自动走蓝牙输出。",
+                                    "在这里直接连接设备：蓝牙耳机/音箱点设备即可配对连接；同一 Wi-Fi 下的电视、音箱可投屏播放，投屏后手机暂停、切歌自动跟随。",
                                     color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, lineHeight = 19.sp
                                 )
                                 Spacer(Modifier.height(14.dp))
-                                val bluetoothNames = remember(dlnaTick) {
-                                    runCatching {
-                                        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                                        am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                                            .filter {
-                                                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                                                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                                                    it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
-                                                    it.type == AudioDeviceInfo.TYPE_HEARING_AID
-                                            }
-                                            .map { it.productName?.toString()?.takeIf { n -> n.isNotBlank() } ?: "蓝牙音频设备" }
-                                            .distinct()
-                                    }.getOrDefault(emptyList())
+                                var btDevices by remember { mutableStateOf<List<BluetoothAudio.BtDevice>>(emptyList()) }
+                                var btSearching by remember { mutableStateOf(false) }
+                                var btEnabled by remember { mutableStateOf(BluetoothAudio.isEnabled(context)) }
+                                var btBusy by remember { mutableStateOf("") }
+                                val btDiscovery = remember {
+                                    BluetoothAudio.Discovery(context.applicationContext) { list, discovering ->
+                                        val merged = (BluetoothAudio.bondedDevices(context) + list)
+                                            .distinctBy { it.address }
+                                            .sortedWith(compareByDescending<BluetoothAudio.BtDevice> { it.connected }
+                                                .thenByDescending { it.bonded }.thenBy { it.name })
+                                        btDevices = merged
+                                        btSearching = discovering
+                                        btEnabled = BluetoothAudio.isEnabled(context)
+                                    }
+                                }
+                                fun refreshBt() {
+                                    btEnabled = BluetoothAudio.isEnabled(context)
+                                    btDevices = BluetoothAudio.bondedDevices(context)
+                                }
+                                val btPermissionLauncher = rememberLauncherForActivityResult(
+                                    ActivityResultContracts.RequestMultiplePermissions()
+                                ) { result ->
+                                    if (result.values.all { it }) {
+                                        refreshBt()
+                                        btDiscovery.start()
+                                    } else {
+                                        onToast("没有蓝牙权限，搜不到蓝牙设备")
+                                    }
+                                }
+                                val btEnableLauncher = rememberLauncherForActivityResult(
+                                    ActivityResultContracts.StartActivityForResult()
+                                ) {
+                                    refreshBt()
+                                    if (BluetoothAudio.isEnabled(context)) {
+                                        if (BluetoothAudio.hasPermissions(context)) btDiscovery.start()
+                                        else btPermissionLauncher.launch(
+                                            BluetoothAudio.requiredPermissions().toTypedArray())
+                                    }
+                                }
+                                LaunchedEffect(Unit) {
+                                    refreshBt()
+                                    if (BluetoothAudio.isEnabled(context) &&
+                                        BluetoothAudio.hasPermissions(context)) btDiscovery.start()
+                                }
+                                DisposableEffect(Unit) {
+                                    onDispose { btDiscovery.stop() }
                                 }
                                 Surface(
                                     color = Color.White.copy(alpha = 0.08f),
@@ -18267,20 +18300,23 @@ fun NowPlayingScreen(
                                                 tint = Color.White, modifier = Modifier.size(24.dp))
                                             Spacer(Modifier.width(14.dp))
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text("蓝牙音频", color = Color.White, fontSize = 16.sp,
+                                                Text("蓝牙连接", color = Color.White, fontSize = 16.sp,
                                                     fontWeight = FontWeight.Bold)
                                                 Text(
                                                     when {
-                                                        engine.dlnaActive -> "正在 DLNA 投屏，停止投屏后蓝牙才会出声"
-                                                        bluetoothNames.isNotEmpty() ->
-                                                            "已连接：${bluetoothNames.joinToString("、")}，播放声音走蓝牙输出"
-                                                        else -> "未检测到已连接的蓝牙音频设备"
+                                                        !BluetoothAudio.isSupported(context) -> "这台设备不支持蓝牙"
+                                                        !btEnabled -> "蓝牙未开启，点下方按钮在应用内开启"
+                                                        engine.dlnaActive -> "正在 Wi-Fi 投屏，连接蓝牙会自动停止投屏"
+                                                        btDevices.any { it.connected } ->
+                                                            "已连接：${btDevices.filter { it.connected }.joinToString("、") { it.name }}，播放声音走蓝牙输出"
+                                                        btSearching -> "正在搜索附近的蓝牙设备…"
+                                                        else -> "点设备即可在应用内配对连接，不用去系统设置"
                                                     },
                                                     color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp,
                                                     lineHeight = 17.sp
                                                 )
                                             }
-                                            if (bluetoothNames.isNotEmpty() && !engine.dlnaActive) {
+                                            if (btDevices.any { it.connected } && !engine.dlnaActive) {
                                                 Icon(Icons.Filled.CheckCircle, contentDescription = "已连接",
                                                     tint = VinylOrange)
                                             }
@@ -18291,27 +18327,87 @@ fun NowPlayingScreen(
                                                 color = VinylOrange,
                                                 shape = RoundedCornerShape(999.dp),
                                                 modifier = Modifier.weight(1f).clickable {
-                                                    runCatching {
-                                                        context.startActivity(
-                                                            Intent(AndroidSettings.ACTION_BLUETOOTH_SETTINGS)
-                                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                        )
-                                                    }.onFailure { onToast("打不开系统蓝牙设置") }
+                                                    when {
+                                                        !btEnabled -> btEnableLauncher.launch(
+                                                            Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                                                        !BluetoothAudio.hasPermissions(context) ->
+                                                            btPermissionLauncher.launch(
+                                                                BluetoothAudio.requiredPermissions().toTypedArray())
+                                                        else -> btDiscovery.start()
+                                                    }
                                                 }
                                             ) {
-                                                Text("打开系统蓝牙连接", color = Color.White, fontSize = 14.sp,
+                                                Text(
+                                                    when {
+                                                        !btEnabled -> "开启蓝牙"
+                                                        btSearching -> "正在搜索…"
+                                                        else -> "搜索蓝牙设备"
+                                                    },
+                                                    color = Color.White, fontSize = 14.sp,
                                                     fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                                                     modifier = Modifier.padding(vertical = 11.dp))
                                             }
                                             Surface(
                                                 color = Color.White.copy(alpha = 0.12f),
                                                 shape = RoundedCornerShape(999.dp),
-                                                modifier = Modifier.clickable { dlnaTick++ }
+                                                modifier = Modifier.clickable { refreshBt(); dlnaTick++ }
                                             ) {
                                                 Text("刷新", color = Color.White, fontSize = 14.sp,
                                                     fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                                                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp))
                                             }
+                                        }
+                                        if (btEnabled && btDevices.isNotEmpty()) {
+                                            Spacer(Modifier.height(8.dp))
+                                            btDevices.forEach { bt ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth()
+                                                        .clickable(enabled = btBusy.isBlank()) {
+                                                            btBusy = bt.address
+                                                            if (bt.connected) {
+                                                                onToast(BluetoothAudio.disconnect(context, bt.address))
+                                                            } else {
+                                                                if (engine.dlnaActive) {
+                                                                    engine.controlDlna("Stop") { dlnaTick++ }
+                                                                }
+                                                                onToast(BluetoothAudio.connect(context, bt.address))
+                                                            }
+                                                            dlnaScope.launch {
+                                                                kotlinx.coroutines.delay(2500)
+                                                                btBusy = ""
+                                                                refreshBt()
+                                                            }
+                                                        }
+                                                        .padding(vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(Icons.Outlined.Bluetooth, contentDescription = null,
+                                                        tint = if (bt.connected) VinylOrange else Color.White,
+                                                        modifier = Modifier.size(22.dp))
+                                                    Spacer(Modifier.width(12.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(bt.name, color = Color.White, fontSize = 15.sp,
+                                                            fontWeight = if (bt.connected) FontWeight.Bold else FontWeight.Normal,
+                                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text(
+                                                            when {
+                                                                btBusy == bt.address -> "处理中…"
+                                                                bt.connected -> "已连接，点按断开"
+                                                                bt.bonded -> "已配对，点按连接"
+                                                                else -> "未配对，点按配对连接"
+                                                            },
+                                                            color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp
+                                                        )
+                                                    }
+                                                    if (bt.connected) Icon(Icons.Filled.CheckCircle,
+                                                        contentDescription = "已连接", tint = VinylOrange)
+                                                }
+                                            }
+                                        } else if (btEnabled && !btSearching) {
+                                            Spacer(Modifier.height(8.dp))
+                                            Text("还没发现蓝牙设备，确认耳机/音箱已开机并进入配对模式，再点搜索。",
+                                                color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp,
+                                                lineHeight = 17.sp)
                                         }
                                     }
                                 }
@@ -18325,7 +18421,7 @@ fun NowPlayingScreen(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        if (dlnaSearching) "正在搜索设备…" else "发现 ${dlnaDevices.size} 台设备",
+                                        if (dlnaSearching) "Wi-Fi 设备搜索中…" else "Wi-Fi 设备 ${dlnaDevices.size} 台",
                                         color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp,
                                         modifier = Modifier.weight(1f)
                                     )
