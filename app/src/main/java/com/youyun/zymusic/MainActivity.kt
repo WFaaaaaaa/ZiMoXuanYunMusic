@@ -11012,7 +11012,7 @@ fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -
                             val item = items.getOrNull(idx)
                             val first = idx == 0
                             Surface(
-                                color = if (first) SoftBlue else CardBg,
+                                color = CardBg,
                                 shape = RoundedCornerShape(24.dp),
                                 border = if (first) BorderStroke(1.5.dp, VinylOrange) else BorderStroke(1.dp, Muted.copy(alpha = 0.12f)),
                                 modifier = Modifier.weight(1f)
