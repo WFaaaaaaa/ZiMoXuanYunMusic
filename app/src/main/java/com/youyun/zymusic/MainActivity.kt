@@ -1780,6 +1780,15 @@ class PlayerEngine {
             "wantPlaying" to wantPlaying, "attemptWantPlaying" to attemptWantPlaying,
             "webSource" to webSource, "dlnaActive" to dlnaActive)
     }
+    fun ignoreExternalPause(source: String): Boolean {
+        val elapsed = System.currentTimeMillis() - autoAdvanceReadyAtMs
+        if (autoAdvanceReadyAtMs <= 0L || elapsed !in 0..3000L) return false
+        AppLog.event(AppLog.PLAY, "playback_pause_ignored", "source" to source,
+            "attempt" to attemptId, "title" to currentTitle,
+            "elapsedSinceReadyMs" to elapsed, "playing" to playing,
+            "wantPlaying" to wantPlaying, "attemptWantPlaying" to attemptWantPlaying)
+        return true
+    }
     var sleepTimerMinutes by mutableIntStateOf(0)
     var sleepTimerEndMs by mutableLongStateOf(0L)
     private var sleepTimerJob: Job? = null
@@ -1819,6 +1828,8 @@ class PlayerEngine {
     private var pendingBiliUrl: String? = null
     private var attemptId = 0
     private var attemptStartedAt = 0L
+    private var attemptAutoAdvance = false
+    private var autoAdvanceReadyAtMs = 0L
     private var attemptRequestedAt = 0L
     private var attemptItem: QueueItem? = null
     private var attemptResumeMs = 0L
@@ -2057,8 +2068,8 @@ class PlayerEngine {
                 when (action) {
                     PlaybackService.ACTION_PLAY -> if (!playing) toggle("action_play")
                     PlaybackService.ACTION_PAUSE -> { logPauseSource("action_pause"); if (playing) toggle("action_pause") }
-                    PlaybackService.ACTION_SESSION_PAUSE -> { logPauseSource("media_session_on_pause"); if (playing) toggle("media_session_on_pause") }
-                    PlaybackService.ACTION_SESSION_STOP -> { logPauseSource("media_session_on_stop"); if (playing) toggle("media_session_on_stop") }
+                    PlaybackService.ACTION_SESSION_PAUSE -> { logPauseSource("media_session_on_pause"); if (playing && !ignoreExternalPause("media_session_on_pause")) toggle("media_session_on_pause") }
+                    PlaybackService.ACTION_SESSION_STOP -> { logPauseSource("media_session_on_stop"); if (playing && !ignoreExternalPause("media_session_on_stop")) toggle("media_session_on_stop") }
                     PlaybackService.ACTION_TOGGLE -> toggle("action_toggle")
                     PlaybackService.ACTION_NOTIFICATION_TOGGLE -> toggle("notification_toggle")
                     PlaybackService.ACTION_WIDGET_TOGGLE -> toggle("widget_toggle")
@@ -2934,6 +2945,9 @@ class PlayerEngine {
                         started = true
                         startedAttempt = attempt
                         pendingError = null
+                        if (attemptAutoAdvance && attemptWantPlaying) {
+                            autoAdvanceReadyAtMs = System.currentTimeMillis()
+                        }
                         if (startPausedOnce && !attemptWantPlaying) {
                             logPauseSource("start_paused_once")
                             startPausedOnce = false
@@ -2986,7 +3000,7 @@ class PlayerEngine {
                             "attempt" to attempt, "isPlaying" to mp.isPlaying,
                             "playWhenReady" to mp.playWhenReady, "wantPlaying" to wantPlaying,
                             "attemptWantPlaying" to attemptWantPlaying)
-                        if (repeatOne) playAt(index, forcePlay = true) else next(autoAdvance = true)
+                        if (repeatOne) { attemptAutoAdvance = true; playAt(index, forcePlay = true) } else next(autoAdvance = true)
                     }
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -3212,6 +3226,7 @@ class PlayerEngine {
 
     fun next(autoAdvance: Boolean = false) {
         if (queue.isEmpty()) return
+        attemptAutoAdvance = autoAdvance
         if (autoAdvance) {
             wantPlaying = true
             attemptWantPlaying = true
