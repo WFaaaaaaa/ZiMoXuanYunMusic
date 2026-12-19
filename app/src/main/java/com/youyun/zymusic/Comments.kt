@@ -40,6 +40,7 @@ object Comments {
         "netease" -> "网易云"
         "qq" -> "QQ音乐"
         "kugou" -> "酷狗"
+        "kugou_concept" -> "酷狗概念版"
         "kuwo" -> "酷我"
         "bilibili" -> "哔哩哔哩"
         "soda" -> "汽水音乐"
@@ -51,7 +52,7 @@ object Comments {
     }
 
     fun supported(source: String): Boolean =
-        source in setOf("netease", "qq", "kugou", "kuwo", "bilibili")
+        source in setOf("netease", "qq", "kugou", "kugou_concept", "kuwo", "bilibili")
 
     // 只取当前歌曲所属平台的评论，不跨平台匹配。返回 评论列表 to 是否还有下一页
     fun fetch(
@@ -61,7 +62,7 @@ object Comments {
         when (source) {
             "netease" -> netease(neteaseId ?: 0L, hot, page)
             "qq" -> qq(qqMid, hot, page)
-            "kugou" -> kugou(extraId.substringBefore("|"), hot, page)
+            "kugou", "kugou_concept" -> kugou(extraId.substringBefore("|"), hot, page)
             "kuwo" -> kuwo(extraId.substringBefore("|"), hot, page)
             "bilibili" -> bilibili(extraId, hot, page)
             else -> emptyList<SongComment>() to false
