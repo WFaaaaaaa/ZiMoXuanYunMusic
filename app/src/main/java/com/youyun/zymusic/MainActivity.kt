@@ -121,6 +121,8 @@ import androidx.compose.material.icons.outlined.FormatAlignRight
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.EmojiEvents
@@ -15914,6 +15916,12 @@ fun NowPlayingScreen(
     var showSourceSheet by rememberSaveable { mutableStateOf(false) }
     var showDlnaSheet by rememberSaveable { mutableStateOf(false) }
     var showDeviceSheet by remember { mutableStateOf(false) }
+    var showCommentSheet by remember { mutableStateOf(false) }
+    var commentHot by remember { mutableStateOf(true) }
+    var commentList by remember { mutableStateOf<List<SongComment>>(emptyList()) }
+    var commentPage by remember { mutableIntStateOf(0) }
+    var commentHasMore by remember { mutableStateOf(false) }
+    var commentLoading by remember { mutableStateOf(false) }
     var deviceSheetDlna by remember { mutableStateOf<Dlna.Device?>(null) }
     var deviceSheetBt by remember { mutableStateOf<BluetoothAudio.BtDevice?>(null) }
     var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
@@ -17715,7 +17723,7 @@ fun NowPlayingScreen(
                     onToast = onToast
                 )
             }
-            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet) {
+            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet) {
                 val moreSheetPage = when {
                     showThemeSheet -> "theme"
                     showLyricSheet -> "lyric"
@@ -17725,12 +17733,13 @@ fun NowPlayingScreen(
                     showSourceSheet -> "source"
                     showDeviceSheet -> "device"
                     showDlnaSheet -> "dlna"
+                    showCommentSheet -> "comment"
                     else -> "more"
                 }
                 ModalBottomSheet(
                     onDismissRequest = {
                         showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
-                        showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false
+                        showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false; showCommentSheet = false
                     },
                     containerColor = Color(0xFF1B1B1D),
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -17874,6 +17883,14 @@ fun NowPlayingScreen(
                                             tint = Color.White.copy(alpha = if (isLocalSong) 0.35f else 1f), modifier = Modifier.size(30.dp))
                                         Spacer(Modifier.height(9.dp))
                                         Text("下载", color = Color.White.copy(alpha = if (isLocalSong) 0.35f else 0.88f), fontSize = 14.sp)
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showCommentSheet = true }.padding(vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                                        Spacer(Modifier.height(9.dp))
+                                        Text("评论", color = Color.White.copy(alpha = 0.88f), fontSize = 14.sp)
                                     }
                                     Column(
                                         modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { showLyricSheet = true }.padding(vertical = 10.dp),
@@ -18902,6 +18919,134 @@ fun NowPlayingScreen(
                                 }
                             }
 
+                            }
+                            "comment" -> {
+                            val commentItem = engine.queue.getOrNull(engine.index)
+                            val commentSource = commentItem?.source ?: "netease"
+                            val commentScope = rememberCoroutineScope()
+                            LaunchedEffect(showCommentSheet, commentHot, engine.index, engine.currentTitle) {
+                                if (showCommentSheet && Comments.supported(commentSource)) {
+                                    commentLoading = true
+                                    commentPage = 0
+                                    val (list, more) = withContext(Dispatchers.IO) {
+                                        Comments.fetch(commentSource, commentItem?.neteaseId, commentItem?.qqMid.orEmpty(), commentItem?.extraId.orEmpty(), commentHot, 0)
+                                    }
+                                    commentList = list
+                                    commentHasMore = more
+                                    commentLoading = false
+                                }
+                            }
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 30.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { showCommentSheet = false }) {
+                                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                    Text(
+                                        "评论 · " + Comments.platformName(commentSource),
+                                        color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { showCommentSheet = false; showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(24.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Row(
+                                    modifier = Modifier.clip(RoundedCornerShape(16.dp))
+                                        .background(Color.White.copy(alpha = 0.07f)).padding(5.dp)
+                                ) {
+                                    Text(
+                                        "热门",
+                                        color = if (commentHot) Color.White else Color.White.copy(alpha = 0.62f),
+                                        fontSize = 14.sp, fontWeight = if (commentHot) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                                            .background(if (commentHot) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                                            .clickable { commentHot = true }.padding(horizontal = 22.dp, vertical = 8.dp)
+                                    )
+                                    Text(
+                                        "最新",
+                                        color = if (!commentHot) Color.White else Color.White.copy(alpha = 0.62f),
+                                        fontSize = 14.sp, fontWeight = if (!commentHot) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                                            .background(if (!commentHot) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                                            .clickable { commentHot = false }.padding(horizontal = 22.dp, vertical = 8.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(16.dp))
+                                when {
+                                    !Comments.supported(commentSource) -> Text(
+                                        Comments.platformName(commentSource) + "暂无歌曲评论",
+                                        color = Color.White.copy(alpha = 0.62f), fontSize = 15.sp,
+                                        modifier = Modifier.padding(vertical = 36.dp)
+                                    )
+                                    commentLoading && commentList.isEmpty() -> Text(
+                                        "正在加载评论…",
+                                        color = Color.White.copy(alpha = 0.62f), fontSize = 15.sp,
+                                        modifier = Modifier.padding(vertical = 36.dp)
+                                    )
+                                    commentList.isEmpty() -> Text(
+                                        "暂无评论",
+                                        color = Color.White.copy(alpha = 0.62f), fontSize = 15.sp,
+                                        modifier = Modifier.padding(vertical = 36.dp)
+                                    )
+                                    else -> LazyColumn(modifier = Modifier.heightIn(max = 520.dp)) {
+                                        items(commentList) { c ->
+                                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                                                CoverImage(c.avatar, Modifier.size(42.dp).clip(CircleShape))
+                                                Spacer(Modifier.width(14.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(
+                                                            c.nick, color = Color.White.copy(alpha = 0.88f), fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        if (c.likeCount > 0) {
+                                                            Icon(Icons.Outlined.ThumbUp, contentDescription = null,
+                                                                tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(15.dp))
+                                                            Spacer(Modifier.width(5.dp))
+                                                            Text(
+                                                                if (c.likeCount >= 10000) "%.1f万".format(c.likeCount / 10000f) else c.likeCount.toString(),
+                                                                color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
+                                                            )
+                                                        }
+                                                    }
+                                                    Spacer(Modifier.height(5.dp))
+                                                    Text(c.content, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp)
+                                                    if (c.timeText.isNotBlank()) {
+                                                        Spacer(Modifier.height(5.dp))
+                                                        Text(c.timeText, color = Color.White.copy(alpha = 0.45f), fontSize = 12.sp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (commentHasMore) {
+                                            item {
+                                                Text(
+                                                    if (commentLoading) "正在加载…" else "加载更多",
+                                                    color = Color.White.copy(alpha = 0.88f), fontSize = 15.sp,
+                                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                                        .background(Color.White.copy(alpha = 0.07f))
+                                                        .clickable(enabled = !commentLoading) {
+                                                            commentScope.launch {
+                                                                commentLoading = true
+                                                                val next = commentPage + 1
+                                                                val (list, more) = withContext(Dispatchers.IO) {
+                                                                    Comments.fetch(commentSource, commentItem?.neteaseId, commentItem?.qqMid.orEmpty(), commentItem?.extraId.orEmpty(), commentHot, next)
+                                                                }
+                                                                commentPage = next
+                                                                commentList = commentList + list
+                                                                commentHasMore = more
+                                                                commentLoading = false
+                                                            }
+                                                        }.padding(vertical = 14.dp),
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             }
                             else -> {
                         val item = engine.queue.getOrNull(engine.index)
