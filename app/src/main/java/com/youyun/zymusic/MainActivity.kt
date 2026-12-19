@@ -3486,6 +3486,11 @@ private fun loadLocalSongs(context: Context): List<LocalSong> {
     return songs
 }
 
+private fun formatPlaybackSpeed(speed: Float): String {
+    val text = "%.2f".format(speed).trimEnd('0')
+    return (if (text.endsWith(".")) text + "0" else text) + "x"
+}
+
 private fun formatMs(ms: Long): String {
     if (ms <= 0) return "0:00"
     val totalSec = ms / 1000
@@ -16675,6 +16680,7 @@ fun NowPlayingScreen(
     var showDlnaSheet by rememberSaveable { mutableStateOf(false) }
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showCommentSheet by remember { mutableStateOf(false) }
+    var showPlaybackSheet by remember { mutableStateOf(false) }
     var commentHot by remember { mutableStateOf(true) }
     var commentList by remember { mutableStateOf<List<SongComment>>(emptyList()) }
     var commentPage by remember { mutableIntStateOf(0) }
@@ -16812,9 +16818,10 @@ fun NowPlayingScreen(
         }
     }
 
-    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet)) {
+    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet)) {
         when {
             showDeviceSheet -> showDeviceSheet = false
+            showPlaybackSheet -> { showPlaybackSheet = false; showMoreSheet = true }
             showCommentSheet -> { showCommentSheet = false; showMoreSheet = true }
             showSourceSheet -> { showSourceSheet = false; showMoreSheet = true }
             showDlnaSheet -> { showDlnaSheet = false; showMoreSheet = true }
@@ -17343,7 +17350,7 @@ fun NowPlayingScreen(
                     IconButton(onClick = { showSpeedSheet = true }, modifier = Modifier.size(44.dp)) {
                         if (engine.playbackSpeed != 1f) {
                             Text(
-                                "${engine.playbackSpeed}x".replace(".0x", "x"),
+                                formatPlaybackSpeed(engine.playbackSpeed),
                                 color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold
                             )
                         } else {
@@ -18486,7 +18493,7 @@ fun NowPlayingScreen(
                     onToast = onToast
                 )
             }
-            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet) {
+            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet) {
                 val moreSheetPage = when {
                     showThemeSheet -> "theme"
                     showLyricSheet -> "lyric"
@@ -18496,6 +18503,7 @@ fun NowPlayingScreen(
                     showSourceSheet -> "source"
                     showDeviceSheet -> "device"
                     showDlnaSheet -> "dlna"
+                    showPlaybackSheet -> "playback"
                     showCommentSheet -> "comment"
                     else -> "more"
                 }
@@ -18503,7 +18511,7 @@ fun NowPlayingScreen(
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     onDismissRequest = {
                         showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
-                        showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false; showCommentSheet = false
+                        showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false; showCommentSheet = false; showPlaybackSheet = false
                     },
                     containerColor = Color(0xFF1B1B1D),
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -18513,6 +18521,7 @@ fun NowPlayingScreen(
                     BackHandler {
                         when {
                             showDeviceSheet -> showDeviceSheet = false
+                            showPlaybackSheet -> { showPlaybackSheet = false; showMoreSheet = true }
                             showCommentSheet -> { showCommentSheet = false; showMoreSheet = true }
                             showSourceSheet -> { showSourceSheet = false; showMoreSheet = true }
                             showDlnaSheet -> { showDlnaSheet = false; showMoreSheet = true }
@@ -18525,7 +18534,7 @@ fun NowPlayingScreen(
                                 showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
                                 showTimerSheet = false; showAddToSheet = false; showVocalSheet = false
                                 showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false
-                                showCommentSheet = false
+                                showCommentSheet = false; showPlaybackSheet = false
                             }
                         }
                     }
@@ -19573,6 +19582,74 @@ fun NowPlayingScreen(
                             }
 
                             }
+                            "playback" -> {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 34.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { showPlaybackSheet = false; showMoreSheet = true }) {
+                                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                    Text("播放", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { showPlaybackSheet = false; showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(24.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(22.dp))
+                                Text("倍速", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
+                                Spacer(Modifier.height(12.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { speed ->
+                                        val selected = engine.playbackSpeed == speed
+                                        Surface(
+                                            color = if (selected) VinylOrange else Color.White.copy(alpha = 0.07f),
+                                            shape = CircleShape,
+                                            modifier = Modifier.weight(1f).clickable { engine.updatePlaybackSpeed(speed) }
+                                        ) {
+                                            Text(
+                                                formatPlaybackSpeed(speed),
+                                                color = if (selected) Color.White else Color.White.copy(alpha = 0.88f),
+                                                fontSize = 13.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.padding(vertical = 13.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(28.dp))
+                                Text("播放模式", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
+                                Spacer(Modifier.height(12.dp))
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                                        .background(Color.White.copy(alpha = 0.07f)).padding(horizontal = 22.dp, vertical = 10.dp)
+                                ) {
+                                    data class PlayModeItem(val icon: ImageVector, val title: String, val selected: Boolean, val action: () -> Unit)
+                                    listOf(
+                                        PlayModeItem(Icons.Filled.Repeat, "顺序播放", !engine.shuffle && !engine.repeatOne) {
+                                            engine.shuffle = false; engine.repeatOne = false
+                                        },
+                                        PlayModeItem(Icons.Filled.RepeatOne, "单曲循环", engine.repeatOne) {
+                                            engine.repeatOne = true; engine.shuffle = false
+                                        },
+                                        PlayModeItem(Icons.Filled.Shuffle, "随机播放", engine.shuffle) {
+                                            engine.shuffle = true; engine.repeatOne = false
+                                        }
+                                    ).forEach { mode ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                                .clickable { mode.action() }.padding(vertical = 18.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(mode.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                            Spacer(Modifier.width(12.dp))
+                                            Text(mode.title, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                                            if (mode.selected) {
+                                                Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(22.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            }
                             "comment" -> {
                             val commentItem = engine.queue.getOrNull(engine.index)
                             val commentSource = commentItem?.source ?: "netease"
@@ -19764,6 +19841,16 @@ fun NowPlayingScreen(
                                         showAddToSheet = true
                                     },
                                     MoreSheetItem(
+                                        Icons.Outlined.Speed, "播放",
+                                        (when {
+                                            engine.repeatOne -> "单曲循环"
+                                            engine.shuffle -> "随机播放"
+                                            else -> "顺序播放"
+                                        }) + " · " + formatPlaybackSpeed(engine.playbackSpeed)
+                                    ) {
+                                        showPlaybackSheet = true
+                                    },
+                                    MoreSheetItem(
                                         Icons.Outlined.GraphicEq, "人声分离",
                                         if (VocalSeparation.appliedModel(context) == null) "未下载模型"
                                         else if (VocalSeparation.enabled) "已开启" else "未开启"
@@ -19858,7 +19945,7 @@ fun NowPlayingScreen(
                                     modifier = Modifier.weight(1f).clickable { engine.updatePlaybackSpeed(speed) }
                                 ) {
                                     Text(
-                                        "${speed}x".replace(".0x", "x"),
+                                        formatPlaybackSpeed(speed),
                                         color = if (selected) lerp(coverPalette.vibrant, Color.Black, 0.78f) else Ink,
                                         fontSize = 13.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
