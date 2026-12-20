@@ -7253,18 +7253,18 @@ private fun interleavePlaylists(
 
 @Composable
 private fun HomeSectionTitle(title: String, actionLabel: String = "", onAction: (() -> Unit)? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 30.dp, bottom = 14.dp)) {
-        Text(title, color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 32.dp, bottom = 12.dp)) {
+        Text(title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         if (actionLabel.isNotBlank() && onAction != null) {
-            Text(actionLabel, color = Muted, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { onAction() }.padding(horizontal = 6.dp, vertical = 4.dp))
+            Text(actionLabel, color = Color(0xFFFA2C55), fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { onAction() }.padding(horizontal = 6.dp, vertical = 4.dp))
         }
     }
 }
 
 @Composable
-private fun HomePlaylistCard(playlist: NeteasePlaylist, widthDp: Int = 128, onClick: () -> Unit) {
+private fun HomePlaylistCard(playlist: NeteasePlaylist, widthDp: Int = 160, onClick: () -> Unit) {
     Column(modifier = (if (widthDp > 0) Modifier.width(widthDp.dp) else Modifier.fillMaxWidth()).clickable { onClick() }) {
-        CoverImage(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)), small = true)
+        CoverImage(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)), small = true)
         Spacer(Modifier.height(8.dp))
         Text(playlist.name, fontSize = 13.5.sp, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp, modifier = Modifier.height(38.dp))
         Text(platformLabel(playlist.source) + if (playlist.trackCount > 0) " · " + playlist.trackCount + "首" else "", fontSize = 11.5.sp, color = Muted, maxLines = 1)
@@ -7589,43 +7589,22 @@ fun HomeScreen(
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 104.dp)) {
         item(key = "home-top") {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Spacer(Modifier.height(20.dp))
-                Text(greeting, color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(16.dp))
-                Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { onSearch() }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        Icon(Icons.Filled.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text("搜索歌曲、歌手、专辑、MV", color = Muted, fontSize = 14.sp, maxLines = 1)
-                    }
-                }
-                Spacer(Modifier.height(20.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    HomeQuickEntry(Icons.Filled.Radar, "私人雷达") { onRadar() }
-                    HomeQuickEntry(Icons.Filled.Favorite, "我的喜欢") { onFavorites() }
-                    HomeQuickEntry(Icons.Filled.Album, "发现歌单") { onMorePlaylists() }
-                    HomeQuickEntry(Icons.Filled.Folder, "本地音乐") { onLocal() }
-                    HomeQuickEntry(Icons.Filled.LibraryMusic, "专辑") { onAlbums() }
-                }
+                Spacer(Modifier.height(14.dp))
+                Text(greeting, color = Color(0xFFFA2C55), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(2.dp))
+                Text("主页", color = Ink, fontSize = 34.sp, fontWeight = FontWeight.Bold)
             }
         }
         item(key = "home-guess") {
             HomeSectionTitle("猜你喜欢", if (guessTracks.isNotEmpty()) "换一批" else "") { reloadGuess(true) }
             when {
-                guessTracks.isNotEmpty() -> Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                    guessTracks.take(6).forEachIndexed { index, track ->
-                        Row(verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .clickable { engine.playQueue(guessTracks.map { it.toQueueItem() }, index) }
-                                .padding(vertical = 7.dp)) {
-                            CoverImage(track.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)), small = true)
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(track.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(2.dp))
-                                Text(track.artists, color = Muted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted, modifier = Modifier.size(22.dp))
+                guessTracks.isNotEmpty() -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
+                    itemsIndexed(guessTracks.take(10), key = { index, track -> index.toString() + track.id }) { index, track ->
+                        Column(modifier = Modifier.width(160.dp).clickable { engine.playQueue(guessTracks.map { it.toQueueItem() }, index) }) {
+                            CoverImage(track.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)), small = true)
+                            Spacer(Modifier.height(8.dp))
+                            Text(track.name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.artists, color = Muted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -7713,9 +7692,7 @@ private fun HomeTextTab(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun HomeQuickEntry(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable { onClick() }.padding(horizontal = 6.dp, vertical = 4.dp)) {
-        Box(modifier = Modifier.size(52.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = label, tint = VinylOrange, modifier = Modifier.size(24.dp))
-        }
+        Icon(icon, contentDescription = label, tint = Color(0xFFFA2C55), modifier = Modifier.size(26.dp))
         Spacer(Modifier.height(7.dp))
         Text(label, color = Ink, fontSize = 12.sp, maxLines = 1)
     }
@@ -10673,12 +10650,12 @@ fun SearchScreen(
                 } else {
                     ScrollableTabRow(
                         selectedTabIndex = tab, containerColor = Paper, contentColor = VinylOrange,
-                        edgePadding = 0.dp
+                        edgePadding = 0.dp, minTabWidth = 40.dp
                     ) {
                         listOf("全部", "歌曲", "专辑", "歌手", "歌单", "MV").forEachIndexed { i, label ->
                             Tab(
                                 selected = tab == i, onClick = { tab = i },
-                                modifier = Modifier.offset(x = if (i == 0) (-16).dp else 0.dp).width(30.dp),
+                                modifier = Modifier.offset(x = if (i == 0) (-16).dp else 0.dp).width(40.dp),
                                 text = { Text(label, maxLines = 1, softWrap = false) }
                             )
                         }
