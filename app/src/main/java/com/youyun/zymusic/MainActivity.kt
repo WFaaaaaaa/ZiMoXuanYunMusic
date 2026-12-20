@@ -629,7 +629,7 @@ private fun ZyDropdownMenu(
 private fun ZyDropdownMenuItem(
     text: @Composable () -> Unit,
     onClick: () -> Unit,
-    leadingIcon: @Composable () -> Unit,
+    leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null
 ) {
     DropdownMenuItem(
@@ -4500,6 +4500,7 @@ fun ZYMusicApp() {
         )
     }
     var playSource by remember { mutableStateOf(prefs.getString("play_source", "official") ?: "official") }
+    val huaweiPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     LaunchedEffect(kugouCookie, kugouConceptCookie, sodaCookie, kuwoCookie, biliCookie, bodianSession, huaweiSession, huaweiSns) {
         if (kugouCookieIsConcept && kugouConceptCookie.isNotBlank()) {
             prefs.edit().remove("kugou_cookie")
@@ -4629,7 +4630,6 @@ fun ZYMusicApp() {
     val kugouPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val kugouConceptPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val bodianPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
-    val huaweiPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val kuwoPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val biliPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val collectedPlaylists = remember { mutableStateListOf<NeteasePlaylist>().apply { addAll(loadCollectedPlaylists(prefs)) } }
