@@ -15970,6 +15970,301 @@ private fun BeautySettingsContent(
 
 @Composable
 private fun DebugSettingsContent() {
+    var debugPage by remember { mutableStateOf("main") }
+    val debugContext = LocalContext.current
+    val debugScope = rememberCoroutineScope()
+    var debugRunning by remember { mutableStateOf(false) }
+    var debugResults by remember { mutableStateOf<List<String>>(emptyList()) }
+    fun debugLog(line: String) { debugResults = debugResults + line }
+    fun debugPrefs() = debugContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+    fun debugApplyLogins() {
+        val p = debugPrefs()
+        Platforms.kugouCookie = p.getString("kugou_cookie", "") ?: ""
+        Platforms.kugouConceptCookie = p.getString("kugou_concept_cookie", "") ?: ""
+        Platforms.sodaCookie = p.getString("soda_cookie", "") ?: ""
+        Platforms.kuwoCookie = p.getString("kuwo_cookie", "") ?: ""
+        Bodian.session = p.getString("bodian_session", "") ?: ""
+        Huawei.token = p.getString("huawei_session", "") ?: ""
+        Huawei.snsUserId = p.getString("huawei_sns", "") ?: ""
+        Huawei.loginAtMs = p.getLong("huawei_login_at", 0L)
+        Bilibili.loginCookie = p.getString("bilibili_cookie", "") ?: ""
+        Migu.token = p.getString("migu_token", "") ?: ""
+        Qianqian.token = p.getString("qianqian_token", "") ?: ""
+    }
+    fun debugLoggedPlatforms(): List<Pair<String, String>> {
+        debugApplyLogins()
+        val p = debugPrefs()
+        val all = listOf(
+            "netease" to "网易云", "qq" to "QQ音乐", "kugou" to "酷狗", "kugou_concept" to "酷狗概念版",
+            "kuwo" to "酷我", "soda" to "汽水", "bodian" to "波点", "migu" to "咪咕",
+            "qianqian" to "千千", "huawei" to "华为", "bilibili" to "哔哩哔哩"
+        )
+        return all.filter { (key, _) ->
+            when (key) {
+                "netease" -> (p.getString("netease_cookie", "") ?: "").isNotBlank()
+                "qq" -> (p.getString("qq_cookie", "") ?: "").isNotBlank()
+                "kugou" -> Platforms.kugouCookie.isNotBlank()
+                "kugou_concept" -> Platforms.kugouConceptCookie.isNotBlank()
+                "kuwo" -> Platforms.kuwoCookie.isNotBlank()
+                "soda" -> Platforms.sodaCookie.isNotBlank()
+                "bodian" -> Bodian.session.isNotBlank()
+                "migu" -> Migu.token.isNotBlank()
+                "qianqian" -> Qianqian.token.isNotBlank()
+                "huawei" -> Huawei.token.isNotBlank()
+                "bilibili" -> Bilibili.loginCookie.isNotBlank()
+                else -> false
+            }
+        }
+    }
+    fun debugSearchTrack(platform: String): NeteaseTrack? {
+        val p = debugPrefs()
+        val keyword = "晴天 周杰伦"
+        return runCatching {
+            when (platform) {
+                "netease" -> Netease.searchSongs(keyword, p.getString("netease_cookie", ""))
+                "qq" -> QqMusic.searchSongs(keyword, p.getString("qq_cookie", ""))
+                "kugou" -> Platforms.kugouSearch(keyword)
+                "kugou_concept" -> Platforms.kugouSearch(keyword, true)
+                "kuwo" -> Platforms.kuwoSearch(keyword)
+                "soda" -> Platforms.sodaSearch(keyword)
+                "bodian" -> Bodian.search(keyword)
+                "migu" -> Migu.search(keyword)
+                "qianqian" -> Qianqian.search(keyword)
+                "huawei" -> Huawei.search(keyword)
+                "bilibili" -> Bilibili.searchVideos(keyword)
+                else -> emptyList()
+            }.firstOrNull()
+        }.getOrNull()
+    }
+    fun debugSpeedOf(url: String): String {
+        return runCatching {
+            val start = System.currentTimeMillis()
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            conn.setRequestProperty("Range", "bytes=0-524287")
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+            val code = conn.responseCode
+            var read = 0L
+            conn.inputStream.use { input ->
+                val buf = ByteArray(32768)
+                while (read < 524288L) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    read += n
+                }
+            }
+            conn.disconnect()
+            val ms = (System.currentTimeMillis() - start).coerceAtLeast(1)
+            val mbps = read / 1048576.0 * 1000.0 / ms
+            "HTTP $code · ${read / 1024}KB/${ms}ms · %.2fMB/s".format(mbps)
+        }.getOrElse { "测速失败 ${it.message ?: it.javaClass.simpleName}" }
+    }
+    fun debugRunSpeed() {
+        if (debugRunning) return
+        debugRunning = true
+        debugResults = emptyList()
+        debugScope.launch {
+            withContext(Dispatchers.IO) {
+                val platforms = debugLoggedPlatforms()
+                if (platforms.isEmpty()) debugLog("没有已登录平台")
+                for ((key, label) in platforms) {
+                    val track = debugSearchTrack(key)
+                    if (track == null) {
+                        debugLog("$label：搜索无结果，跳过")
+                        continue
+                    }
+                    debugLog("$label：${track.name} - ${track.artists}")
+                    val qualities: List<Pair<String, String>> = when (key) {
+                        "netease" -> Netease.qualityLevels
+                        "qq" -> listOf(
+                            "qqmaster" to "臻品母带", "qqhires" to "Hi-Res", "qqflac" to "无损",
+                            "qq320" to "极高320", "qq128" to "高品128", "qq96" to "标准96"
+                        )
+                        else -> listOf("auto" to "自动最高")
+                    }
+                    for ((quality, qualityLabel) in qualities) {
+                        val start = System.currentTimeMillis()
+                        val result = runCatching {
+                            val p = debugPrefs()
+                            when (key) {
+                                "netease" -> Netease.fetchSongUrl(track.id, p.getString("netease_cookie", ""), quality)
+                                    ?.let { it.first to (Netease.qualityLevels.firstOrNull { q -> q.first == it.second }?.second ?: it.second) }
+                                "qq" -> QqMusic.fetchSongUrl(track.qqMid, track.qqMediaMid, p.getString("qq_cookie", ""), quality)
+                                    .let { (it.url ?: "") to it.qualityLabel.ifBlank { it.error } }
+                                "kugou" -> Platforms.kugouPlayUrl(track.extraId).let { (it.first ?: "") to it.second }
+                                "kugou_concept" -> Platforms.kugouPlayUrl(track.extraId, true).let { (it.first ?: "") to it.second }
+                                "kuwo" -> Platforms.kuwoPlayUrl(track.extraId).let { (it.first ?: "") to it.second }
+                                "soda" -> Platforms.sodaPlayUrl(track.extraId).let { (it.first ?: "") to it.second }
+                                "bodian" -> Bodian.playUrl(track.extraId).let { (it.first ?: "") to it.second }
+                                "migu" -> Migu.playUrl(track.extraId).let { (it.first ?: "") to it.second }
+                                "qianqian" -> Qianqian.playUrl(track.extraId).let { (it.first ?: "") to it.second }
+                                "huawei" -> Huawei.playUrl(track.extraId).let { (it.first ?: "") to it.second }
+                                "bilibili" -> Bilibili.playUrl(track.extraId).let { (it.first ?: "") to it.second }
+                                else -> "" to "不支持"
+                            }
+                        }.getOrElse { "" to (it.message ?: it.javaClass.simpleName) }
+                        val resolveMs = System.currentTimeMillis() - start
+                        if (result.first.isBlank()) {
+                            debugLog("  $qualityLabel：无直链（${result.second}）取链${resolveMs}ms")
+                        } else {
+                            debugLog("  $qualityLabel→${result.second}：取链${resolveMs}ms · ${debugSpeedOf(result.first)}")
+                        }
+                    }
+                }
+                debugLog("直连测速完成")
+            }
+            debugRunning = false
+        }
+    }
+    fun debugUserPlaylists(key: String): List<NeteasePlaylist> {
+        val p = debugPrefs()
+        return when (key) {
+            "netease" -> {
+                val cookie = p.getString("netease_cookie", "") ?: ""
+                val profile = Netease.fetchProfile(cookie) ?: return emptyList()
+                Netease.fetchUserPlaylists(profile.userId, cookie)
+            }
+            "qq" -> QqMusic.fetchUserPlaylists(p.getString("qq_cookie", "") ?: "")
+            "kugou" -> Platforms.kugouUserPlaylists()
+            "kugou_concept" -> Platforms.kugouUserPlaylists(true)
+            "kuwo" -> Platforms.kuwoUserPlaylists()
+            "bodian" -> Bodian.userPlaylists()
+            "huawei" -> Huawei.userPlaylists()
+            "bilibili" -> Bilibili.fetchFavFolders()
+            else -> emptyList()
+        }
+    }
+    fun debugRunPlaylistFetch() {
+        if (debugRunning) return
+        debugRunning = true
+        debugResults = emptyList()
+        debugScope.launch {
+            withContext(Dispatchers.IO) {
+                val platforms = debugLoggedPlatforms()
+                if (platforms.isEmpty()) debugLog("没有已登录平台")
+                for ((key, label) in platforms) {
+                    val start = System.currentTimeMillis()
+                    val list = runCatching { debugUserPlaylists(key) }
+                    val ms = System.currentTimeMillis() - start
+                    list.onSuccess {
+                        debugLog("$label：${it.size} 个歌单 · ${ms}ms" + if (it.isNotEmpty()) " · 首个「${it.first().name}」" else "")
+                    }.onFailure {
+                        debugLog("$label：失败 ${it.message ?: it.javaClass.simpleName} · ${ms}ms")
+                    }
+                }
+                debugLog("歌单获取完成")
+            }
+            debugRunning = false
+        }
+    }
+    fun debugPlaylistTracks(playlist: NeteasePlaylist): List<NeteaseTrack> {
+        val p = debugPrefs()
+        return when (playlist.source) {
+            "qq" -> QqMusic.fetchPlaylistTracks(playlist.id, p.getString("qq_cookie", ""))
+            "kugou", "kugou_concept" -> Platforms.kugouPlaylistTracks(playlist.id, playlist.source == "kugou_concept")
+            "bodian" -> Bodian.playlistTracks(playlist.id, playlist.extraId)
+            "migu" -> Migu.playlistTracks(playlist.id)
+            "qianqian" -> Qianqian.playlistTracks(playlist.id)
+            "huawei" -> Huawei.playlistTracks(playlist.extraId)
+            "kuwo" -> Platforms.kuwoPlaylistTracks(playlist.id)
+            "bilibili" -> Bilibili.fetchFavTracks(playlist.id)
+            "soda" -> Platforms.sodaPlaylistTracks(playlist.extraId)
+            else -> Netease.fetchPlaylistTracks(playlist.id, p.getString("netease_cookie", "") ?: "")
+        }
+    }
+    fun debugRunPlaylistLoad() {
+        if (debugRunning) return
+        debugRunning = true
+        debugResults = emptyList()
+        debugScope.launch {
+            withContext(Dispatchers.IO) {
+                debugApplyLogins()
+                val p = debugPrefs()
+                val keyword = "周杰伦"
+                val searches: List<Pair<String, () -> List<NeteasePlaylist>>> = listOf(
+                    "网易云" to { Netease.searchPlaylists(keyword, p.getString("netease_cookie", "")) },
+                    "QQ音乐" to { QqMusic.searchPlaylists(keyword, p.getString("qq_cookie", "")) },
+                    "酷狗" to { Platforms.kugouSearchPlaylists(keyword) },
+                    "酷狗概念版" to { Platforms.kugouSearchPlaylists(keyword, true) },
+                    "酷我" to { Platforms.kuwoSearchPlaylists(keyword) },
+                    "汽水" to { Platforms.sodaSearchPlaylists(keyword) },
+                    "波点" to { Bodian.searchPlaylists(keyword) },
+                    "华为" to { Huawei.searchPlaylists(keyword) }
+                )
+                for ((label, search) in searches) {
+                    val start = System.currentTimeMillis()
+                    val playlist = runCatching { search().firstOrNull() }.getOrNull()
+                    if (playlist == null) {
+                        debugLog("$label：没搜到歌单")
+                        continue
+                    }
+                    val tracks = runCatching { debugPlaylistTracks(playlist) }
+                    val ms = System.currentTimeMillis() - start
+                    tracks.onSuccess {
+                        debugLog("$label：「${playlist.name}」${it.size} 首 · ${ms}ms")
+                    }.onFailure {
+                        debugLog("$label：「${playlist.name}」加载失败 ${it.message ?: it.javaClass.simpleName} · ${ms}ms")
+                    }
+                }
+                debugLog("歌单加载完成")
+            }
+            debugRunning = false
+        }
+    }
+    if (debugPage == "main") {
+        SectionTitle("调试")
+        Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Column {
+                SettingsEntryRow(Icons.Outlined.Extension, "组件调试", "弹窗") { debugPage = "component" }
+                SettingsEntryRow(Icons.Outlined.GraphicEq, "直连测速", "已登录平台全部音质") { debugPage = "speed" }
+                SettingsEntryRow(Icons.Outlined.LibraryMusic, "歌单获取", "已登录平台") { debugPage = "playlistFetch" }
+                SettingsEntryRow(Icons.Outlined.PlaylistAdd, "歌单加载", "全部平台") { debugPage = "playlistLoad" }
+            }
+        }
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(40.dp).clickable { debugPage = "main" }) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回调试", tint = Ink, modifier = Modifier.size(26.dp))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            when (debugPage) {
+                "component" -> "组件调试"
+                "speed" -> "直连测速"
+                "playlistFetch" -> "歌单获取"
+                else -> "歌单加载"
+            },
+            color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold
+        )
+    }
+    Spacer(Modifier.height(14.dp))
+    if (debugPage != "component") {
+        ZyDialogButton(
+            if (debugRunning) "测试中…" else "开始测试",
+            primary = true, modifier = Modifier.fillMaxWidth()
+        ) {
+            when (debugPage) {
+                "speed" -> debugRunSpeed()
+                "playlistFetch" -> debugRunPlaylistFetch()
+                else -> debugRunPlaylistLoad()
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        if (debugResults.isNotEmpty()) {
+            Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    debugResults.forEach { line ->
+                        Text(line, color = Ink, fontSize = 13.sp, lineHeight = 19.sp)
+                    }
+                }
+            }
+        }
+        return
+    }
     var dialogKind by remember { mutableStateOf<String?>(null) }
     var inputText by remember { mutableStateOf("") }
     var menuOpen by remember { mutableStateOf(false) }
@@ -16124,7 +16419,7 @@ private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: (
                 val now = System.currentTimeMillis()
                 iconTapCount = if (now - lastIconTapAt > 2000L) 1 else iconTapCount + 1
                 lastIconTapAt = now
-                if (iconTapCount >= 20) {
+                if (iconTapCount >= 10) {
                     iconTapCount = 0
                     onDebugUnlocked()
                 }
