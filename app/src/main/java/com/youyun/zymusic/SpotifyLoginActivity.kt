@@ -86,6 +86,20 @@ class SpotifyLoginActivity : ComponentActivity() {
 
         override fun onPageFinished(view: WebView, url: String) {
             CookieManager.getInstance().flush()
+            if (done || !url.contains("accounts.spotify.com")) return
+            view.evaluateJavascript(
+                "(function(){return document.body?document.body.innerText:''})()"
+            ) { text ->
+                if (!done && text != null &&
+                    (text.contains("client_id: Invalid", ignoreCase = true) ||
+                        text.contains("INVALID_CLIENT", ignoreCase = true))
+                ) {
+                    done = true
+                    AppLog.event(AppLog.LOGIN, "spotify_invalid_client")
+                    setResult(RESULT_INVALID_CLIENT)
+                    finish()
+                }
+            }
         }
 
         override fun onReceivedError(
@@ -237,5 +251,6 @@ class SpotifyLoginActivity : ComponentActivity() {
         const val EXTRA_AUTH_URL = "auth_url"
         const val EXTRA_RESULT_URL = "result_url"
         const val RESULT_RENDERER_GONE = Activity.RESULT_FIRST_USER + 1
+        const val RESULT_INVALID_CLIENT = Activity.RESULT_FIRST_USER + 2
     }
 }

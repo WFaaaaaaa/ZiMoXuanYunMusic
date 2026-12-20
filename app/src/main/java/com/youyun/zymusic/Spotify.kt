@@ -33,7 +33,14 @@ object Spotify {
     fun validClientId(value: String): Boolean =
         sanitizeClientId(value).matches(Regex("[0-9a-f]{32}"))
 
-    fun clientId(context: Context): String = prefs(context).getString("client_id", "") ?: ""
+    fun clientId(context: Context): String {
+        val raw = prefs(context).getString("client_id", "") ?: ""
+        val clean = sanitizeClientId(raw)
+        if (clean != raw && validClientId(clean)) {
+            prefs(context).edit().putString("client_id", clean).apply()
+        }
+        return clean
+    }
 
     fun configure(context: Context, id: String) {
         val clean = sanitizeClientId(id)
@@ -64,7 +71,7 @@ object Spotify {
 
     fun authorizeUrl(context: Context): String {
         val id = clientId(context)
-        check(id.isNotBlank()) { "请先填写 Client ID" }
+        check(validClientId(id)) { "Client ID 应为 32 位小写字母数字，请从开发者控制台应用 Settings 里重新复制" }
         val verifier = randomString(64)
         val state = randomString(48)
         prefs(context).edit().putString("verifier", verifier).putString("state", state)

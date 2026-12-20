@@ -16355,6 +16355,8 @@ private fun SpotifyGuideDialog(
         when {
             result.resultCode == SpotifyLoginActivity.RESULT_RENDERER_GONE ->
                 status = "Spotify 登录页意外关闭，请重试"
+            result.resultCode == SpotifyLoginActivity.RESULT_INVALID_CLIENT ->
+                status = "Spotify 不认这个 Client ID（client_id: Invalid）：请到开发者控制台打开你的应用，在 Settings 里重新复制 Client ID（不要填 Client Secret），确认应用没被删除；开发模式下还要在 User Management 里添加你自己的 Spotify 账号姓名和邮箱，开发者账号需 Premium。"
             url != null -> {
                 status = "正在完成登录…"
                 scope.launch {
@@ -16400,9 +16402,10 @@ private fun SpotifyGuideDialog(
                     listOf(
                         "1. 点下方按钮打开 Spotify 开发者控制台，登录你的 Spotify 账号，点 Create app 创建应用。",
                         "2. 应用名称和应用描述都填 ZYMusic（如下图），网站可以不填。",
-                        "3. 重定向 URI 填 http://127.0.0.1:8989/login，点添加；勾选 Web API 后保存。",
-                        "4. 打开应用详情，复制 Client ID（32 位小写字母数字，不是 Client Secret），粘贴到下面输入框。",
-                        "5. 点保存并登录，在授权页登录并同意即可。播放需要 Premium 账号。"
+                        "3. 重定向 URI 填 http://127.0.0.1:8989/login，点添加；勾选 Web API 和 Web Playback SDK 后保存。",
+                        "4. 打开应用详情的 Settings，复制 Client ID（32 位小写字母数字，不是 Client Secret），粘贴到下面输入框，并核对输入框下方显示的首尾字符。",
+                        "5. 开发模式下在应用的 User Management 里添加你自己的 Spotify 账号姓名和邮箱；开发者账号需 Premium。",
+                        "6. 点保存并登录，在授权页登录并同意即可。播放需要 Premium 账号。"
                     ).forEach { step ->
                         Text(step, color = Ink, fontSize = 14.sp, lineHeight = 21.sp)
                         Spacer(Modifier.height(10.dp))
@@ -16456,6 +16459,13 @@ private fun SpotifyGuideDialog(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text("只填 Client ID，不要填 Client Secret、令牌或密码。", color = Muted, fontSize = 12.sp)
+                    if (Spotify.validClientId(clientId)) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "当前将发送：${clientId.take(4)}…${clientId.takeLast(4)}（32 位），请与控制台 Client ID 首尾核对一致。",
+                            color = Muted, fontSize = 12.sp
+                        )
+                    }
                     if (status.isNotBlank()) {
                         Spacer(Modifier.height(10.dp))
                         Text(status, color = Color(0xFFE5484D), fontSize = 13.sp, lineHeight = 19.sp)
