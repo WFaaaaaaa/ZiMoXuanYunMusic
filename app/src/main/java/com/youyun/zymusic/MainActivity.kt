@@ -349,7 +349,6 @@ import androidx.compose.ui.unit.sp
 import io.github.zennmn.lyrickt.LyricLine as KtLyricLine
 import io.github.zennmn.lyrickt.LyricSong
 import io.github.zennmn.lyrickt.LyricToken
-import io.github.zennmn.lyrickt.LyricStyleTransform
 import io.github.zennmn.lyrickt.LyricTypography
 import io.github.zennmn.lyrickt.LyricVoice
 import io.github.zennmn.lyrickt.NativeLyricsView
@@ -1342,9 +1341,13 @@ object DownloadManager {
                 runCatching { Bodian.playUrl(track.extraId).first }.getOrNull()
             track.source == "kuwo" ->
                 runCatching { Platforms.kuwoPlayUrl(track.extraId).first }.getOrNull()
+            track.source == "huawei" ->
+                runCatching { Huawei.playUrl(track.extraId).first }.getOrNull()
             else -> null
         }
+        var usedBuiltin = false
         val finalUrl = if (!url.isNullOrBlank()) url else runCatching {
+            usedBuiltin = true
             BuiltinSource.fetchSongUrl(
                 track.source,
                 if (track.source == "qq") track.qqMid else track.id.toString(),
@@ -1356,29 +1359,61 @@ object DownloadManager {
             toast(context, "下载失败：${task.title}（拿不到地址）")
             return
         }
-        var ext = when {
-            track.source == "bilibili" -> "m4a"
-            finalUrl.contains(".flac", ignoreCase = true) -> "flac"
-            finalUrl.contains(".m4a", ignoreCase = true) -> "m4a"
-            else -> "mp3"
-        }
-        task.formatLabel = ext.uppercase()
-        task.qualityLabel = downloadQualityLabel(track.source, dlQuality, neteaseDlQuality, qqDlQuality, ext)
+        var ext = "mp3"
         var uri: Uri? = null
         try {
             val conn = java.net.URL(finalUrl).openConnection() as java.net.HttpURLConnection
             conn.connectTimeout = 15000
             conn.readTimeout = 60000
             conn.setRequestProperty("Referer", if (track.source == "bilibili") Bilibili.REFERER else "https://music.163.com/")
+            conn.setRequestProperty("Accept-Encoding", "identity")
             if (track.source == "bilibili") conn.setRequestProperty("User-Agent", Bilibili.UA)
+            if (conn.responseCode !in 200..299) {
+                task.status = "失败：服务器返回 ${conn.responseCode}"
+                toast(context, "下载失败：${task.title}（服务器返回 ${conn.responseCode}）")
+                return
+            }
             val contentType = conn.contentType.orEmpty().lowercase()
-            if (ext == "mp3" && (contentType.contains("flac") || contentType.contains("x-flac"))) ext = "flac"
-            if (ext == "mp3" && (contentType.contains("mp4") || contentType.contains("m4a"))) ext = "m4a"
+            if (contentType.contains("text/html") || contentType.contains("application/json") || contentType.startsWith("text/")) {
+                task.status = "失败：返回的不是音频"
+                toast(context, "下载失败：${task.title}（返回的不是音频）")
+                return
+            }
+            val input = conn.inputStream
+            val headBuffer = ByteArray(8192)
+            var headSize = 0
+            while (headSize < headBuffer.size) {
+                val read = input.read(headBuffer, headSize, headBuffer.size - headSize)
+                if (read < 0) break
+                headSize += read
+            }
+            val head = headBuffer.copyOf(headSize)
+            val sniffed = AudioTags.sniffExtension(head)
+            ext = sniffed ?: when {
+                contentType.contains("flac") -> "flac"
+                contentType.contains("ogg") || contentType.contains("opus") -> "ogg"
+                contentType.contains("wav") -> "wav"
+                contentType.contains("mp4") || contentType.contains("m4a") -> "m4a"
+                contentType.contains("aac") -> "aac"
+                contentType.contains("mpeg") || contentType.contains("mp3") -> "mp3"
+                else -> ""
+            }
+            if (ext.isBlank() || headSize == 0) {
+                runCatching { input.close() }
+                task.status = "失败：返回的不是音频"
+                toast(context, "下载失败：${task.title}（返回的不是音频）")
+                return
+            }
             task.formatLabel = ext.uppercase()
+            task.qualityLabel = (if (usedBuiltin) "内置音源 · " else "") +
+                downloadQualityLabel(track.source, dlQuality, neteaseDlQuality, qqDlQuality, ext)
             val total = conn.contentLengthLong
             task.totalBytes = if (total > 0) total else 0L
             val resolver = context.contentResolver
-            val mimeType = when (ext) { "flac" -> "audio/flac"; "m4a" -> "audio/mp4"; else -> "audio/mpeg" }
+            val mimeType = when (ext) {
+                "flac" -> "audio/flac"; "m4a" -> "audio/mp4"; "ogg" -> "audio/ogg"
+                "wav" -> "audio/wav"; "aac" -> "audio/aac"; else -> "audio/mpeg"
+            }
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "${task.fileName}.$ext")
                 put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeType)
@@ -1419,8 +1454,13 @@ object DownloadManager {
             var done = 0L
             var windowStart = System.currentTimeMillis()
             var windowBytes = 0L
-            conn.inputStream.use { input ->
+            input.use { input ->
                 resolver.openOutputStream(uri)?.use { output ->
+                    output.write(head)
+                    done += head.size
+                    windowBytes += head.size
+                    task.downloadedBytes = done
+                    if (task.totalBytes > 0) task.progress = (done.toFloat() / task.totalBytes).coerceIn(0f, 1f)
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         if (task.cancelled) break
@@ -1454,16 +1494,46 @@ object DownloadManager {
                 toast(context, "下载失败：${task.title}（文件为空）")
                 return
             }
+            if (task.totalBytes > 0 && done != task.totalBytes) {
+                runCatching { resolver.delete(uri, null, null) }
+                task.status = "失败：下载不完整"
+                toast(context, "下载失败：${task.title}（下载不完整，请重试）")
+                return
+            }
+            val mediaOk = runCatching {
+                val retriever = android.media.MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, uri)
+                    val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    val mime = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE).orEmpty()
+                    duration > 0 || mime.startsWith("audio/")
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            }.getOrDefault(false)
+            if (!mediaOk) {
+                runCatching { resolver.delete(uri, null, null) }
+                task.status = "失败：文件不是可播放音频"
+                toast(context, "下载失败：${task.title}（文件不是可播放音频）")
+                return
+            }
             if (ext == "mp3" || ext == "flac") {
                 task.status = "写入封面歌词"
                 val embeddedSize = runCatching {
                     embedDownloadTags(context, task, track, neteaseCookie, qqCookie, uri)
                 }.getOrDefault(-1L)
-                if (embeddedSize > 0) done = embeddedSize
                 AppLog.event(
                     AppLog.SYSTEM, "download_embed_tags",
-                    "title" to task.title, "format" to ext, "success" to (embeddedSize > 0)
+                    "title" to task.title, "format" to ext, "success" to (embeddedSize > 0),
+                    "result" to embeddedSize
                 )
+                if (embeddedSize == -1L) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    task.status = "失败：写入封面歌词时文件损坏"
+                    toast(context, "下载失败：${task.title}（写入封面歌词失败，请重试）")
+                    return
+                }
+                if (embeddedSize > 0) done = embeddedSize
             }
             if (Build.VERSION.SDK_INT >= 29 && uri.authority == android.provider.MediaStore.AUTHORITY) {
                 values.clear()
@@ -1532,8 +1602,17 @@ object DownloadManager {
             conn.readTimeout = 15000
             conn.setRequestProperty("Referer", "https://music.163.com/")
             conn.inputStream.use { input ->
-                val bytes = input.readBytes()
-                if (bytes.size in 1..(8 * 1024 * 1024)) bytes else null
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                var totalRead = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    totalRead += read
+                    if (totalRead > 8 * 1024 * 1024) return@use null
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray().takeIf { it.isNotEmpty() }
             }
         }.getOrNull() else null
         return AudioTags.embed(context, uri, task.title, task.artist, task.album, coverBytes, lyricsLrc)
@@ -1546,6 +1625,7 @@ object ImageCache {
     }
 
     private val loadLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private val embeddedMisses = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     fun cached(url: String, large: Boolean = false, small: Boolean = false): Bitmap? =
         memory.get(if (large) url + "#large" else if (small) url + "#small" else url)
@@ -1606,6 +1686,15 @@ object ImageCache {
 
     private fun loadEmbeddedCover(context: Context, uriText: String, large: Boolean, small: Boolean): Bitmap? {
         val uri = runCatching { Uri.parse(uriText) }.getOrNull() ?: return null
+        val missAt = embeddedMisses[uriText] ?: 0L
+        if (missAt > 0 && System.currentTimeMillis() - missAt < 10 * 60 * 1000L) return null
+        val bitmap = loadEmbeddedCoverUncached(context, uri, large, small)
+        if (bitmap == null) embeddedMisses[uriText] = System.currentTimeMillis()
+        else embeddedMisses.remove(uriText)
+        return bitmap
+    }
+
+    private fun loadEmbeddedCoverUncached(context: Context, uri: Uri, large: Boolean, small: Boolean): Bitmap? {
         val retriever = android.media.MediaMetadataRetriever()
         try {
             runCatching { retriever.setDataSource(context, uri) }
@@ -1622,8 +1711,16 @@ object ImageCache {
                 context.contentResolver.loadThumbnail(uri, android.util.Size(size, size), null)
             }.getOrNull()?.let { return it }
         }
+        val type = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+        if (!type.startsWith("image/")) return null
         return runCatching {
-            context.contentResolver.openInputStream(uri)?.use { decodeSampled(it.readBytes(), large, small) }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val maxSide = if (large) 1280 else if (small) 256 else 640
+            var sample = 1
+            while (bounds.outWidth / sample > maxSide || bounds.outHeight / sample > maxSide) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
         }.getOrNull()
     }
 
@@ -4287,6 +4384,9 @@ fun ZYMusicApp() {
     var bodianSession by remember { mutableStateOf(prefs.getString("bodian_session", "") ?: "") }
     var huaweiSession by remember { mutableStateOf(prefs.getString("huawei_session", "") ?: "") }
     var huaweiSns by remember { mutableStateOf(prefs.getString("huawei_sns", "") ?: "") }
+    var huaweiLoginAt by remember { mutableLongStateOf(prefs.getLong("huawei_login_at", 0L)) }
+    val huaweiExpired = huaweiSession.isNotBlank() && huaweiLoginAt > 0 &&
+        System.currentTimeMillis() - huaweiLoginAt > 7L * 24 * 60 * 60 * 1000
     var biliCookie by remember { mutableStateOf(prefs.getString("bilibili_cookie", "") ?: "") }
     var biliNickname by remember { mutableStateOf(prefs.getString("bilibili_nickname", "") ?: "") }
     var zyToken by remember { mutableStateOf(prefs.getString("zy_token", "") ?: "") }
@@ -4412,6 +4512,22 @@ fun ZYMusicApp() {
         Bodian.session = bodianSession
         Huawei.token = huaweiSession
         Huawei.snsUserId = huaweiSns
+        Huawei.loginAtMs = huaweiLoginAt
+        Huawei.onSessionInvalid = {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (huaweiSession.isNotBlank()) {
+                    huaweiSession = ""
+                    huaweiSns = ""
+                    huaweiLoginAt = 0L
+                    Huawei.clearSession()
+                    huaweiPlaylists.clear()
+                    prefs.edit().remove("huawei_session").remove("huawei_sns")
+                        .remove("huawei_login_at").apply()
+                    toast = "华为音乐登录已过期，请重新登录"
+                }
+            }
+        }
+        if (huaweiExpired) toast = "华为音乐登录已过期，请重新登录"
         Bodian.deviceId = prefs.getString("bodian_device_id", "") ?: ""
         if (Bodian.deviceId.isBlank()) {
             Bodian.deviceId = java.util.UUID.randomUUID().toString().replace("-", "")
@@ -4677,6 +4793,7 @@ fun ZYMusicApp() {
             if (huaweiSession.isNotBlank()) {
                 Huawei.token = huaweiSession
                 Huawei.snsUserId = huaweiSns
+                Huawei.loginAtMs = huaweiLoginAt
                 fetch { Huawei.userPlaylists() }?.takeIf { it.isNotEmpty() }
                     ?.let { huaweiPlaylists.clear(); huaweiPlaylists.addAll(it) }
             }
@@ -4986,6 +5103,7 @@ fun ZYMusicApp() {
         if (huaweiSession.isNotBlank()) {
             Huawei.token = huaweiSession
             Huawei.snsUserId = huaweiSns
+            Huawei.loginAtMs = huaweiLoginAt
             scope.launch {
                 val list = withContext(Dispatchers.IO) { Huawei.userPlaylists() }
                 if (list.isNotEmpty()) {
@@ -5749,6 +5867,7 @@ fun ZYMusicApp() {
                                 bodianSession = prefs.getString("bodian_session", "") ?: ""
                                 huaweiSession = prefs.getString("huawei_session", "") ?: ""
                                 huaweiSns = prefs.getString("huawei_sns", "") ?: ""
+                                huaweiLoginAt = prefs.getLong("huawei_login_at", 0L)
                                 biliCookie = prefs.getString("bilibili_cookie", "") ?: ""
                                 biliNickname = prefs.getString("bilibili_nickname", "") ?: ""
                                 quality = prefs.getString("netease_quality", "lossless") ?: "lossless"
@@ -6047,14 +6166,18 @@ fun ZYMusicApp() {
                                 prefs.edit().remove("bodian_session").apply()
                                 toast = "已退出波点音乐登录"
                             },
-                            huaweiLoggedIn = huaweiSession.isNotBlank(),
+                            huaweiLoggedIn = huaweiSession.isNotBlank() && !huaweiExpired,
                             onHuaweiLoginSuccess = { newSession, newSns ->
                                 huaweiSession = newSession
                                 huaweiSns = newSns
+                                huaweiLoginAt = System.currentTimeMillis()
+                                Huawei.clearSession()
                                 Huawei.token = newSession
                                 Huawei.snsUserId = newSns
+                                Huawei.loginAtMs = huaweiLoginAt
                                 prefs.edit().putString("huawei_session", newSession)
-                                    .putString("huawei_sns", newSns).apply()
+                                    .putString("huawei_sns", newSns)
+                                    .putLong("huawei_login_at", huaweiLoginAt).apply()
                                 toast = "华为音乐登录成功"
                                 scope.launch {
                                     val list = withContext(Dispatchers.IO) { Huawei.userPlaylists() }
@@ -6067,10 +6190,11 @@ fun ZYMusicApp() {
                             onHuaweiLogout = {
                                 huaweiSession = ""
                                 huaweiSns = ""
-                                Huawei.token = ""
-                                Huawei.snsUserId = ""
+                                huaweiLoginAt = 0L
+                                Huawei.clearSession()
                                 huaweiPlaylists.clear()
-                                prefs.edit().remove("huawei_session").remove("huawei_sns").apply()
+                                prefs.edit().remove("huawei_session").remove("huawei_sns")
+                                    .remove("huawei_login_at").apply()
                                 toast = "已退出华为音乐登录"
                             },
                             kuwoLoggedIn = kuwoCookie.isNotBlank(),
@@ -6668,74 +6792,6 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left",
 }
 
 
-data class LyricStyleSpec(
-    val value: String,
-    val label: String,
-    val description: String,
-    val forcedAlign: String? = null,
-    val sizeScale: Float = 1f,
-    val translationSizeSp: Float = 17f,
-    val lineSpacingOffsetDp: Float = 0f,
-    val leftInsetDp: Float? = null,
-    val rightInsetDp: Float = 16f,
-    val fontWeight: Int = 0,
-    val distanceBlur: Boolean = true,
-    val blurOffsetPx: Int = 0,
-    val lightweight: Boolean = false,
-    val transform: LyricStyleTransform? = null
-)
-
-val LyricStyleSpecs = listOf(
-    LyricStyleSpec("classic", "经典锚点", "锚点滚动，逐字扫光，整齐左对齐"),
-    LyricStyleSpec("aurora", "流光错位", "每行左右错位排版，微倾斜摇摆，焦点行放大", sizeScale = 1.04f, lineSpacingOffsetDp = 6f, fontWeight = 650, blurOffsetPx = 6,
-        transform = LyricStyleTransform(staggerPattern = listOf(0.04f, 0.58f, 0.24f, 0.72f), tiltPatternDeg = listOf(-2.2f, 2.6f, -1.4f, 1.8f), entrySlideDp = 18f, swayDp = 4.5f, arcShiftDp = 16f, floatDp = 2.4f, cameraTiltXDeg = 20f, cameraTiltYDeg = -8f, heroScale = 1.09f, watermarkAlpha = 0.09f)),
-    LyricStyleSpec("cinema", "电影字幕", "居中大字，行间拉开，上下黑边字幕感", forcedAlign = "center", sizeScale = 1.08f, translationSizeSp = 15f, lineSpacingOffsetDp = 10f, fontWeight = 600, distanceBlur = false,
-        transform = LyricStyleTransform(staggerPattern = listOf(0.42f, 0.08f, 0.68f, 0.28f), tiltPatternDeg = listOf(0f, -1.6f, 1.8f, 0f), entrySlideDp = 14f, swayDp = 1f, cameraTiltXDeg = 10f, heroScale = 1.08f, watermarkAlpha = 0.09f)),
-    LyricStyleSpec("poster", "海报倾斜", "贴边大字重，每行大幅错位倾斜像海报排版", forcedAlign = "left", sizeScale = 1.18f, translationSizeSp = 15f, lineSpacingOffsetDp = -4f, leftInsetDp = 18f, fontWeight = 800,
-        transform = LyricStyleTransform(staggerPattern = listOf(0.0f, 0.82f, 0.38f, 0.65f, 0.14f), tiltPatternDeg = listOf(-3.8f, 4.2f, -2.1f, 3.0f, -1.5f), entrySlideDp = 28f, swayDp = 2.4f, arcShiftDp = 10f, cameraTiltXDeg = 14f, cameraTiltYDeg = 16f, heroScale = 1.13f, watermarkAlpha = 0.10f)),
-    LyricStyleSpec("minimal", "极简留白", "小字宽行距，轻微错位，无模糊轻量显示", sizeScale = 0.88f, translationSizeSp = 14f, lineSpacingOffsetDp = 12f, leftInsetDp = 32f, rightInsetDp = 28f, fontWeight = 400, distanceBlur = false, lightweight = true,
-        transform = LyricStyleTransform(staggerPattern = listOf(0.05f, 0.30f, 0.12f), tiltPatternDeg = listOf(-0.8f, 1.0f, 0f), entrySlideDp = 8f, heroScale = 1.04f)),
-    LyricStyleSpec("neon", "霓虹故障", "错位倾斜加故障抖动，焦点行发光放大", sizeScale = 1.02f, lineSpacingOffsetDp = 4f, leftInsetDp = 30f, fontWeight = 700, blurOffsetPx = 4,
-        transform = LyricStyleTransform(staggerPattern = listOf(0.02f, 0.76f, 0.26f, 0.58f), tiltPatternDeg = listOf(-4.5f, 4.2f, -2.5f, 3.6f), entrySlideDp = 30f, cameraTiltXDeg = 14f, cameraTiltYDeg = -18f, heroScale = 1.12f, watermarkAlpha = 0.09f, glitchDp = 3f)),
-    LyricStyleSpec("vinyl", "黑胶弧形", "行随弧线偏移，暖色水印大字压底", lineSpacingOffsetDp = 5f, fontWeight = 600, blurOffsetPx = 2,
-        transform = LyricStyleTransform(staggerPattern = listOf(0.05f, 0.68f, 0.34f), tiltPatternDeg = listOf(-1.6f, 1.9f, 0f), entrySlideDp = 22f, swayDp = 2.6f, arcShiftDp = 22f, cameraTiltXDeg = 16f, cameraTiltYDeg = 5f, heroScale = 1.08f, watermarkAlpha = 0.12f)),
-    LyricStyleSpec("spatial", "空间景深", "居中景深，远行缩小倾斜，强距离模糊", forcedAlign = "center", sizeScale = 1.06f, lineSpacingOffsetDp = 14f, fontWeight = 650, blurOffsetPx = 12,
-        transform = LyricStyleTransform(staggerPattern = listOf(0.45f, 0.08f, 0.78f, 0.28f), tiltPatternDeg = listOf(0f, -2.8f, 2.8f, -1.2f), entrySlideDp = 24f, swayDp = 1.6f, cameraTiltXDeg = 24f, cameraTiltYDeg = 10f, heroScale = 1.15f, depthShrink = 0.10f, watermarkAlpha = 0.08f)),
-    LyricStyleSpec("calligraphy", "风信竖排", "右侧竖排当前歌词，行间错位轻摇", lineSpacingOffsetDp = 6f, rightInsetDp = 52f, fontWeight = 600, blurOffsetPx = 2,
-        transform = LyricStyleTransform(staggerPattern = listOf(0.03f, 0.36f, 0.12f, 0.48f), tiltPatternDeg = listOf(-1.8f, 2.2f, -1.0f, 1.5f), entrySlideDp = 16f, swayDp = 4.2f, arcShiftDp = 8f, cameraTiltXDeg = 12f, cameraTiltYDeg = 12f, heroScale = 1.09f, watermarkAlpha = 0.14f, verticalStrip = true)),
-    LyricStyleSpec("constellation", "星月连线", "行首星点连成星座，错位弧形排布", lineSpacingOffsetDp = 8f, leftInsetDp = 34f, rightInsetDp = 34f, fontWeight = 600, blurOffsetPx = 4,
-        transform = LyricStyleTransform(staggerPattern = listOf(0.14f, 0.62f, 0.34f, 0.76f), tiltPatternDeg = listOf(-2.0f, 2.4f, 0f, 1.6f), entrySlideDp = 18f, swayDp = 2.8f, arcShiftDp = 20f, cameraTiltXDeg = 18f, cameraTiltYDeg = 9f, heroScale = 1.10f, watermarkAlpha = 0.07f, constellation = true)),
-    LyricStyleSpec("pop", "青柠贴纸", "大幅错位倾斜，焦点行贴纸式放大", sizeScale = 1.05f, lineSpacingOffsetDp = 2f, fontWeight = 800, blurOffsetPx = 2,
-        transform = LyricStyleTransform(staggerPattern = listOf(0.06f, 0.78f, 0.24f, 0.64f, 0.40f), tiltPatternDeg = listOf(-4.2f, 4.8f, -3.0f, 3.6f, -2.0f), entrySlideDp = 26f, swayDp = 4.4f, floatDp = 2f, cameraTiltXDeg = 12f, cameraTiltYDeg = -10f, heroScale = 1.14f, watermarkAlpha = 0.08f)),
-    LyricStyleSpec("drift", "光年漂移", "远行向中心收拢缩小，漂移感景深", forcedAlign = "center", sizeScale = 1.02f, lineSpacingOffsetDp = 12f, fontWeight = 500, blurOffsetPx = 8,
-        transform = LyricStyleTransform(staggerPattern = listOf(0.45f, 0.20f, 0.70f, 0.35f), tiltPatternDeg = listOf(0f, -2.0f, 2.0f, -1.0f), entrySlideDp = 20f, swayDp = 2f, arcShiftDp = 26f, cameraTiltXDeg = 26f, cameraTiltYDeg = 6f, heroScale = 1.12f, depthShrink = 0.14f, watermarkAlpha = 0.08f))
-)
-
-fun lyricStyleSpec(value: String): LyricStyleSpec = LyricStyleSpecs.firstOrNull { it.value == value } ?: LyricStyleSpecs.first()
-
-@Composable
-fun LyricStyleBackdrop(style: String) {
-    when (style) {
-        "aurora" -> Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF062A33).copy(alpha = 0.72f), Color(0xFF1B1040).copy(alpha = 0.72f), Color(0xFF003B2E).copy(alpha = 0.66f)))))
-        "cinema" -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
-        "poster" -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.18f), Color.Transparent, Color.Black.copy(alpha = 0.42f)))))
-        "minimal" -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
-        "neon" -> Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF050816).copy(alpha = 0.82f), Color(0xFF240046).copy(alpha = 0.72f)))))
-        "vinyl" -> {
-            Box(Modifier.fillMaxSize().background(Color(0xFF1A120B).copy(alpha = 0.62f)))
-            Canvas(Modifier.fillMaxSize()) {
-                val c = androidx.compose.ui.geometry.Offset(size.width * 1.02f, size.height * 0.08f)
-                for (i in 1..9) drawCircle(Color.White.copy(alpha = 0.055f), radius = size.minDimension * 0.09f * i, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f))
-                drawCircle(Color(0xFFFF8A3D).copy(alpha = 0.20f), radius = size.minDimension * 0.075f, center = c)
-            }
-        }
-        "spatial", "drift" -> Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.58f)))))
-        "calligraphy" -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF281D18).copy(alpha = 0.62f), Color(0xFF221712).copy(alpha = 0.62f)))))
-        "constellation" -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF0A0E26).copy(alpha = 0.66f), Color(0xFF0A0D22).copy(alpha = 0.66f)))))
-        "pop" -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF072B20).copy(alpha = 0.60f), Color(0xFF0A281F).copy(alpha = 0.60f)))))
-    }
-}
-
 @Composable
 fun LyricKtLyricsView(
     lyrics: List<Netease.LyricLine>,
@@ -6746,37 +6802,34 @@ fun LyricKtLyricsView(
     focusCenterPx: Float?,
     onSeek: (Long) -> Unit,
     lyricAlign: String = "left",
-    lyricStyle: String = "classic",
     fontScale: Float = 1f,
     mainMode: String = "original",
     onLongPressLine: ((Int) -> Unit)? = null,
     selectedBegins: Set<Long> = emptySet(),
     selectionMode: Boolean = false
 ) {
-    val styleSpec = lyricStyleSpec(lyricStyle)
-    val effectiveAlign = styleSpec.forcedAlign ?: lyricAlign
+    val effectiveAlign = lyricAlign
     val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, effectiveAlign, mainMode) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
     Box(Modifier.fillMaxSize()) {
-    LyricStyleBackdrop(styleSpec.value)
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
             NativeLyricsView(context).apply {
                 setTypography(
                     LyricTypography(
-                        mainTextSizeSp = mainTextSizeSp * fontScale * styleSpec.sizeScale,
-                        translationTextSizeSp = styleSpec.translationSizeSp,
-                        lineSpacingOffsetDp = styleSpec.lineSpacingOffsetDp,
-                        leftContentInsetDp = styleSpec.leftInsetDp ?: if (effectiveAlign == "center") 16f else 24f,
-                        rightContentInsetDp = styleSpec.rightInsetDp,
+                        mainTextSizeSp = mainTextSizeSp * fontScale,
+                        translationTextSizeSp = 17f,
+                        lineSpacingOffsetDp = 0f,
+                        leftContentInsetDp = if (effectiveAlign == "center") 16f else 24f,
+                        rightContentInsetDp = 16f,
                         centerAligned = effectiveAlign == "center"
                     )
                 )
                 setFocusCenter(focusCenterPx)
-                setFontWeight(styleSpec.fontWeight)
-                setDistanceBlur(styleSpec.distanceBlur, styleSpec.blurOffsetPx)
-                setLightweightMode(styleSpec.lightweight)
-                setStyleTransform(styleSpec.transform)
+                setFontWeight(0)
+                setDistanceBlur(true, 0)
+                setLightweightMode(false)
+                setStyleTransform(null)
                 showAnnotations(true, true)
             }
         },
@@ -6790,20 +6843,20 @@ fun LyricKtLyricsView(
             }
             view.setTypography(
                 LyricTypography(
-                    mainTextSizeSp = mainTextSizeSp * fontScale * styleSpec.sizeScale,
-                    translationTextSizeSp = styleSpec.translationSizeSp,
-                        lineSpacingOffsetDp = styleSpec.lineSpacingOffsetDp,
-                    leftContentInsetDp = styleSpec.leftInsetDp ?: if (effectiveAlign == "center") 16f else 24f,
-                    rightContentInsetDp = styleSpec.rightInsetDp,
+                    mainTextSizeSp = mainTextSizeSp * fontScale,
+                    translationTextSizeSp = 17f,
+                        lineSpacingOffsetDp = 0f,
+                    leftContentInsetDp = if (effectiveAlign == "center") 16f else 24f,
+                    rightContentInsetDp = 16f,
                     centerAligned = effectiveAlign == "center"
                 )
             )
-            view.setFontWeight(styleSpec.fontWeight)
-            view.setDistanceBlur(styleSpec.distanceBlur, styleSpec.blurOffsetPx)
-            view.setLightweightMode(styleSpec.lightweight)
-            view.setStyleTransform(styleSpec.transform)
+            view.setFontWeight(0)
+            view.setDistanceBlur(true, 0)
+            view.setLightweightMode(false)
+            view.setStyleTransform(null)
             view.showAnnotations(true, true)
-            val contentKey = songKey + "|" + effectiveAlign + "|" + styleSpec.value + "|" + mainMode + "|" + lyrics.size + "|" + (lyrics.firstOrNull()?.timeMs ?: 0) + "|" + (lyrics.lastOrNull()?.timeMs ?: 0) + "|" + lyrics.sumOf { it.text.length + it.pronunciation.length }
+            val contentKey = songKey + "|" + effectiveAlign + "|" + mainMode + "|" + lyrics.size + "|" + (lyrics.firstOrNull()?.timeMs ?: 0) + "|" + (lyrics.lastOrNull()?.timeMs ?: 0) + "|" + lyrics.sumOf { it.text.length + it.pronunciation.length }
             val previousTag = view.tag as? String
             when {
                 previousTag == null || !previousTag.startsWith(songKey + "|") -> {
@@ -6820,13 +6873,6 @@ fun LyricKtLyricsView(
             }
         }
     )
-    if (styleSpec.value == "cinema") {
-        Box(Modifier.fillMaxWidth().height(54.dp).align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.88f)))
-        Box(Modifier.fillMaxWidth().height(54.dp).align(Alignment.BottomCenter).background(Color.Black.copy(alpha = 0.88f)))
-    }
-    if (styleSpec.value == "neon") {
-        Box(Modifier.width(4.dp).fillMaxHeight().align(Alignment.CenterStart).background(Brush.verticalGradient(listOf(Color(0xFF00E5FF), Color(0xFFFF2E9E), Color(0xFF7C4DFF)))))
-    }
     }
 }
 
@@ -13578,7 +13624,7 @@ fun SettingsScreen(
                 }
                 if (page == "quality") {
                     SectionTitle("各平台音质")
-                    Text("点卡片选择音质，拿不到所选音质时自动降档，播放页显示实际音质", color = Muted, fontSize = 12.sp)
+                    Text("网易云、QQ、插件可点选；其他平台自动取最高可用，点卡片查看全部档位，播放页显示实际音质", color = Muted, fontSize = 12.sp)
                     Spacer(Modifier.height(12.dp))
                     QualityPlatformCard(
                         platform = "网易云音乐",
@@ -13658,7 +13704,6 @@ fun SettingsScreen(
                             Triple("qianqian_128", "标准音质", "128k")
                         ),
                         "华为音乐" to listOf(
-                            Triple("huawei_spatial", "空间音频", "菁彩声/空间音频，需超级音乐会员或超钻会员，拿不到自动降档"),
                             Triple("huawei_ultra", "超清无损", "超清 FLAC，需超钻会员，拿不到自动降档"),
                             Triple("huawei_lossless", "无损音质", "FLAC，登录有会员的华为账号后自动取最高可用"),
                             Triple("huawei_hq", "HQ 高品质", "HQ · 320k，拿不到无损时自动降档"),
@@ -13683,10 +13728,11 @@ fun SettingsScreen(
                     ).forEach { (platform, options) ->
                         QualityPlatformCard(
                             platform = platform,
-                            current = options.first().second,
+                            current = "自动最高 · " + options.first().second,
                             options = options,
-                            selected = options.first().first,
-                            onSelect = {}
+                            selected = "",
+                            onSelect = {},
+                            auto = true
                         )
                         Spacer(Modifier.height(12.dp))
                     }
@@ -14869,7 +14915,8 @@ private fun QualityPlatformCard(
     options: List<Triple<String, String, String>>,
     selected: String,
     onSelect: (String) -> Unit,
-    embedded: Boolean = false
+    embedded: Boolean = false,
+    auto: Boolean = false
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Surface(color = if (embedded) Color.Transparent else CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
@@ -14888,6 +14935,12 @@ private fun QualityPlatformCard(
             }
             Box(modifier = Modifier.align(Alignment.TopEnd)) {
                 ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (auto) {
+                        ZyDropdownMenuItem(
+                            text = { Text("自动取最高可用，拿不到自动降档", color = Muted, fontSize = 12.sp) },
+                            onClick = { menuOpen = false }
+                        )
+                    }
                     options.forEach { (value, label, description) ->
                         ZyDropdownMenuItem(
                             text = {
@@ -14899,10 +14952,10 @@ private fun QualityPlatformCard(
                                 }
                             },
                             leadingIcon = { Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
-                            trailingIcon = if (selected == value) {
+                            trailingIcon = if (!auto && selected == value) {
                                 { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
                             } else null,
-                            onClick = { menuOpen = false; onSelect(value) }
+                            onClick = { menuOpen = false; if (!auto) onSelect(value) }
                         )
                     }
                 }
@@ -19746,7 +19799,6 @@ fun NowPlayingScreen(
     var showMoreSheet by rememberSaveable { mutableStateOf(false) }
     var showTimerSheet by rememberSaveable { mutableStateOf(false) }
     var showLyricSheet by rememberSaveable { mutableStateOf(false) }
-    var showLyricStyleSheet by rememberSaveable { mutableStateOf(false) }
     var showAddToSheet by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showThemeSheet by rememberSaveable { mutableStateOf(false) }
@@ -19766,7 +19818,6 @@ fun NowPlayingScreen(
     var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
     var playerStyle by rememberSaveable { mutableStateOf("classic") }
     var lyricAlign by rememberSaveable { mutableStateOf("left") }
-    var lyricStyle by rememberSaveable { mutableStateOf("classic") }
     var lyricFontScale by rememberSaveable { mutableFloatStateOf(1f) }
     var lyricMainMode by rememberSaveable { mutableStateOf("original") }
     val lyrics = remember { mutableStateListOf<Netease.LyricLine>() }
@@ -19795,9 +19846,9 @@ fun NowPlayingScreen(
         if (showLyrics || showQueue) tileWallActive = false
     }
     val coverPalette = rememberCoverPalette(engine.currentCover)
-    val playerTitleColor = if (flow) Color.White else Ink
+    val playerTitleColor = if (flow || vinylStyle) Color.White else Ink
     val playerSubColor = if (flow) Color.White.copy(alpha = 0.65f) else Muted
-    val playerIconColor = if (flow) lerp(Color.White, coverPalette.orb0, 0.20f) else Ink
+    val playerIconColor = if (flow || vinylStyle) lerp(Color.White, coverPalette.orb0, 0.20f) else Ink
     val playerIconDimColor = if (flow) lerp(Color.White, coverPalette.orb0, 0.20f).copy(alpha = 0.55f) else Muted
     val playerCircleBg = if (flow) Color.White.copy(alpha = 0.12f) else ChipBg
     val context = LocalContext.current
@@ -19876,7 +19927,7 @@ fun NowPlayingScreen(
     }
     LaunchedEffect(Unit) {
         lyricAlign = playerPrefs.getString("lyric_align", "left") ?: "left"
-        lyricStyle = playerPrefs.getString("lyric_style", "classic") ?: "classic"
+        playerPrefs.edit().remove("lyric_style").apply()
         lyricFontScale = playerPrefs.getFloat("lyric_font_scale", 1f)
         lyricMainMode = playerPrefs.getString("lyric_main_mode", "original") ?: "original"
         playerStyle = playerPrefs.getString("player_style", "classic") ?: "classic"
@@ -19897,7 +19948,7 @@ fun NowPlayingScreen(
         }
     }
 
-    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showLyricStyleSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet)) {
+    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet)) {
         when {
             showDeviceSheet -> showDeviceSheet = false
             showPlaybackSheet -> { showPlaybackSheet = false; showMoreSheet = true }
@@ -19909,7 +19960,6 @@ fun NowPlayingScreen(
             showThemeSheet -> showThemeSheet = false
             showQueueSheet -> showQueueSheet = false
             showAddToSheet -> showAddToSheet = false
-            showLyricStyleSheet -> { showLyricStyleSheet = false; showLyricSheet = true }
             showLyricSheet -> showLyricSheet = false
             showTimerSheet -> showTimerSheet = false
             showMoreSheet -> showMoreSheet = false
@@ -20097,7 +20147,6 @@ fun NowPlayingScreen(
                                 focusCenterPx = null,
                                 onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                                 lyricAlign = lyricAlign,
-                                lyricStyle = lyricStyle,
                                 fontScale = lyricFontScale,
                                 mainMode = lyricMainMode,
                                 onLongPressLine = { startLyricSelect(it) },
@@ -20250,7 +20299,6 @@ fun NowPlayingScreen(
                                     focusCenterPx = null,
                                     onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                                     lyricAlign = lyricAlign,
-                                lyricStyle = lyricStyle,
                                     fontScale = lyricFontScale,
                                     mainMode = lyricMainMode,
                                     onLongPressLine = { startLyricSelect(it) },
@@ -20329,6 +20377,7 @@ fun NowPlayingScreen(
         val progress = if (dragging) dragFraction else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f) else 0f
         BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(coverPalette.vibrant.copy(alpha = 0.55f), Color(0xFF121216), Color(0xFF0B0B0E))))) {
             val vinylMaxWidth = this.maxWidth
+            val vinylMaxHeight = this.maxHeight
             Column(modifier = Modifier.fillMaxSize().padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 18.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp, start = 26.dp, end = 26.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -20343,15 +20392,28 @@ fun NowPlayingScreen(
                 }
                 Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     if (showLyrics) {
-                        Box(modifier = Modifier.fillMaxSize().clickable { showLyrics = false }) {
+                        Box(modifier = Modifier.fillMaxSize()) {
                             when {
                                 lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
                                 lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("暂无歌词", color = Color.White.copy(alpha = 0.55f), fontSize = 16.sp) }
-                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.playing, mainTextSizeSp = 25f, focusCenterPx = null, onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) }, lyricAlign = lyricAlign, lyricStyle = lyricStyle, fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
+                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.playing, mainTextSizeSp = 25f, focusCenterPx = null, onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) }, lyricAlign = lyricAlign, fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
+                            }
+                            Surface(
+                                color = Color.White.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.align(Alignment.TopEnd).clickable { showLyrics = false }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Filled.Album, contentDescription = "返回唱片", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("唱片", color = Color.White, fontSize = 12.sp)
+                                }
                             }
                         }
                     } else {
-                        val discSize = minOf(vinylMaxWidth - 30.dp, 340.dp)
+                        val discSize = minOf(vinylMaxWidth - 30.dp, vinylMaxHeight * 0.42f, 340.dp).coerceAtLeast(120.dp)
                         Box(modifier = Modifier.size(discSize + 44.dp), contentAlignment = Alignment.Center) {
                             Box(modifier = Modifier.size(discSize).graphicsLayer(rotationZ = discRotation).clip(CircleShape).background(Color(0xFF0A0A0C)).border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape).clickable { showLyrics = true }, contentAlignment = Alignment.Center) {
                                 Canvas(Modifier.fillMaxSize()) {
@@ -21024,7 +21086,6 @@ fun NowPlayingScreen(
                                     focusCenterPx = null,
                                     onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                                     lyricAlign = lyricAlign,
-                                lyricStyle = lyricStyle,
                                     fontScale = lyricFontScale,
                                     mainMode = lyricMainMode,
                                     onLongPressLine = { startLyricSelect(it) },
@@ -21452,7 +21513,6 @@ fun NowPlayingScreen(
                             focusCenterPx = focusCenterPx,
                             onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                             lyricAlign = lyricAlign,
-                                lyricStyle = lyricStyle,
                             fontScale = lyricFontScale,
                             mainMode = lyricMainMode,
                             onLongPressLine = { startLyricSelect(it) },
@@ -21719,6 +21779,8 @@ fun NowPlayingScreen(
                     val isLandscape = maxWidth > maxHeight
                     if (isLandscape && ipodStyle) {
                         IpodPlayerLayout(landscape = true)
+                    } else if (vinylStyle) {
+                        VinylPlayerLayout()
                     } else if (isLandscape) {
                         AnimatedContent(
                             targetState = showLyrics,
@@ -21733,8 +21795,6 @@ fun NowPlayingScreen(
                         }
                     } else if (ipodStyle) {
                         IpodPlayerLayout(landscape = false)
-                    } else if (vinylStyle) {
-                        VinylPlayerLayout()
                     } else if (posterStyle) {
                         PosterPlayerLayout()
                     } else if (md3Style) {
@@ -21836,7 +21896,6 @@ fun NowPlayingScreen(
                                         focusCenterPx = null,
                                         onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else if (showLyrics) engine.seekTo(it) },
                                         lyricAlign = lyricAlign,
-                                lyricStyle = lyricStyle,
                                         fontScale = lyricFontScale,
                                         mainMode = lyricMainMode,
                                         onLongPressLine = { startLyricSelect(it) },
@@ -22096,10 +22155,9 @@ fun NowPlayingScreen(
                     onToast = onToast
                 )
             }
-            if (showMoreSheet || showThemeSheet || showLyricSheet || showLyricStyleSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet) {
+            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet) {
                 val moreSheetPage = when {
                     showThemeSheet -> "theme"
-                    showLyricStyleSheet -> "lyricstyle"
                     showLyricSheet -> "lyric"
                     showTimerSheet -> "timer"
                     showAddToSheet -> "add"
@@ -22114,7 +22172,7 @@ fun NowPlayingScreen(
                 ModalBottomSheet(
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     onDismissRequest = {
-                        showMoreSheet = false; showThemeSheet = false; showLyricSheet = false; showLyricStyleSheet = false
+                        showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
                         showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false; showCommentSheet = false; showPlaybackSheet = false
                     },
                     containerColor = Color(0xFF1B1B1D),
@@ -22132,11 +22190,10 @@ fun NowPlayingScreen(
                             showVocalSheet -> { showVocalSheet = false; showMoreSheet = true }
                             showThemeSheet -> { showThemeSheet = false; showMoreSheet = true }
                             showAddToSheet -> { showAddToSheet = false; showMoreSheet = true }
-                            showLyricStyleSheet -> { showLyricStyleSheet = false; showLyricSheet = true }
-                            showLyricSheet -> { showLyricSheet = false; showMoreSheet = true }
+                                            showLyricSheet -> { showLyricSheet = false; showMoreSheet = true }
                             showTimerSheet -> { showTimerSheet = false; showMoreSheet = true }
                             else -> {
-                                showMoreSheet = false; showThemeSheet = false; showLyricSheet = false; showLyricStyleSheet = false
+                                showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
                                 showTimerSheet = false; showAddToSheet = false; showVocalSheet = false
                                 showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false
                                 showCommentSheet = false; showPlaybackSheet = false
@@ -22277,22 +22334,6 @@ fun NowPlayingScreen(
                                     }
                                 }
                                 Spacer(Modifier.height(18.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.07f))
-                                        .clickable { showLyricSheet = false; showLyricStyleSheet = true }
-                                        .padding(horizontal = 16.dp, vertical = 15.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Outlined.Lyrics, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("歌词样式", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                        Text(lyricStyleSpec(lyricStyle).description, color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp)
-                                    }
-                                    Text(lyricStyleSpec(lyricStyle).label, color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp)
-                                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(20.dp))
-                                }
-                                Spacer(Modifier.height(22.dp))
                                 Text("主歌词", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(10.dp))
                                 Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.07f)).padding(5.dp)) {
@@ -22346,80 +22387,6 @@ fun NowPlayingScreen(
                                     valueRange = 0.8f..1.4f,
                                     colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
                                 )
-                            }
-                            }
-                            "lyricstyle" -> {
-                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = { showLyricStyleSheet = false; showLyricSheet = true }) {
-                                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
-                                    }
-                                    Text("歌词样式", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                    IconButton(onClick = { showLyricStyleSheet = false; showLyricSheet = false; showMoreSheet = false }) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(24.dp))
-                                    }
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                Text("参考平铺封面项目的风格化歌词主题，切换后立即生效。", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp)
-                                Spacer(Modifier.height(16.dp))
-                                Column(modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    LyricStyleSpecs.chunked(2).forEach { rowSpecs ->
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            rowSpecs.forEach { spec ->
-                                                val selected = lyricStyle == spec.value
-                                                Column(
-                                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                                                        .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.07f))
-                                                        .border(if (selected) 1.5.dp else 0.dp, if (selected) VinylOrange else Color.Transparent, RoundedCornerShape(20.dp))
-                                                        .clickable {
-                                                            lyricStyle = spec.value
-                                                            playerPrefs.edit().putString("lyric_style", spec.value).apply()
-                                                        }
-                                                        .padding(14.dp)
-                                                ) {
-                                                    Box(modifier = Modifier.fillMaxWidth().height(86.dp).clip(RoundedCornerShape(14.dp))) {
-                                                        LyricStyleBackdrop(spec.value)
-                                                        Column(
-                                                            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
-                                                            verticalArrangement = Arrangement.Center,
-                                                            horizontalAlignment = if (spec.forcedAlign == "center") Alignment.CenterHorizontally else Alignment.Start
-                                                        ) {
-                                                            val previewTransform = spec.transform
-                                                            listOf("上一句歌词" to 0, "当前歌词" to 1, "下一句歌词" to 2).forEach { (previewText, previewIndex) ->
-                                                                val previewStagger = previewTransform?.let { it.staggerPattern[previewIndex % it.staggerPattern.size] } ?: 0f
-                                                                val previewTilt = previewTransform?.let { it.tiltPatternDeg[previewIndex % it.tiltPatternDeg.size] } ?: 0f
-                                                                Text(
-                                                                    previewText,
-                                                                    color = Color.White.copy(alpha = if (previewIndex == 1) 1f else 0.42f),
-                                                                    fontSize = (if (previewIndex == 1) 17f * spec.sizeScale else 11f).sp,
-                                                                    fontWeight = if (previewIndex == 1) FontWeight.Bold else FontWeight.Normal,
-                                                                    maxLines = 1,
-                                                                    modifier = Modifier.graphicsLayer(
-                                                                        translationX = (previewStagger - 0.25f) * 90f,
-                                                                        rotationZ = previewTilt,
-                                                                        scaleX = if (previewIndex == 1) previewTransform?.heroScale ?: 1f else 1f,
-                                                                        scaleY = if (previewIndex == 1) previewTransform?.heroScale ?: 1f else 1f
-                                                                    )
-                                                                )
-                                                                if (previewIndex < 2) Spacer(Modifier.height(5.dp))
-                                                            }
-                                                        }
-                                                        if (selected) {
-                                                            Box(modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).size(22.dp).clip(CircleShape).background(VinylOrange), contentAlignment = Alignment.Center) {
-                                                                Icon(Icons.Filled.Check, contentDescription = "已选", tint = Color.White, modifier = Modifier.size(14.dp))
-                                                            }
-                                                        }
-                                                    }
-                                                    Spacer(Modifier.height(10.dp))
-                                                    Text(spec.label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                                    Spacer(Modifier.height(3.dp))
-                                                    Text(spec.description, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, lineHeight = 15.sp)
-                                                }
-                                            }
-                                            if (rowSpecs.size == 1) Spacer(Modifier.weight(1f))
-                                        }
-                                    }
-                                }
                             }
                             }
                             "vocal" -> {
@@ -23758,7 +23725,6 @@ fun NowPlayingScreen(
                         QualityOption("标", "标准音质", "qianqian_128", engine.qualityLabel.contains("128"))
                     )
                     isHuawei -> listOf(
-                        QualityOption("空", "空间音频", "huawei_spatial", engine.qualityLabel.contains("空间")),
                         QualityOption("超", "超清无损", "huawei_ultra", engine.qualityLabel.contains("超清")),
                         QualityOption("SQ", "无损音质", "huawei_lossless", engine.qualityLabel.contains("无损") && !engine.qualityLabel.contains("超清")),
                         QualityOption("HQ", "HQ 高品质 320k", "huawei_hq", engine.qualityLabel.contains("320")),

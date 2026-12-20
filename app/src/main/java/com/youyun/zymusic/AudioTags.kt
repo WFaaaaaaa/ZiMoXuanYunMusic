@@ -15,12 +15,45 @@ object AudioTags {
         lyricsLrc: String
     ): Long {
         val resolver = context.contentResolver
+        val declaredSize = runCatching {
+            resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+        }.getOrDefault(-1L)
+        if (declaredSize > 120L * 1024 * 1024) return 0L
         val original = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return -1L
         if (original.isEmpty()) return -1L
-        val tagged = tag(original, title, artist, album, coverBytes, lyricsLrc) ?: return -1L
-        if (tagged.size < original.size / 2) return -1L
-        resolver.openOutputStream(uri, "wt")?.use { it.write(tagged) } ?: return -1L
-        return tagged.size.toLong()
+        val tagged = tag(original, title, artist, album, coverBytes, lyricsLrc) ?: return 0L
+        if (tagged.size < original.size / 2) return 0L
+        fun writeAll(bytes: ByteArray): Boolean = runCatching {
+            val out = resolver.openOutputStream(uri, "wt") ?: return false
+            out.use { stream ->
+                var offset = 0
+                while (offset < bytes.size) {
+                    val chunk = minOf(64 * 1024, bytes.size - offset)
+                    stream.write(bytes, offset, chunk)
+                    offset += chunk
+                }
+                stream.flush()
+            }
+            val written = resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+            written == bytes.size.toLong()
+        }.getOrDefault(false)
+        if (writeAll(tagged)) return tagged.size.toLong()
+        return if (writeAll(original)) -2L else -1L
+    }
+
+    fun sniffExtension(head: ByteArray): String? {
+        if (head.size < 4) return null
+        fun ascii(offset: Int, text: String): Boolean =
+            head.size >= offset + text.length && text.indices.all { head[offset + it] == text[it].code.toByte() }
+        return when {
+            ascii(0, "fLaC") -> "flac"
+            ascii(0, "OggS") -> "ogg"
+            ascii(0, "RIFF") && ascii(8, "WAVE") -> "wav"
+            ascii(4, "ftyp") -> "m4a"
+            isMp3(head) -> "mp3"
+            head[0] == 0xFF.toByte() && (head[1].toInt() and 0xF6) == 0xF0 -> "aac"
+            else -> null
+        }
     }
 
     fun tag(
@@ -41,13 +74,29 @@ object AudioTags {
             data[2] == 'a'.code.toByte() && data[3] == 'C'.code.toByte()
 
     private fun isMp3(data: ByteArray): Boolean {
-        if (data.size > 3 && data[0] == 'I'.code.toByte() && data[1] == 'D'.code.toByte() && data[2] == '3'.code.toByte()) return true
-        var i = 0
-        while (i + 1 < data.size && i < 4096) {
-            if (data[i] == 0xFF.toByte() && (data[i + 1].toInt() and 0xE0) == 0xE0) return true
-            i++
+        var offset = 0
+        if (data.size > 10 && data[0] == 'I'.code.toByte() && data[1] == 'D'.code.toByte() && data[2] == '3'.code.toByte()) {
+            val size = ((data[6].toInt() and 0x7F) shl 21) or ((data[7].toInt() and 0x7F) shl 14) or
+                ((data[8].toInt() and 0x7F) shl 7) or (data[9].toInt() and 0x7F)
+            offset = 10 + size + if ((data[5].toInt() and 0x10) != 0) 10 else 0
+            if (offset < 0 || offset + 4 > data.size) return false
         }
-        return false
+        return isMpegFrameHeader(data, offset)
+    }
+
+    private fun isMpegFrameHeader(data: ByteArray, offset: Int): Boolean {
+        if (offset + 4 > data.size) return false
+        val b0 = data[offset].toInt() and 0xFF
+        val b1 = data[offset + 1].toInt() and 0xFF
+        val b2 = data[offset + 2].toInt() and 0xFF
+        if (b0 != 0xFF || (b1 and 0xE0) != 0xE0) return false
+        val version = (b1 shr 3) and 0x03
+        val layer = (b1 shr 1) and 0x03
+        if (version == 1 || layer == 0) return false
+        val bitrateIndex = (b2 shr 4) and 0x0F
+        val sampleIndex = (b2 shr 2) and 0x03
+        if (bitrateIndex == 0 || bitrateIndex == 15 || sampleIndex == 3) return false
+        return true
     }
 
     private fun imageMime(bytes: ByteArray): String = when {
@@ -64,7 +113,7 @@ object AudioTags {
         album: String,
         coverBytes: ByteArray?,
         lyricsLrc: String
-    ): ByteArray {
+    ): ByteArray? {
         var audioStart = 0
         if (data.size > 10 && data[0] == 'I'.code.toByte() && data[1] == 'D'.code.toByte() && data[2] == '3'.code.toByte()) {
             val size = ((data[6].toInt() and 0x7F) shl 21) or ((data[7].toInt() and 0x7F) shl 14) or
@@ -78,6 +127,7 @@ object AudioTags {
         ) {
             audioEnd = data.size - 128
         }
+        if (audioEnd - audioStart < 1024) return null
         val frames = ByteArrayOutputStream()
         fun textFrame(id: String, value: String) {
             if (value.isBlank()) return
@@ -124,7 +174,7 @@ object AudioTags {
             )
         )
         out.write(frameBytes)
-        if (audioEnd > audioStart) out.write(data, audioStart, audioEnd - audioStart)
+        out.write(data, audioStart, audioEnd - audioStart)
         return out.toByteArray()
     }
 
@@ -167,6 +217,7 @@ object AudioTags {
             }
             pos += 4 + length
         }
+        if (data.size - pos < 1024) return null
         val audio = data.copyOfRange(pos, data.size)
         val comments = mutableListOf<String>()
         if (title.isNotBlank()) comments.add("TITLE=$title")

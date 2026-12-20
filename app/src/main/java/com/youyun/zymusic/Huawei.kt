@@ -16,6 +16,27 @@ import java.util.zip.GZIPInputStream
 object Huawei {
     @Volatile var token: String = ""
     @Volatile var snsUserId: String = ""
+    @Volatile var loginAtMs: Long = 0L
+    @Volatile var onSessionInvalid: (() -> Unit)? = null
+
+    val sessionExpired: Boolean
+        get() = token.isNotBlank() && loginAtMs > 0 &&
+            System.currentTimeMillis() - loginAtMs > 7L * 24 * 60 * 60 * 1000
+
+    fun clearSession() {
+        token = ""
+        snsUserId = ""
+        loginAtMs = 0L
+        likedCache = emptyList()
+        likedCacheOwner = ""
+    }
+
+    private fun noteAuthResult(root: JSONObject) {
+        val code = root.optJSONObject("result")?.optString("resultCode").orEmpty()
+        if (code in listOf("990006", "100300", "401", "403") && token.isNotBlank()) {
+            onSessionInvalid?.invoke()
+        }
+    }
 
     private const val BASE = "https://api-drcn.music.dbankcloud.cn"
 
@@ -27,7 +48,7 @@ object Huawei {
         val created = fmt.format(Date())
         val nonce = UUID.randomUUID().toString().replace("-", "")
         var value = "Digest username=app-music-baseline, nonce=$nonce, created=$created"
-        if (authenticated && token.isNotBlank()) value += ", token=$token"
+        if (authenticated && token.isNotBlank() && !sessionExpired) value += ", token=$token"
         return value
     }
 
@@ -287,7 +308,11 @@ object Huawei {
     }
 
     fun userPlaylists(): List<NeteasePlaylist> {
-        if (token.isBlank() || snsUserId.isBlank()) return emptyList()
+        if (token.isBlank() || snsUserId.isBlank() || sessionExpired) return emptyList()
+        if (likedCacheOwner != snsUserId) {
+            likedCache = emptyList()
+            likedCacheOwner = snsUserId
+        }
         val out = mutableListOf<NeteasePlaylist>()
         val liked = mutableListOf<NeteaseTrack>()
         var start = 0
@@ -301,7 +326,10 @@ object Huawei {
                     .put("contentTypes", JSONArray(listOf("1", "4", "5", "7"))),
                 authenticated = true
             )
-            if (!ok(root)) break
+            if (!ok(root)) {
+                noteAuthResult(root)
+                break
+            }
             val arr = root.optJSONArray("favoriteInfos") ?: JSONArray()
             if (arr.length() == 0) break
             for (i in 0 until arr.length()) {
@@ -336,10 +364,15 @@ object Huawei {
     }
 
     @Volatile private var likedCache: List<NeteaseTrack> = emptyList()
+    @Volatile private var likedCacheOwner: String = ""
 
     fun likedTracks(): List<NeteaseTrack> {
+        if (likedCacheOwner != snsUserId) {
+            likedCache = emptyList()
+            likedCacheOwner = snsUserId
+        }
         if (likedCache.isEmpty()) userPlaylists()
-        return likedCache
+        return if (likedCacheOwner == snsUserId) likedCache else emptyList()
     }
 
     fun playUrl(extraId: String): Pair<String?, String> {
@@ -364,19 +397,26 @@ object Huawei {
             val url = root.optString("fileURL")
             if (ok(root) && url.isNotBlank()) {
                 val audition = root.optLong("auditionTime")
+                val auditionBegin = root.optLong("auditionBegin", -1L)
+                val auditionEnd = root.optLong("auditionEnd", -1L)
+                val fragment = auditionEnd > auditionBegin && auditionBegin >= 0 &&
+                    auditionEnd - auditionBegin in 1..90000
+                val trial = fragment || ((token.isBlank() || sessionExpired) && audition in 1..90000)
+                if (trial) {
+                    lastError = if (sessionExpired) "华为音乐登录已过期，请重新登录有会员的华为账号"
+                        else "华为音乐会员歌曲，登录有会员的华为账号后可完整播放"
+                    continue
+                }
                 val actualQuality = root.optString("playQuality").ifBlank { quality }
                 val actualLabel = tiers.firstOrNull { it.first == actualQuality }?.second ?: label
-                return if (token.isBlank() && audition in 1..90000 && quality == "1") {
-                    null to "华为音乐会员歌曲，登录有会员的华为账号后可完整播放"
-                } else {
-                    url.replace("http://", "https://") to actualLabel
-                }
+                return url.replace("http://", "https://") to actualLabel
             }
+            noteAuthResult(root)
             val code = root.optJSONObject("result")?.optString("resultCode").orEmpty()
             lastError = when (code) {
                 "142400" -> "华为音乐会员歌曲，登录有会员的华为账号后可播放"
-                "142411" -> "华为音乐超清/空间音频需超钻会员，已自动降档"
-                "142409" -> "华为音乐空间音频需超级音乐会员，已自动降档"
+                "142411" -> "华为音乐超清无损需超钻会员，已自动降档"
+                "142409" -> "华为音乐超清无损需超级音乐会员，已自动降档"
                 else -> root.optJSONObject("result")?.optString("resultMessage")
                     ?.takeIf { it.isNotBlank() } ?: "华为音乐取链失败"
             }

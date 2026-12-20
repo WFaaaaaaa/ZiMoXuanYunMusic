@@ -579,6 +579,9 @@ open class NativeLyricsView @JvmOverloads constructor(
 
     private fun resetRowTransform(child: View) {
         child.translationX = 0f
+        child.translationY = 0f
+        child.pivotX = child.width * 0.5f
+        child.pivotY = child.height * 0.5f
         child.rotation = 0f
         child.rotationX = 0f
         child.rotationY = 0f
@@ -586,7 +589,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         child.scaleY = 1f
     }
 
-    private fun applyStyleTransform(child: View, row: Row, now: Long) {
+    private fun applyStyleTransform(child: View, row: Row, now: Long, baseTranslationY: Float) {
         val spec = styleTransform
         val line = row.line
         if (spec == null || line == null || width == 0) {
@@ -622,7 +625,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         ) spec.glitchDp * density * (if (line % 2 == 0) 1f else -1f) else 0f
         child.translationX = staggerX + entryX + swayX + arcX + glitchX
         if (playing && spec.floatDp > 0f) {
-            child.translationY += cos(timeSec * 1.6f + line * 0.9f) * spec.floatDp * density
+            child.translationY = baseTranslationY + cos(timeSec * 1.6f + line * 0.9f) * spec.floatDp * density
         }
         child.pivotX = child.width * (0.20f + 0.60f * staggerRatio)
         child.pivotY = child.height * 0.5f
@@ -1092,10 +1095,8 @@ open class NativeLyricsView @JvmOverloads constructor(
             frameWork?.let { it.rows++ }
             val spring = holder.spring?.sample(now)
             if (spring == null || spring.settled) {
-                if (spring != null) {
-                    holder.spring = null
-                    child.translationY = 0f
-                }
+                if (spring != null) holder.spring = null
+                child.translationY = 0f
                 holder.enteringFromBelow = false
             } else {
                 child.translationY = spring.offset
@@ -1104,7 +1105,7 @@ open class NativeLyricsView @JvmOverloads constructor(
             }
             holder.layoutTop = child.top
             render(holder, row, snap = false, now = now)
-            applyStyleTransform(child, row, now)
+            applyStyleTransform(child, row, now, child.translationY)
             if (abs(holder.blur - holder.blurTo) > .0001f) blurring = true
             if (holder.wrapperAlphaFrom != holder.wrapperAlphaTo &&
                 now < holder.wrapperAlphaAt + AMLL_ROW_TRANSITION_MS.toLong()) {
