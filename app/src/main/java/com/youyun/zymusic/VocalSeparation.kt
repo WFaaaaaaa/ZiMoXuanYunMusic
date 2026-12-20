@@ -686,6 +686,8 @@ object VocalEngine {
 class VocalAudioProcessor : AudioProcessor {
     private var format = AudioProcessor.AudioFormat.NOT_SET
     private var passthrough = true
+    private var downmix = false
+    private val passthroughQueue = ArrayDeque<ByteBuffer>()
     private val lock = Object()
     private val ringSize = 1 shl 21
     private val orig = FloatArray(ringSize * 2)
@@ -707,13 +709,24 @@ class VocalAudioProcessor : AudioProcessor {
 
     override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         format = inputAudioFormat
-        passthrough = inputAudioFormat.channelCount !in 1..2 ||
-            (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
-                inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) ||
-            inputAudioFormat.sampleRate !in 22050..192000
+        val supportedEncoding = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT ||
+            inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+        downmix = inputAudioFormat.channelCount > 2 && supportedEncoding
+        passthrough = !downmix && (inputAudioFormat.channelCount !in 1..2 ||
+            !supportedEncoding ||
+            inputAudioFormat.sampleRate !in 22050..192000)
         stopped = false
         flush()
-        return inputAudioFormat
+        AppLog.event(
+            AppLog.PLAY, "audio_format",
+            "sampleRate" to inputAudioFormat.sampleRate,
+            "channels" to inputAudioFormat.channelCount,
+            "encoding" to inputAudioFormat.encoding,
+            "downmixToStereo" to downmix,
+            "passthrough" to passthrough
+        )
+        return if (downmix) AudioProcessor.AudioFormat(inputAudioFormat.sampleRate, 2, inputAudioFormat.encoding)
+        else inputAudioFormat
     }
 
     override fun isActive(): Boolean = format != AudioProcessor.AudioFormat.NOT_SET
@@ -733,6 +746,15 @@ class VocalAudioProcessor : AudioProcessor {
         (model.windowFrames.toDouble() * format.sampleRate / 44100.0).roundToInt().toLong()
 
     override fun queueInput(inputBuffer: ByteBuffer) {
+        if (passthrough) {
+            if (inputBuffer.hasRemaining()) {
+                val copy = ByteBuffer.allocateDirect(inputBuffer.remaining()).order(ByteOrder.nativeOrder())
+                copy.put(inputBuffer)
+                copy.flip()
+                synchronized(lock) { passthroughQueue.addLast(copy); lock.notifyAll() }
+            }
+            return
+        }
         val bytesPerFrame = format.channelCount * if (format.encoding == C.ENCODING_PCM_FLOAT) 4 else 2
         if (bytesPerFrame <= 0) return
         val frames = inputBuffer.remaining() / bytesPerFrame
@@ -749,7 +771,18 @@ class VocalAudioProcessor : AudioProcessor {
                 val idx = ((inTotal + i) % ringSize).toInt() * 2
                 var l: Float
                 var r: Float
-                if (format.encoding == C.ENCODING_PCM_FLOAT) {
+                if (downmix) {
+                    val samples = FloatArray(format.channelCount)
+                    for (c in samples.indices) {
+                        samples[c] = if (format.encoding == C.ENCODING_PCM_FLOAT) inputBuffer.float
+                        else inputBuffer.short / 32768f
+                    }
+                    val center = if (samples.size > 2) samples[2] * 0.707f else 0f
+                    val surroundL = if (samples.size > 4) samples[4] * 0.707f else 0f
+                    val surroundR = if (samples.size > 5) samples[5] * 0.707f else 0f
+                    l = (samples[0] + center + surroundL).coerceIn(-1f, 1f)
+                    r = (samples[1] + center + surroundR).coerceIn(-1f, 1f)
+                } else if (format.encoding == C.ENCODING_PCM_FLOAT) {
                     l = inputBuffer.float
                     r = if (format.channelCount == 2) inputBuffer.float else l
                 } else {
@@ -841,6 +874,11 @@ class VocalAudioProcessor : AudioProcessor {
     }
 
     override fun getOutput(): ByteBuffer {
+        if (passthrough) {
+            synchronized(lock) {
+                return if (passthroughQueue.isEmpty()) EMPTY else passthroughQueue.removeFirst()
+            }
+        }
         if (outBuffer.hasRemaining()) return outBuffer
         synchronized(lock) {
             val sep = separating()
@@ -867,7 +905,8 @@ class VocalAudioProcessor : AudioProcessor {
             if (endOfStream) available = inTotal
             val frames = min(available - outTotal, 8192L).toInt()
             if (frames <= 0) return EMPTY
-            val bytesPerFrame = format.channelCount * if (format.encoding == C.ENCODING_PCM_FLOAT) 4 else 2
+            val outChannels = if (downmix) 2 else format.channelCount
+            val bytesPerFrame = outChannels * if (format.encoding == C.ENCODING_PCM_FLOAT) 4 else 2
             val buffer = ByteBuffer.allocateDirect(frames * bytesPerFrame).order(ByteOrder.nativeOrder())
             val vocalGain = VocalSeparation.vocalGain
             val accompGain = VocalSeparation.accompGain
@@ -887,10 +926,10 @@ class VocalAudioProcessor : AudioProcessor {
                 }
                 if (format.encoding == C.ENCODING_PCM_FLOAT) {
                     buffer.putFloat(l.coerceIn(-1f, 1f))
-                    if (format.channelCount == 2) buffer.putFloat(r.coerceIn(-1f, 1f))
+                    if (outChannels == 2) buffer.putFloat(r.coerceIn(-1f, 1f))
                 } else {
                     buffer.putShort((l.coerceIn(-1f, 1f) * 32767f).roundToInt().toShort())
-                    if (format.channelCount == 2) buffer.putShort((r.coerceIn(-1f, 1f) * 32767f).roundToInt().toShort())
+                    if (outChannels == 2) buffer.putShort((r.coerceIn(-1f, 1f) * 32767f).roundToInt().toShort())
                 }
             }
             outTotal += frames
@@ -902,7 +941,7 @@ class VocalAudioProcessor : AudioProcessor {
     }
 
     override fun isEnded(): Boolean = synchronized(lock) {
-        endOfStream && outTotal >= inTotal && !outBuffer.hasRemaining()
+        endOfStream && passthroughQueue.isEmpty() && outTotal >= inTotal && !outBuffer.hasRemaining()
     }
 
     override fun flush() {
@@ -913,6 +952,7 @@ class VocalAudioProcessor : AudioProcessor {
             tooSlow = false
             waitStartMs = 0L
             generation++
+            passthroughQueue.clear()
             outBuffer = EMPTY
             lock.notifyAll()
         }

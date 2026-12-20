@@ -1395,7 +1395,13 @@ open class NativeLyricsView @JvmOverloads constructor(
         frameWork?.let { it.layoutPasses++ }
         super.onLayout(changed, l, t, r, b)
         val center = focusCenter
-        if (center != null && !browsing && !touched && scrollState == SCROLL_STATE_IDLE) {
+        val springNow = SystemClock.uptimeMillis()
+        val springActive = (0 until childCount).any { i ->
+            val holder = runCatching { getChildViewHolder(getChildAt(i)) as? InkHolder }.getOrNull()
+            val spring = holder?.spring?.sample(springNow)
+            spring != null && !spring.settled
+        }
+        if (center != null && move == null && !springActive && !browsing && !touched && scrollState == SCROLL_STATE_IDLE) {
             val focused = attachedRowAt(focusAdapterPosition())
             if (focused != null) {
                 // XBG can change the measured group height on subsequent layouts.

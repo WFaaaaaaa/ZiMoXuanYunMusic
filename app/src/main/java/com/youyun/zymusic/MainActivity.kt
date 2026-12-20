@@ -10614,11 +10614,16 @@ fun SearchScreen(
                         }
                     }
                 } else {
-                    TabRow(
-                        selectedTabIndex = tab, containerColor = Paper, contentColor = VinylOrange
+                    ScrollableTabRow(
+                        selectedTabIndex = tab, containerColor = Paper, contentColor = VinylOrange,
+                        edgePadding = 0.dp
                     ) {
                         listOf("全部", "歌曲", "专辑", "歌手", "歌单", "MV").forEachIndexed { i, label ->
-                            Tab(selected = tab == i, onClick = { tab = i }, text = { Text(label, maxLines = 1) })
+                            Tab(
+                                selected = tab == i, onClick = { tab = i },
+                                modifier = Modifier.width(64.dp),
+                                text = { Text(label, maxLines = 1, softWrap = false) }
+                            )
                         }
                     }
                     if (loading) {
