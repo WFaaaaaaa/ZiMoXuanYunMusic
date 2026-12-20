@@ -10614,9 +10614,8 @@ fun SearchScreen(
                         }
                     }
                 } else {
-                    ScrollableTabRow(
-                        selectedTabIndex = tab, containerColor = Paper, contentColor = VinylOrange,
-                        edgePadding = 0.dp
+                    TabRow(
+                        selectedTabIndex = tab, containerColor = Paper, contentColor = VinylOrange
                     ) {
                         listOf("全部", "歌曲", "专辑", "歌手", "歌单", "MV").forEachIndexed { i, label ->
                             Tab(selected = tab == i, onClick = { tab = i }, text = { Text(label, maxLines = 1) })

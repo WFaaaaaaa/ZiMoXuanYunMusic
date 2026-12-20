@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,6 +52,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -73,6 +75,7 @@ fun MusicMvPlayerDialog(
     var controlsVisible by remember { mutableStateOf(true) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
+    var videoRatio by remember { mutableFloatStateOf(16f / 9f) }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     val exo = remember { ExoPlayer.Builder(context).build() }
@@ -107,6 +110,11 @@ fun MusicMvPlayerDialog(
         if (url.isBlank()) return@LaunchedEffect
         exo.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    videoRatio = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+                }
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
                     loading = false
@@ -149,13 +157,24 @@ fun MusicMvPlayerDialog(
                 .clickable { controlsVisible = !controlsVisible }
         ) {
             if (url.isNotBlank()) {
-                AndroidView(
-                    factory = { ctx ->
-                        SurfaceView(ctx).apply { exo.setVideoSurfaceView(this) }
-                    },
-                    onRelease = { exo.setVideoSurfaceView(null) },
-                    modifier = Modifier.fillMaxSize()
-                )
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val screenRatio = maxWidth.value / maxHeight.value
+                    val videoModifier = if (videoRatio > screenRatio) {
+                        Modifier.width(maxWidth).height(maxWidth / videoRatio)
+                    } else {
+                        Modifier.height(maxHeight).width(maxHeight * videoRatio)
+                    }
+                    AndroidView(
+                        factory = { ctx ->
+                            SurfaceView(ctx).apply { exo.setVideoSurfaceView(this) }
+                        },
+                        onRelease = { exo.setVideoSurfaceView(null) },
+                        modifier = videoModifier
+                    )
+                }
             }
             if (loading) {
                 Column(
