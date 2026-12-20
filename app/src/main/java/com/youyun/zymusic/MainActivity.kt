@@ -7342,6 +7342,79 @@ private fun HomeRankRow(rank: Int, playlist: NeteasePlaylist, onClick: () -> Uni
     }
 }
 
+private suspend fun loadGuessYouLike(prefs: android.content.SharedPreferences): List<NeteaseTrack> {
+    val favorites = loadSavedTracks(prefs, "favorite_tracks")
+    val recent = loadSavedTracks(prefs, "recent_tracks")
+    data class Seed(val track: SavedTrack, val weight: Double)
+    val seedMap = LinkedHashMap<String, Seed>()
+    favorites.take(20).forEachIndexed { i, track ->
+        seedMap.putIfAbsent(track.key(), Seed(track, 3.0 * Math.pow(0.9, i / 5.0)))
+    }
+    recent.take(20).forEachIndexed { i, track ->
+        seedMap.putIfAbsent(track.key(), Seed(track, 1.0 * Math.pow(0.9, i / 3.0)))
+    }
+    val seeds = seedMap.values.sortedByDescending { it.weight }.take(24)
+    if (seeds.isEmpty()) return emptyList()
+    val neteaseCookie = prefs.getString("netease_cookie", "") ?: ""
+    val qqCookie = prefs.getString("qq_cookie", "") ?: ""
+    fun norm(s: String): String = s.lowercase().replace(Regex("[\\s\\p{Punct}]"), "")
+    val excluded = (favorites + recent).map { norm(it.title) + "|" + norm(it.artist) }.toHashSet()
+    val perSeed: List<Pair<Seed, List<NeteaseTrack>>> = coroutineScope {
+        seeds.map { seed ->
+            async(Dispatchers.IO) {
+                val track = seed.track
+                var list: List<NeteaseTrack> = emptyList()
+                if (track.source == "qq" && track.qqMid.isNotBlank()) {
+                    list = runCatching { QqMusic.similarSongs(track.qqMid, qqCookie.ifBlank { null }) }
+                        .getOrDefault(emptyList())
+                }
+                if (list.isEmpty()) {
+                    val nid = track.neteaseId?.takeIf { it > 0 } ?: runCatching {
+                        Netease.searchSongs(track.title + " " + track.artist, neteaseCookie.ifBlank { null })
+                            .firstOrNull { norm(it.name) == norm(track.title) }?.id
+                    }.getOrNull()
+                    if (nid != null) {
+                        list = runCatching { Netease.similarSongs(nid, neteaseCookie.ifBlank { null }) }
+                            .getOrDefault(emptyList())
+                    }
+                }
+                seed to list
+            }
+        }.map { it.await() }
+    }
+    val out = mutableListOf<NeteaseTrack>()
+    val seen = HashSet<String>()
+    val artistCount = HashMap<String, Int>()
+    fun tryAdd(track: NeteaseTrack, artistCap: Int): Boolean {
+        val key = track.source + ":" + track.id + ":" + track.qqMid
+        val nameKey = norm(track.name) + "|" + norm(track.artists)
+        if (nameKey in excluded || key in seen || nameKey in seen) return false
+        val artist = norm(track.artists.substringBefore("/").trim())
+        if ((artistCount[artist] ?: 0) >= artistCap) return false
+        seen.add(key); seen.add(nameKey)
+        artistCount[artist] = (artistCount[artist] ?: 0) + 1
+        out.add(track)
+        return true
+    }
+    val maxRounds = perSeed.maxOfOrNull { kotlin.math.ceil(it.first.weight).toInt() } ?: 0
+    for (round in 0 until maxRounds) {
+        for ((seed, list) in perSeed) {
+            if (out.size >= 30) break
+            if (round >= kotlin.math.ceil(seed.weight).toInt()) continue
+            list.getOrNull(round)?.let { tryAdd(it, 2) }
+        }
+    }
+    if (out.size < 10) {
+        for ((_, list) in perSeed) {
+            for (track in list) {
+                if (out.size >= 30) break
+                tryAdd(track, Int.MAX_VALUE)
+            }
+        }
+    }
+    return out
+}
+
 @Composable
 fun HomeScreen(
     engine: PlayerEngine,
@@ -7358,6 +7431,26 @@ fun HomeScreen(
 ) {
     var platformFilter by remember { mutableStateOf("all") }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
+    val homeContext = LocalContext.current
+    val homePrefs = remember { homeContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    val homeScope = rememberCoroutineScope()
+    var guessTracks by remember { mutableStateOf<List<NeteaseTrack>>(emptyList()) }
+    var guessLoading by remember { mutableStateOf(true) }
+    fun reloadGuess(shuffleOnly: Boolean) {
+        if (shuffleOnly && guessTracks.isNotEmpty()) {
+            guessTracks = guessTracks.shuffled()
+            return
+        }
+        if (guessLoading && guessTracks.isNotEmpty()) return
+        guessLoading = true
+        homeScope.launch {
+            guessTracks = withContext(Dispatchers.IO) {
+                runCatching { loadGuessYouLike(homePrefs) }.getOrDefault(emptyList())
+            }
+            guessLoading = false
+        }
+    }
+    LaunchedEffect(Unit) { reloadGuess(false) }
     val sectionSnapshot = sections.toList()
     val presentSources = remember(sectionSnapshot) {
         resultSourceOrder.filter { src ->
@@ -7415,128 +7508,110 @@ fun HomeScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(18.dp))
-            val bannerPagerState = rememberPagerState(pageCount = { 3 })
-            LaunchedEffect(bannerPagerState) {
-                while (true) {
-                    delay(3000)
-                    if (!bannerPagerState.isScrollInProgress) {
-                        bannerPagerState.animateScrollToPage((bannerPagerState.currentPage + 1) % 3)
-                    }
-                }
-            }
-            var dailyImageSeed by remember { mutableLongStateOf(System.currentTimeMillis()) }
-            val dailyContext = LocalContext.current
-            val dailyPrefs = remember { dailyContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-            var dailyTextVisible by remember {
-                mutableStateOf(!dailyPrefs.getBoolean("daily_image_text_hidden", false))
-            }
-            LaunchedEffect(bannerPagerState.currentPage) {
-                if (bannerPagerState.currentPage == 2) {
-                    dailyImageSeed = System.currentTimeMillis()
-                }
-            }
-            Box {
-                HorizontalPager(state = bannerPagerState, modifier = Modifier.fillMaxWidth().height(144.dp)) { page ->
-                    if (page == 0) {
-                        Box(
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp))
-                                .background(Brush.horizontalGradient(listOf(lerp(VinylOrange, Color.White, 0.18f), lerp(VinylOrange, Color.White, 0.55f))))
-                                .clickable { onMorePlaylists() }
-                                .padding(20.dp)
-                        ) {
-                            Column(modifier = Modifier.align(Alignment.CenterStart)) {
-                                Text("与音乐相伴", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(6.dp))
-                                Text("在旋律中，遇见更好的自己", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
-                                Spacer(Modifier.height(12.dp))
-                                Surface(color = Color.White.copy(alpha = 0.28f), shape = RoundedCornerShape(16.dp)) {
-                                    Text("看看发现歌单", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                                }
-                            }
-                            Icon(
-                                Icons.Filled.Album, contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.45f),
-                                modifier = Modifier.size(96.dp).align(Alignment.BottomEnd)
-                            )
-                        }
-                    } else if (page == 1) {
-                        Box(
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp))
-                                .background(Brush.horizontalGradient(listOf(lerp(VinylOrange, Color(0xFF8E6FD8), 0.45f), lerp(VinylOrange, Color(0xFFFF8FA3), 0.45f))))
-                                .clickable { onRadar() }
-                                .padding(20.dp)
-                        ) {
-                            Column(modifier = Modifier.align(Alignment.CenterStart)) {
-                                Text("私人雷达", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(6.dp))
-                                Text("每日更新 · 35 首", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
-                                Spacer(Modifier.height(12.dp))
-                                Surface(color = Color.White.copy(alpha = 0.28f), shape = RoundedCornerShape(16.dp)) {
-                                    Text("开始播放", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                                }
-                            }
-                            Icon(
-                                Icons.Filled.Radar, contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.45f),
-                                modifier = Modifier.size(96.dp).align(Alignment.BottomEnd)
-                            )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp))
-                                .background(Brush.horizontalGradient(listOf(VinylOrange, lerp(VinylOrange, Color(0xFF8E6FD8), 0.55f))))
-                                .clickable {
-                                    if (dailyTextVisible) {
-                                        dailyTextVisible = false
-                                        dailyPrefs.edit().putBoolean("daily_image_text_hidden", true).apply()
-                                    }
-                                }
-                        ) {
-                            CoverImage(
-                                "https://t.alcy.cc/moe?r=$dailyImageSeed",
-                                Modifier.fillMaxSize(),
-                                large = true
-                            )
-                            Box(
-                                modifier = Modifier.fillMaxSize()
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.22f))
-                                        )
-                                    )
-                            )
-                            AnimatedVisibility(
-                                visible = dailyTextVisible,
-                                enter = fadeIn(tween(260)),
-                                exit = fadeOut(tween(260)),
-                                modifier = Modifier.align(Alignment.BottomStart)
-                            ) {
-                                Column(modifier = Modifier.padding(start = 20.dp, bottom = 22.dp)) {
-                                    Text("每日美图", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                                    Spacer(Modifier.height(4.dp))
-                                    Text("点按隐藏文字", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    repeat(3) { index ->
-                        val selected = bannerPagerState.currentPage == index
-                        Box(
-                            modifier = Modifier.height(6.dp).width(if (selected) 18.dp else 6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(Color.White.copy(alpha = if (selected) 0.95f else 0.45f))
-                        )
-                    }
-                }
-            }
+            Spacer(Modifier.height(22.dp))
+            val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            Text(
+                when { hour < 6 -> "夜深了"; hour < 12 -> "上午好"; hour < 18 -> "下午好"; else -> "晚上好" },
+                color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold
+            )
             Spacer(Modifier.height(4.dp))
+            Text("按你的喜欢和最近播放，为你挑了些新歌", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(
+                    Triple(Icons.Filled.Star, "猜你喜欢") { if (guessTracks.isNotEmpty()) engine.playQueue(guessTracks.map { it.toQueueItem() }, 0) else reloadGuess(false) },
+                    Triple(Icons.Filled.Radar, "私人雷达") { onRadar() },
+                    Triple(Icons.Filled.Album, "发现歌单") { onMorePlaylists() },
+                    Triple(Icons.Filled.Favorite, "我的喜欢") { onFavorites() }
+                ).forEach { (icon, label, action) ->
+                    Surface(
+                        color = CardBg, shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.weight(1f).clickable { action() }
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(vertical = 14.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(14.dp))
+                                    .background(VinylOrange.copy(alpha = 0.14f))
+                            ) {
+                                Icon(icon, contentDescription = label, tint = VinylOrange, modifier = Modifier.size(21.dp))
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(label, color = Ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "home-guess") {
+            HomeSectionTitle("猜你喜欢", if (guessLoading) "正在按你的口味挑歌…" else "收藏与最近播放的相似歌曲")
+            Surface(color = CardBg, shape = RoundedCornerShape(22.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                    if (guessTracks.isEmpty()) {
+                        Text(
+                            if (guessLoading) "挑歌中…" else "收藏或多听几首歌，这里就会按你的口味推歌",
+                            color = Muted, fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 16.dp)
+                        )
+                    } else {
+                        guessTracks.take(6).forEachIndexed { index, track ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .clickable { engine.playQueue(guessTracks.map { it.toQueueItem() }, index) }
+                                    .padding(horizontal = 7.dp, vertical = 7.dp)
+                            ) {
+                                CoverImage(track.coverUrl, Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)), small = true)
+                                Spacer(Modifier.width(11.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(track.name, color = Ink, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(track.artists + " · " + platformLabel(track.source), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = VinylOrange, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 8.dp)
+                        ) {
+                            Surface(
+                                color = VinylOrange, shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.weight(1f).clickable {
+                                    engine.playQueue(guessTracks.map { it.toQueueItem() }, 0)
+                                }
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(vertical = 10.dp)
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("播放全部", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Surface(
+                                color = ChipBg, shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.weight(1f).clickable { reloadGuess(true) }
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(vertical = 10.dp)
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, tint = Ink, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("换一批", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if (presentSources.size > 1) {

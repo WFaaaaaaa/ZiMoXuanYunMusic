@@ -642,6 +642,17 @@ object Netease {
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseTrack) }
     }
 
+    fun similarSongs(songId: Long, cookie: String?, limit: Int = 6): List<NeteaseTrack> {
+        if (songId <= 0) return emptyList()
+        val payload = JSONObject().put("songid", songId).put("offset", 0).put("limit", limit)
+        val result = runCatching { eapiPost("/api/v1/discovery/simiSong", payload, cookie) }.getOrNull()
+            ?: return emptyList()
+        val json = runCatching { JSONObject(result.body.ifBlank { "{}" }) }.getOrNull() ?: return emptyList()
+        val arr = json.optJSONArray("songs") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseTrack) }
+            .filter { it.id > 0 && it.name.isNotBlank() }
+    }
+
     fun searchAlbums(keyword: String, cookie: String?): List<SearchAlbum> {
         val json = runCatching { cloudSearch(keyword, 10, cookie, 24) }.getOrNull() ?: return emptyList()
         val arr = json.optJSONObject("result")?.optJSONArray("albums") ?: return emptyList()

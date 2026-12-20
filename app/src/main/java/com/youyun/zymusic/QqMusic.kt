@@ -655,6 +655,23 @@ object QqMusic {
             .filter { it.qqMid.isNotBlank() }
     }
 
+    fun similarSongs(songMid: String, cookie: String?, limit: Int = 6): List<NeteaseTrack> {
+        if (songMid.isBlank()) return emptyList()
+        val root = runCatching {
+            musicu(
+                cookie, "music.recommend.TrackRelationServer", "GetSimilarSongs",
+                JSONObject().put("songmid", songMid).put("song_mid", songMid)
+            )
+        }.getOrNull() ?: return emptyList()
+        val data = root.optJSONObject("req")?.optJSONObject("data") ?: return emptyList()
+        val arr = data.optJSONArray("vec_song") ?: data.optJSONArray("songlist")
+            ?: data.optJSONArray("list") ?: data.optJSONArray("songs") ?: return emptyList()
+        return (0 until minOf(arr.length(), limit)).mapNotNull { i ->
+            val item = arr.optJSONObject(i) ?: return@mapNotNull null
+            parseQqTrack(item.optJSONObject("song") ?: item)
+        }.filter { it.qqMid.isNotBlank() && it.name.isNotBlank() }
+    }
+
     fun searchPlaylists(keyword: String, cookie: String?): List<NeteasePlaylist> {
         val root = runCatching {
             musicu(
