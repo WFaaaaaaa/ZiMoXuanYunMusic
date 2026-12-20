@@ -694,6 +694,12 @@ data class SavedTrack(
         neteaseId != null -> "n:$neteaseId"
         else -> "l:$localUri:$title"
     }
+    fun rankKey(): String = if (localUri.isBlank()) key() else {
+        val digest = java.security.MessageDigest.getInstance("MD5")
+            .digest("$title|$artist|$album".toByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        "local:$digest"
+    }
     fun toQueueItem(): QueueItem = QueueItem(
         title = title,
         artist = artist,
@@ -4678,12 +4684,12 @@ fun ZYMusicApp() {
             val saved = item.toSavedTrack()
             PlayStats.recordPlay(prefs, saved)
             val rankToken = prefs.getString("zy_token", "") ?: ""
-            if (rankToken.isNotBlank() && saved.localUri.isBlank()) {
+            if (rankToken.isNotBlank()) {
                 scope.launch {
                     runCatching {
                         withContext(Dispatchers.IO) {
                             zyApiJson("rank/report", rankToken, JSONObject()
-                                .put("key", saved.key()).put("title", saved.title)
+                                .put("key", saved.rankKey()).put("title", saved.title)
                                 .put("artist", saved.artist).put("cover", saved.coverUrl)
                                 .put("source", saved.source).put("plays", 1).put("seconds", 0))
                         }
@@ -4774,14 +4780,14 @@ fun ZYMusicApp() {
             val track = rankTrack
             val seconds = rankPendingSeconds
             rankPendingSeconds = 0
-            if (track == null || seconds <= 0 || track.localUri.isNotBlank()) return
+            if (track == null || seconds <= 0) return
             val rankToken = prefs.getString("zy_token", "") ?: ""
             if (rankToken.isBlank()) return
             scope.launch {
                 runCatching {
                     withContext(Dispatchers.IO) {
                         zyApiJson("rank/report", rankToken, JSONObject()
-                            .put("key", track.key()).put("title", track.title)
+                            .put("key", track.rankKey()).put("title", track.title)
                             .put("artist", track.artist).put("cover", track.coverUrl)
                             .put("source", track.source).put("plays", 0).put("seconds", seconds))
                     }
@@ -16394,8 +16400,8 @@ private fun SpotifyGuideDialog(
                     listOf(
                         "1. 点下方按钮打开 Spotify 开发者控制台，登录你的 Spotify 账号，点 Create app 创建应用。",
                         "2. 应用名称和应用描述都填 ZYMusic（如下图），网站可以不填。",
-                        "3. 重定向 URI 填 http://127.0.0.1:8989/login，点添加后保存。",
-                        "4. 打开应用详情，复制 Client ID（32 位），粘贴到下面输入框。",
+                        "3. 重定向 URI 填 http://127.0.0.1:8989/login，点添加；勾选 Web API 后保存。",
+                        "4. 打开应用详情，复制 Client ID（32 位小写字母数字，不是 Client Secret），粘贴到下面输入框。",
                         "5. 点保存并登录，在授权页登录并同意即可。播放需要 Premium 账号。"
                     ).forEach { step ->
                         Text(step, color = Ink, fontSize = 14.sp, lineHeight = 21.sp)
@@ -16441,7 +16447,7 @@ private fun SpotifyGuideDialog(
                     Spacer(Modifier.height(16.dp))
                     OutlinedTextField(
                         value = clientId,
-                        onValueChange = { clientId = it.trim() },
+                        onValueChange = { clientId = Spotify.sanitizeClientId(it) },
                         label = { Text("Client ID") },
                         placeholder = { Text("32 位字母数字") },
                         singleLine = true,

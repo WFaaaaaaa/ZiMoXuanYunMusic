@@ -24,12 +24,19 @@ object Spotify {
     private fun prefs(context: Context) =
         context.getSharedPreferences("spotify_auth", Context.MODE_PRIVATE)
 
-    fun validClientId(value: String): Boolean = value.trim().matches(Regex("[A-Za-z0-9]{32}"))
+    fun sanitizeClientId(value: String): String {
+        val hex = Regex("[0-9a-fA-F]{32}").find(value)?.value
+        if (hex != null) return hex.lowercase()
+        return value.filter { it.isLetterOrDigit() }.lowercase()
+    }
+
+    fun validClientId(value: String): Boolean =
+        sanitizeClientId(value).matches(Regex("[0-9a-f]{32}"))
 
     fun clientId(context: Context): String = prefs(context).getString("client_id", "") ?: ""
 
     fun configure(context: Context, id: String) {
-        val clean = id.trim()
+        val clean = sanitizeClientId(id)
         require(validClientId(clean)) { "Client ID 应为 32 位字母数字" }
         val p = prefs(context)
         if (clientId(context) != clean) {
