@@ -7916,7 +7916,9 @@ fun PlaylistsScreen(
                                                             scaleX = scale
                                                             scaleY = scale
                                                             alpha = 1f - 0.38f * distance
-                                                            shadowElevation = 18f * (1f - distance)
+                                                            shadowElevation = 4f * (1f - distance)
+                                                            ambientShadowColor = Color.Black.copy(alpha = 0.10f)
+                                                            spotShadowColor = Color.Black.copy(alpha = 0.10f)
                                                             shape = RoundedCornerShape(18.dp)
                                                             clip = true
                                                         }
@@ -10307,6 +10309,15 @@ fun MineScreen(
 @Composable
 fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (String) -> Unit) {
     val scope = rememberCoroutineScope()
+    var entered by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val slideX by animateFloatAsState(if (entered && !leaving) 0f else 1f, tween(280, easing = FastOutSlowInEasing), label = "beta-slide")
+    fun goBack() {
+        if (leaving) return
+        leaving = true
+        scope.launch { kotlinx.coroutines.delay(280); onBack() }
+    }
     var info by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
     var joining by remember { mutableStateOf(false) }
@@ -10323,11 +10334,13 @@ fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (St
     val gold = Color(0xFFC9821E)
     val deep = Color(0xFF2A2118)
     Column(
-        modifier = Modifier.fillMaxSize().background(Paper)
-            .padding(horizontal = 20.dp).padding(top = 54.dp, bottom = 24.dp)
+        modifier = Modifier.fillMaxSize()
+            .graphicsLayer { translationX = size.width * slideX; alpha = 1f - slideX * 0.25f }
+            .background(Paper)
+            .padding(horizontal = 18.dp).padding(top = 10.dp, bottom = 24.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = { goBack() }) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = null, tint = Ink)
             }
             Text("尝鲜测试", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)

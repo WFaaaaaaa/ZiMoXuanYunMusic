@@ -125,6 +125,97 @@ object Platforms {
         return JSONObject(text.replace("<!--KG_TAG_RES_START-->", "").replace("<!--KG_TAG_RES_END-->", "").trim())
     }
 
+    private fun kugouRegisterDfid(fields: Map<String, String>, concept: Boolean): String = runCatching {
+        val guid = fields["KUGOU_API_GUID"]?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString().lowercase()
+        val key = (1..6).map { "abcdefghijklmnopqrstuvwxyz0123456789".random() }.joinToString("")
+        val md5 = md5Hex(key)
+        val data = JSONObject()
+            .put("availableRamSize", 4983533568L).put("availableRomSize", 48114719L)
+            .put("availableSDSize", 48114717L).put("basebandVer", "")
+            .put("batteryLevel", 100).put("batteryStatus", 3).put("brand", "Redmi")
+            .put("buildSerial", "unknown").put("device", "marble").put("imei", guid)
+            .put("imsi", "").put("manufacturer", "Xiaomi").put("uuid", guid)
+            .put("accelerometer", false).put("accelerometerValue", "")
+            .put("gravity", false).put("gravityValue", "")
+            .put("gyroscope", false).put("gyroscopeValue", "")
+            .put("light", false).put("lightValue", "")
+            .put("magnetic", false).put("magneticValue", "")
+            .put("orientation", false).put("orientationValue", "")
+            .put("pressure", false).put("pressureValue", "")
+            .put("step_counter", false).put("step_counterValue", "")
+            .put("temperature", false).put("temperatureValue", "").toString()
+        fun aes(mode: Int, input: ByteArray): ByteArray {
+            val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+            cipher.init(
+                mode,
+                javax.crypto.spec.SecretKeySpec(md5.substring(0, 16).toByteArray(), "AES"),
+                javax.crypto.spec.IvParameterSpec(md5.substring(16, 32).toByteArray())
+            )
+            return cipher.doFinal(input)
+        }
+        val body = android.util.Base64.encodeToString(
+            aes(javax.crypto.Cipher.ENCRYPT_MODE, data.toByteArray(Charsets.UTF_8)),
+            android.util.Base64.NO_WRAP
+        )
+        val pubB64 = if (concept)
+            "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDECi0Np2UR87scwrvTr72L6oO01rBbbBPriSDFPxr3Z5syug0O24QyQO8bg27+0+4kBzTBTBOZ/WWU0WryL1JSXRTXLgFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08/q6ifSioBszvb3QiwIDAQAB"
+        else
+            "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDIAG7QOELSYoIJvTFJhMpe1s/gbjDJX51HBNnEl5HXqTW6lQ7LC8jr9fWZTwusknp+sVGzwd40MwP6U5yDE27M/X1+UR4tvOGOqp94TJtQ1EPnWGWXngpeIW5GxoQGao1rmYWAu6oi1z9XkChrsUdC6DJE5E221wf/4WLFxwAtRQIDAQAB"
+        val pub = java.security.KeyFactory.getInstance("RSA").generatePublic(
+            java.security.spec.X509EncodedKeySpec(android.util.Base64.decode(pubB64, android.util.Base64.DEFAULT))
+        )
+        val rsa = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding")
+        rsa.init(javax.crypto.Cipher.ENCRYPT_MODE, pub)
+        val p = rsa.doFinal(
+            JSONObject().put("aes", key)
+                .put("uid", fields["userid"]?.toLongOrNull() ?: 0L)
+                .put("token", fields["token"].orEmpty()).toString().toByteArray(Charsets.UTF_8)
+        ).joinToString("") { "%02x".format(it) }
+        val device = fields.toMutableMap().apply { remove("dfid") }
+        val (url, headers) = kugouSignedUrl(
+            "https://userservice.kugou.com/risk/v3/r_register_dev",
+            linkedMapOf("part" to "1", "platid" to "1", "p" to p),
+            device, body = body, uuidDash = true, concept = concept,
+            clientverOverride = if (concept) null else KUGOU_ANDROID_CLIENTVER,
+            saltOverride = if (concept) null else KUGOU_ANDROID_SALT,
+            uaOverride = if (concept) null else KUGOU_ANDROID_UA
+        )
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 12000
+        conn.readTimeout = 12000
+        conn.doOutput = true
+        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val raw = (if (conn.responseCode in 200..399) conn.inputStream else conn.errorStream)
+            ?.readBytes() ?: ByteArray(0)
+        val text = String(aes(javax.crypto.Cipher.DECRYPT_MODE, raw), Charsets.UTF_8)
+        val dfid = JSONObject(text).optJSONObject("data")?.optString("dfid").orEmpty()
+        AppLog.event(
+            AppLog.LOGIN, "kugou_register_dev",
+            "platform" to kugouSource(concept), "ok" to dfid.isNotBlank()
+        )
+        dfid
+    }.getOrElse {
+        AppLog.error(AppLog.LOGIN, "kugou_register_dev_failed", it, "platform" to kugouSource(concept))
+        ""
+    }
+
+    private fun ensureKugouDfid(fields: Map<String, String>, concept: Boolean): Map<String, String> {
+        if (!fields["dfid"].isNullOrBlank() && fields["dfid"] != "-") return fields
+        val dfid = kugouRegisterDfid(fields, concept)
+        if (dfid.isBlank()) return fields
+        val updated = fields.toMutableMap().apply { put("dfid", dfid) }
+        val cookie = updated.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        if (concept) kugouConceptCookie = cookie else kugouCookie = cookie
+        runCatching {
+            AppContextHolder.context
+                .getSharedPreferences("zymusic", android.content.Context.MODE_PRIVATE)
+                .edit().putString(if (concept) "kugou_concept_cookie" else "kugou_cookie", cookie).apply()
+        }
+        return updated
+    }
+
     fun createKugouQr(concept: Boolean = false): KugouQrTicket {
         val guid = UUID.randomUUID().toString().lowercase()
         val mid = if (concept) md5Hex(guid) else
@@ -218,15 +309,17 @@ object Platforms {
         )
     }
 
-    fun kugouUserPlaylists(concept: Boolean = false): List<NeteasePlaylist> {
-        val fields = cookieFields(if (concept) kugouConceptCookie else kugouCookie)
+    fun kugouUserPlaylists(concept: Boolean = false, retriedDfid: Boolean = false): List<NeteasePlaylist> {
+        var fields = ensureKugouDfid(
+            cookieFields(if (concept) kugouConceptCookie else kugouCookie), concept
+        )
         val userId = fields["userid"].orEmpty(); val token = fields["token"].orEmpty()
         if (userId.isBlank() || token.isBlank()) return emptyList()
         val cloud = mutableListOf<NeteasePlaylist>()
         for (page in 1..20) {
             val rows = try {
                 val body = JSONObject()
-                    .put("userid", userId).put("token", token).put("total_ver", 979)
+                    .put("userid", userId.toLongOrNull() ?: 0L).put("token", token).put("total_ver", 979)
                     .put("type", 2).put("page", page).put("pagesize", 30).toString()
                 val root = kugouSignedPost(
                     "https://gateway.kugou.com/v7/get_all_list",
@@ -264,6 +357,12 @@ object Platforms {
                             "token expired", "token invalid"
                         ).any { it in lower }
                     if (tokenInvalid) clearKugouLogin(concept, code, message)
+                    if (code == 20028 && page == 1 && !retriedDfid) {
+                        val refreshed = ensureKugouDfid(fields - "dfid", concept)
+                        if (!refreshed["dfid"].isNullOrBlank()) {
+                            return kugouUserPlaylists(concept, retriedDfid = true)
+                        }
+                    }
                     break
                 }
                 if (page == 1 && list.length() == 0) {
