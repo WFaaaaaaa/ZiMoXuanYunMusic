@@ -11972,6 +11972,7 @@ private fun DownloadInfoChip(text: String, highlighted: Boolean = false) {
             fontSize = 11.sp,
             fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
@@ -12135,7 +12136,7 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
                 itemsIndexed(DownloadManager.doneItems, key = { index, item -> index.toString() + "|" + item.uri }) { index, item ->
                     val format = downloadFormatLabel(item.fileName)
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 engine.playQueue(
                                     DownloadManager.doneItems.map {
@@ -12143,34 +12144,42 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
                                     },
                                     index
                                 )
-                            }.padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            }.padding(horizontal = 16.dp, vertical = 15.dp)
                         ) {
-                            CoverImage(item.coverUrl, Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)))
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(2.dp))
-                                Text(item.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(7.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CoverImage(item.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
+                                Spacer(Modifier.width(13.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(item.artist, color = Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                DownloadCircleButton(Icons.Filled.PlayArrow, "播放", VinylOrange, filled = true) {
+                                    engine.playQueue(
+                                        listOf(QueueItem(item.title, item.artist, localUri = Uri.parse(item.uri), coverUrl = item.coverUrl, source = "local")),
+                                        0
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(13.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
                                     DownloadInfoChip(item.qualityLabel.ifBlank { inferredQualityLabel(format, 0, "") }, highlighted = true)
                                     DownloadInfoChip(format)
                                     DownloadInfoChip(formatDownloadBytes(item.sizeBytes))
                                 }
-                            }
-                            DownloadCircleButton(Icons.Outlined.Info, "音频信息", VinylOrange) { infoItem = item }
-                            Spacer(Modifier.width(8.dp))
-                            DownloadCircleButton(Icons.Filled.PlayArrow, "播放", VinylOrange, filled = true) {
-                                engine.playQueue(
-                                    listOf(QueueItem(item.title, item.artist, localUri = Uri.parse(item.uri), coverUrl = item.coverUrl, source = "local")),
-                                    0
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            DownloadCircleButton(Icons.Filled.Delete, "删除", Muted) {
-                                DownloadManager.removeDone(context, item, deleteFile = true)
-                                onToast("已删除下载文件")
+                                Spacer(Modifier.width(10.dp))
+                                DownloadCircleButton(Icons.Outlined.Info, "音频信息", VinylOrange) { infoItem = item }
+                                Spacer(Modifier.width(8.dp))
+                                DownloadCircleButton(Icons.Filled.Delete, "删除", Muted) {
+                                    DownloadManager.removeDone(context, item, deleteFile = true)
+                                    onToast("已删除下载文件")
+                                }
                             }
                         }
                     }
