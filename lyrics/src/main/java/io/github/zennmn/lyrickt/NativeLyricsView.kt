@@ -579,7 +579,6 @@ open class NativeLyricsView @JvmOverloads constructor(
 
     private fun resetRowTransform(child: View) {
         child.translationX = 0f
-        child.translationY = 0f
         child.pivotX = child.width * 0.5f
         child.pivotY = child.height * 0.5f
         child.rotation = 0f
