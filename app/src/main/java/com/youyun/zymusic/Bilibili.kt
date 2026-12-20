@@ -376,7 +376,20 @@ object Bilibili {
             if (list.length() < 20) break
             page++
         }
-        return result.distinctBy { it.id }
+        return result.distinctBy { it.id }.map { playlist ->
+            if (playlist.coverUrl.isNotBlank()) playlist
+            else {
+                val cover = runCatching {
+                    val root = getJson(
+                        "https://api.bilibili.com/x/v3/fav/resource/list?media_id=${playlist.id}&pn=1&ps=1&platform=web"
+                    )
+                    root.optJSONObject("data")?.optJSONArray("medias")
+                        ?.optJSONObject(0)?.optString("cover").orEmpty()
+                }.getOrDefault("")
+                if (cover.isBlank()) playlist
+                else playlist.copy(coverUrl = cover.replace("http://", "https://"))
+            }
+        }
     }
 
     private fun ensureLoginCookie() {

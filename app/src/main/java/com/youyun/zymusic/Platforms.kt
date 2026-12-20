@@ -396,7 +396,14 @@ object Platforms {
                     NeteasePlaylist(
                         id = gcid.hashCode().toLong(),
                         name = name,
-                        coverUrl = o.optString("pic").ifBlank { o.optString("imgurl") }
+                        coverUrl = listOf(
+                            "pic", "imgurl", "img", "cover", "cover_url", "flexible_cover",
+                            "image", "Image", "list_pic", "special_img", "union_cover"
+                        ).firstNotNullOfOrNull { o.optString(it).takeIf { v -> v.isNotBlank() } }
+                            .orEmpty()
+                            .ifBlank {
+                                o.optJSONObject("trans_param")?.optString("union_cover").orEmpty()
+                            }
                             .replace("{size}", "400").replace("http://", "https://"),
                         trackCount = o.optString("count").toIntOrNull() ?: o.optInt("count"),
                         playCount = o.optLong("playcount"), source = kugouSource(concept),
@@ -407,7 +414,15 @@ object Platforms {
             }
             if (rows.length() < 30) break
         }
-        val result = cloud.distinctBy { it.extraId }
+        val result = cloud.distinctBy { it.extraId }.map { playlist ->
+            if (playlist.coverUrl.isNotBlank()) playlist
+            else {
+                val cover = runCatching {
+                    kugouHubTracks(playlist.extraId, concept).firstOrNull()?.coverUrl.orEmpty()
+                }.getOrDefault("")
+                if (cover.isBlank()) playlist else playlist.copy(coverUrl = cover)
+            }
+        }
         if (result.isNotEmpty()) {
             AppLog.event(
                 AppLog.LOGIN, "kugou_playlists_ok",

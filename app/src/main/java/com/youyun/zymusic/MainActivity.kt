@@ -4293,6 +4293,56 @@ fun ZYMusicApp() {
         }
     }
 
+    var expiredPlatforms by remember { mutableStateOf<List<String>>(emptyList()) }
+    fun refreshPlatformPlaylists() {
+        scope.launch {
+            val expired = mutableListOf<String>()
+            suspend fun <T> fetch(block: () -> T): T? = runCatching { withContext(Dispatchers.IO) { block() } }.getOrNull()
+            if (cookie.isNotBlank()) {
+                val p = fetch { Netease.fetchProfile(cookie) }
+                if (p == null) { expired += "网易云"; cookie = ""; prefs.edit().putString("netease_cookie", "").apply() }
+                else fetch { Netease.fetchUserPlaylists(p.userId, cookie) }?.let { myPlaylists.clear(); myPlaylists.addAll(it) }
+            }
+            if (qqCookie.isNotBlank()) {
+                val p = fetch { QqMusic.fetchProfile(qqCookie) }
+                val list = fetch { QqMusic.fetchUserPlaylists(qqCookie) }
+                if (p == null && list.isNullOrEmpty()) expired += "QQ音乐"
+                else if (!list.isNullOrEmpty()) { qqPlaylists.clear(); qqPlaylists.addAll(list) }
+            }
+            if (kugouCookie.isNotBlank()) {
+                Platforms.kugouCookie = kugouCookie
+                val list = fetch { Platforms.kugouUserPlaylists() }
+                if (Platforms.kugouCookie.isBlank()) { expired += "酷狗"; kugouCookie = "" }
+                else if (!list.isNullOrEmpty()) { kugouPlaylists.clear(); kugouPlaylists.addAll(list) }
+            }
+            if (kugouConceptCookie.isNotBlank()) {
+                Platforms.kugouConceptCookie = kugouConceptCookie
+                val list = fetch { Platforms.kugouUserPlaylists(true) }
+                if (Platforms.kugouConceptCookie.isBlank()) { expired += "酷狗概念版"; kugouConceptCookie = "" }
+                else if (!list.isNullOrEmpty()) { kugouConceptPlaylists.clear(); kugouConceptPlaylists.addAll(list) }
+            }
+            if (biliCookie.isNotBlank()) {
+                Bilibili.loginCookie = biliCookie
+                val p = fetch { Bilibili.fetchProfile() }
+                if (p == null) {
+                    expired += "哔哩哔哩"; biliCookie = ""; biliNickname = ""; Bilibili.loginCookie = ""
+                    prefs.edit().remove("bilibili_cookie").remove("bilibili_nickname").apply()
+                } else fetch { Bilibili.fetchFavFolders() }?.let { biliPlaylists.clear(); biliPlaylists.addAll(it) }
+            }
+            if (kuwoCookie.isNotBlank()) {
+                Platforms.kuwoCookie = kuwoCookie
+                fetch { Platforms.kuwoUserPlaylists() }?.takeIf { it.isNotEmpty() }
+                    ?.let { kuwoPlaylists.clear(); kuwoPlaylists.addAll(it) }
+            }
+            if (bodianSession.isNotBlank()) {
+                Bodian.session = bodianSession
+                fetch { Bodian.userPlaylists() }?.takeIf { it.isNotEmpty() }
+                    ?.let { bodianPlaylists.clear(); bodianPlaylists.addAll(it) }
+            }
+            if (expired.isNotEmpty()) expiredPlatforms = expired else toast = "歌单已同步"
+        }
+    }
+
     fun toggleCollectPlaylist(playlist: NeteasePlaylist) {
         val existing = collectedPlaylists.firstOrNull { it.source == playlist.source && it.id == playlist.id }
         if (existing != null) {
@@ -4786,6 +4836,16 @@ fun ZYMusicApp() {
         if (toast.isNotBlank()) {
             delay(3000)
             toast = ""
+        }
+    }
+    if (expiredPlatforms.isNotEmpty()) {
+        ZyAlertDialog(
+            icon = Icons.Outlined.Person, title = "登录已失效",
+            confirmText = "知道了", dismissText = "取消",
+            onDismissRequest = { expiredPlatforms = emptyList() },
+            onConfirm = { expiredPlatforms = emptyList() }
+        ) {
+            ZyDialogBodyText("有 ${expiredPlatforms.size} 个平台登录已失效：${expiredPlatforms.joinToString("、")}，请重新登录后同步歌单。")
         }
     }
     var easterEggKey by remember { mutableStateOf("") }
@@ -5532,6 +5592,7 @@ fun ZYMusicApp() {
                                 prefs.edit().putString("theme_color", name).apply()
                             },
                             musicSource = musicSource,
+                            onRefreshPlaylists = { refreshPlatformPlaylists() },
                             onMusicSourceChange = { source ->
                                 musicSource = source
                                 prefs.edit().putString("result_source", source).apply()
@@ -12021,6 +12082,7 @@ fun SettingsScreen(
     onThemeColorChange: (String) -> Unit = {},
     musicSource: String = "netease",
     onMusicSourceChange: (String) -> Unit = {},
+    onRefreshPlaylists: () -> Unit = {},
     playSource: String = "official",
     onPlaySourceChange: (String) -> Unit = {},
     neteaseLoggedIn: Boolean = false,
@@ -12137,6 +12199,13 @@ fun SettingsScreen(
                         fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink,
                         modifier = Modifier.align(Alignment.Center)
                     )
+                    if (page == "source") {
+                        Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(40.dp).align(Alignment.CenterEnd).clickable { onRefreshPlaylists() }) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Refresh, contentDescription = "同步歌单", tint = Ink, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                    }
                     if (page == "plugins" && !pluginRepoOpen) {
                         Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(40.dp).align(Alignment.CenterEnd).clickable { pluginAddSignal++ }) {
                             Box(contentAlignment = Alignment.Center) {
