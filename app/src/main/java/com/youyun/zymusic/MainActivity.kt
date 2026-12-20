@@ -5484,6 +5484,12 @@ fun ZYMusicApp() {
         }
 
         val playerInStack = routeStack.any { it is AppRoute.Player }
+        val keepScreenView = androidx.compose.ui.platform.LocalView.current
+        DisposableEffect(playerInStack) {
+            keepScreenView.keepScreenOn = playerInStack &&
+                prefs.getBoolean("player_keep_screen_on", false)
+            onDispose { keepScreenView.keepScreenOn = false }
+        }
         if (floatingBottomBar && !showSplash && !UiState.multiSelectActive && topRouteForStatus !is AppRoute.Settings && topRouteForStatus != AppRoute.Beta) {
             FloatingBottomNav(
                 tab = tab,
@@ -15745,6 +15751,15 @@ private fun PlaybackSettingsContent(
             SettingsSwitchLine("数据播放提醒", dataReminder) { onChange("dataReminder", it) }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
             SettingsSwitchLine("数据播放自动省流", dataSaver) { onChange("dataSaver", it) }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
+            val keepScreenPrefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+            var playerKeepScreenOn by remember {
+                mutableStateOf(keepScreenPrefs.getBoolean("player_keep_screen_on", false))
+            }
+            SettingsSwitchLine("播放页常亮", playerKeepScreenOn) { value ->
+                playerKeepScreenOn = value
+                keepScreenPrefs.edit().putBoolean("player_keep_screen_on", value).apply()
+            }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
             var fadeMenuOpen by remember { mutableStateOf(false) }
             Box {
