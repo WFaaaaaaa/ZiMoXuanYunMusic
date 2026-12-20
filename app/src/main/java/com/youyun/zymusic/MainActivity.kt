@@ -20328,6 +20328,7 @@ fun NowPlayingScreen(
         val needleAngle by animateFloatAsState(if (engine.playing) 24f else 2f, tween(650, easing = FastOutSlowInEasing), label = "vinyl-needle")
         val progress = if (dragging) dragFraction else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f) else 0f
         BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(coverPalette.vibrant.copy(alpha = 0.55f), Color(0xFF121216), Color(0xFF0B0B0E))))) {
+            val vinylMaxWidth = this.maxWidth
             Column(modifier = Modifier.fillMaxSize().padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 18.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp, start = 26.dp, end = 26.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -20350,7 +20351,7 @@ fun NowPlayingScreen(
                             }
                         }
                     } else {
-                        val discSize = minOf(maxWidth - 30.dp, 340.dp)
+                        val discSize = minOf(vinylMaxWidth - 30.dp, 340.dp)
                         Box(modifier = Modifier.size(discSize + 44.dp), contentAlignment = Alignment.Center) {
                             Box(modifier = Modifier.size(discSize).graphicsLayer(rotationZ = discRotation).clip(CircleShape).background(Color(0xFF0A0A0C)).border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape).clickable { showLyrics = true }, contentAlignment = Alignment.Center) {
                                 Canvas(Modifier.fillMaxSize()) {
