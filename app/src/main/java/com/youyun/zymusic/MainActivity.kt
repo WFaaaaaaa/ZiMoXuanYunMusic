@@ -9113,12 +9113,22 @@ fun PlaylistDetailScreen(
                 track.artists.contains(word, ignoreCase = true) ||
                 track.album.contains(word, ignoreCase = true)
         }
+        val newestFirstOriginal = coverKind == "favorites" || coverKind == "recent" || isLocalFavorites
+        val hasImportTime = customName != null || newestFirstOriginal
         when (sortMode) {
             "name" -> filtered.sortedBy { displayNameFor(it.second).lowercase() }
             "album" -> filtered.sortedBy { it.second.album.lowercase() }
             "artist" -> filtered.sortedBy { it.second.artists.lowercase() }
-            "time_desc" -> filtered.sortedByDescending { it.first }
-            "time_asc" -> filtered.sortedBy { it.first }
+            "time_desc" -> when {
+                !hasImportTime -> filtered
+                newestFirstOriginal -> filtered.sortedBy { it.first }
+                else -> filtered.sortedByDescending { it.first }
+            }
+            "time_asc" -> when {
+                !hasImportTime -> filtered
+                newestFirstOriginal -> filtered.sortedByDescending { it.first }
+                else -> filtered.sortedBy { it.first }
+            }
             else -> filtered
         }
     }
@@ -9601,14 +9611,15 @@ fun PlaylistDetailScreen(
                     }
                     Spacer(Modifier.height(14.dp))
                     HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
-                    listOf(
+                    (listOf(
                         Triple("original", "歌单原顺序", Icons.Outlined.LibraryMusic),
                         Triple("name", "按歌曲名排序", Icons.Outlined.GraphicEq),
                         Triple("album", "按专辑名排序", Icons.Outlined.Album),
-                        Triple("artist", "按歌手名排序", Icons.Outlined.Person),
+                        Triple("artist", "按歌手名排序", Icons.Outlined.Person)
+                    ) + if (customName != null || coverKind == "favorites" || coverKind == "recent" || isLocalFavorites) listOf(
                         Triple("time_desc", "最新导入在前", Icons.Outlined.Schedule),
                         Triple("time_asc", "最新导入在后", Icons.Outlined.History)
-                    ).forEach { (value, label, icon) ->
+                    ) else emptyList()).forEach { (value, label, icon) ->
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 sortMode = value
@@ -10665,6 +10676,11 @@ fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (St
                                         )
                                     }
                                     val total = conn.contentLengthLong
+                                    val expectedSize = j?.optLong("apk_size") ?: 0L
+                                    if (expectedSize > 0 && total > 0 && total != expectedSize) {
+                                        conn.disconnect()
+                                        throw IllegalStateException("安装包大小不一致，请重试")
+                                    }
                                     val dir = java.io.File(betaContext.cacheDir, "share").apply { mkdirs() }
                                     val outFile = java.io.File(dir, "ZYMusic-beta.apk")
                                     var done = 0L
@@ -10688,7 +10704,13 @@ fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (St
                                         }
                                     }
                                     conn.disconnect()
-                                    if (outFile.length() <= 0L) throw IllegalStateException("下载文件为空，请重试")
+                                    if (outFile.length() <= 0L || done != outFile.length() ||
+                                        (total > 0 && done != total) ||
+                                        (expectedSize > 0 && done != expectedSize)
+                                    ) {
+                                        outFile.delete()
+                                        throw IllegalStateException("下载不完整，请重试")
+                                    }
                                     outFile
                                 }
                                 val uri = androidx.core.content.FileProvider.getUriForFile(
