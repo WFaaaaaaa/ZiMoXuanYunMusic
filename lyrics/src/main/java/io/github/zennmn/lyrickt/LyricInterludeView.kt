@@ -39,7 +39,8 @@ internal class LyricInterludeView(context: Context) : View(context) {
         val layoutChanged = typography.mainTextSizeSp != value.mainTextSizeSp ||
             typography.textSizeOffsetSp != value.textSizeOffsetSp ||
             typography.leftContentInsetDp != value.leftContentInsetDp ||
-            typography.rightContentInsetDp != value.rightContentInsetDp
+            typography.rightContentInsetDp != value.rightContentInsetDp ||
+            typography.centerAligned != value.centerAligned
         typography = value
         if (layoutChanged) {
             layoutDirty = true
@@ -159,6 +160,7 @@ internal class LyricInterludeView(context: Context) : View(context) {
             lyricInsetPx = insetPx,
             rightAligned = rightAligned,
             density = resources.displayMetrics.density,
+            centerAligned = typography.centerAligned,
         )
         centers = geometry.centers
         centerY = geometry.centerY

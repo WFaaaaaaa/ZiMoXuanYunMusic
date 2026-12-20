@@ -20485,6 +20485,8 @@ fun NowPlayingScreen(
 
     @Composable
     fun VinylPlayerLayout() {
+        val vinylScope = rememberCoroutineScope()
+        var lyricLineTapAt by remember { mutableLongStateOf(0L) }
         var discRotation by remember { mutableFloatStateOf(0f) }
         LaunchedEffect(engine.playing) {
             while (engine.playing) {
@@ -20527,7 +20529,17 @@ fun NowPlayingScreen(
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     val vinylMaxWidth = this.maxWidth
                     val vinylMaxHeight = this.maxHeight
-                    if (showLyrics) {
+                    AnimatedContent(
+                        targetState = showLyrics,
+                        transitionSpec = {
+                            (fadeIn(tween(320)) + slideInVertically(spring(dampingRatio = 0.86f, stiffness = 280f)) { if (targetState) it / 12 else -it / 12 }) togetherWith
+                                (fadeOut(tween(220)) + slideOutVertically(tween(300)) { if (targetState) -it / 16 else it / 16 })
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "vinyl-lyrics-switch",
+                        modifier = Modifier.fillMaxSize()
+                    ) { lyricsMode ->
+                    if (lyricsMode) {
                         Box(
                             modifier = Modifier.fillMaxSize().pointerInput(Unit) {
                                 awaitPointerEventScope {
@@ -20545,7 +20557,13 @@ fun NowPlayingScreen(
                                                 val dt = change.uptimeMillis - downTime
                                                 val dist = (change.position - downPos).getDistance()
                                                 if (dt in 1..350 && dist < 24f && !lyricSelectMode) {
-                                                    showLyrics = false
+                                                    val releasedAt = System.currentTimeMillis()
+                                                    vinylScope.launch {
+                                                        kotlinx.coroutines.delay(110)
+                                                        if (showLyrics && !lyricSelectMode && lyricLineTapAt < releasedAt - 250) {
+                                                            showLyrics = false
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -20556,7 +20574,7 @@ fun NowPlayingScreen(
                             when {
                                 lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
                                 lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("暂无歌词", color = Color.White.copy(alpha = 0.55f), fontSize = 16.sp) }
-                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.playing, mainTextSizeSp = 28f, focusCenterPx = with(androidx.compose.ui.platform.LocalDensity.current) { (vinylMaxHeight / 2).toPx() }, onSeek = { if (lyricSelectMode) toggleLyricSelect(it) }, lyricAlign = "center", fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
+                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.playing, mainTextSizeSp = 28f, focusCenterPx = with(androidx.compose.ui.platform.LocalDensity.current) { (vinylMaxHeight / 2).toPx() }, onSeek = { lyricLineTapAt = System.currentTimeMillis(); if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) }, lyricAlign = "center", fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
                             }
                         }
                     } else {
@@ -20606,31 +20624,32 @@ fun NowPlayingScreen(
                         Canvas(Modifier.fillMaxSize()) {
                             val w = size.width
                             val h = size.height
-                            val pivot = Offset(w * 0.85f, h * 0.07f)
-                            val restEnd = Offset(w * 0.94f, h * 0.30f)
-                            val playEnd = Offset(w * 0.76f, h * 0.30f)
-                            val end = Offset(
-                                restEnd.x + (playEnd.x - restEnd.x) * needleT,
-                                restEnd.y + (playEnd.y - restEnd.y) * needleT
-                            )
-                            val armW = w * 0.020f
+                            val pivot = Offset(w * 0.92f, h * 0.06f)
+                            val restEnd = Offset(w * 0.985f, h * 0.36f)
+                            val playEnd = Offset(w * 0.82f, h * 0.34f)
+                            val restAngle = kotlin.math.atan2(restEnd.y - pivot.y, restEnd.x - pivot.x)
+                            val playAngle = kotlin.math.atan2(playEnd.y - pivot.y, playEnd.x - pivot.x)
+                            val armLength = kotlin.math.sqrt((playEnd.x - pivot.x) * (playEnd.x - pivot.x) + (playEnd.y - pivot.y) * (playEnd.y - pivot.y))
+                            val angle = restAngle + (playAngle - restAngle) * needleT
+                            val end = Offset(pivot.x + kotlin.math.cos(angle) * armLength, pivot.y + kotlin.math.sin(angle) * armLength)
+                            val ux = kotlin.math.cos(angle)
+                            val uy = kotlin.math.sin(angle)
+                            val armW = w * 0.013f
+                            val counterEnd = Offset(pivot.x - ux * w * 0.045f, pivot.y - uy * w * 0.045f)
                             drawLine(Color.Black.copy(alpha = 0.35f), pivot + Offset(3f, 5f), end + Offset(3f, 5f), strokeWidth = armW, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            drawLine(Color(0xFF2A2D33), pivot, counterEnd, strokeWidth = armW * 2.2f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
                             drawLine(Color(0xFFD8DCE3), pivot, end, strokeWidth = armW, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                            drawLine(Color(0xFF8E959F), pivot, end, strokeWidth = armW * 0.42f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                            val dirX = end.x - pivot.x
-                            val dirY = end.y - pivot.y
-                            val len = kotlin.math.sqrt(dirX * dirX + dirY * dirY).coerceAtLeast(1f)
-                            val ux = dirX / len
-                            val uy = dirY / len
-                            val headEnd = Offset(end.x + ux * w * 0.055f, end.y + uy * w * 0.055f)
-                            drawLine(Color(0xFF2A2D33), end, headEnd, strokeWidth = armW * 1.7f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                            drawCircle(Color(0xFFE5484D), radius = w * 0.011f, center = headEnd)
-                            drawCircle(Color(0xFF23262C), radius = w * 0.052f, center = pivot)
-                            drawCircle(Color(0xFFC9CED7), radius = w * 0.052f, center = pivot, style = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.008f))
-                            drawCircle(Color(0xFF3A3F47), radius = w * 0.034f, center = pivot)
+                            drawLine(Color(0xFF8E959F), pivot, end, strokeWidth = armW * 0.4f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            val headEnd = Offset(end.x + ux * w * 0.038f, end.y + uy * w * 0.038f)
+                            drawLine(Color(0xFF2A2D33), end, headEnd, strokeWidth = armW * 1.9f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            drawCircle(Color(0xFFE5484D), radius = w * 0.008f, center = headEnd)
+                            drawCircle(Color(0xFF23262C), radius = w * 0.040f, center = pivot)
+                            drawCircle(Color(0xFFC9CED7), radius = w * 0.040f, center = pivot, style = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.006f))
+                            drawCircle(Color(0xFF3A3F47), radius = w * 0.026f, center = pivot)
                             drawCircle(Color(0xFFD8DCE3), radius = w * 0.014f, center = pivot)
                         }
                         }
+                    }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
