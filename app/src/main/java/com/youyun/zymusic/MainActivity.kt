@@ -7535,7 +7535,6 @@ private fun HomeChartCard(rank: Int, playlist: NeteasePlaylist, onClick: () -> U
 }
 
 @Composable
-@Composable
 private fun HomeDiagonalCovers(covers: List<String>, subtitle: String, onClick: () -> Unit) {
     val transition = rememberInfiniteTransition(label = "home-diagonal-covers")
     val phase by transition.animateFloat(
@@ -7599,6 +7598,7 @@ private fun HomeDiagonalCovers(covers: List<String>, subtitle: String, onClick: 
     }
 }
 
+@Composable
 fun HomeScreen(
     engine: PlayerEngine,
     recommended: List<NeteasePlaylist>,
