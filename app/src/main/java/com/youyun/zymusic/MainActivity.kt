@@ -7535,6 +7535,62 @@ private fun HomeChartCard(rank: Int, playlist: NeteasePlaylist, onClick: () -> U
 }
 
 @Composable
+@Composable
+private fun HomeDiagonalCovers(covers: List<String>, subtitle: String, onClick: () -> Unit) {
+    val transition = rememberInfiniteTransition(label = "home-diagonal-covers")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Restart),
+        label = "home-diagonal-phase"
+    )
+    val pool = covers.filter { it.isNotBlank() }.distinct().take(18)
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 18.dp)
+            .height(218.dp).clip(RoundedCornerShape(26.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF191B24), Color(0xFF3A2438), Color(0xFF102A33))))
+            .clickable { onClick() }
+    ) {
+        if (pool.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    rotationZ = -11f
+                    scaleX = 1.28f
+                    scaleY = 1.28f
+                    translationY = -18f
+                },
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                repeat(3) { row ->
+                    val shift = if (row % 2 == 0) -phase * 156f else phase * 156f - 156f
+                    Row(
+                        modifier = Modifier.graphicsLayer { translationX = shift },
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        repeat(14) { index ->
+                            val url = pool[(index + row * 5) % pool.size]
+                            CoverImage(url, Modifier.size(92.dp).clip(RoundedCornerShape(14.dp)), small = true)
+                        }
+                    }
+                }
+            }
+        }
+        Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x66000000), Color(0xD9000000)))))
+        Column(modifier = Modifier.align(Alignment.BottomStart).padding(20.dp)) {
+            Text("聆听今日精选", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(subtitle, color = Color(0xFFD8D8DE), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box(
+            modifier = Modifier.align(Alignment.BottomEnd).padding(18.dp).size(48.dp)
+                .clip(RoundedCornerShape(24.dp)).background(Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Color(0xFF191B24), modifier = Modifier.size(27.dp))
+        }
+    }
+}
+
 fun HomeScreen(
     engine: PlayerEngine,
     recommended: List<NeteasePlaylist>,
@@ -7590,6 +7646,36 @@ fun HomeScreen(
                 Text(greeting, color = Color(0xFFFA2C55), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(2.dp))
                 Text("主页", color = Ink, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(14.dp))
+                        .background(ChipBg).clickable { onSearch() }.padding(horizontal = 14.dp)
+                ) {
+                    Icon(Icons.Filled.Search, contentDescription = "搜索", tint = Muted, modifier = Modifier.size(21.dp))
+                    Spacer(Modifier.width(9.dp))
+                    Text("搜索歌曲、歌手、专辑", color = Muted, fontSize = 14.5.sp)
+                }
+            }
+        }
+        item(key = "home-diagonal") {
+            val diagonalCovers = (guessTracks.map { it.coverUrl } + featured.map { it.coverUrl } + personal.map { it.coverUrl } + recommended.map { it.coverUrl })
+            HomeDiagonalCovers(
+                covers = diagonalCovers,
+                subtitle = if (guessTracks.isNotEmpty()) "按你的口味挑了 " + guessTracks.size + " 首 · 点按播放" else "漫游与时下流行 · 点按探索"
+            ) {
+                if (guessTracks.isNotEmpty()) engine.playQueue(guessTracks.map { it.toQueueItem() }, 0)
+                else featured.firstOrNull()?.let(onPlaylist) ?: onMorePlaylists()
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                HomeQuickEntry(Icons.Filled.Radar, "私人雷达") { onRadar() }
+                HomeQuickEntry(Icons.Filled.Favorite, "我的喜欢") { onFavorites() }
+                HomeQuickEntry(Icons.Filled.LibraryMusic, "发现歌单") { onMorePlaylists() }
+                HomeQuickEntry(Icons.Filled.Folder, "本地音乐") { onLocal() }
+                HomeQuickEntry(Icons.Filled.Album, "专辑") { onAlbums() }
             }
         }
         item(key = "home-guess") {
