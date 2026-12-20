@@ -5623,6 +5623,7 @@ fun ZYMusicApp() {
                         onToast = { toast = it },
                         onClose = { popRoute() },
                         dynamicCoverEnabled = dynamicCoverEnabled,
+                        zyPro = zyPro,
                         playSource = playSource,
                         onPlaySourceChange = { source ->
                             val changed = playSource != source
@@ -6343,6 +6344,7 @@ fun ZYMusicApp() {
                             onToast = { toast = it },
                             onClose = { popRoute() },
                             dynamicCoverEnabled = dynamicCoverEnabled,
+                        zyPro = zyPro,
                         playSource = playSource,
                         onPlaySourceChange = { source ->
                             val changed = playSource != source
@@ -19796,6 +19798,7 @@ fun NowPlayingScreen(
     onToast: (String) -> Unit,
     onClose: () -> Unit,
     dynamicCoverEnabled: Boolean = false,
+    zyPro: Boolean = false,
     playSource: String = "official",
     onPlaySourceChange: (String) -> Unit = {},
     onGoModels: () -> Unit = {},
@@ -19847,7 +19850,7 @@ fun NowPlayingScreen(
     val md3Style = playerStyle == "md3"
     val tileStyle = playerStyle == "tile"
     val ipodStyle = playerStyle == "ipod"
-    val vinylStyle = playerStyle == "vinyl"
+    val vinylStyle = playerStyle == "vinyl" && zyPro
     var tileWallActive by remember { mutableStateOf(false) }
     var tileInteractTick by remember { mutableIntStateOf(0) }
     var tileExternalDragging by remember { mutableStateOf(false) }
@@ -19947,6 +19950,12 @@ fun NowPlayingScreen(
         lyricFontScale = playerPrefs.getFloat("lyric_font_scale", 1f)
         lyricMainMode = playerPrefs.getString("lyric_main_mode", "original") ?: "original"
         playerStyle = playerPrefs.getString("player_style", "classic") ?: "classic"
+    }
+    LaunchedEffect(zyPro, playerStyle) {
+        if (playerStyle == "vinyl" && !zyPro) {
+            playerStyle = "classic"
+            playerPrefs.edit().putString("player_style", "classic").apply()
+        }
     }
     DisposableEffect(flow, flowLight, active) {
         val activity = context as? android.app.Activity
@@ -20466,6 +20475,12 @@ fun NowPlayingScreen(
                         }
                     } else {
                         val discSize = minOf(maxWidth, maxHeight)
+                        val needleT by animateFloatAsState(
+                            targetValue = if (engine.playing) 1f else 0f,
+                            animationSpec = tween(650),
+                            label = "vinyl-needle"
+                        )
+                        Box(modifier = Modifier.size(discSize).aspectRatio(1f), contentAlignment = Alignment.Center) {
                         Box(
                             modifier = Modifier.size(discSize).aspectRatio(1f)
                                 .graphicsLayer(rotationZ = discRotation)
@@ -20501,6 +20516,34 @@ fun NowPlayingScreen(
                             }
                             CoverImage(engine.currentCover, Modifier.size(discSize * 0.63f).aspectRatio(1f).clip(CircleShape))
                             Box(Modifier.size(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).border(1.5.dp, Color.White.copy(alpha = 0.65f), CircleShape))
+                        }
+                        Canvas(Modifier.fillMaxSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val pivot = Offset(w * 0.60f, h * 0.06f)
+                            val restEnd = Offset(w * 0.18f, h * 0.24f)
+                            val playEnd = Offset(w * 0.335f, h * 0.415f)
+                            val end = Offset(
+                                restEnd.x + (playEnd.x - restEnd.x) * needleT,
+                                restEnd.y + (playEnd.y - restEnd.y) * needleT
+                            )
+                            val armW = w * 0.020f
+                            drawLine(Color.Black.copy(alpha = 0.35f), pivot + Offset(3f, 5f), end + Offset(3f, 5f), strokeWidth = armW, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            drawLine(Color(0xFFD8DCE3), pivot, end, strokeWidth = armW, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            drawLine(Color(0xFF8E959F), pivot, end, strokeWidth = armW * 0.42f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            val dirX = end.x - pivot.x
+                            val dirY = end.y - pivot.y
+                            val len = kotlin.math.sqrt(dirX * dirX + dirY * dirY).coerceAtLeast(1f)
+                            val ux = dirX / len
+                            val uy = dirY / len
+                            val headEnd = Offset(end.x + ux * w * 0.055f, end.y + uy * w * 0.055f)
+                            drawLine(Color(0xFF2A2D33), end, headEnd, strokeWidth = armW * 1.7f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            drawCircle(Color(0xFFE5484D), radius = w * 0.011f, center = headEnd)
+                            drawCircle(Color(0xFF23262C), radius = w * 0.052f, center = pivot)
+                            drawCircle(Color(0xFFC9CED7), radius = w * 0.052f, center = pivot, style = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.008f))
+                            drawCircle(Color(0xFF3A3F47), radius = w * 0.034f, center = pivot)
+                            drawCircle(Color(0xFFD8DCE3), radius = w * 0.014f, center = pivot)
+                        }
                         }
                     }
                 }
@@ -22343,9 +22386,13 @@ fun NowPlayingScreen(
                                         Column(
                                             modifier = Modifier.width(118.dp)
                                                 .clickable {
-                                                    playerStyle = value
-                                                    playerPrefs.edit().putString("player_style", value).apply()
-                                                    if (value == "classic") showLyrics = false
+                                                    if (value == "vinyl" && !zyPro) {
+                                                        onToast("黑胶主题是 Pro 权益，开通 Pro 后可使用")
+                                                    } else {
+                                                        playerStyle = value
+                                                        playerPrefs.edit().putString("player_style", value).apply()
+                                                        if (value == "classic") showLyrics = false
+                                                    }
                                                 }
                                         ) {
                                             Box(modifier = Modifier.fillMaxWidth().height(202.dp).clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))) {
@@ -22386,6 +22433,16 @@ fun NowPlayingScreen(
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         Icon(Icons.Filled.Check, contentDescription = "已选", tint = Color.Black, modifier = Modifier.size(16.dp))
+                                                    }
+                                                }
+                                                if (value == "vinyl") {
+                                                    Box(
+                                                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
+                                                            .clip(RoundedCornerShape(50))
+                                                            .background(Brush.linearGradient(listOf(Color(0xFFF3E3B8), Color(0xFFE4C87E))))
+                                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    ) {
+                                                        Text("Pro", color = Color(0xFF7A5C14), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                                     }
                                                 }
                                             }
