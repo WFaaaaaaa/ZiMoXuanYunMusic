@@ -52,6 +52,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -368,6 +369,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.roundToInt
 import org.json.JSONArray
@@ -7066,6 +7068,16 @@ fun HomeScreen(
     }
 }
 
+private data class CoverflowPlaylistEntry(
+    val key: String,
+    val kind: String,
+    val title: String,
+    val coverUrl: String,
+    val subtitle: String,
+    val playlist: NeteasePlaylist? = null,
+    val customName: String? = null
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistsScreen(
@@ -7223,28 +7235,122 @@ fun PlaylistsScreen(
         else sortedOwn[(randomSeed * 7919).mod(sortedOwn.size.coerceAtLeast(1))]
     }
 
+    suspend fun fetchPlaylistTracks(playlist: NeteasePlaylist): List<NeteaseTrack> =
+        runCatching {
+            withContext(Dispatchers.IO) {
+                when (playlist.source) {
+                    "qq" -> if (playlist.extraId.startsWith("hub:")) QqMusic.hubTracks(playlist.extraId, qqCookie.ifBlank { null }) else QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
+                    "kugou", "kugou_concept" -> if (playlist.extraId.startsWith("hub:")) Platforms.kugouHubTracks(playlist.extraId, playlist.source == "kugou_concept") else Platforms.kugouPlaylistTracks(playlist.id, playlist.source == "kugou_concept")
+                    "bodian" -> if (playlist.extraId.startsWith("hub:")) Bodian.hubTracks(playlist.extraId) else Bodian.playlistTracks(playlist.id, playlist.extraId)
+                    "migu" -> if (playlist.extraId == "rank") Migu.rankTracks(playlist.id) else Migu.playlistTracks(playlist.id)
+                    "qianqian" -> Qianqian.playlistTracks(playlist.id)
+                    "kuwo" -> if (playlist.extraId.startsWith("hub:")) Platforms.kuwoHubTracks(playlist.extraId) else Platforms.kuwoPlaylistTracks(playlist.id)
+                    "bilibili" -> if (playlist.extraId.startsWith("hub:")) Bilibili.hubTracks(playlist.extraId) else Bilibili.fetchFavTracks(playlist.id)
+                    "apple" -> if (playlist.extraId.startsWith("hub:")) AppleMusic.hubTracks(playlist.extraId) else AppleMusic.playlistTracks(context, playlist.extraId)
+                    "youtube" -> if (playlist.extraId.startsWith("hub:")) YouTubeMusic.hubTracks(playlist.extraId) else YouTubeMusic.playlistTracks(playlist.extraId)
+                    "spotify" -> if (playlist.extraId.startsWith("hub:")) Spotify.hubTracks(context, playlist.extraId) else Spotify.playlistTracks(context, playlist.extraId)
+                    "soda" -> Platforms.sodaPlaylistTracks(playlist.extraId)
+                    else -> if (playlist.extraId.startsWith("hub:")) Netease.hubTracks(playlist.extraId, cookie.ifBlank { null }) else Netease.fetchPlaylistTracks(playlist.id, cookie)
+                }
+            }
+        }.getOrDefault(emptyList())
+
     fun playPlaylist(playlist: NeteasePlaylist) {
         scope.launch {
-            val list = runCatching {
-                withContext(Dispatchers.IO) {
-                    when (playlist.source) {
-                        "qq" -> if (playlist.extraId.startsWith("hub:")) QqMusic.hubTracks(playlist.extraId, qqCookie.ifBlank { null }) else QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
-                        "kugou", "kugou_concept" -> if (playlist.extraId.startsWith("hub:")) Platforms.kugouHubTracks(playlist.extraId, playlist.source == "kugou_concept") else Platforms.kugouPlaylistTracks(playlist.id, playlist.source == "kugou_concept")
-                        "bodian" -> if (playlist.extraId.startsWith("hub:")) Bodian.hubTracks(playlist.extraId) else Bodian.playlistTracks(playlist.id, playlist.extraId)
-                        "migu" -> if (playlist.extraId == "rank") Migu.rankTracks(playlist.id) else Migu.playlistTracks(playlist.id)
-                        "qianqian" -> Qianqian.playlistTracks(playlist.id)
-                        "kuwo" -> if (playlist.extraId.startsWith("hub:")) Platforms.kuwoHubTracks(playlist.extraId) else Platforms.kuwoPlaylistTracks(playlist.id)
-                        "bilibili" -> if (playlist.extraId.startsWith("hub:")) Bilibili.hubTracks(playlist.extraId) else Bilibili.fetchFavTracks(playlist.id)
-                        "apple" -> if (playlist.extraId.startsWith("hub:")) AppleMusic.hubTracks(playlist.extraId) else AppleMusic.playlistTracks(context, playlist.extraId)
-                        "youtube" -> if (playlist.extraId.startsWith("hub:")) YouTubeMusic.hubTracks(playlist.extraId) else YouTubeMusic.playlistTracks(playlist.extraId)
-                        "spotify" -> if (playlist.extraId.startsWith("hub:")) Spotify.hubTracks(context, playlist.extraId) else Spotify.playlistTracks(context, playlist.extraId)
-                        "soda" -> Platforms.sodaPlaylistTracks(playlist.extraId)
-                        else -> if (playlist.extraId.startsWith("hub:")) Netease.hubTracks(playlist.extraId, cookie.ifBlank { null }) else Netease.fetchPlaylistTracks(playlist.id, cookie)
-                    }
-                }
-            }.getOrDefault(emptyList())
+            val list = fetchPlaylistTracks(playlist)
             if (list.isEmpty()) onToast("这个歌单暂时没有拿到歌曲")
             else engine.playQueue(list.map { it.toQueueItem() }, 0)
+        }
+    }
+
+    val coverflowMode = prefs.getString("playlist_page_style", "default") == "coverflow"
+    val coverflowCustomMeta = remember(coverflowMode, customVisible, playlistVersion, coverOverrides) {
+        if (!coverflowMode) emptyMap()
+        else customVisible.associateWith { name ->
+            val tracks = loadCustomPlaylistTracks(prefs, name)
+            customPlaylistCoverPath(prefs, name).ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() } to tracks.size
+        }
+    }
+    val coverflowEntries = remember(
+        coverflowMode, sortedOwn, customVisible, showFavorites, showRecent,
+        nameOverrides, coverOverrides, favoriteTracks, recentTracks, pinnedKeys, coverflowCustomMeta
+    ) {
+        if (!coverflowMode) emptyList()
+        else {
+            val entries = mutableListOf<CoverflowPlaylistEntry>()
+            if (showRecent) entries += CoverflowPlaylistEntry(
+                "recent", "recent", nameOverrides["recent"] ?: "最近播放",
+                coverOverrides["recent"] ?: recentTracks.firstOrNull()?.coverUrl.orEmpty(),
+                "本地歌单 · ${recentTracks.size} 首"
+            )
+            if (showFavorites) entries += CoverflowPlaylistEntry(
+                "fav", "fav", nameOverrides["fav"] ?: "喜欢的歌曲",
+                coverOverrides["fav"] ?: favoriteTracks.firstOrNull()?.coverUrl.orEmpty(),
+                "本地歌单 · ${favoriteTracks.size} 首"
+            )
+            customVisible.forEach { name ->
+                val meta = coverflowCustomMeta[name]
+                entries += CoverflowPlaylistEntry(
+                    "custom:$name", "custom", name, meta?.first.orEmpty(),
+                    "本地歌单 · ${meta?.second ?: 0} 首", customName = name
+                )
+            }
+            sortedOwn.forEach { playlist ->
+                entries += CoverflowPlaylistEntry(
+                    playlist.source + ":" + playlist.id, "own",
+                    nameOverrides[playlist.source + ":" + playlist.id] ?: playlist.name,
+                    coverOverrides[playlist.source + ":" + playlist.id] ?: playlist.coverUrl,
+                    "${platformLabel(playlist.source)} · ${playlist.trackCount} 首",
+                    playlist = playlist
+                )
+            }
+            entries.sortedWith(compareBy { entry ->
+                when {
+                    entry.key in pinnedKeys -> 0
+                    entry.kind == "recent" || entry.kind == "fav" -> 1
+                    else -> 2
+                }
+            })
+        }
+    }
+    val coverflowPagerState = rememberPagerState(pageCount = { coverflowEntries.size.coerceAtLeast(1) })
+    val coverflowSelectedIndex = coverflowPagerState.currentPage.coerceIn(0, (coverflowEntries.size - 1).coerceAtLeast(0))
+    val coverflowSelected = coverflowEntries.getOrNull(coverflowSelectedIndex)
+    var coverflowTracks by remember { mutableStateOf<List<QueueItem>>(emptyList()) }
+    var coverflowTracksLoading by remember { mutableStateOf(coverflowMode) }
+    LaunchedEffect(coverflowEntries.size) {
+        if (coverflowEntries.isNotEmpty() && coverflowPagerState.currentPage >= coverflowEntries.size) {
+            coverflowPagerState.scrollToPage(coverflowEntries.size - 1)
+        }
+    }
+    LaunchedEffect(coverflowMode, coverflowSelected?.key, playlistVersion) {
+        val entry = coverflowSelected
+        if (!coverflowMode || entry == null) {
+            coverflowTracks = emptyList()
+            coverflowTracksLoading = false
+            return@LaunchedEffect
+        }
+        coverflowTracksLoading = true
+        val list = when (entry.kind) {
+            "recent" -> recentTracks.map { it.toQueueItem() }
+            "fav" -> favoriteTracks.map { it.toQueueItem() }
+            "custom" -> entry.customName?.let { name ->
+                loadCustomPlaylistTracks(prefs, name).map { it.toQueueItem() }
+            }.orEmpty()
+            else -> entry.playlist?.let { playlist ->
+                fetchPlaylistTracks(playlist).map { it.toQueueItem() }
+            }.orEmpty()
+        }
+        if (!isActive) return@LaunchedEffect
+        coverflowTracks = list
+        coverflowTracksLoading = false
+    }
+    fun openCoverflowEntry(entry: CoverflowPlaylistEntry) {
+        when (entry.kind) {
+            "recent" -> onOpenRecent()
+            "fav" -> onOpenFavorites()
+            "custom" -> entry.customName?.let(onOpenCustom)
+            else -> entry.playlist?.let(onPlaylist)
         }
     }
 
@@ -7761,6 +7867,147 @@ fun PlaylistsScreen(
             Spacer(Modifier.height(14.dp))
         }
                 item {
+                    if (coverflowMode) {
+                        Surface(
+                            color = CardBg, shape = RoundedCornerShape(28.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(vertical = 18.dp)) {
+                                Text(
+                                    "歌单", color = Muted, fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 20.dp)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                if (coverflowEntries.isEmpty()) {
+                                    Box(
+                                        Modifier.fillMaxWidth().height(190.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            if (!loggedIn && sortedOwn.isEmpty() && customVisible.isEmpty()) "登录后同步你的歌单" else "还没有歌单",
+                                            color = Muted, fontSize = 14.sp
+                                        )
+                                    }
+                                } else {
+                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                        val sidePadding = ((maxWidth - 184.dp) / 2).coerceAtLeast(0.dp)
+                                        HorizontalPager(
+                                            state = coverflowPagerState,
+                                            pageSize = PageSize.Fixed(184.dp),
+                                            pageSpacing = (-26).dp,
+                                            contentPadding = PaddingValues(horizontal = sidePadding),
+                                            beyondViewportPageCount = 2,
+                                            modifier = Modifier.fillMaxWidth().height(196.dp)
+                                        ) { page ->
+                                            val entry = coverflowEntries.getOrNull(page) ?: return@HorizontalPager
+                                            Box(
+                                                modifier = Modifier.fillMaxSize()
+                                                    .zIndex(10f - kotlin.math.abs(page - coverflowPagerState.currentPage).toFloat()),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.size(184.dp)
+                                                        .graphicsLayer {
+                                                            val pageOffset = (coverflowPagerState.currentPage - page) + coverflowPagerState.currentPageOffsetFraction
+                                                            val distance = kotlin.math.abs(pageOffset).coerceAtMost(1f)
+                                                            rotationY = -pageOffset.coerceIn(-1.6f, 1.6f) * 42f
+                                                            cameraDistance = 10f * density
+                                                            val scale = 1f - 0.16f * distance
+                                                            scaleX = scale
+                                                            scaleY = scale
+                                                            alpha = 1f - 0.38f * distance
+                                                            shadowElevation = 18f * (1f - distance)
+                                                            shape = RoundedCornerShape(18.dp)
+                                                            clip = true
+                                                        }
+                                                        .clickable {
+                                                            if (page == coverflowPagerState.currentPage) openCoverflowEntry(entry)
+                                                            else scope.launch { coverflowPagerState.animateScrollToPage(page) }
+                                                        }
+                                                ) {
+                                                    CoverImage(entry.coverUrl, Modifier.fillMaxSize())
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        coverflowSelected?.title.orEmpty(), color = Ink, fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        (coverflowSelected?.subtitle.orEmpty()) + " · ${coverflowSelectedIndex + 1} / ${coverflowEntries.size}",
+                                        color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                HorizontalDivider(
+                                    color = OutlineSoft.copy(alpha = 0.55f),
+                                    modifier = Modifier.padding(horizontal = 20.dp)
+                                )
+                                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 6.dp)) {
+                                    Row(
+                                        modifier = Modifier.weight(1f).clickable { showNewDialog = true }.padding(vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Filled.Add, contentDescription = null, tint = Ink, modifier = Modifier.size(20.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("新建歌单", color = Ink, fontSize = 14.sp)
+                                    }
+                                    Box(Modifier.width(1.dp).height(28.dp).background(OutlineSoft.copy(alpha = 0.6f)).align(Alignment.CenterVertically))
+                                    Row(
+                                        modifier = Modifier.weight(1f).clickable { showImportChoice = true }.padding(vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = Ink, modifier = Modifier.size(20.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("导入歌单", color = Ink, fontSize = 14.sp)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Surface(
+                            color = CardBg,
+                            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("歌单音乐", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        if (coverflowTracksLoading) "加载中…" else "${coverflowTracks.size} 首",
+                                        color = Muted, fontSize = 13.sp
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    if (coverflowTracks.isNotEmpty()) {
+                                        IconButton(onClick = { engine.playQueue(coverflowTracks, 0) }) {
+                                            Icon(Icons.Filled.PlayArrow, contentDescription = "播放全部", tint = Muted)
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f), modifier = Modifier.padding(top = 10.dp))
+                                if (coverflowTracksLoading) {
+                                    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(color = VinylOrange)
+                                    }
+                                } else if (coverflowTracks.isEmpty()) {
+                                    Text(
+                                        if (coverflowEntries.isEmpty()) "还没有歌单" else "这个歌单暂时没有歌曲",
+                                        color = Muted, fontSize = 14.sp,
+                                        modifier = Modifier.padding(vertical = 24.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
                     Surface(
                         color = CardBg, shape = RoundedCornerShape(28.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -7945,7 +8192,48 @@ fun PlaylistsScreen(
                             }
                         }
                     }
+                    }
                 }
+                if (coverflowMode) {
+                    itemsIndexed(
+                        coverflowTracks,
+                        key = { index, track ->
+                            "coverflow|" + index + "|" + track.source + "|" + track.extraId + "|" +
+                                track.qqMid + "|" + (track.neteaseId ?: 0L) + "|" + track.title
+                        }
+                    ) { index, track ->
+                        val queueVersion = engine.queueVersion
+                        val isCurrent = queueVersion >= 0 && engine.queue.getOrNull(engine.index) == track
+                        Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable { engine.playQueue(coverflowTracks, index) }
+                                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CoverImage(track.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+                                Spacer(Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        track.title,
+                                        color = if (isCurrent) VinylOrange else Ink,
+                                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        track.artist + if (track.album.isNotBlank()) " · " + track.album else "",
+                                        color = Muted, fontSize = 12.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (track.durationMs > 0) {
+                                    Text(formatMs(track.durationMs), color = Muted, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                } else {
                 val query = localQuery.trim()
                 val visibleOwn = sortedOwn.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
                 val visibleCustom = customVisible.filter { query.isBlank() || it.contains(query, ignoreCase = true) }
@@ -8139,6 +8427,7 @@ fun PlaylistsScreen(
                     }
                 }
 
+                }
                 item {
                     Surface(
                         color = CardBg,
@@ -8148,7 +8437,7 @@ fun PlaylistsScreen(
                 }
     }
 
-        if (multiSelect) {
+        if (multiSelect && !coverflowMode) {
             val queryText = localQuery.trim()
             val allKeys = customVisible.filter { queryText.isBlank() || it.contains(queryText, ignoreCase = true) }.map { "custom:$it" } +
                 sortedOwn.filter { queryText.isBlank() || it.name.contains(queryText, ignoreCase = true) }.map { it.source + ":" + it.id }
@@ -14053,6 +14342,43 @@ private fun BeautySettingsContent(
                                     { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
                                 } else null,
                                 onClick = { flowToneMenuOpen = false; onFlowToneChange(value) }
+                            )
+                        }
+                    }
+                }
+            }
+            var playlistStyleMenuOpen by remember { mutableStateOf(false) }
+            var playlistPageStyle by remember {
+                mutableStateOf(prefs.getString("playlist_page_style", "default") ?: "default")
+            }
+            Box {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { playlistStyleMenuOpen = true }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("歌单页样式", color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text(if (playlistPageStyle == "coverflow") "3D Coverflow" else "默认", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+                }
+                Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                    ZyDropdownMenu(expanded = playlistStyleMenuOpen, onDismissRequest = { playlistStyleMenuOpen = false }) {
+                        listOf(
+                            Triple("default", "默认", Icons.Filled.LibraryMusic),
+                            Triple("coverflow", "3D Coverflow", Icons.Filled.Album)
+                        ).forEach { (value, label, icon) ->
+                            ZyDropdownMenuItem(
+                                text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                                leadingIcon = { Icon(icon, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
+                                trailingIcon = if (playlistPageStyle == value) {
+                                    { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                onClick = {
+                                    playlistStyleMenuOpen = false
+                                    playlistPageStyle = value
+                                    prefs.edit().putString("playlist_page_style", value).apply()
+                                }
                             )
                         }
                     }
