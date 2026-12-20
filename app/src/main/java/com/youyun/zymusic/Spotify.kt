@@ -25,8 +25,8 @@ object Spotify {
         context.getSharedPreferences("spotify_auth", Context.MODE_PRIVATE)
 
     fun sanitizeClientId(value: String): String {
-        val hex = Regex("[0-9a-fA-F]{32}").find(value)?.value
-        if (hex != null) return hex.lowercase()
+        val candidates = Regex("[0-9a-fA-F]{32}").findAll(value).map { it.value }.toList()
+        if (candidates.isNotEmpty()) return candidates.last().lowercase()
         return value.filter { it.isLetterOrDigit() }.lowercase()
     }
 

@@ -10890,6 +10890,7 @@ fun UserCenterScreen(
         }
         val spotify = JSONObject()
         centerContext.getSharedPreferences("spotify_auth", Context.MODE_PRIVATE).all.forEach { (k, v) ->
+            if (k in listOf("verifier", "state", "started")) return@forEach
             if (v is String && v.isNotBlank()) spotify.put(k, v)
             if (v is Long) spotify.put(k, v)
             if (v is Boolean) spotify.put(k, v)
@@ -10916,12 +10917,17 @@ fun UserCenterScreen(
         }
         e.apply()
         obj.optJSONObject("spotify")?.let { sp ->
+            val localId = Spotify.clientId(centerContext)
+            val cloudId = Spotify.sanitizeClientId(sp.optString("client_id"))
+            val keepLocal = Spotify.validClientId(localId) && cloudId != localId
             val se = centerContext.getSharedPreferences("spotify_auth", Context.MODE_PRIVATE).edit()
             val it = sp.keys()
             while (it.hasNext()) {
                 val k = it.next()
+                if (k in listOf("verifier", "state", "started")) continue
+                if (keepLocal && k in listOf("client_id", "access", "refresh", "expires", "name", "premium")) continue
                 when (val v = sp.opt(k)) {
-                    is String -> se.putString(k, v)
+                    is String -> se.putString(k, if (k == "client_id") cloudId else v)
                     is Number -> se.putLong(k, v.toLong())
                     is Boolean -> se.putBoolean(k, v)
                 }
@@ -16450,10 +16456,30 @@ private fun SpotifyGuideDialog(
                     Spacer(Modifier.height(16.dp))
                     OutlinedTextField(
                         value = clientId,
-                        onValueChange = { clientId = Spotify.sanitizeClientId(it) },
+                        onValueChange = { raw ->
+                            val previous = clientId
+                            val pasted = when {
+                                previous.isNotBlank() && raw.length > previous.length &&
+                                    raw.startsWith(previous) -> raw.removePrefix(previous)
+                                previous.isNotBlank() && raw.length > previous.length &&
+                                    raw.endsWith(previous) -> raw.removeSuffix(previous)
+                                else -> raw
+                            }
+                            clientId = Spotify.sanitizeClientId(pasted)
+                        },
                         label = { Text("Client ID") },
                         placeholder = { Text("32 位字母数字") },
                         singleLine = true,
+                        trailingIcon = if (clientId.isNotEmpty()) {
+                            {
+                                Text(
+                                    "清空", color = VinylOrange, fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { clientId = "" }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        } else null,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp)
                     )

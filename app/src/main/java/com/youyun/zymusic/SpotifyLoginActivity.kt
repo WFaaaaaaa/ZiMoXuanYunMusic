@@ -91,8 +91,7 @@ class SpotifyLoginActivity : ComponentActivity() {
                 "(function(){return document.body?document.body.innerText:''})()"
             ) { text ->
                 if (!done && text != null &&
-                    (text.contains("client_id: Invalid", ignoreCase = true) ||
-                        text.contains("INVALID_CLIENT", ignoreCase = true))
+                    text.contains("client_id: Invalid", ignoreCase = true)
                 ) {
                     done = true
                     AppLog.event(AppLog.LOGIN, "spotify_invalid_client")
