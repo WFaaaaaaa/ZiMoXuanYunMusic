@@ -2148,7 +2148,7 @@ class PlayerEngine {
                     }
                 }
                 val p = player
-                if (!dlnaActive && p != null && webSource.isBlank()) {
+                if (!dlnaActive && p != null && webSource.isBlank() && started) {
                     runCatching {
                         positionMs = p.currentPosition
                         durationMs = p.duration.coerceAtLeast(0)
@@ -2628,6 +2628,7 @@ class PlayerEngine {
                 }
             } else {
                 logPauseSource("failure_fallback_exhausted")
+                runCatching { player?.pause() }
                 wantPlaying = false
             attemptWantPlaying = false
                 playing = false
@@ -2711,13 +2712,22 @@ class PlayerEngine {
         inFlightPlayKey = playKey
         inFlightAttempt = attempt
         if (wantPlaying) {
+            runCatching { player?.pause() }
+            if (webSource.isNotBlank() && item.source !in listOf("apple", "youtube", "spotify")) {
+                WebPlayer.stop()
+                webSource = ""
+            }
+            playing = false
+            started = false
             index = i
             currentTitle = item.title
             currentArtist = item.artist
             currentCover = item.coverUrl
             currentAlbum = item.album
+            currentNeteaseId = item.neteaseId
+            currentQqMid = item.qqMid
             positionMs = resumePositionMs.coerceAtLeast(0)
-            if (resumePositionMs <= 0) durationMs = item.durationMs.coerceAtLeast(0)
+            durationMs = item.durationMs.coerceAtLeast(0)
             lastPublishedKey = ""
             updateMediaService(buffering = true)
         }
@@ -2782,6 +2792,7 @@ class PlayerEngine {
                     return@launch
                 }
                 logPauseSource("failure_no_url")
+                runCatching { player?.pause() }
                 started = false
                 wantPlaying = false
             attemptWantPlaying = false
