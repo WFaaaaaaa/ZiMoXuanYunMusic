@@ -24317,23 +24317,25 @@ fun NowPlayingScreen(
                                 Spacer(Modifier.height(22.dp))
                                 Text("倍速", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
                                 Spacer(Modifier.height(12.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { speed ->
-                                        val selected = engine.playbackSpeed == speed
-                                        Surface(
-                                            color = if (selected) VinylOrange else Color.White.copy(alpha = 0.07f),
-                                            shape = CircleShape,
-                                            modifier = Modifier.weight(1f).clickable { engine.updatePlaybackSpeed(speed) }
-                                        ) {
-                                            Text(
-                                                formatPlaybackSpeed(speed),
-                                                color = if (selected) Color.White else Color.White.copy(alpha = 0.88f),
-                                                fontSize = 13.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                                textAlign = TextAlign.Center,
-                                                modifier = Modifier.padding(vertical = 13.dp)
-                                            )
-                                        }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(formatPlaybackSpeed(engine.playbackSpeed), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.weight(1f))
+                                    Text("0.5x – 2.0x", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp)
+                                }
+                                Slider(
+                                    value = engine.playbackSpeed,
+                                    onValueChange = { engine.updatePlaybackSpeed((kotlin.math.round(it * 10f) / 10f).coerceIn(0.5f, 2f)) },
+                                    valueRange = 0.5f..2f,
+                                    steps = 14,
+                                    colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange, inactiveTrackColor = Color.White.copy(alpha = 0.18f), activeTickColor = Color.White.copy(alpha = 0.6f), inactiveTickColor = Color.White.copy(alpha = 0.35f))
+                                )
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    Text("0.5x", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp)
+                                    Spacer(Modifier.weight(1f))
+                                    Text("1.0x", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp)
+                                    Spacer(Modifier.weight(1f))
+                                    Text("2.0x", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp)
+                                }
                                     }
                                 }
                                 Spacer(Modifier.height(28.dp))
@@ -24685,23 +24687,25 @@ fun NowPlayingScreen(
                             }
                         }
                         Spacer(Modifier.height(16.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { speed ->
-                                val selected = engine.playbackSpeed == speed
-                                Surface(
-                                    color = if (selected) lerp(coverPalette.vibrant, Color.White, 0.52f) else ChipBg,
-                                    shape = CircleShape,
-                                    modifier = Modifier.weight(1f).clickable { engine.updatePlaybackSpeed(speed) }
-                                ) {
-                                    Text(
-                                        formatPlaybackSpeed(speed),
-                                        color = if (selected) lerp(coverPalette.vibrant, Color.Black, 0.78f) else Ink,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(vertical = 13.dp)
-                                    )
-                                }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(formatPlaybackSpeed(engine.playbackSpeed), color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text("0.5x – 2.0x", color = Muted, fontSize = 12.sp)
+                        }
+                        Slider(
+                            value = engine.playbackSpeed,
+                            onValueChange = { engine.updatePlaybackSpeed((kotlin.math.round(it * 10f) / 10f).coerceIn(0.5f, 2f)) },
+                            valueRange = 0.5f..2f,
+                            steps = 14,
+                            colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange, inactiveTrackColor = ChipBg, activeTickColor = Color.White.copy(alpha = 0.7f), inactiveTickColor = Muted.copy(alpha = 0.4f))
+                        )
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Text("0.5x", color = Muted, fontSize = 11.sp)
+                            Spacer(Modifier.weight(1f))
+                            Text("1.0x", color = Muted, fontSize = 11.sp)
+                            Spacer(Modifier.weight(1f))
+                            Text("2.0x", color = Muted, fontSize = 11.sp)
+                        }
                             }
                         }
                         Spacer(Modifier.height(26.dp))
