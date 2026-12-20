@@ -11293,6 +11293,29 @@ fun UserCenterScreen(
     var codeInput by remember { mutableStateOf("") }
     var passInput by remember { mutableStateOf("") }
     var proInput by remember { mutableStateOf("") }
+    var proInfo by remember { mutableStateOf<JSONObject?>(null) }
+    var proShare by remember { mutableStateOf<JSONObject?>(null) }
+    fun loadPro() {
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { zyApiJson("user/pro/status", zyToken) } }
+                .onSuccess { proInfo = it.optJSONObject("pro"); proShare = it.optJSONObject("share"); it.optJSONObject("user")?.let { u -> onUserUpdated(u) } }
+        }
+    }
+    fun proAction(action: String, body: JSONObject = JSONObject(), okMsg: String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { zyApiJson(action, zyToken, body) } }
+                .onSuccess { json ->
+                    proInfo = json.optJSONObject("pro") ?: proInfo
+                    proShare = json.optJSONObject("share") ?: proShare
+                    json.optJSONObject("user")?.let { onUserUpdated(it) }
+                    onToast(json.optString("msg").ifBlank { okMsg })
+                }
+                .onFailure { onToast(it.message ?: "操作失败") }
+            busy = false
+        }
+    }
     var syncMode by remember { mutableStateOf("") }
     var syncProgress by remember { mutableStateOf(0f) }
     var syncItems by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -11748,17 +11771,121 @@ fun UserCenterScreen(
         }
     }
     if (dialog == "pro") {
-        ZyAlertDialog(
-            icon = Icons.Filled.Star, title = "Pro权益", confirmText = if (zyPro) "已激活" else "激活", dismissText = "取消",
-            confirmEnabled = !busy && !zyPro && proInput.isNotBlank(),
-            onDismissRequest = { dialog = "" },
-            onConfirm = { submit("user/pro/activate", JSONObject().put("code", proInput.trim()), "Pro权益已激活") }
-        ) {
-            Column {
-                Text(if (zyPro) "当前账号已是 Pro用户。" else "输入激活码激活 Pro权益。", color = Muted, fontSize = 14.sp)
-                if (!zyPro) {
+        val gold = Color(0xFFB98A2F)
+        val cream = if (IsDarkTheme) Color(0xFF2A2418) else Color(0xFFFBF6EA)
+        val proUntil = proInfo?.optString("pro_until").orEmpty()
+        val daysLeft = proInfo?.optInt("pro_days_left") ?: 0
+        val trialUsed = proInfo?.optBoolean("trial_used") ?: false
+        val isRecipient = proShare?.optBoolean("is_recipient") ?: false
+        val shareUrl = proShare?.optString("share_url").orEmpty()
+        val friend = proShare?.optJSONObject("friend")
+        val clipboard = LocalClipboardManager.current
+        ZyDialog(onDismissRequest = { dialog = "" }) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+                Column(
+                    modifier = Modifier.heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(22.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(46.dp).clip(CircleShape).background(cream)
+                                .border(1.dp, gold.copy(alpha = 0.35f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.Star, contentDescription = null, tint = gold, modifier = Modifier.size(24.dp))
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Pro 权益", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                when {
+                                    proInfo?.optBoolean("pro_permanent") == true -> "永久有效"
+                                    zyPro && proUntil.isNotBlank() -> "到期 " + proUntil.take(10) + " · 还剩 " + daysLeft + " 天"
+                                    zyPro -> "已开通"
+                                    else -> "尚未开通"
+                                },
+                                color = Muted, fontSize = 13.sp
+                            )
+                        }
+                        IconButton(onClick = { dialog = "" }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Surface(color = cream, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            listOf(
+                                "黑胶与 iPod 播放主题",
+                                "歌单 3D Coverflow",
+                                "抖音链接导入完整音频",
+                                "尝鲜测试抢先体验",
+                                "排行榜优雅橙金标识",
+                                "与一位好友共享 Pro"
+                            ).forEach { feature ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = gold, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(feature, color = Ink, fontSize = 14.sp)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    OutlinedTextField(
+                        value = proInput, onValueChange = { proInput = it.trim().uppercase() },
+                        singleLine = true, label = { Text("激活码") }, modifier = Modifier.fillMaxWidth()
+                    )
                     Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(value = proInput, onValueChange = { proInput = it.trim().uppercase() }, singleLine = true, label = { Text("激活码") }, modifier = Modifier.fillMaxWidth())
+                    ZyDialogButton(
+                        if (zyPro) "续期激活" else "激活 Pro", primary = true,
+                        modifier = Modifier.fillMaxWidth(), enabled = !busy && proInput.isNotBlank()
+                    ) {
+                        proAction("user/pro/activate", JSONObject().put("code", proInput.trim()), "Pro 已激活")
+                        proInput = ""
+                    }
+                    if (!trialUsed) {
+                        Spacer(Modifier.height(10.dp))
+                        ZyDialogButton("免费试用 7 天", primary = false, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                            proAction("user/pro/trial", JSONObject(), "已领取 7 天试用")
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Text("与好友共享", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        when {
+                            friend != null -> "已共享给 " + friend.optString("name").ifBlank { "好友" } + "，对方共享你的 Pro 时长。"
+                            isRecipient -> "你正在使用好友共享的 Pro，被共享的 Pro 不能再共享。"
+                            zyPro -> "生成链接发给好友，好友点开接受后共享你的 Pro 时长。每人只能一位共享好友。"
+                            else -> "开通 Pro 后，可与一位好友共享你的 Pro 时长。"
+                        },
+                        color = Muted, fontSize = 13.sp, lineHeight = 20.sp
+                    )
+                    if (friend != null) {
+                        Spacer(Modifier.height(12.dp))
+                        ZyDialogButton("解绑共享好友", primary = false, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                            proAction("user/pro/share/unbind", JSONObject(), "已解绑")
+                        }
+                    } else if (!isRecipient && zyPro) {
+                        if (shareUrl.isNotBlank()) {
+                            Spacer(Modifier.height(12.dp))
+                            Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    shareUrl, color = Muted, fontSize = 12.sp, maxLines = 2,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            ZyDialogButton("复制共享链接", primary = true, modifier = Modifier.fillMaxWidth()) {
+                                clipboard.setText(AnnotatedString(shareUrl))
+                                onToast("共享链接已复制")
+                            }
+                        } else {
+                            Spacer(Modifier.height(12.dp))
+                            ZyDialogButton("生成共享链接", primary = false, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                                proAction("user/pro/share/create", JSONObject(), "共享链接已生成")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -11844,7 +11971,7 @@ fun UserCenterScreen(
                 Column {
                     listOf(
                         Triple(Icons.Outlined.Extension, "数据同步" to "上传至云端 / 获取到本地", { dialog = "syncChoice" }),
-                        Triple(Icons.Filled.Star, "Pro权益" to if (zyPro) "Pro用户已激活" else "输入激活码激活", { proInput = ""; dialog = "pro" }),
+                        Triple(Icons.Filled.Star, "Pro权益" to if (zyPro) "Pro用户已激活" else "输入激活码激活", { proInput = ""; dialog = "pro"; loadPro() }),
                         Triple(Icons.Filled.Radar, "尝鲜测试" to if (zyPro) "Pro 专属 · 抢先体验新版本" else "Pro 专属权益", { onOpenBeta() })
                     ).forEachIndexed { index, (icon, texts, action) ->
                         Row(
