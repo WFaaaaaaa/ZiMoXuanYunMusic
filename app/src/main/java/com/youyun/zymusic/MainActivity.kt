@@ -13979,7 +13979,17 @@ private fun PluginsSettingsContent(
                 Spacer(Modifier.height(4.dp))
                 SectionTitle("预置仓库")
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth()
+                        .layout { measurable, constraints ->
+                            val extra = 36.dp.roundToPx()
+                            val placeable = measurable.measure(
+                                constraints.copy(maxWidth = constraints.maxWidth + extra)
+                            )
+                            layout(constraints.maxWidth, placeable.height) {
+                                placeable.place(-18.dp.roundToPx(), 0)
+                            }
+                        }
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     presetPluginRepos.forEach { preset ->
