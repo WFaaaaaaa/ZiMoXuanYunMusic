@@ -2758,7 +2758,7 @@ class PlayerEngine {
         pendingBiliUrl = null
         val platform = when {
             item.qqMid.isNotBlank() -> "qq"
-            item.source in listOf("kugou", "kugou_concept", "kuwo", "soda", "bilibili", "bodian", "migu", "qianqian") -> item.source
+            item.source in listOf("kugou", "kugou_concept", "kuwo", "soda", "bilibili", "bodian", "migu", "qianqian", "douyin") -> item.source
             else -> "netease"
         }
         val songId = when { platform == "qq" -> item.qqMid; platform == "netease" -> item.neteaseId.toString(); else -> item.extraId }
@@ -2836,7 +2836,8 @@ class PlayerEngine {
                 }
                 return url
             }
-            val resolved = withContext(Dispatchers.IO) { onNeedUrl?.invoke(item.neteaseId!!) }
+            val neteaseId = item.neteaseId ?: run { officialError = "缺少歌曲标识"; return null }
+            val resolved = withContext(Dispatchers.IO) { onNeedUrl?.invoke(neteaseId) }
             val url = resolved?.first
             if (url.isNullOrBlank() || resolved?.second == "trial") {
                 officialError = "网易云当前只能试听，已切换内置音源"
