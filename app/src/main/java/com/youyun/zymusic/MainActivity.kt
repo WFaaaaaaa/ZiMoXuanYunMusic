@@ -2261,8 +2261,19 @@ class PlayerEngine {
                 .putExtra("buffering", buffering)
                 .putExtra("position", positionMs)
                 .putExtra("duration", durationMs)
+                .putExtra("keepAlive", keepAlive)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
         }
+    }
+    fun applyKeepAlive() {
+        runCatching {
+            player?.setWakeMode(
+                if (keepAlive) androidx.media3.common.C.WAKE_MODE_NETWORK
+                else androidx.media3.common.C.WAKE_MODE_LOCAL
+            )
+        }
+        lastPublishedKey = ""
+        updateMediaService()
     }
     var onError: ((String) -> Unit)? = null
     var onTrackStarted: ((QueueItem) -> Unit)? = null
@@ -3379,6 +3390,10 @@ class PlayerEngine {
                         .setPrioritizeTimeOverSizeThresholds(true)
                         .build()
                 )
+                .setWakeMode(
+                    if (keepAlive) androidx.media3.common.C.WAKE_MODE_NETWORK
+                    else androidx.media3.common.C.WAKE_MODE_LOCAL
+                )
                 .setAudioAttributes(
                     androidx.media3.common.AudioAttributes.Builder()
                         .setUsage(androidx.media3.common.C.USAGE_MEDIA)
@@ -3781,6 +3796,33 @@ class PlaybackService : Service() {
     private var statePositionMs = 0L
     private var stateElapsedMs = 0L
     private var durationMs = 0L
+    private var keepAlive = false
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+
+    private fun updateKeepAliveLocks() {
+        val want = keepAlive && (playing || buffering)
+        runCatching {
+            if (want) {
+                if (wakeLock?.isHeld != true) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZYMusic:playback")
+                        .apply { setReferenceCounted(false); acquire(6 * 60 * 60 * 1000L) }
+                }
+                if (wifiLock?.isHeld != true) {
+                    val wm = applicationContext.getSystemService(Context.WIFI_SERVICE)
+                        as android.net.wifi.WifiManager
+                    @Suppress("DEPRECATION")
+                    wifiLock = wm.createWifiLock(
+                        android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ZYMusic:playback"
+                    ).apply { setReferenceCounted(false); acquire() }
+                }
+            } else {
+                if (wakeLock?.isHeld == true) wakeLock?.release()
+                if (wifiLock?.isHeld == true) wifiLock?.release()
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -3827,6 +3869,8 @@ class PlaybackService : Service() {
                 buffering = intent?.getBooleanExtra("buffering", false) ?: false
                 positionMs = intent?.getLongExtra("position", positionMs) ?: positionMs
                 durationMs = intent?.getLongExtra("duration", durationMs) ?: durationMs
+                keepAlive = intent?.getBooleanExtra("keepAlive", keepAlive) ?: keepAlive
+                keepAlive = getSharedPreferences("zymusic", Context.MODE_PRIVATE).getBoolean("keep_alive", keepAlive)
                 if (newCover != coverUrl) {
                     coverUrl = newCover
                     coverBitmap = ImageCache.cached(newCover)
@@ -3842,8 +3886,18 @@ class PlaybackService : Service() {
                 }
             }
         }
+        updateKeepAliveLocks()
         publish()
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val alive = getSharedPreferences("zymusic", Context.MODE_PRIVATE).getBoolean("keep_alive", false)
+        if (!alive || !playing) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun publishMetadataOnly() {
@@ -3980,6 +4034,8 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
@@ -4612,6 +4668,7 @@ fun ZYMusicApp() {
     LaunchedEffect(resumeAfterInterrupt, keepAlive, simultaneousPlay, pauseOnHeadsetDisconnect) {
         engine.resumeAfterInterrupt = resumeAfterInterrupt
         engine.keepAlive = keepAlive
+        engine.applyKeepAlive()
         engine.simultaneousPlay = simultaneousPlay
         engine.pauseOnHeadsetDisconnect = pauseOnHeadsetDisconnect
     }
@@ -15737,9 +15794,33 @@ private fun PlaybackSettingsContent(
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
             SettingsSwitchLine("后台保活", keepAlive) { value ->
                 onChange("keepAlive", value)
-                if (value && Build.VERSION.SDK_INT >= 33) {
-                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                if (value) {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    if (!batteryWhitelisted) {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:" + context.packageName)
+                                )
+                            )
+                        }.onFailure {
+                            runCatching {
+                                context.startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
+                        }
+                    }
                 }
+            }
+            if (keepAlive) {
+                Text(
+                    if (batteryWhitelisted) "保活已生效：前台播放服务、唤醒锁与电池白名单已联动"
+                    else "保活需电池白名单，点下方卡片或重新开关保活申请",
+                    color = Muted, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                )
             }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
             SettingsSwitchLine("允许与其他应用同时播放", simultaneousPlay) { onChange("simultaneous", it) }
