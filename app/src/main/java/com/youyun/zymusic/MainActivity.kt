@@ -2625,10 +2625,10 @@ class PlayerEngine {
         shuffleMode: Boolean,
         repeatMode: Boolean
     ) {
-        if (items.isEmpty() || startIndex !in items.indices) return
+        if (items.isEmpty()) return
         queue = items
-        index = startIndex
-        val item = items[startIndex]
+        index = startIndex.coerceIn(items.indices)
+        val item = items[index]
         currentTitle = item.title
         currentArtist = item.artist
         currentCover = item.coverUrl
@@ -2642,6 +2642,17 @@ class PlayerEngine {
         repeatOne = repeatMode
         playing = false
         started = false
+    }
+
+    private fun clearOldPlayer() {
+        val old = player
+        player = null
+        startedAttempt = -1
+        currentPlayUrl = ""
+        qualityLabel = ""
+        runCatching { old?.stop() }
+        runCatching { old?.clearMediaItems() }
+        runCatching { old?.release() }
     }
 
     private fun beginAttempt(item: QueueItem? = null, resumePositionMs: Long = 0L,
@@ -2661,6 +2672,8 @@ class PlayerEngine {
         pendingError = null
         failureReported = false
         started = false
+        qualityLabel = ""
+        currentPlayUrl = ""
         return attempt
     }
 
@@ -2671,7 +2684,7 @@ class PlayerEngine {
             if (attempt == attemptId && !started && !failureReported) {
                 val actuallyPlaying = runCatching {
                     val p = player
-                    p != null && (p.isPlaying || (wantPlaying && p.playWhenReady &&
+                    startedAttempt == attempt && p != null && (p.isPlaying || (wantPlaying && p.playWhenReady &&
                         p.playbackState == Player.STATE_READY))
                 }.getOrDefault(false)
                 val readyButPaused = runCatching {
@@ -2763,7 +2776,7 @@ class PlayerEngine {
     private fun handlePlaybackFailure(attempt: Int) {
         if (attempt != attemptId || started || failureReported || fallbackInProgress) return
         val livePlayer = player
-        if (livePlayer != null && (livePlayer.isPlaying ||
+        if (startedAttempt == attempt && livePlayer != null && (livePlayer.isPlaying ||
                 (wantPlaying && livePlayer.playWhenReady && livePlayer.playbackState == Player.STATE_READY))
         ) {
             started = true
@@ -2872,7 +2885,8 @@ class PlayerEngine {
             item.extraId, item.localUri?.toString().orEmpty(), item.title, item.artist).joinToString("|")
         val nowMs = System.currentTimeMillis()
         val livePlayer = player
-        val currentReady = i == index && playKey == lastPlayKey && livePlayer != null &&
+        val currentReady = i == index && playKey == lastPlayKey && startedAttempt == attemptId &&
+            attemptItem?.let { queueKeyOf(it) == playKey } == true && livePlayer != null &&
             (livePlayer.playbackState == Player.STATE_READY || livePlayer.playbackState == Player.STATE_BUFFERING) &&
             (livePlayer.isPlaying || livePlayer.playWhenReady || wantPlaying || started)
         if (resumePositionMs <= 0L && currentReady) {
@@ -2928,6 +2942,7 @@ class PlayerEngine {
         playJob?.cancel()
         fallbackJob?.cancel()
         fallbackInProgress = false
+        clearOldPlayer()
         val attempt = beginAttempt(item, resumePositionMs, wantPlaying)
         attemptPlayKey = playKey
         inFlightPlayKey = playKey
@@ -2998,20 +3013,6 @@ class PlayerEngine {
             if (attempt != attemptId) return@launch
             if (inFlightAttempt == attempt) { inFlightPlayKey = ""; inFlightAttempt = -1 }
             if (source == null) {
-                val live = player
-                val actuallyPlaying = runCatching {
-                    live != null && (live.isPlaying ||
-                        (live.playbackState == Player.STATE_READY && (live.playWhenReady || started)))
-                }.getOrDefault(false)
-                if (actuallyPlaying) {
-                    started = true
-                    wantPlaying = true
-                    playing = true
-                    if (startedAttempt >= 0) attemptId = startedAttempt
-                    AppLog.event(AppLog.PLAY, "play_failure_suppressed", "title" to item.title,
-                        "reason" to "already_playing")
-                    return@launch
-                }
                 logPauseSource("failure_no_url")
                 runCatching { player?.pause() }
                 started = false
@@ -3408,7 +3409,7 @@ class PlayerEngine {
             var preparedHandled = false
             mp.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
-                    if (attempt != attemptId) return
+                    if (attempt != attemptId || player !== mp) return
                     if (state == Player.STATE_READY && !preparedHandled) {
                         preparedHandled = true
                         durationMs = mp.duration.coerceAtLeast(0)
@@ -3481,7 +3482,7 @@ class PlayerEngine {
                     }
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (attempt != attemptId) return
+                    if (attempt != attemptId || player !== mp) return
                     AppLog.event(AppLog.PLAY, "playback_is_playing_changed",
                         "title" to currentTitle, "attempt" to attempt,
                         "isPlaying" to isPlaying, "playWhenReady" to mp.playWhenReady,
@@ -3495,7 +3496,7 @@ class PlayerEngine {
                     }
                 }
                 override fun onPlayerError(error: PlaybackException) {
-                    if (attempt != attemptId) return
+                    if (attempt != attemptId || player !== mp) return
                     AppLog.error(AppLog.PLAY, "player_error", error,
                         "title" to currentTitle, "qualityLabel" to qualityLabel,
                         "errorCode" to error.errorCode, "errorCodeName" to error.errorCodeName,
@@ -3651,9 +3652,16 @@ class PlayerEngine {
             updateMediaService()
             return
         }
-        val p = player
-        if (p == null) {
-            if (index in queue.indices) playAt(index, positionMs)
+        val p = player ?: run {
+            if (index in queue.indices) playAt(index, positionMs, forcePlay = true)
+            return
+        }
+        val currentItem = queue.getOrNull(index)
+        val playerMatchesCurrent = currentItem != null && startedAttempt == attemptId &&
+            attemptItem?.let { queueKeyOf(it) == queueKeyOf(currentItem) } == true &&
+            runCatching { p.currentMediaItem != null }.getOrDefault(false)
+        if (!playerMatchesCurrent) {
+            if (index in queue.indices) playAt(index, positionMs, forcePlay = true)
             return
         }
         fadeJob?.cancel()
@@ -5055,6 +5063,10 @@ fun ZYMusicApp() {
         engine.updateEqMode(eqMode)
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "standard" else quality) }
         engine.onNeedQqUrl = { mid, mediaMid -> QqMusic.fetchSongUrl(mid, mediaMid, qqCookie.ifBlank { null }, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "qq96" else qqQuality) }
+        if (playSource == "plugin" && LxPluginStore.list(context).isEmpty()) {
+            playSource = "official"
+            prefs.edit().putString("play_source", "official").remove("playback_quality_label").apply()
+        }
         engine.playSource = playSource
         engine.onNeedPluginUrl = { item ->
             val platform = when {
@@ -5119,7 +5131,8 @@ fun ZYMusicApp() {
                 startIndex = prefs.getInt("playback_index", 0),
                 position = prefs.getLong("playback_position", 0L),
                 duration = prefs.getLong("playback_duration", 0L),
-                quality = prefs.getString("playback_quality_label", "") ?: "",
+                quality = (prefs.getString("playback_quality_label", "") ?: "")
+                    .takeUnless { it.contains("插件") && LxPluginStore.list(context).isEmpty() }.orEmpty(),
                 shuffleMode = prefs.getBoolean("playback_shuffle", false),
                 repeatMode = prefs.getBoolean("playback_repeat_one", false)
             )
@@ -5695,6 +5708,7 @@ fun ZYMusicApp() {
                             val changed = playSource != source
                             playSource = source
                             engine.playSource = source
+                            if (source == "official" && engine.qualityLabel.contains("插件")) engine.qualityLabel = 
                             prefs.edit().putString("play_source", source).apply()
                             val cur = engine.queue.getOrNull(engine.index)
                             if (changed && engine.playing && cur != null && cur.localUri == null && cur.source !in listOf("local", "apple", "youtube", "spotify")) engine.playAt(engine.index, engine.positionMs)
@@ -6156,6 +6170,7 @@ fun ZYMusicApp() {
                             onPlaySourceChange = { source ->
                                 playSource = source
                                 engine.playSource = source
+                                if (source == "official" && engine.qualityLabel.contains("插件")) engine.qualityLabel = 
                                 prefs.edit().putString("play_source", source).apply()
                             },
                             neteaseLoggedIn = cookie.isNotBlank(),
@@ -6418,6 +6433,7 @@ fun ZYMusicApp() {
                             val changed = playSource != source
                             playSource = source
                             engine.playSource = source
+                            if (source == "official" && engine.qualityLabel.contains("插件")) engine.qualityLabel = 
                             prefs.edit().putString("play_source", source).apply()
                             val cur = engine.queue.getOrNull(engine.index)
                             if (changed && engine.playing && cur != null && cur.localUri == null && cur.source !in listOf("local", "apple", "youtube", "spotify")) engine.playAt(engine.index, engine.positionMs)
@@ -14436,7 +14452,8 @@ fun SettingsScreen(
                         onToast = onToast,
                         addSignal = pluginAddSignal,
                         repoOpen = pluginRepoOpen,
-                        onRepoOpenChange = { pluginRepoOpen = it }
+                        onRepoOpenChange = { pluginRepoOpen = it },
+                        onPluginsEmptied = { if (playSource == "plugin") onPlaySourceChange("official") }
                     )
                 }
                 if (page == "source") {
@@ -14721,7 +14738,8 @@ private fun PluginsSettingsContent(
     onToast: (String) -> Unit,
     addSignal: Int = 0,
     repoOpen: Boolean = false,
-    onRepoOpenChange: (Boolean) -> Unit = {}
+    onRepoOpenChange: (Boolean) -> Unit = {},
+    onPluginsEmptied: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -15151,6 +15169,13 @@ private fun PluginsSettingsContent(
                         Surface(color = Color(0xFFFDECEC), shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable {
                             LxPluginStore.delete(context, plugin.id)
                             refresh()
+                            if (LxPluginStore.list(context).isEmpty()) {
+                                context.getSharedPreferences("zymusic", Context.MODE_PRIVATE).edit()
+                                    .putString("play_source", "official")
+                                    .remove("playback_quality_label")
+                                    .apply()
+                                onPluginsEmptied()
+                            }
                             onToast("已删除插件：${plugin.name}")
                         }) {
                             Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
