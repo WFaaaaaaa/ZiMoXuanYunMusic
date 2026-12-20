@@ -29,7 +29,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private const val CLICK_CONFIRM_TIMEOUT_MS = 8_000L
 private const val CLICK_CONFIRM_EARLY_MS = 2000L
@@ -42,6 +44,31 @@ private const val PRESENTATION_REDUCED_MOTION = 1 shl 3
 private const val PRESENTATION_PLAYING = 1 shl 4
 private const val PRESENTATION_DEFER_BACKGROUND_SLIDE = 1 shl 5
 private const val PRESENTATION_ACTIVE_RANGE = 1 shl 6
+
+
+/**
+ * Per-row lyric presentation transform, modelled on stylised lyric themes:
+ * rows are staggered sideways in a repeating pattern, tilted, slid in from
+ * alternating sides, swayed and arc-shifted by their distance from focus,
+ * pitched/yawed in 3D, and the focused row is scaled up as a hero line.
+ * A null transform (classic style) leaves every row untouched.
+ */
+public data class LyricStyleTransform(
+    val staggerPattern: List<Float> = listOf(0f),
+    val tiltPatternDeg: List<Float> = listOf(0f),
+    val entrySlideDp: Float = 0f,
+    val swayDp: Float = 0f,
+    val arcShiftDp: Float = 0f,
+    val floatDp: Float = 0f,
+    val cameraTiltXDeg: Float = 0f,
+    val cameraTiltYDeg: Float = 0f,
+    val heroScale: Float = 1f,
+    val depthShrink: Float = 0f,
+    val watermarkAlpha: Float = 0f,
+    val glitchDp: Float = 0f,
+    val verticalStrip: Boolean = false,
+    val constellation: Boolean = false,
+)
 
 /**
  * Native Android lyrics surface. A host supplies a parsed song and its media clock, and owns
@@ -317,6 +344,9 @@ open class NativeLyricsView @JvmOverloads constructor(
     private var distanceBlurEnabled = true
     private var distanceBlurOffsetPx = 0
     private var lyricFontWeight = 0
+    private var styleTransform: LyricStyleTransform? = null
+    private val watermarkPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ornamentPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var typefaceRevision = 0
     private var focusCenter: Float? = null
     private var topInsetPx: Int? = null
@@ -534,6 +564,144 @@ open class NativeLyricsView @JvmOverloads constructor(
         if (lightweightMode == enabled) return
         lightweightMode = enabled
         if (document != null) updateFrame(keepBrowse = true)
+    }
+
+    /** Applies a stylised per-row presentation transform; null restores classic rows. */
+    fun setStyleTransform(value: LyricStyleTransform?) {
+        if (styleTransform == value) return
+        styleTransform = value
+        if (value == null) {
+            for (i in 0 until childCount) resetRowTransform(getChildAt(i))
+        }
+        invalidate()
+        if (document != null) updateFrame(keepBrowse = true)
+    }
+
+    private fun resetRowTransform(child: View) {
+        child.translationX = 0f
+        child.rotation = 0f
+        child.rotationX = 0f
+        child.rotationY = 0f
+        child.scaleX = 1f
+        child.scaleY = 1f
+    }
+
+    private fun applyStyleTransform(child: View, row: Row, now: Long) {
+        val spec = styleTransform
+        val line = row.line
+        if (spec == null || line == null || width == 0) {
+            if (spec == null) resetRowTransform(child)
+            return
+        }
+        val current = snapshot
+        val focus = current?.let { overlapFocusFloor ?: it.scrollToIndex } ?: line
+        val highlighted = current != null && line in current.highlightedLineIndices
+        val distance = abs(line - focus)
+        val emphasis = when {
+            highlighted || distance == 0 -> 1f
+            distance == 1 -> 0.45f
+            distance == 2 -> 0.22f
+            else -> 0.10f
+        }
+        val unfocused = 1f - emphasis
+        val density = resources.displayMetrics.density
+        val staggerRatio = spec.staggerPattern[((line % spec.staggerPattern.size) + spec.staggerPattern.size) % spec.staggerPattern.size]
+        val staggerX = (staggerRatio - 0.25f) * width * 0.30f
+        val entryX = unfocused * spec.entrySlideDp * density * (if (line % 2 == 0) 1f else -1f)
+        val timeSec = now / 1000f
+        val swayX = if (playing && spec.swayDp > 0f) {
+            sin(timeSec * 1.35f + line * 0.58f) * spec.swayDp * density * (0.35f + 0.65f * emphasis)
+        } else 0f
+        val focusY = (focusCenter ?: height * 0.42f).coerceIn(0f, height.toFloat())
+        val normY = if (height > 0) {
+            ((child.top + child.translationY + child.height * 0.5f - focusY) / height).coerceIn(-1.2f, 1.2f)
+        } else 0f
+        val arcX = -abs(normY) * spec.arcShiftDp * density * unfocused
+        val glitchX = if (spec.glitchDp > 0f && emphasis > 0.4f && playing &&
+            (now / 90L + line) % 17L == 0L
+        ) spec.glitchDp * density * (if (line % 2 == 0) 1f else -1f) else 0f
+        child.translationX = staggerX + entryX + swayX + arcX + glitchX
+        if (playing && spec.floatDp > 0f) {
+            child.translationY += cos(timeSec * 1.6f + line * 0.9f) * spec.floatDp * density
+        }
+        child.pivotX = child.width * (0.20f + 0.60f * staggerRatio)
+        child.pivotY = child.height * 0.5f
+        child.rotation = spec.tiltPatternDeg[((line % spec.tiltPatternDeg.size) + spec.tiltPatternDeg.size) % spec.tiltPatternDeg.size] * (0.45f + 0.55f * unfocused)
+        val scale = (1f + (spec.heroScale - 1f) * emphasis) * (1f - spec.depthShrink * unfocused)
+        child.scaleX = scale
+        child.scaleY = scale
+        child.cameraDistance = 1400f * density
+        child.rotationX = -normY * spec.cameraTiltXDeg * unfocused
+        child.rotationY = spec.cameraTiltYDeg * unfocused * (if (line % 2 == 0) 1f else -1f)
+    }
+
+    private fun drawStyleOrnaments(canvas: Canvas) {
+        val spec = styleTransform ?: return
+        val current = snapshot ?: return
+        val focus = overlapFocusFloor ?: current.scrollToIndex
+        val density = resources.displayMetrics.density
+        if (spec.watermarkAlpha > 0f) {
+            val text = displayLines.getOrNull(focus)?.main?.text.orEmpty()
+            if (text.isNotBlank()) {
+                watermarkPaint.color = Color.WHITE
+                watermarkPaint.alpha = (spec.watermarkAlpha * 255).toInt().coerceIn(0, 255)
+                watermarkPaint.textSize = width * 0.20f
+                watermarkPaint.isFakeBoldText = true
+                watermarkPaint.textAlign = Paint.Align.CENTER
+                val focusY = (focusCenter ?: height * 0.42f).coerceIn(0f, height.toFloat())
+                val save = canvas.save()
+                canvas.skew(-0.16f, 0f)
+                canvas.drawText(text, width * 0.58f, focusY + width * 0.07f, watermarkPaint)
+                canvas.restoreToCount(save)
+            }
+        }
+        if (spec.constellation) {
+            ornamentPaint.style = Paint.Style.STROKE
+            ornamentPaint.strokeWidth = 1.1f * density
+            ornamentPaint.color = Color.WHITE
+            var prevX = 0f
+            var prevY = 0f
+            var hasPrev = false
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                val pos = getChildAdapterPosition(child)
+                if (pos == NO_POSITION) continue
+                val line = rows.getOrNull(pos)?.line ?: continue
+                val x = (child.left + child.translationX +
+                    if (line % 2 == 0) 14f * density else width - 14f * density)
+                    .coerceIn(8f * density, width - 8f * density)
+                val y = child.top + child.translationY + child.height * 0.45f
+                if (hasPrev) {
+                    ornamentPaint.alpha = 64
+                    canvas.drawLine(prevX, prevY, x, y, ornamentPaint)
+                }
+                ornamentPaint.style = Paint.Style.FILL
+                ornamentPaint.alpha = if (line == focus) 220 else 120
+                canvas.drawCircle(x, y, (if (line == focus) 3.2f else 2f) * density, ornamentPaint)
+                ornamentPaint.style = Paint.Style.STROKE
+                prevX = x
+                prevY = y
+                hasPrev = true
+            }
+        }
+        if (spec.verticalStrip) {
+            val text = displayLines.getOrNull(focus)?.main?.text.orEmpty()
+            if (text.isNotBlank()) {
+                ornamentPaint.style = Paint.Style.FILL
+                ornamentPaint.color = Color.WHITE
+                ornamentPaint.alpha = 150
+                ornamentPaint.textSize = 15f * density
+                ornamentPaint.isFakeBoldText = false
+                ornamentPaint.textAlign = Paint.Align.CENTER
+                val focusY = (focusCenter ?: height * 0.42f).coerceIn(0f, height.toFloat())
+                val chars = text.take(14)
+                var y = focusY - chars.length * 11f * density
+                for (ch in chars) {
+                    canvas.drawText(ch.toString(), width - 22f * density, y, ornamentPaint)
+                    y += 22f * density
+                }
+            }
+        }
     }
 
     /** Protect exact phrases that fit on one row. An empty collection clears this view's list. */
@@ -936,6 +1104,7 @@ open class NativeLyricsView @JvmOverloads constructor(
             }
             holder.layoutTop = child.top
             render(holder, row, snap = false, now = now)
+            applyStyleTransform(child, row, now)
             if (abs(holder.blur - holder.blurTo) > .0001f) blurring = true
             if (holder.wrapperAlphaFrom != holder.wrapperAlphaTo &&
                 now < holder.wrapperAlphaAt + AMLL_ROW_TRANSITION_MS.toLong()) {
@@ -1524,6 +1693,7 @@ open class NativeLyricsView @JvmOverloads constructor(
     }
 
     private fun drawRowsAndDots(canvas: Canvas) {
+        drawStyleOrnaments(canvas)
         super.dispatchDraw(canvas)
         drawSelectedChecks(canvas)
         val dismissal = gapDismissal ?: return

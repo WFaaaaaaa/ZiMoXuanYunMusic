@@ -349,6 +349,7 @@ import androidx.compose.ui.unit.sp
 import io.github.zennmn.lyrickt.LyricLine as KtLyricLine
 import io.github.zennmn.lyrickt.LyricSong
 import io.github.zennmn.lyrickt.LyricToken
+import io.github.zennmn.lyrickt.LyricStyleTransform
 import io.github.zennmn.lyrickt.LyricTypography
 import io.github.zennmn.lyrickt.LyricVoice
 import io.github.zennmn.lyrickt.NativeLyricsView
@@ -6533,18 +6534,34 @@ data class LyricStyleSpec(
     val fontWeight: Int = 0,
     val distanceBlur: Boolean = true,
     val blurOffsetPx: Int = 0,
-    val lightweight: Boolean = false
+    val lightweight: Boolean = false,
+    val transform: LyricStyleTransform? = null
 )
 
 val LyricStyleSpecs = listOf(
-    LyricStyleSpec("classic", "经典锚点", "锚点滚动，逐字扫光"),
-    LyricStyleSpec("aurora", "极光", "青紫流光底，柔焦距离模糊", sizeScale = 1.04f, lineSpacingOffsetDp = 6f, fontWeight = 650, blurOffsetPx = 6),
-    LyricStyleSpec("cinema", "电影", "居中大字，上下黑边字幕感", forcedAlign = "center", sizeScale = 1.08f, translationSizeSp = 15f, lineSpacingOffsetDp = 10f, fontWeight = 600, distanceBlur = false),
-    LyricStyleSpec("poster", "海报大字", "贴边大字重，紧凑行距", forcedAlign = "left", sizeScale = 1.18f, translationSizeSp = 15f, lineSpacingOffsetDp = -4f, leftInsetDp = 18f, fontWeight = 800),
-    LyricStyleSpec("minimal", "极简", "小字宽行距，无模糊轻量显示", sizeScale = 0.88f, translationSizeSp = 14f, lineSpacingOffsetDp = 12f, leftInsetDp = 32f, rightInsetDp = 28f, fontWeight = 400, distanceBlur = false, lightweight = true),
-    LyricStyleSpec("neon", "霓虹", "深蓝紫底，左侧光带", sizeScale = 1.02f, lineSpacingOffsetDp = 4f, leftInsetDp = 30f, fontWeight = 700, blurOffsetPx = 4),
-    LyricStyleSpec("vinyl", "黑胶", "暖色底与唱片同心圆纹", lineSpacingOffsetDp = 5f, fontWeight = 600, blurOffsetPx = 2),
-    LyricStyleSpec("spatial", "空间", "居中景深，强距离模糊", forcedAlign = "center", sizeScale = 1.06f, lineSpacingOffsetDp = 14f, fontWeight = 650, blurOffsetPx = 12)
+    LyricStyleSpec("classic", "经典锚点", "锚点滚动，逐字扫光，整齐左对齐"),
+    LyricStyleSpec("aurora", "流光错位", "每行左右错位排版，微倾斜摇摆，焦点行放大", sizeScale = 1.04f, lineSpacingOffsetDp = 6f, fontWeight = 650, blurOffsetPx = 6,
+        transform = LyricStyleTransform(staggerPattern = listOf(0.04f, 0.58f, 0.24f, 0.72f), tiltPatternDeg = listOf(-2.2f, 2.6f, -1.4f, 1.8f), entrySlideDp = 18f, swayDp = 4.5f, arcShiftDp = 16f, floatDp = 2.4f, cameraTiltXDeg = 20f, cameraTiltYDeg = -8f, heroScale = 1.09f, watermarkAlpha = 0.09f)),
+    LyricStyleSpec("cinema", "电影字幕", "居中大字，行间拉开，上下黑边字幕感", forcedAlign = "center", sizeScale = 1.08f, translationSizeSp = 15f, lineSpacingOffsetDp = 10f, fontWeight = 600, distanceBlur = false,
+        transform = LyricStyleTransform(staggerPattern = listOf(0.42f, 0.08f, 0.68f, 0.28f), tiltPatternDeg = listOf(0f, -1.6f, 1.8f, 0f), entrySlideDp = 14f, swayDp = 1f, cameraTiltXDeg = 10f, heroScale = 1.08f, watermarkAlpha = 0.09f)),
+    LyricStyleSpec("poster", "海报倾斜", "贴边大字重，每行大幅错位倾斜像海报排版", forcedAlign = "left", sizeScale = 1.18f, translationSizeSp = 15f, lineSpacingOffsetDp = -4f, leftInsetDp = 18f, fontWeight = 800,
+        transform = LyricStyleTransform(staggerPattern = listOf(0.0f, 0.82f, 0.38f, 0.65f, 0.14f), tiltPatternDeg = listOf(-3.8f, 4.2f, -2.1f, 3.0f, -1.5f), entrySlideDp = 28f, swayDp = 2.4f, arcShiftDp = 10f, cameraTiltXDeg = 14f, cameraTiltYDeg = 16f, heroScale = 1.13f, watermarkAlpha = 0.10f)),
+    LyricStyleSpec("minimal", "极简留白", "小字宽行距，轻微错位，无模糊轻量显示", sizeScale = 0.88f, translationSizeSp = 14f, lineSpacingOffsetDp = 12f, leftInsetDp = 32f, rightInsetDp = 28f, fontWeight = 400, distanceBlur = false, lightweight = true,
+        transform = LyricStyleTransform(staggerPattern = listOf(0.05f, 0.30f, 0.12f), tiltPatternDeg = listOf(-0.8f, 1.0f, 0f), entrySlideDp = 8f, heroScale = 1.04f)),
+    LyricStyleSpec("neon", "霓虹故障", "错位倾斜加故障抖动，焦点行发光放大", sizeScale = 1.02f, lineSpacingOffsetDp = 4f, leftInsetDp = 30f, fontWeight = 700, blurOffsetPx = 4,
+        transform = LyricStyleTransform(staggerPattern = listOf(0.02f, 0.76f, 0.26f, 0.58f), tiltPatternDeg = listOf(-4.5f, 4.2f, -2.5f, 3.6f), entrySlideDp = 30f, cameraTiltXDeg = 14f, cameraTiltYDeg = -18f, heroScale = 1.12f, watermarkAlpha = 0.09f, glitchDp = 3f)),
+    LyricStyleSpec("vinyl", "黑胶弧形", "行随弧线偏移，暖色水印大字压底", lineSpacingOffsetDp = 5f, fontWeight = 600, blurOffsetPx = 2,
+        transform = LyricStyleTransform(staggerPattern = listOf(0.05f, 0.68f, 0.34f), tiltPatternDeg = listOf(-1.6f, 1.9f, 0f), entrySlideDp = 22f, swayDp = 2.6f, arcShiftDp = 22f, cameraTiltXDeg = 16f, cameraTiltYDeg = 5f, heroScale = 1.08f, watermarkAlpha = 0.12f)),
+    LyricStyleSpec("spatial", "空间景深", "居中景深，远行缩小倾斜，强距离模糊", forcedAlign = "center", sizeScale = 1.06f, lineSpacingOffsetDp = 14f, fontWeight = 650, blurOffsetPx = 12,
+        transform = LyricStyleTransform(staggerPattern = listOf(0.45f, 0.08f, 0.78f, 0.28f), tiltPatternDeg = listOf(0f, -2.8f, 2.8f, -1.2f), entrySlideDp = 24f, swayDp = 1.6f, cameraTiltXDeg = 24f, cameraTiltYDeg = 10f, heroScale = 1.15f, depthShrink = 0.10f, watermarkAlpha = 0.08f)),
+    LyricStyleSpec("calligraphy", "风信竖排", "右侧竖排当前歌词，行间错位轻摇", lineSpacingOffsetDp = 6f, rightInsetDp = 52f, fontWeight = 600, blurOffsetPx = 2,
+        transform = LyricStyleTransform(staggerPattern = listOf(0.03f, 0.36f, 0.12f, 0.48f), tiltPatternDeg = listOf(-1.8f, 2.2f, -1.0f, 1.5f), entrySlideDp = 16f, swayDp = 4.2f, arcShiftDp = 8f, cameraTiltXDeg = 12f, cameraTiltYDeg = 12f, heroScale = 1.09f, watermarkAlpha = 0.14f, verticalStrip = true)),
+    LyricStyleSpec("constellation", "星月连线", "行首星点连成星座，错位弧形排布", lineSpacingOffsetDp = 8f, leftInsetDp = 34f, rightInsetDp = 34f, fontWeight = 600, blurOffsetPx = 4,
+        transform = LyricStyleTransform(staggerPattern = listOf(0.14f, 0.62f, 0.34f, 0.76f), tiltPatternDeg = listOf(-2.0f, 2.4f, 0f, 1.6f), entrySlideDp = 18f, swayDp = 2.8f, arcShiftDp = 20f, cameraTiltXDeg = 18f, cameraTiltYDeg = 9f, heroScale = 1.10f, watermarkAlpha = 0.07f, constellation = true)),
+    LyricStyleSpec("pop", "青柠贴纸", "大幅错位倾斜，焦点行贴纸式放大", sizeScale = 1.05f, lineSpacingOffsetDp = 2f, fontWeight = 800, blurOffsetPx = 2,
+        transform = LyricStyleTransform(staggerPattern = listOf(0.06f, 0.78f, 0.24f, 0.64f, 0.40f), tiltPatternDeg = listOf(-4.2f, 4.8f, -3.0f, 3.6f, -2.0f), entrySlideDp = 26f, swayDp = 4.4f, floatDp = 2f, cameraTiltXDeg = 12f, cameraTiltYDeg = -10f, heroScale = 1.14f, watermarkAlpha = 0.08f)),
+    LyricStyleSpec("drift", "光年漂移", "远行向中心收拢缩小，漂移感景深", forcedAlign = "center", sizeScale = 1.02f, lineSpacingOffsetDp = 12f, fontWeight = 500, blurOffsetPx = 8,
+        transform = LyricStyleTransform(staggerPattern = listOf(0.45f, 0.20f, 0.70f, 0.35f), tiltPatternDeg = listOf(0f, -2.0f, 2.0f, -1.0f), entrySlideDp = 20f, swayDp = 2f, arcShiftDp = 26f, cameraTiltXDeg = 26f, cameraTiltYDeg = 6f, heroScale = 1.12f, depthShrink = 0.14f, watermarkAlpha = 0.08f))
 )
 
 fun lyricStyleSpec(value: String): LyricStyleSpec = LyricStyleSpecs.firstOrNull { it.value == value } ?: LyricStyleSpecs.first()
@@ -6565,7 +6582,10 @@ fun LyricStyleBackdrop(style: String) {
                 drawCircle(Color(0xFFFF8A3D).copy(alpha = 0.20f), radius = size.minDimension * 0.075f, center = c)
             }
         }
-        "spatial" -> Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.58f)))))
+        "spatial", "drift" -> Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.58f)))))
+        "calligraphy" -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF281D18).copy(alpha = 0.62f), Color(0xFF221712).copy(alpha = 0.62f)))))
+        "constellation" -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF0A0E26).copy(alpha = 0.66f), Color(0xFF0A0D22).copy(alpha = 0.66f)))))
+        "pop" -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF072B20).copy(alpha = 0.60f), Color(0xFF0A281F).copy(alpha = 0.60f)))))
     }
 }
 
@@ -6609,6 +6629,7 @@ fun LyricKtLyricsView(
                 setFontWeight(styleSpec.fontWeight)
                 setDistanceBlur(styleSpec.distanceBlur, styleSpec.blurOffsetPx)
                 setLightweightMode(styleSpec.lightweight)
+                setStyleTransform(styleSpec.transform)
                 showAnnotations(true, true)
             }
         },
@@ -6633,6 +6654,7 @@ fun LyricKtLyricsView(
             view.setFontWeight(styleSpec.fontWeight)
             view.setDistanceBlur(styleSpec.distanceBlur, styleSpec.blurOffsetPx)
             view.setLightweightMode(styleSpec.lightweight)
+            view.setStyleTransform(styleSpec.transform)
             view.showAnnotations(true, true)
             val contentKey = songKey + "|" + effectiveAlign + "|" + styleSpec.value + "|" + mainMode + "|" + lyrics.size + "|" + (lyrics.firstOrNull()?.timeMs ?: 0) + "|" + (lyrics.lastOrNull()?.timeMs ?: 0) + "|" + lyrics.sumOf { it.text.length + it.pronunciation.length }
             val previousTag = view.tag as? String
@@ -22027,11 +22049,25 @@ fun NowPlayingScreen(
                                                             verticalArrangement = Arrangement.Center,
                                                             horizontalAlignment = if (spec.forcedAlign == "center") Alignment.CenterHorizontally else Alignment.Start
                                                         ) {
-                                                            Text("上一句歌词", color = Color.White.copy(alpha = 0.42f), fontSize = 11.sp, maxLines = 1)
-                                                            Spacer(Modifier.height(5.dp))
-                                                            Text("当前歌词", color = Color.White, fontSize = (17f * spec.sizeScale).sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                                            Spacer(Modifier.height(5.dp))
-                                                            Text("下一句歌词", color = Color.White.copy(alpha = 0.42f), fontSize = 11.sp, maxLines = 1)
+                                                            val previewTransform = spec.transform
+                                                            listOf("上一句歌词" to 0, "当前歌词" to 1, "下一句歌词" to 2).forEach { (previewText, previewIndex) ->
+                                                                val previewStagger = previewTransform?.staggerPattern?.get(previewIndex % previewTransform.staggerPattern.size) ?: 0f
+                                                                val previewTilt = previewTransform?.tiltPatternDeg?.get(previewIndex % previewTransform.tiltPatternDeg.size) ?: 0f
+                                                                Text(
+                                                                    previewText,
+                                                                    color = Color.White.copy(alpha = if (previewIndex == 1) 1f else 0.42f),
+                                                                    fontSize = (if (previewIndex == 1) 17f * spec.sizeScale else 11f).sp,
+                                                                    fontWeight = if (previewIndex == 1) FontWeight.Bold else FontWeight.Normal,
+                                                                    maxLines = 1,
+                                                                    modifier = Modifier.graphicsLayer(
+                                                                        translationX = (previewStagger - 0.25f) * 90f,
+                                                                        rotationZ = previewTilt,
+                                                                        scaleX = if (previewIndex == 1) previewTransform?.heroScale ?: 1f else 1f,
+                                                                        scaleY = if (previewIndex == 1) previewTransform?.heroScale ?: 1f else 1f
+                                                                    )
+                                                                )
+                                                                if (previewIndex < 2) Spacer(Modifier.height(5.dp))
+                                                            }
                                                         }
                                                         if (selected) {
                                                             Box(modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).size(22.dp).clip(CircleShape).background(VinylOrange), contentAlignment = Alignment.Center) {
