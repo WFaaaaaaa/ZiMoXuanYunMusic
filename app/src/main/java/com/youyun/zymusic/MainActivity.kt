@@ -1035,6 +1035,12 @@ private fun parseLxPlaylistFile(text: String): List<LxImportPlaylist> {
     return out.filter { it.tracks.isNotEmpty() || it.skipped > 0 }
 }
 
+private fun importedPlaylistName(base: String, source: String): String {
+    val label = platformLabel(source)
+    val clean = base.trim().ifBlank { "链接导入" }
+    return if (clean.endsWith("- $label") || clean.endsWith("-$label")) clean else "$clean - $label"
+}
+
 private fun platformLabel(source: String): String = when (source) {
     "qq" -> "QQ音乐"
     "kugou" -> "酷狗"
@@ -7104,8 +7110,30 @@ fun PlaylistsScreen(
     var showImportDialog by remember { mutableStateOf(false) }
     var showImportChoice by remember { mutableStateOf(false) }
     var lxImportPlaylists by remember { mutableStateOf<List<LxImportPlaylist>>(emptyList()) }
+    var pendingRenameImport by remember { mutableStateOf<Pair<String, List<SavedTrack>>?>(null) }
+    var pendingImportQueue by remember { mutableStateOf<List<Pair<String, List<SavedTrack>>>>(emptyList()) }
     val lxImportSelected = remember { mutableStateListOf<String>() }
     var customNames by remember { mutableStateOf(loadCustomPlaylistNames(prefs)) }
+    fun importWithNaming(items: List<Pair<String, List<SavedTrack>>>) {
+        val queue = items.toMutableList()
+        var totalAdded = 0
+        var importedCount = 0
+        while (queue.isNotEmpty()) {
+            val (name, tracks) = queue.first()
+            if (name in loadCustomPlaylistNames(prefs)) {
+                pendingImportQueue = queue
+                pendingRenameImport = name to tracks
+                if (importedCount > 0) onToast("已导入 $importedCount 个歌单、$totalAdded 首歌")
+                customNames = loadCustomPlaylistNames(prefs)
+                return
+            }
+            totalAdded += addTracksToCustomPlaylist(prefs, name, tracks)
+            importedCount++
+            queue.removeAt(0)
+        }
+        customNames = loadCustomPlaylistNames(prefs)
+        if (importedCount > 0) onToast("已导入 $importedCount 个歌单、$totalAdded 首歌")
+    }
     val lxFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -7462,20 +7490,12 @@ fun PlaylistsScreen(
             confirmEnabled = lxImportSelected.isNotEmpty(),
             onDismissRequest = { lxImportPlaylists = emptyList() },
             onConfirm = {
-                var totalAdded = 0
-                var totalSkipped = 0
-                var importedCount = 0
-                lxImportPlaylists.filter { it.name in lxImportSelected }.forEach { playlist ->
-                    totalAdded += addTracksToCustomPlaylist(prefs, playlist.name, playlist.tracks)
-                    totalSkipped += playlist.skipped
-                    importedCount++
+                val items = lxImportPlaylists.filter { it.name in lxImportSelected }.map { playlist ->
+                    val src = playlist.tracks.groupingBy { it.source }.eachCount().maxByOrNull { it.value }?.key ?: "netease"
+                    importedPlaylistName(playlist.name, src) to playlist.tracks
                 }
-                customNames = loadCustomPlaylistNames(prefs)
                 lxImportPlaylists = emptyList()
-                onToast(
-                    "已导入 $importedCount 个歌单、$totalAdded 首歌" +
-                        if (totalSkipped > 0) "，跳过 $totalSkipped 首不支持的歌曲（如咪咕）" else ""
-                )
+                importWithNaming(items)
             }
         ) {
             Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
@@ -7499,7 +7519,7 @@ fun PlaylistsScreen(
                             Text(
                                 "${playlist.tracks.size} 首" +
                                     if (playlist.skipped > 0) " · 跳过 ${playlist.skipped} 首不支持" else "" +
-                                    if (playlist.name in customNames) " · 将合并到已有歌单" else "",
+                                    if (importedPlaylistName(playlist.name, playlist.tracks.firstOrNull()?.source ?: "netease") in customNames) " · 重名将提醒改名" else "",
                                 color = Muted, fontSize = 12.sp
                             )
                         }
@@ -7528,14 +7548,11 @@ fun PlaylistsScreen(
                     if (imported.isEmpty()) {
                         onToast("没认出这个链接，或拿不到歌曲，换个分享链接试试")
                     } else {
-                        val added = addTracksToCustomPlaylist(
-                            prefs, "链接导入",
-                            imported.map { it.toQueueItem().toSavedTrack() }
-                        )
-                        customNames = loadCustomPlaylistNames(prefs)
                         showImportDialog = false
-                        onToast(if (added > 0) "已导入 $added 首到「链接导入」" else "这些歌已经在「链接导入」里了")
-                        onOpenCustom("链接导入")
+                        val src = imported.firstOrNull()?.source ?: "netease"
+                        val targetName = importedPlaylistName("链接导入", src)
+                        importWithNaming(listOf(targetName to imported.map { it.toQueueItem().toSavedTrack() }))
+                        if (pendingRenameImport == null) onOpenCustom(targetName)
                     }
                 }
             }
@@ -7553,6 +7570,39 @@ fun PlaylistsScreen(
     }
 
 
+    pendingRenameImport?.let { pending ->
+        var renameText by remember(pending.first) { mutableStateOf(pending.first + " 2") }
+        ZyAlertDialog(
+            icon = Icons.Filled.PlaylistAdd,
+            title = "歌单重名",
+            confirmText = "改名并导入",
+            dismissText = "取消",
+            onDismissRequest = { pendingRenameImport = null; pendingImportQueue = emptyList() },
+            onConfirm = {
+                val trimmed = renameText.trim()
+                when {
+                    trimmed.isBlank() -> onToast("先输入歌单名称")
+                    trimmed in loadCustomPlaylistNames(prefs) -> onToast("这个名字也有了，换一个")
+                    else -> {
+                        val rest = pendingImportQueue.drop(1)
+                        pendingRenameImport = null
+                        pendingImportQueue = emptyList()
+                        importWithNaming(listOf(trimmed to pending.second) + rest)
+                    }
+                }
+            }
+        ) {
+            Column {
+                Text("已有歌单「${pending.first}」，改个名字再导入，不会合并到原歌单。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = renameText, onValueChange = { renameText = it },
+                    placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
+                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
     if (showHiddenSheet) {
         val hiddenPlaylists = allPlaylists.filter { (it.source + ":" + it.id) in hiddenKeys }
         val hiddenCustom = customNames.filter { "custom:$it" in hiddenKeys }
