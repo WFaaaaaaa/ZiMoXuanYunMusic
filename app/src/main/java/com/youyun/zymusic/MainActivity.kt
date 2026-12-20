@@ -14466,6 +14466,16 @@ private fun BeautySettingsContent(
                     }
                 }
             }
+            var ipodWheelSound by remember { mutableStateOf(prefs.getBoolean("ipod_wheel_sound", false)) }
+            SettingsSwitchLine("iPod 转盘音效", ipodWheelSound) {
+                ipodWheelSound = it
+                prefs.edit().putBoolean("ipod_wheel_sound", it).apply()
+            }
+            var ipodWheelVibrate by remember { mutableStateOf(prefs.getBoolean("ipod_wheel_vibrate", false)) }
+            SettingsSwitchLine("iPod 转盘震动", ipodWheelVibrate) {
+                ipodWheelVibrate = it
+                prefs.edit().putBoolean("ipod_wheel_vibrate", it).apply()
+            }
             SettingsSwitchLine("音乐胶囊背景取色", capsuleTint) { onCapsuleTintChange(it) }
             SettingsSwitchLine("莫奈取色", monetEnabled) { enabled ->
                 onMonetChange(enabled)
@@ -18293,13 +18303,14 @@ fun NowPlayingScreen(
     val posterStyle = playerStyle == "poster"
     val md3Style = playerStyle == "md3"
     val tileStyle = playerStyle == "tile"
+    val ipodStyle = playerStyle == "ipod"
     var tileWallActive by remember { mutableStateOf(false) }
     var tileInteractTick by remember { mutableIntStateOf(0) }
     var tileExternalDragging by remember { mutableStateOf(false) }
     val tilePanXState = remember { mutableFloatStateOf(0f) }
     val tilePanYState = remember { mutableFloatStateOf(0f) }
-    val flow = flowBackground || posterStyle || md3Style || (tileStyle && tileWallActive)
-    val flowLight = flowBackground && flowTone != "dark" && !posterStyle && !md3Style && !(tileStyle && tileWallActive)
+    val flow = (flowBackground && !ipodStyle) || posterStyle || md3Style || (tileStyle && tileWallActive)
+    val flowLight = flowBackground && flowTone != "dark" && !posterStyle && !md3Style && !ipodStyle && !(tileStyle && tileWallActive)
     LaunchedEffect(tileStyle, active) {
         if (tileStyle && active) { tileWallActive = true; tileInteractTick++ }
     }
@@ -18905,6 +18916,346 @@ fun NowPlayingScreen(
                         translationX = (1f - posterAnim.value) * pageWidthPx
                     }
                 ) { PosterFullLyricsLayout() }
+            }
+        }
+    }
+
+
+    @Composable
+    fun IpodPlayerLayout(landscape: Boolean) {
+        val dark = IsDarkTheme
+        val bodyTop = if (dark) Color(0xFF333338) else Color(0xFFF4F4F6)
+        val bodyBottom = if (dark) Color(0xFF17171A) else Color(0xFFD8D8DE)
+        val wheelColor = if (dark) Color(0xFF3D3D42) else Color.White
+        val centerColor = if (dark) Color(0xFF232327) else Color(0xFFE9E9EE)
+        val labelColor = if (dark) Color(0xFFC9C9D1) else Color(0xFF6E6E78)
+        val screenBg = if (dark) Color(0xFF101013) else Color(0xFFF8F8F8)
+        val screenInk = if (dark) Color(0xFFF2F2F5) else Color(0xFF1A1A1E)
+        val screenSub = if (dark) Color(0xFF9A9AA5) else Color(0xFF7A7A84)
+        val wheelSound = remember { playerPrefs.getBoolean("ipod_wheel_sound", false) }
+        val wheelVibrate = remember { playerPrefs.getBoolean("ipod_wheel_vibrate", false) }
+        val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
+        val toneGenerator = remember {
+            if (wheelSound) runCatching { android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 35) }.getOrNull() else null
+        }
+        DisposableEffect(toneGenerator) { onDispose { toneGenerator?.release() } }
+        var volumeFraction by remember { mutableFloatStateOf(0f) }
+        var volumeTick by remember { mutableIntStateOf(0) }
+        var volumeVisible by remember { mutableStateOf(false) }
+        LaunchedEffect(volumeTick) {
+            if (volumeTick > 0) {
+                volumeVisible = true
+                delay(1300)
+                volumeVisible = false
+            }
+        }
+        fun wheelFeedback() {
+            if (wheelSound) runCatching { toneGenerator?.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 18) }
+            if (wheelVibrate) runCatching {
+                val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                vibrator?.vibrate(android.os.VibrationEffect.createOneShot(8, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+        }
+        fun adjustVolume(steps: Int) {
+            val am = audioManager ?: return
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val current = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val target = (current + steps).coerceIn(0, maxVol)
+            if (target != current) {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                wheelFeedback()
+            }
+            volumeFraction = target.toFloat() / maxVol
+            volumeTick++
+        }
+        val progress = if (engine.durationMs > 0) {
+            (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
+        } else 0f
+
+        @Composable
+        fun IpodScreen(modifier: Modifier) {
+            Column(
+                modifier = modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(screenBg)
+                    .border(1.dp, if (dark) Color(0xFF000000) else Color(0xFFB9B9C2), RoundedCornerShape(10.dp))
+                    .clickable { showMoreSheet = true }
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("ZYMusic", color = screenInk, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    if (isFavorite) {
+                        Icon(Icons.Filled.Favorite, contentDescription = "已收藏", tint = Color(0xFFE5484D), modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Icon(
+                        if (engine.playing) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                        contentDescription = null, tint = screenSub, modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (engine.queue.isEmpty()) "0 / 0" else "${engine.index + 1} / ${engine.queue.size}",
+                        color = screenSub, fontSize = 12.sp
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(screenSub.copy(alpha = 0.35f)))
+                if (showLyrics) {
+                    val currentIdx = lyrics.indexOfLast { it.timeMs <= engine.positionMs + 80 }
+                    Column(
+                        modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 10.dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        if (lyrics.isEmpty()) {
+                            Text(
+                                if (lyricsLoading) "歌词加载中" else "暂无歌词",
+                                color = screenSub, fontSize = 15.sp, textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            for (offset in -1..2) {
+                                val line = lyrics.getOrNull(currentIdx + offset)
+                                Text(
+                                    line?.text.orEmpty(),
+                                    color = if (offset == 0) screenInk else screenSub,
+                                    fontSize = if (offset == 0) 17.sp else 14.sp,
+                                    fontWeight = if (offset == 0) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PlayerCover(
+                            Modifier.size(if (landscape) 150.dp else 132.dp).clip(RoundedCornerShape(4.dp))
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                engine.currentTitle.ifBlank { "未在播放" },
+                                color = screenInk, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                engine.currentArtist, color = screenSub, fontSize = 14.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            if (engine.currentAlbum.isNotBlank()) {
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    engine.currentAlbum, color = screenSub, fontSize = 13.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (volumeVisible) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.VolumeUp, contentDescription = null, tint = screenSub, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp))
+                                .background(screenSub.copy(alpha = 0.25f))
+                        ) {
+                            Box(
+                                Modifier.fillMaxWidth(volumeFraction).fillMaxHeight()
+                                    .clip(RoundedCornerShape(5.dp)).background(screenInk)
+                            )
+                        }
+                    }
+                } else {
+                    Box(
+                        Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+                            .background(screenSub.copy(alpha = 0.25f))
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth(progress).fillMaxHeight()
+                                .clip(RoundedCornerShape(3.dp)).background(screenInk)
+                        )
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Row {
+                        Text(formatMs(engine.positionMs), color = screenSub, fontSize = 12.sp)
+                        Spacer(Modifier.weight(1f))
+                        Text("-" + formatMs((engine.durationMs - engine.positionMs).coerceAtLeast(0L)), color = screenSub, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        @Composable
+        fun IpodWheel(wheelSize: androidx.compose.ui.unit.Dp) {
+            var pressedZone by remember { mutableStateOf("") }
+            Box(
+                modifier = Modifier.size(wheelSize)
+                    .shadow(6.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(wheelColor)
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val downEvent = awaitPointerEvent()
+                                val down = downEvent.changes.firstOrNull() ?: continue
+                                if (downEvent.type != PointerEventType.Press) continue
+                                down.consume()
+                                val center = Offset(size.width / 2f, size.height / 2f)
+                                val radius = size.width / 2f
+                                fun zoneOf(pos: Offset): String {
+                                    val dx = pos.x - center.x
+                                    val dy = pos.y - center.y
+                                    val dist = kotlin.math.hypot(dx, dy)
+                                    if (dist < radius * 0.36f) return "center"
+                                    val angle = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble()))
+                                    return when {
+                                        angle in -135.0..-45.0 -> "menu"
+                                        angle in 45.0..135.0 -> "lyrics"
+                                        angle > 135.0 || angle < -135.0 -> "prev"
+                                        else -> "next"
+                                    }
+                                }
+                                pressedZone = zoneOf(down.position)
+                                val downTime = down.uptimeMillis
+                                var lastAngle: Double? = null
+                                var accumulated = 0f
+                                var rotated = false
+                                var upPos = down.position
+                                var upTime = downTime
+                                var released = false
+                                while (!released) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull() ?: continue
+                                    when (event.type) {
+                                        PointerEventType.Move -> {
+                                            change.consume()
+                                            upPos = change.position
+                                            val dx = change.position.x - center.x
+                                            val dy = change.position.y - center.y
+                                            val dist = kotlin.math.hypot(dx, dy)
+                                            if (dist > radius * 0.40f) {
+                                                val angle = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble()))
+                                                val prev = lastAngle
+                                                if (prev != null) {
+                                                    var delta = angle - prev
+                                                    if (delta > 180) delta -= 360
+                                                    if (delta < -180) delta += 360
+                                                    accumulated += delta.toFloat()
+                                                    if (kotlin.math.abs(accumulated) >= 14f) {
+                                                        val steps = (accumulated / 14f).toInt()
+                                                        accumulated -= steps * 14f
+                                                        rotated = true
+                                                        adjustVolume(steps)
+                                                    }
+                                                }
+                                                lastAngle = angle
+                                            } else {
+                                                lastAngle = null
+                                            }
+                                        }
+                                        PointerEventType.Release -> {
+                                            change.consume()
+                                            upPos = change.position
+                                            upTime = change.uptimeMillis
+                                            released = true
+                                        }
+                                        else -> {}
+                                    }
+                                }
+                                val zone = zoneOf(upPos)
+                                pressedZone = ""
+                                if (!rotated && upTime - downTime < 600) {
+                                    when (zone) {
+                                        "center" -> { wheelFeedback(); engine.toggle() }
+                                        "menu" -> {
+                                            wheelFeedback()
+                                            if (showLyrics) showLyrics = false else onClose()
+                                        }
+                                        "lyrics" -> { wheelFeedback(); showLyrics = !showLyrics }
+                                        "prev" -> { wheelFeedback(); engine.previous() }
+                                        "next" -> { wheelFeedback(); engine.next() }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "MENU",
+                    color = if (pressedZone == "menu") screenInk else labelColor,
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = wheelSize * 0.07f)
+                )
+                Icon(
+                    Icons.Filled.SkipPrevious, contentDescription = "上一首",
+                    tint = if (pressedZone == "prev") screenInk else labelColor,
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = wheelSize * 0.07f).size(26.dp)
+                )
+                Icon(
+                    Icons.Filled.SkipNext, contentDescription = "下一首",
+                    tint = if (pressedZone == "next") screenInk else labelColor,
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = wheelSize * 0.07f).size(26.dp)
+                )
+                Icon(
+                    Icons.Filled.Lyrics, contentDescription = "歌词",
+                    tint = if (pressedZone == "lyrics" || showLyrics) screenInk else labelColor,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = wheelSize * 0.07f).size(24.dp)
+                )
+                Box(
+                    modifier = Modifier.size(wheelSize * 0.38f)
+                        .shadow(if (pressedZone == "center") 1.dp else 3.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(centerColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (engine.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (engine.playing) "暂停" else "播放",
+                        tint = labelColor, modifier = Modifier.size(30.dp)
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier.fillMaxSize()
+                .background(Brush.verticalGradient(listOf(bodyTop, bodyBottom)))
+                .padding(
+                    start = 22.dp, end = 22.dp,
+                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 16.dp,
+                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
+                )
+        ) {
+            if (landscape) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(28.dp)
+                ) {
+                    IpodScreen(Modifier.weight(1.25f).fillMaxHeight())
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        IpodWheel(252.dp)
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    IpodScreen(Modifier.fillMaxWidth().weight(1f))
+                    Spacer(Modifier.height(26.dp))
+                    IpodWheel(264.dp)
+                    Spacer(Modifier.height(10.dp))
+                }
             }
         }
     }
@@ -19665,7 +20016,7 @@ fun NowPlayingScreen(
                 modifier = Modifier.align(Alignment.TopCenter)
                     .padding(top = playerStatusPadding + 6.dp)
                     .size(width = 180.dp, height = 36.dp)
-                    .alpha(if (posterStyle) 0f else expansion)
+                    .alpha(if (posterStyle || ipodStyle) 0f else expansion)
                     .zIndex(5f)
                     .pointerInput(Unit) {
                         var totalY = 0f
@@ -19705,7 +20056,7 @@ fun NowPlayingScreen(
             }
             val playerLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
                 android.content.res.Configuration.ORIENTATION_LANDSCAPE
-            val posterPortrait = (posterStyle || md3Style) && !playerLandscape
+            val posterPortrait = (posterStyle || md3Style || ipodStyle) && !playerLandscape
             Column(
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer { alpha = chromeAlpha }
@@ -19719,7 +20070,9 @@ fun NowPlayingScreen(
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val isLandscape = maxWidth > maxHeight
-                    if (isLandscape) {
+                    if (isLandscape && ipodStyle) {
+                        IpodPlayerLayout(landscape = true)
+                    } else if (isLandscape) {
                         AnimatedContent(
                             targetState = showLyrics,
                             transitionSpec = {
@@ -19731,6 +20084,8 @@ fun NowPlayingScreen(
                         ) { lyricsMode ->
                             if (lyricsMode) LandscapeLyricsLayout() else LandscapePlayerLayout()
                         }
+                    } else if (ipodStyle) {
+                        IpodPlayerLayout(landscape = false)
                     } else if (posterStyle) {
                         PosterPlayerLayout()
                     } else if (md3Style) {
@@ -20180,7 +20535,8 @@ fun NowPlayingScreen(
                                         Triple("classic", "经典", "theme_classic.jpg.b64"),
                                         Triple("poster", "海报", "theme_poster.jpg.b64"),
                                         Triple("md3", "MD3", "theme_md3.jpg.b64"),
-                                        Triple("tile", "平铺封面", "")
+                                        Triple("tile", "平铺封面", ""),
+                                        Triple("ipod", "iPod", "")
                                     ).forEach { (value, label, asset) ->
                                         val selected = playerStyle == value
                                         val preview = remember(asset) {
@@ -20207,7 +20563,20 @@ fun NowPlayingScreen(
                                                         modifier = Modifier.fillMaxSize()
                                                     )
                                                 }
-                                                if (asset.isBlank()) {
+                                                if (asset.isBlank() && value == "ipod") {
+                                                    Column(
+                                                        Modifier.fillMaxSize().background(Color(0xFFE8E8EC)).padding(10.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                    ) {
+                                                        Box(Modifier.fillMaxWidth().height(74.dp).clip(RoundedCornerShape(6.dp)).background(Color.White).border(1.dp, Color(0xFFB9B9C2), RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                                                            CoverImage(engine.currentCover, Modifier.size(52.dp).clip(RoundedCornerShape(4.dp)))
+                                                        }
+                                                        Spacer(Modifier.height(12.dp))
+                                                        Box(Modifier.size(84.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
+                                                            Box(Modifier.size(34.dp).clip(CircleShape).background(Color(0xFFE8E8EC)))
+                                                        }
+                                                    }
+                                                } else if (asset.isBlank()) {
                                                     Column(Modifier.fillMaxSize()) { repeat(5) { r -> Row(Modifier.weight(1f)) { repeat(3) { c -> CoverImage(engine.queue.getOrNull((r * 3 + c) % maxOf(1, engine.queue.size))?.coverUrl ?: engine.currentCover, Modifier.weight(1f).fillMaxHeight()) } } } }
                                                 }
                                                 if (selected) {
@@ -21773,7 +22142,7 @@ fun NowPlayingScreen(
                     }
                 }
             }
-            if (queueBlend > 0.001f && !posterStyle) {
+            if (queueBlend > 0.001f && !posterStyle && !ipodStyle) {
                 val queueLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
                     android.content.res.Configuration.ORIENTATION_LANDSCAPE
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
