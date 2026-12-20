@@ -24336,8 +24336,6 @@ fun NowPlayingScreen(
                                     Spacer(Modifier.weight(1f))
                                     Text("2.0x", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp)
                                 }
-                                    }
-                                }
                                 Spacer(Modifier.height(28.dp))
                                 Text("播放模式", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
                                 Spacer(Modifier.height(12.dp))
@@ -24705,8 +24703,6 @@ fun NowPlayingScreen(
                             Text("1.0x", color = Muted, fontSize = 11.sp)
                             Spacer(Modifier.weight(1f))
                             Text("2.0x", color = Muted, fontSize = 11.sp)
-                        }
-                            }
                         }
                         Spacer(Modifier.height(26.dp))
                     }
