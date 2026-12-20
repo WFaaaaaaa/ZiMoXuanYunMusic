@@ -13417,35 +13417,89 @@ fun SettingsScreen(
                         onSelect = onQqQualityChange
                     )
                     Spacer(Modifier.height(12.dp))
+                    val pluginQualityLevels = listOf(
+                        Triple("flac24bit", "Hi-Res 无损", "flac24bit，插件支持时生效"),
+                        Triple("flac", "无损音质", "flac，推荐"),
+                        Triple("320k", "极高音质", "320k，省流量"),
+                        Triple("128k", "标准音质", "128k，最省流量")
+                    )
                     QualityPlatformCard(
                         platform = "洛雪插件",
-                        current = pluginQuality,
-                        options = listOf(
-                            Triple("flac24bit", "flac24bit", "Hi-Res 无损，插件支持时生效"),
-                            Triple("flac", "flac", "无损音质，推荐"),
-                            Triple("320k", "320k", "极高音质，省流量"),
-                            Triple("128k", "128k", "标准音质，最省流量")
-                        ),
+                        current = pluginQualityLevels.firstOrNull { it.first == pluginQuality }?.second ?: pluginQuality,
+                        options = pluginQualityLevels,
+                        selected = pluginQuality,
+                        onSelect = onPluginQualityChange
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    QualityPlatformCard(
+                        platform = "MusicFree 插件",
+                        current = pluginQualityLevels.firstOrNull { it.first == pluginQuality }?.second ?: pluginQuality,
+                        options = pluginQualityLevels,
                         selected = pluginQuality,
                         onSelect = onPluginQualityChange
                     )
                     Spacer(Modifier.height(12.dp))
                     listOf(
-                        "酷狗音乐" to "官方音质（登录会员后自动取最高可用）",
-                        "酷狗概念版" to "官方音质（登录会员后自动取最高可用）",
-        "波点音乐" to "官方音质（登录会员后自动取最高可用）",
-                        "酷我音乐" to "官方音质（登录会员后自动取最高可用）",
-                        "汽水音乐" to "官方音质（登录会员后自动取完整版）",
-                        "哔哩哔哩" to "官方音质（登录后取最高可用码率）",
-                        "Apple Music" to "网页播放器音质（随订阅权益）",
-                        "YouTube Music" to "网页播放器音质（随账号权益）",
-                        "Spotify" to "网页播放器音质（Premium 最高）"
-                    ).forEach { (platform, desc) ->
+                        "内置音源" to listOf(
+                            Triple("builtin_lossless", "无损音质", "主音源优先，拿不到自动降档"),
+                            Triple("builtin_320", "极高音质", "320k"),
+                            Triple("builtin_128", "标准音质", "128k")
+                        ),
+                        "酷狗音乐" to listOf(
+                            Triple("kugou_lossless", "无损音质", "登录会员后自动取最高可用"),
+                            Triple("kugou_320", "极高音质", "320k，拿不到无损时自动降档"),
+                            Triple("kugou_128", "标准音质", "128k")
+                        ),
+                        "酷狗概念版" to listOf(
+                            Triple("kugou_concept_lossless", "无损音质", "FLAC，登录会员后自动取最高可用"),
+                            Triple("kugou_concept_320", "极高音质", "320k，拿不到无损时自动降档"),
+                            Triple("kugou_concept_128", "标准音质", "128k")
+                        ),
+                        "波点音乐" to listOf(
+                            Triple("bodian_lossless", "无损音质", "FLAC，登录会员后自动取最高可用"),
+                            Triple("bodian_320", "极高音质", "320k，拿不到无损时自动降档"),
+                            Triple("bodian_128", "标准音质", "128k")
+                        ),
+                        "酷我音乐" to listOf(
+                            Triple("kuwo_320", "极高音质", "320k，登录会员后自动取最高可用"),
+                            Triple("kuwo_128", "标准音质", "128k，拿不到极高时自动降档")
+                        ),
+                        "汽水音乐" to listOf(
+                            Triple("soda_320", "极高音质", "320k，登录后自动取最高可用完整版"),
+                            Triple("soda_128", "标准音质", "128k，拿不到极高时自动降档")
+                        ),
+                        "咪咕音乐" to listOf(
+                            Triple("migu_sq", "无损音质", "SQ · FLAC，登录会员后自动取最高可用"),
+                            Triple("migu_hq", "极高音质", "HQ · 320k，拿不到无损时自动降档"),
+                            Triple("migu_pq", "标准音质", "PQ · 128k")
+                        ),
+                        "千千音乐" to listOf(
+                            Triple("qianqian_lossless", "无损音质", "FLAC，登录会员后自动取最高可用"),
+                            Triple("qianqian_320", "极高音质", "320k，拿不到无损时自动降档"),
+                            Triple("qianqian_128", "标准音质", "128k")
+                        ),
+                        "哔哩哔哩" to listOf(
+                            Triple("bilibili_hires", "Hi-Res 无损", "FLAC，视频有此音轨时自动取"),
+                            Triple("bilibili_dolby", "杜比音效", "视频有杜比音轨时自动取"),
+                            Triple("bilibili_aac", "高码率 AAC", "按视频实际最高码率自动取")
+                        ),
+                        "Apple Music" to listOf(
+                            Triple("apple_aac256", "极高音质", "AAC 256k，网页播放器随订阅权益")
+                        ),
+                        "YouTube Music" to listOf(
+                            Triple("youtube_256", "极高音质", "最高约 256k，随账号权益"),
+                            Triple("youtube_128", "标准音质", "128k")
+                        ),
+                        "Spotify" to listOf(
+                            Triple("spotify_320", "极高音质", "320k，Premium 网页播放器"),
+                            Triple("spotify_128", "标准音质", "128k")
+                        )
+                    ).forEach { (platform, options) ->
                         QualityPlatformCard(
                             platform = platform,
-                            current = "官方音质",
-                            options = listOf(Triple("official", "官方音质", desc)),
-                            selected = "official",
+                            current = options.first().second,
+                            options = options,
+                            selected = options.first().first,
                             onSelect = {}
                         )
                         Spacer(Modifier.height(12.dp))
@@ -19371,13 +19425,14 @@ fun NowPlayingScreen(
     val md3Style = playerStyle == "md3"
     val tileStyle = playerStyle == "tile"
     val ipodStyle = playerStyle == "ipod"
+    val vinylStyle = playerStyle == "vinyl"
     var tileWallActive by remember { mutableStateOf(false) }
     var tileInteractTick by remember { mutableIntStateOf(0) }
     var tileExternalDragging by remember { mutableStateOf(false) }
     val tilePanXState = remember { mutableFloatStateOf(0f) }
     val tilePanYState = remember { mutableFloatStateOf(0f) }
-    val flow = (flowBackground && !ipodStyle) || posterStyle || md3Style || (tileStyle && tileWallActive)
-    val flowLight = flowBackground && flowTone != "dark" && !posterStyle && !md3Style && !ipodStyle && !(tileStyle && tileWallActive)
+    val flow = (flowBackground && !ipodStyle && !vinylStyle) || posterStyle || md3Style || (tileStyle && tileWallActive)
+    val flowLight = flowBackground && flowTone != "dark" && !posterStyle && !md3Style && !ipodStyle && !vinylStyle && !(tileStyle && tileWallActive)
     LaunchedEffect(tileStyle, active) {
         if (tileStyle && active) { tileWallActive = true; tileInteractTick++ }
     }
@@ -19899,6 +19954,92 @@ fun NowPlayingScreen(
                         }
                     )
                     Spacer(Modifier.height(10.dp))
+                }
+            }
+        }
+    }
+
+
+    @Composable
+    fun VinylPlayerLayout() {
+        var discRotation by remember { mutableFloatStateOf(0f) }
+        LaunchedEffect(engine.playing) {
+            while (engine.playing) {
+                discRotation = (discRotation + 0.22f) % 360f
+                kotlinx.coroutines.delay(16)
+            }
+        }
+        val needleAngle by animateFloatAsState(if (engine.playing) 24f else 2f, tween(650, easing = FastOutSlowInEasing), label = "vinyl-needle")
+        val progress = if (dragging) dragFraction else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f) else 0f
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(coverPalette.vibrant.copy(alpha = 0.55f), Color(0xFF121216), Color(0xFF0B0B0E))))) {
+            Column(modifier = Modifier.fillMaxSize().padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 18.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp, start = 26.dp, end = 26.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(engine.currentTitle.ifBlank { "未在播放" }, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { copyTitle() }))
+                        Spacer(Modifier.height(4.dp))
+                        Text(engine.currentArtist, color = Color.White.copy(alpha = 0.62f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { onToggleFavorite() }) {
+                        Icon(if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, contentDescription = "收藏", tint = if (isFavorite) Color(0xFFE5484D) else Color.White, modifier = Modifier.size(26.dp))
+                    }
+                    MoreMenu()
+                }
+                Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    if (showLyrics) {
+                        Box(modifier = Modifier.fillMaxSize().clickable { showLyrics = false }) {
+                            when {
+                                lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
+                                lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("暂无歌词", color = Color.White.copy(alpha = 0.55f), fontSize = 16.sp) }
+                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.playing, mainTextSizeSp = 25f, focusCenterPx = null, onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) }, lyricAlign = lyricAlign, lyricStyle = lyricStyle, fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
+                            }
+                        }
+                    } else {
+                        val discSize = minOf(maxWidth - 30.dp, 340.dp)
+                        Box(modifier = Modifier.size(discSize + 44.dp), contentAlignment = Alignment.Center) {
+                            Box(modifier = Modifier.size(discSize).graphicsLayer(rotationZ = discRotation).clip(CircleShape).background(Color(0xFF0A0A0C)).border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape).clickable { showLyrics = true }, contentAlignment = Alignment.Center) {
+                                Canvas(Modifier.fillMaxSize()) {
+                                    val c = center
+                                    for (i in 1..11) drawCircle(Color.White.copy(alpha = 0.05f), radius = size.minDimension * 0.045f * i, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.1f))
+                                }
+                                CoverImage(engine.currentCover, Modifier.size(discSize * 0.58f).clip(CircleShape))
+                                Box(Modifier.size(14.dp).clip(CircleShape).background(Color(0xFF17171C)).border(2.dp, Color.White.copy(alpha = 0.75f), CircleShape))
+                            }
+                            Box(modifier = Modifier.align(Alignment.TopEnd).offset(x = (-18).dp, y = 2.dp).size(34.dp).clip(CircleShape).background(Color(0xFF2A2A30)).border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape), contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFC9C9D1)))
+                            }
+                            Box(modifier = Modifier.align(Alignment.TopEnd).offset(x = (-30).dp, y = 14.dp).width(7.dp).height(discSize * 0.46f).graphicsLayer(rotationZ = needleAngle, transformOrigin = TransformOrigin(0.5f, 0f)).clip(RoundedCornerShape(4.dp)).background(Brush.verticalGradient(listOf(Color(0xFFE6E6EC), Color(0xFF8E8E99)))))
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    Surface(color = Color.Transparent, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)), modifier = Modifier.clickable { showQualitySheet = true }) {
+                        Text(engine.qualityLabel.ifBlank { "音质" }, color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 3.dp))
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                AppleMusicProgress(flow = true, progress = progress, dragging = dragging, translucent = true, onDrag = { dragging = true; dragFraction = it }, onFinished = { if (engine.durationMs > 0) engine.seekTo((dragFraction * engine.durationMs).toLong()); dragging = false })
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatClock(if (dragging) (dragFraction * engine.durationMs).toLong() else engine.positionMs), color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text(formatClock(engine.durationMs), color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+                    IconButton(onClick = { cyclePlayMode() }, modifier = Modifier.size(48.dp)) {
+                        Icon(when { engine.repeatOne -> Icons.Filled.RepeatOne; engine.shuffle -> Icons.Filled.Shuffle; else -> Icons.Filled.Repeat }, contentDescription = "播放模式", tint = if (engine.shuffle || engine.repeatOne) Color.White else Color.White.copy(alpha = 0.55f), modifier = Modifier.size(25.dp))
+                    }
+                    IconButton(onClick = { engine.previous() }, modifier = Modifier.size(54.dp)) {
+                        Icon(painterResource(R.drawable.ic_player_previous), contentDescription = "上一首", tint = Color.White, modifier = Modifier.size(37.dp))
+                    }
+                    Box(modifier = Modifier.size(66.dp).clip(CircleShape).background(Color.White).clickable { engine.toggle() }, contentAlignment = Alignment.Center) {
+                        Icon(painterResource(if (engine.playing) R.drawable.ic_player_pause else R.drawable.ic_player_play), contentDescription = if (engine.playing) "暂停" else "播放", tint = Color.Black, modifier = Modifier.size(40.dp))
+                    }
+                    IconButton(onClick = { engine.next() }, modifier = Modifier.size(54.dp)) {
+                        Icon(painterResource(R.drawable.ic_player_next), contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(37.dp))
+                    }
+                    IconButton(onClick = { showQueueSheet = true }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.QueueMusic, contentDescription = "播放列表", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(26.dp))
+                    }
                 }
             }
         }
@@ -21165,7 +21306,7 @@ fun NowPlayingScreen(
                 modifier = Modifier.align(Alignment.TopCenter)
                     .padding(top = playerStatusPadding + 6.dp)
                     .size(width = 180.dp, height = 36.dp)
-                    .alpha(if (posterStyle || ipodStyle) 0f else expansion)
+                    .alpha(if (posterStyle || ipodStyle || vinylStyle) 0f else expansion)
                     .zIndex(5f)
                     .pointerInput(Unit) {
                         var totalY = 0f
@@ -21205,7 +21346,7 @@ fun NowPlayingScreen(
             }
             val playerLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
                 android.content.res.Configuration.ORIENTATION_LANDSCAPE
-            val posterPortrait = (posterStyle || md3Style || ipodStyle) && !playerLandscape
+            val posterPortrait = (posterStyle || md3Style || ipodStyle || vinylStyle) && !playerLandscape
             Column(
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer { alpha = chromeAlpha }
@@ -21235,6 +21376,8 @@ fun NowPlayingScreen(
                         }
                     } else if (ipodStyle) {
                         IpodPlayerLayout(landscape = false)
+                    } else if (vinylStyle) {
+                        VinylPlayerLayout()
                     } else if (posterStyle) {
                         PosterPlayerLayout()
                     } else if (md3Style) {
@@ -21688,7 +21831,8 @@ fun NowPlayingScreen(
                                         Triple("poster", "海报", "theme_poster.jpg.b64"),
                                         Triple("md3", "MD3", "theme_md3.jpg.b64"),
                                         Triple("tile", "平铺封面", ""),
-                                        Triple("ipod", "iPod", "")
+                                        Triple("ipod", "iPod", ""),
+                                        Triple("vinyl", "黑胶", "")
                                     ).forEach { (value, label, asset) ->
                                         val selected = playerStyle == value
                                         val preview = remember(asset) {
@@ -21715,7 +21859,13 @@ fun NowPlayingScreen(
                                                         modifier = Modifier.fillMaxSize()
                                                     )
                                                 }
-                                                if (asset.isBlank() && value == "ipod") {
+                                                if (asset.isBlank() && value == "vinyl") {
+                                                    Box(Modifier.fillMaxSize().background(Color(0xFF17171C)), contentAlignment = Alignment.Center) {
+                                                        Box(Modifier.size(92.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color(0xFF3A3A42), CircleShape), contentAlignment = Alignment.Center) {
+                                                            CoverImage(engine.currentCover, Modifier.size(52.dp).clip(CircleShape))
+                                                        }
+                                                    }
+                                                } else if (asset.isBlank() && value == "ipod") {
                                                     Column(
                                                         Modifier.fillMaxSize().background(Color(0xFFE8E8EC)).padding(10.dp),
                                                         horizontalAlignment = Alignment.CenterHorizontally
@@ -23054,7 +23204,7 @@ fun NowPlayingScreen(
                                     },
                                     MoreSheetItem(
                                         Icons.Outlined.Album, "播放页主题",
-                                        when { posterStyle -> "海报"; md3Style -> "MD3"; tileStyle -> "平铺封面"; else -> "经典" }
+                                        when { posterStyle -> "海报"; md3Style -> "MD3"; tileStyle -> "平铺封面"; ipodStyle -> "iPod"; vinylStyle -> "黑胶"; else -> "经典" }
                                     ) {
                                         showThemeSheet = true
                                     },
@@ -23167,9 +23317,11 @@ fun NowPlayingScreen(
                 val isKuwo = currentSource == "kuwo"
                 val isSoda = currentSource == "soda"
                 val isBodian = currentSource == "bodian"
+                val isMigu = currentSource == "migu"
+                val isQianqian = currentSource == "qianqian"
                 val isWeb = currentSource == "apple" || currentSource == "youtube" || currentSource == "spotify"
                 val isLocal = engine.currentNeteaseId == null && engine.currentQqMid.isBlank() &&
-                    currentSource !in listOf("bilibili", "kugou", "kugou_concept", "kuwo", "soda", "bodian", "apple", "youtube", "spotify")
+                    currentSource !in listOf("bilibili", "kugou", "kugou_concept", "kuwo", "soda", "bodian", "migu", "qianqian", "apple", "youtube", "spotify")
                 val pluginName = engine.qualityLabel.removePrefix("插件 · ").substringBeforeLast(" ").ifBlank { "插件" }
                 val sheetTitle = when {
                     isPlugin -> "插件音质选择-$pluginName"
@@ -23179,6 +23331,8 @@ fun NowPlayingScreen(
                     isKuwo -> "酷我音质"
                     isSoda -> "汽水音乐音质"
                     isBodian -> "波点音乐音质"
+                    isMigu -> "咪咕音乐音质"
+                    isQianqian -> "千千音乐音质"
                     isWeb -> platformLabel(currentSource) + "音质"
                     isLocal -> "本地音质"
                     isQq -> "QQ音乐音质选择"
@@ -23193,31 +23347,54 @@ fun NowPlayingScreen(
                         QualityOption("HR", "高解析度无损(Hi-Res)", "flac24bit", pluginQuality == "flac24bit")
                     )
                     isBuiltin -> listOf(
-                        QualityOption("内", engine.qualityLabel.ifBlank { "内置音源（主）" }, "builtin", true)
+                        QualityOption("SQ", "无损音质", "builtin_lossless", engine.qualityLabel.contains("无损")),
+                        QualityOption("HQ", "极高音质", "builtin_320", engine.qualityLabel.contains("320")),
+                        QualityOption("标", "标准音质", "builtin_128", engine.qualityLabel.contains("128"))
                     )
                     isBilibili -> listOf(
-                        QualityOption("B", engine.qualityLabel.ifBlank { "哔哩哔哩" }, "bilibili", true)
+                        QualityOption("HR", "Hi-Res 无损", "bilibili_hires", engine.qualityLabel.contains("Hi-Res")),
+                        QualityOption("杜", "杜比音效", "bilibili_dolby", engine.qualityLabel.contains("杜比")),
+                        QualityOption("HQ", "高码率 AAC", "bilibili_aac", !engine.qualityLabel.contains("Hi-Res") && !engine.qualityLabel.contains("杜比"))
                     )
                     isKugou -> listOf(
-                        QualityOption("酷", engine.qualityLabel.ifBlank { platformLabel(currentSource) }, currentSource, true)
+                        QualityOption("SQ", "无损音质", "kugou_lossless", engine.qualityLabel.contains("无损")),
+                        QualityOption("HQ", "极高音质", "kugou_320", engine.qualityLabel.contains("320")),
+                        QualityOption("标", "标准音质", "kugou_128", !engine.qualityLabel.contains("无损") && !engine.qualityLabel.contains("320"))
                     )
                     isKuwo -> listOf(
-                        QualityOption("我", engine.qualityLabel.ifBlank { "酷我" }, "kuwo", true)
+                        QualityOption("HQ", "极高音质", "kuwo_320", engine.qualityLabel.contains("320")),
+                        QualityOption("标", "标准音质", "kuwo_128", !engine.qualityLabel.contains("320"))
                     )
                     isSoda -> listOf(
-                        QualityOption("汽", engine.qualityLabel.ifBlank { "汽水音乐" }, "soda", true)
+                        QualityOption("HQ", "极高音质", "soda_320", engine.qualityLabel.contains("320")),
+                        QualityOption("标", "标准音质", "soda_128", !engine.qualityLabel.contains("320"))
                     )
                     isBodian -> listOf(
-                        QualityOption("波", engine.qualityLabel.ifBlank { "波点音乐" }, "bodian", true)
+                        QualityOption("SQ", "无损音质", "bodian_lossless", engine.qualityLabel.contains("无损")),
+                        QualityOption("HQ", "极高音质", "bodian_320", engine.qualityLabel.contains("320")),
+                        QualityOption("标", "标准音质", "bodian_128", engine.qualityLabel.contains("128"))
                     )
-                    isWeb -> listOf(
-                        QualityOption(
-                            when (currentSource) { "apple" -> "A"; "spotify" -> "S"; else -> "Y" },
-                            engine.qualityLabel.ifBlank { platformLabel(currentSource) },
-                            currentSource,
-                            true
+                    isMigu -> listOf(
+                        QualityOption("SQ", "无损音质", "migu_sq", engine.qualityLabel.contains("无损")),
+                        QualityOption("HQ", "极高音质", "migu_hq", engine.qualityLabel.contains("320")),
+                        QualityOption("标", "标准音质", "migu_pq", engine.qualityLabel.contains("128"))
+                    )
+                    isQianqian -> listOf(
+                        QualityOption("SQ", "无损音质", "qianqian_lossless", engine.qualityLabel.contains("无损")),
+                        QualityOption("HQ", "极高音质", "qianqian_320", engine.qualityLabel.contains("320")),
+                        QualityOption("标", "标准音质", "qianqian_128", engine.qualityLabel.contains("128"))
+                    )
+                    isWeb -> when (currentSource) {
+                        "apple" -> listOf(QualityOption("HQ", "极高音质 AAC 256k", "apple_aac256", true))
+                        "spotify" -> listOf(
+                            QualityOption("HQ", "极高音质 320k", "spotify_320", engine.qualityLabel.contains("320")),
+                            QualityOption("标", "标准音质 128k", "spotify_128", !engine.qualityLabel.contains("320"))
                         )
-                    )
+                        else -> listOf(
+                            QualityOption("HQ", "极高音质", "youtube_256", engine.qualityLabel.contains("256")),
+                            QualityOption("标", "标准音质", "youtube_128", !engine.qualityLabel.contains("256"))
+                        )
+                    }
                     isLocal -> listOf(
                         QualityOption("本", "本地文件原始音质", "local", true)
                     )
@@ -23249,7 +23426,7 @@ fun NowPlayingScreen(
                                     Text(
                                         when {
                                             isBuiltin -> "当前播放：${engine.qualityLabel}"
-                                            isBilibili || isKugou || isKuwo || isSoda || isWeb -> "当前播放：${engine.qualityLabel.ifBlank { platformLabel(currentSource) }}"
+                                            isBilibili || isKugou || isKuwo || isSoda || isBodian || isMigu || isQianqian || isWeb -> "当前播放：${engine.qualityLabel.ifBlank { platformLabel(currentSource) }}，自动取最高可用音质"
                                             isLocal -> "本地文件按原始音质播放"
                                             isPlugin -> "当前播放：${engine.qualityLabel}，插件不支持所选档时自动降档"
                                             else -> "当前播放：${engine.qualityLabel.ifBlank { "未知" }}，拿不到所选音质时自动降档"
@@ -23267,11 +23444,11 @@ fun NowPlayingScreen(
                                         showQualitySheet = false
                                         if (!option.selected) {
                                             when {
-                                                isPlugin -> onPluginQualityChange(option.value)
-                                                isQq && !isBuiltin -> onQqQualityChange(option.value)
-                                                !isBuiltin && !isLocal -> onQualityChange(option.value)
+                                                isPlugin -> { onPluginQualityChange(option.value); onToast("已切换到${option.label}") }
+                                                isQq && !isBuiltin && !isBilibili && !isKugou && !isKuwo && !isSoda && !isBodian && !isMigu && !isQianqian && !isWeb -> { onQqQualityChange(option.value); onToast("已切换到${option.label}") }
+                                                !isBuiltin && !isLocal && !isBilibili && !isKugou && !isKuwo && !isSoda && !isBodian && !isMigu && !isQianqian && !isWeb -> { onQualityChange(option.value); onToast("已切换到${option.label}") }
+                                                else -> onToast("该平台自动取最高可用音质，拿不到时自动降档")
                                             }
-                                            onToast("已切换到${option.label}")
                                         }
                                     }
                                 ) {
