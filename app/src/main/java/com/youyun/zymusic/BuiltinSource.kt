@@ -189,6 +189,45 @@ object BuiltinSource {
         return BuiltinPlayResult(null, lastError.ifBlank { "内置音源（主）拿不到播放地址" }, kind = "gd")
     }
 
+    fun fetchBaiji(platform: String, songId: String, title: String = "", artist: String = "", br: Int = 320): BuiltinPlayResult {
+        val rid = if (platform == "kuwo") songId.removePrefix("MUSIC_").filter { it.isDigit() } else {
+            if (title.isBlank()) return BuiltinPlayResult(null, "内置音源（白姬）缺少歌名", kind = "baiji")
+            val firstArtist = artist.substringBefore("/").substringBefore("、").substringBefore(",").trim()
+            val wantTitle = norm(title.substringBefore("(").substringBefore("（"))
+            val wantArtist = norm(firstArtist)
+            Platforms.kuwoSearch(listOf(title, firstArtist).filter { it.isNotBlank() }.joinToString(" "))
+                .firstOrNull { track ->
+                    norm(track.name.substringBefore("(").substringBefore("（")) == wantTitle &&
+                        (wantArtist.isBlank() || norm(track.artists).let { it.contains(wantArtist) || wantArtist.contains(it) })
+                }?.extraId?.filter { it.isDigit() }.orEmpty()
+        }
+        if (rid.isBlank() || rid == "0") return BuiltinPlayResult(null, "内置音源（白姬）没有匹配到酷我版本", kind = "baiji")
+        val chain = when {
+            br >= 740 -> listOf("2000kflac" to "无损", "320kmp3" to "320kbps", "128kmp3" to "128kbps")
+            br >= 320 -> listOf("320kmp3" to "320kbps", "128kmp3" to "128kbps")
+            else -> listOf("128kmp3" to "128kbps")
+        }
+        var lastError = ""
+        for ((brText, label) in chain) {
+            val r = get(
+                "https://nmobi.kuwo.cn/mobi.s?f=web&user=0&source=kwplayerhd_ar_6.6.6.6_tianbao_T1A_qirui.apk" +
+                    "&type=convert_url_with_sign&rid=$rid&br=$brText"
+            )
+            if (r.code !in 200..299) { lastError = "内置音源（白姬）请求失败（HTTP ${r.code}）"; continue }
+            val json = runCatching { JSONObject(r.body) }.getOrNull()
+            if (json == null) { lastError = "内置音源（白姬）解析失败"; continue }
+            if (json.optInt("code", -1) != 200) { lastError = "内置音源（白姬）未返回歌曲信息（${json.optInt("code")}）"; continue }
+            val data = json.optJSONObject("data")
+            if (data == null) { lastError = "内置音源（白姬）未返回歌曲信息"; continue }
+            if (data.optString("ekey").isNotBlank()) { lastError = "内置音源（白姬）不支持加密音频"; continue }
+            if (data.optInt("bitrate") == 1 && data.optInt("duration") == 11) { lastError = "内置音源（白姬）只返回了占位音频"; continue }
+            val url = data.optString("url").trim().replaceFirst("http://", "https://")
+            if (!url.startsWith("https://") || !url.contains(".kuwo.cn/")) { lastError = "内置音源（白姬）未返回可用地址"; continue }
+            return BuiltinPlayResult(url, qualityLabel = "内置音源（白姬） · $label", kind = "baiji")
+        }
+        return BuiltinPlayResult(null, lastError.ifBlank { "内置音源（白姬）拿不到播放地址" }, kind = "baiji")
+    }
+
     fun fetchBackup(platform: String, songId: String): BuiltinPlayResult {
         val result = runCatching { xfyunFetch(platform, songId) }
             .getOrElse { BuiltinPlayResult(null, "内置音源（备）连接失败：${it.message ?: "网络异常"}", kind = "backup") }
@@ -217,13 +256,16 @@ object BuiltinSource {
         val main = runCatching { fetchGd(platform, songId, title, artist, album, br) }
             .getOrElse { BuiltinPlayResult(null, "内置音源（主）连接失败：${it.message ?: "网络异常"}", kind = "gd") }
         if (!main.url.isNullOrBlank()) return main
+        val baiji = runCatching { fetchBaiji(platform, songId, title, artist, br) }
+            .getOrElse { BuiltinPlayResult(null, "内置音源（白姬）连接失败：${it.message ?: "网络异常"}", kind = "baiji") }
+        if (!baiji.url.isNullOrBlank()) return if (main.rateLimited) baiji.copy(error = main.error, rateLimited = true) else baiji
         val backup = fetchBackup(platform, songId)
         if (!backup.url.isNullOrBlank()) {
             return if (main.rateLimited) backup.copy(error = main.error, rateLimited = true) else backup
         }
         return BuiltinPlayResult(
             null,
-            main.error.ifBlank { "内置音源（主）拿不到播放地址" } + "；" + backup.error.ifBlank { "内置音源（备）也拿不到" },
+            main.error.ifBlank { "内置音源（主）拿不到播放地址" } + "；" + baiji.error.ifBlank { "内置音源（白姬）也拿不到" } + "；" + backup.error.ifBlank { "内置音源（备）也拿不到" },
             kind = "backup", rateLimited = main.rateLimited
         )
     }

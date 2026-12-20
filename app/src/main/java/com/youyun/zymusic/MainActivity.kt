@@ -10491,6 +10491,9 @@ fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (St
     var info by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
     var joining by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
+    var downloadPercent by remember { mutableStateOf(-1) }
+    val betaContext = androidx.compose.ui.platform.LocalContext.current
     fun load() {
         loading = true
         scope.launch {
@@ -10616,7 +10619,10 @@ fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (St
         val j = info
         val joined = j?.optBoolean("joined") == true
         val canJoin = j?.optBoolean("can_join") == true
+        val canDownload = j?.optBoolean("can_download") == true && zyPro
         val btnText = when {
+            downloading -> if (downloadPercent in 0..100) "下载中 $downloadPercent%" else "下载中…"
+            canDownload -> "下载尝鲜版本" + (j?.optLong("apk_size")?.takeIf { it > 0 }?.let { "（${it / 1048576} MB）" } ?: "")
             joined -> "已报名，等待推送"
             !zyPro -> "Pro 专属，开通后可报名"
             j?.optBoolean("has_beta") != true -> "暂无尝鲜版本"
@@ -10628,10 +10634,73 @@ fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (St
         Box(
             modifier = Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(999.dp))
                 .background(
-                    if (canJoin && !joining) Brush.linearGradient(listOf(Color(0xFFE4C87E), gold))
+                    if ((canJoin && !joining) || (canDownload && !downloading)) Brush.linearGradient(listOf(Color(0xFFE4C87E), gold))
                     else Brush.linearGradient(listOf(ChipBg, ChipBg))
                 )
-                .clickable(enabled = canJoin && !joining) {
+                .clickable(enabled = (canJoin && !joining) || (canDownload && !downloading)) {
+                    if (canDownload) {
+                        downloading = true
+                        downloadPercent = -1
+                        scope.launch {
+                            runCatching {
+                                val file = withContext(Dispatchers.IO) {
+                                    val conn = java.net.URL("https://zymusic.cv/api/?action=beta/download")
+                                        .openConnection() as java.net.HttpURLConnection
+                                    conn.connectTimeout = 15000
+                                    conn.readTimeout = 60000
+                                    conn.setRequestProperty("Authorization", "Bearer " + zyToken)
+                                    val code = conn.responseCode
+                                    if (code !in 200..299) {
+                                        val text = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                                        conn.disconnect()
+                                        throw IllegalStateException(
+                                            runCatching { JSONObject(text).optString("error") }.getOrDefault("")
+                                                .ifBlank { "下载失败（HTTP $code）" }
+                                        )
+                                    }
+                                    val total = conn.contentLengthLong
+                                    val dir = java.io.File(betaContext.cacheDir, "share").apply { mkdirs() }
+                                    val outFile = java.io.File(dir, "ZYMusic-beta.apk")
+                                    var done = 0L
+                                    var lastPercent = -1
+                                    conn.inputStream.use { input ->
+                                        outFile.outputStream().use { output ->
+                                            val buffer = ByteArray(64 * 1024)
+                                            while (true) {
+                                                val read = input.read(buffer)
+                                                if (read < 0) break
+                                                output.write(buffer, 0, read)
+                                                done += read
+                                                if (total > 0) {
+                                                    val percent = (done * 100 / total).toInt().coerceIn(0, 100)
+                                                    if (percent != lastPercent) {
+                                                        lastPercent = percent
+                                                        withContext(Dispatchers.Main) { downloadPercent = percent }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    conn.disconnect()
+                                    if (outFile.length() <= 0L) throw IllegalStateException("下载文件为空，请重试")
+                                    outFile
+                                }
+                                val uri = androidx.core.content.FileProvider.getUriForFile(
+                                    betaContext, betaContext.packageName + ".fileprovider", file
+                                )
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(uri, "application/vnd.android.package-archive")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                betaContext.startActivity(intent)
+                                onToast("下载完成，正在打开安装")
+                            }.onFailure { onToast(it.message ?: "下载失败") }
+                            downloading = false
+                            downloadPercent = -1
+                        }
+                        return@clickable
+                    }
                     joining = true
                     scope.launch {
                         runCatching {
@@ -10645,7 +10714,7 @@ fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (St
         ) {
             Text(
                 btnText,
-                color = if (canJoin && !joining) Color.White else Muted,
+                color = if ((canJoin && !joining) || canDownload || downloading) Color.White else Muted,
                 fontSize = 16.sp, fontWeight = FontWeight.Bold
             )
         }

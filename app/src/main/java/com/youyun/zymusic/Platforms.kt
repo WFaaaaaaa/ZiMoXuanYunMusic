@@ -875,24 +875,40 @@ object Platforms {
     fun kuwoUserPlaylists(): List<NeteasePlaylist> {
         if (kuwoCookie.isBlank()) return emptyList()
         val fields = cookieFields(kuwoCookie)
-        val uid = listOf("uid", "userid", "userId", "loginUid", "kw_uid")
-            .firstNotNullOfOrNull { fields[it]?.takeIf { v -> v.isNotBlank() && v != "0" } }
+        val uid = listOf("uid", "userid", "userId", "loginUid", "kw_uid", "kwuid", "user_id", "login_uid")
+            .firstNotNullOfOrNull { fields[it]?.filter { c -> c.isDigit() }?.takeIf { v -> v.isNotBlank() && v != "0" } }
             ?: Regex("(?:uid|userid)[^0-9]{0,4}(\\d{4,})").find(kuwoCookie)?.groupValues?.get(1)
             ?: return emptyList()
-        val list = runCatching {
-            kuwoChunks(
-                get("https://search.kuwo.cn/r.s?all=$uid&ft=playlist&itemset=web_2013&client=kt&pn=0&rn=50&rformat=json&encoding=utf8",
-                    mapOf("Cookie" to kuwoCookie)), "abslist"
-            ).mapNotNull { chunk ->
-                if (kuwoField(chunk, "uid") != uid && kuwoField(chunk, "userid") != uid) return@mapNotNull null
-                val id = kuwoField(chunk, "playlistid").toLongOrNull() ?: return@mapNotNull null
-                NeteasePlaylist(id, kuwoField(chunk, "name"),
-                    kuwoField(chunk, "hts_pic").ifBlank { kuwoField(chunk, "pic") },
-                    kuwoField(chunk, "songnum").toIntOrNull() ?: 0,
-                    kuwoField(chunk, "playcnt").toLongOrNull() ?: 0L, source = "kuwo")
+        val merged = linkedMapOf<Long, NeteasePlaylist>()
+        for (op in listOf("getlistbyuid", "getuserlist")) {
+            runCatching {
+                val body = get(
+                    "https://nplserver.kuwo.cn/pl.svc?op=$op&uid=$uid&pn=0&rn=200&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1",
+                    mapOf("Cookie" to kuwoCookie)
+                )
+                val arr = JSONObject(body).optJSONArray("plist") ?: return@runCatching
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optLong("id")
+                    val title = o.optString("title").trim()
+                    if (id <= 0L || title.isBlank()) continue
+                    if (o.optInt("hidden") == 1) continue
+                    if (o.optString("type") == "ORDER") continue
+                    if (o.optString("uid").isNotBlank() && o.optString("uid") != uid) continue
+                    val pic = o.optString("pic").replace("http://", "https://")
+                    val existing = merged[id]
+                    if (existing == null || (existing.coverUrl.isBlank() && pic.isNotBlank())) {
+                        merged[id] = NeteasePlaylist(
+                            id, title, pic,
+                            o.optInt("musicnum"), o.optLong("playnum"), source = "kuwo"
+                        )
+                    }
+                }
             }
-        }.getOrDefault(emptyList())
-        return list
+        }
+        return merged.values.sortedWith(
+            compareByDescending<NeteasePlaylist> { it.name.contains("喜欢") }.thenByDescending { it.trackCount }
+        )
     }
 
     // ---------- 汽水音乐（搜索 + 加密流播放） ----------
