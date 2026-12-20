@@ -22051,8 +22051,8 @@ fun NowPlayingScreen(
                                                         ) {
                                                             val previewTransform = spec.transform
                                                             listOf("上一句歌词" to 0, "当前歌词" to 1, "下一句歌词" to 2).forEach { (previewText, previewIndex) ->
-                                                                val previewStagger = previewTransform?.staggerPattern?.get(previewIndex % previewTransform.staggerPattern.size) ?: 0f
-                                                                val previewTilt = previewTransform?.tiltPatternDeg?.get(previewIndex % previewTransform.tiltPatternDeg.size) ?: 0f
+                                                                val previewStagger = previewTransform?.let { it.staggerPattern[previewIndex % it.staggerPattern.size] } ?: 0f
+                                                                val previewTilt = previewTransform?.let { it.tiltPatternDeg[previewIndex % it.tiltPatternDeg.size] } ?: 0f
                                                                 Text(
                                                                     previewText,
                                                                     color = Color.White.copy(alpha = if (previewIndex == 1) 1f else 0.42f),
