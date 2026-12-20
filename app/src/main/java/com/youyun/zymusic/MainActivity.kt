@@ -1838,6 +1838,12 @@ class PlayerEngine {
     private var attemptBuiltin: BuiltinPlayResult? = null
     private val attemptTried = mutableSetOf<String>()
     private var fallbackInProgress = false
+    private var preparedNextIndex = -1
+    private var preparedNextKey = ""
+    private var preparedNextUrl: String? = null
+    private var preparedNextLabel = ""
+    private var preparedNextAtMs = 0L
+    private var prepareJob: kotlinx.coroutines.Job? = null
     private var pendingError: String? = null
     private var failureReported = false
     var positionMs by mutableLongStateOf(0L)
@@ -2682,8 +2688,14 @@ class PlayerEngine {
         }
         scope?.launch {
             var failureMessage: String? = null
+            val preparedUrl = if (preparedNextIndex == i && preparedNextKey == playKey &&
+                System.currentTimeMillis() - preparedNextAtMs < 600_000L) preparedNextUrl else null
             val source: Any? = when {
                 item.localUri != null -> item.localUri
+                !preparedUrl.isNullOrBlank() -> {
+                    if (attempt == attemptId) qualityLabel = preparedNextLabel
+                    preparedUrl
+                }
                 item.qqMid.isNotBlank() || item.neteaseId != null || item.extraId.isNotBlank() ->
                     resolvePlayUrl(item, attempt) { failureMessage = it }
                 else -> {
@@ -2739,6 +2751,95 @@ class PlayerEngine {
                     if (dlnaActive) stopDlnaForLocalPlayback()
                     startPlayer(source, attempt, resumePositionMs)
                 }
+            }
+            if (attempt == attemptId) schedulePrepareNext(i)
+        }
+    }
+
+    private fun queueKeyOf(item: QueueItem): String = listOf(item.source, item.neteaseId?.toString().orEmpty(),
+        item.qqMid, item.extraId, item.localUri?.toString().orEmpty(), item.title, item.artist).joinToString("|")
+
+    private fun schedulePrepareNext(currentIndex: Int) {
+        prepareJob?.cancel()
+        if (queue.size <= 1 || repeatOne) { preparedNextIndex = -1; preparedNextUrl = null; return }
+        val target = if (shuffle) {
+            var pick = currentIndex
+            while (pick == currentIndex) pick = queue.indices.random()
+            pick
+        } else (currentIndex + 1) % queue.size
+        val item = queue.getOrNull(target) ?: return
+        preparedNextIndex = target
+        preparedNextKey = queueKeyOf(item)
+        preparedNextUrl = null
+        preparedNextLabel = ""
+        if (item.localUri != null || item.source in listOf("apple", "youtube", "spotify", "musicfree", "soda", "bilibili")) return
+        prepareJob = scope?.launch {
+            delay(1200)
+            if (preparedNextIndex != target || preparedNextKey != queueKeyOf(item)) return@launch
+            val resolved = runCatching { prepareResolve(item) }.getOrNull()
+            if (item.coverUrl.isNotBlank()) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        ImageCache.load(AppContextHolder.context, item.coverUrl)
+                    }
+                }
+            }
+            if (resolved != null && preparedNextIndex == target && preparedNextKey == queueKeyOf(item)) {
+                preparedNextUrl = resolved.first
+                preparedNextLabel = resolved.second
+                preparedNextAtMs = System.currentTimeMillis()
+                AppLog.event(AppLog.PLAY, "next_link_prepared", "title" to item.title,
+                    "source" to item.source, "shuffle" to shuffle)
+            }
+        }
+    }
+
+    private suspend fun prepareResolve(item: QueueItem): Pair<String, String>? {
+        val platform = when {
+            item.qqMid.isNotBlank() -> "qq"
+            item.source in listOf("kugou", "kugou_concept", "kuwo", "soda", "bilibili", "bodian", "migu", "qianqian", "douyin") -> item.source
+            else -> "netease"
+        }
+        if (playSource == "builtin") {
+            val result = withContext(Dispatchers.IO) {
+                BuiltinSource.fetchSongUrl(if (platform == "kugou_concept") "kugou" else platform,
+                    if (platform == "qq") item.qqMid else if (platform == "netease") item.neteaseId.toString() else item.extraId,
+                    item.title, item.artist, item.album, gdBr())
+            }
+            val url = result.url
+            return if (url.isNullOrBlank()) null else url to result.qualityLabel
+        }
+        if (playSource == "plugin") return null
+        return when (platform) {
+            "douyin" -> withContext(Dispatchers.IO) { Douyin.playUrl(item.extraId) }
+                .let { if (it.first.isNullOrBlank()) null else it.first!! to it.second }
+            "bilibili" -> withContext(Dispatchers.IO) { Bilibili.playUrl(item.extraId) }
+                .let { if (it.first.isNullOrBlank()) null else it.first!! to it.second }
+            "soda" -> {
+                val result = withContext(Dispatchers.IO) { Platforms.sodaResolve(item.extraId) }
+                val stream = result.first
+                if (stream == null || stream.preview) null else stream.url to result.second
+            }
+            "kugou", "kugou_concept", "kuwo", "bodian", "migu", "qianqian" -> withContext(Dispatchers.IO) {
+                when (platform) {
+                    "kuwo" -> Platforms.kuwoPlayUrl(item.extraId)
+                    "bodian" -> Bodian.playUrl(item.extraId)
+                    "migu" -> Migu.playUrl(item.extraId)
+                    "qianqian" -> Qianqian.playUrl(item.extraId)
+                    else -> Platforms.kugouPlayUrl(item.extraId, platform == "kugou_concept")
+                }
+            }.let { if (it.first.isNullOrBlank()) null else it.first!! to it.second }
+            "qq" -> {
+                val result = withContext(Dispatchers.IO) { onNeedQqUrl?.invoke(item.qqMid, item.qqMediaMid) }
+                val url = result?.url
+                if (url.isNullOrBlank()) null else url to result.qualityLabel
+            }
+            else -> {
+                val neteaseId = item.neteaseId ?: return null
+                val resolved = withContext(Dispatchers.IO) { onNeedUrl?.invoke(neteaseId) }
+                val url = resolved?.first
+                if (url.isNullOrBlank() || resolved?.second == "trial") null
+                else url to Netease.qualityLevels.firstOrNull { it.first == resolved.second }?.second.orEmpty()
             }
         }
     }
@@ -3270,7 +3371,8 @@ class PlayerEngine {
             startPausedOnce = false
         }
         if (shuffle && queue.size > 1) {
-            var target = index
+            var target = if (preparedNextIndex in queue.indices && preparedNextIndex != index &&
+                preparedNextKey == queueKeyOf(queue[preparedNextIndex])) preparedNextIndex else index
             while (target == index) target = queue.indices.random()
             playAt(target, forcePlay = true)
         } else {
@@ -19006,10 +19108,19 @@ fun NowPlayingScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(screenSub.copy(alpha = 0.35f)))
-                if (showLyrics) {
+                AnimatedContent(
+                    targetState = showLyrics,
+                    transitionSpec = {
+                        (fadeIn(tween(260)) + slideInVertically(tween(300)) { if (targetState) it / 6 else -it / 6 }) togetherWith
+                            (fadeOut(tween(200)) + slideOutVertically(tween(260)) { if (targetState) -it / 6 else it / 6 })
+                    },
+                    label = "ipod-screen",
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                ) { lyricsMode ->
+                if (lyricsMode) {
                     val currentIdx = lyrics.indexOfLast { it.timeMs <= engine.positionMs + 80 }
                     Column(
-                        modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 10.dp),
+                        modifier = Modifier.fillMaxSize().padding(top = 10.dp),
                         verticalArrangement = Arrangement.Center
                     ) {
                         if (lyrics.isEmpty()) {
@@ -19021,12 +19132,20 @@ fun NowPlayingScreen(
                         } else {
                             for (offset in -1..2) {
                                 val line = lyrics.getOrNull(currentIdx + offset)
+                                val lineText = line?.text.orEmpty()
                                 Text(
-                                    line?.text.orEmpty(),
+                                    lineText,
                                     color = if (offset == 0) screenInk else screenSub,
-                                    fontSize = if (offset == 0) 17.sp else 14.sp,
+                                    fontSize = when {
+                                        offset != 0 -> 14.sp
+                                        lineText.length > 40 -> 14.sp
+                                        lineText.length > 26 -> 15.sp
+                                        else -> 17.sp
+                                    },
+                                    lineHeight = if (offset == 0) 21.sp else 18.sp,
                                     fontWeight = if (offset == 0) FontWeight.Bold else FontWeight.Normal,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    maxLines = if (offset == 0) 4 else 2, overflow = TextOverflow.Clip,
+                                    softWrap = true,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                                 )
@@ -19035,7 +19154,7 @@ fun NowPlayingScreen(
                     }
                 } else {
                     Row(
-                        modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp),
+                        modifier = Modifier.fillMaxSize().padding(top = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PlayerCover(
@@ -19062,6 +19181,7 @@ fun NowPlayingScreen(
                             }
                         }
                     }
+                }
                 }
                 Spacer(Modifier.height(8.dp))
                 if (volumeVisible) {
