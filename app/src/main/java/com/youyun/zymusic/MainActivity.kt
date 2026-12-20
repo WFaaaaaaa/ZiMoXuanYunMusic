@@ -7324,7 +7324,7 @@ fun PlaylistsScreen(
         }
     }
 
-    val coverflowMode = prefs.getString("playlist_page_style", "default") == "coverflow"
+    val coverflowMode = prefs.getString("playlist_page_style", "default") == "coverflow" && prefs.getBoolean("zy_pro", false)
     val coverflowCustomMeta = remember(coverflowMode, customVisible, playlistVersion, coverOverrides) {
         if (!coverflowMode) emptyMap()
         else customVisible.associateWith { name ->
@@ -10398,7 +10398,7 @@ fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (St
         modifier = Modifier.fillMaxSize()
             .graphicsLayer { translationX = size.width * slideX; alpha = 1f - slideX * 0.25f }
             .background(Paper)
-            .padding(horizontal = 18.dp).padding(top = 10.dp, bottom = 24.dp)
+            .padding(horizontal = 18.dp).padding(top = 10.dp, bottom = 152.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { goBack() }) {
@@ -14400,8 +14400,6 @@ private fun BeautySettingsContent(
                 }
                 }
             }
-            SettingsSwitchLine("悬浮底部栏", floatingBottomBar) { onFloatingBottomBarChange(it) }
-            SettingsSwitchLine("播放界面背景流光", flowBackground) { onFlowBackgroundChange(it) }
             var flowToneMenuOpen by remember { mutableStateOf(false) }
             Box {
                 Row(
@@ -14448,7 +14446,7 @@ private fun BeautySettingsContent(
                     ZyDropdownMenu(expanded = playlistStyleMenuOpen, onDismissRequest = { playlistStyleMenuOpen = false }) {
                         listOf(
                             Triple("default", "默认", Icons.Filled.LibraryMusic),
-                            Triple("coverflow", "3D Coverflow", Icons.Filled.Album)
+                            Triple("coverflow", "3D Coverflow · Pro", Icons.Filled.Album)
                         ).forEach { (value, label, icon) ->
                             ZyDropdownMenuItem(
                                 text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
@@ -14458,14 +14456,20 @@ private fun BeautySettingsContent(
                                 } else null,
                                 onClick = {
                                     playlistStyleMenuOpen = false
-                                    playlistPageStyle = value
-                                    prefs.edit().putString("playlist_page_style", value).apply()
+                                    if (value == "coverflow" && !prefs.getBoolean("zy_pro", false)) {
+                                        onToast("3D Coverflow 是 Pro 权益，开通 Pro 后可用")
+                                    } else {
+                                        playlistPageStyle = value
+                                        prefs.edit().putString("playlist_page_style", value).apply()
+                                    }
                                 }
                             )
                         }
                     }
                 }
             }
+            SettingsSwitchLine("悬浮底部栏", floatingBottomBar) { onFloatingBottomBarChange(it) }
+            SettingsSwitchLine("播放界面背景流光", flowBackground) { onFlowBackgroundChange(it) }
             var ipodWheelSound by remember { mutableStateOf(prefs.getBoolean("ipod_wheel_sound", false)) }
             SettingsSwitchLine("iPod 转盘音效", ipodWheelSound) {
                 ipodWheelSound = it
@@ -18924,12 +18928,12 @@ fun NowPlayingScreen(
     @Composable
     fun IpodPlayerLayout(landscape: Boolean) {
         val dark = IsDarkTheme
-        val bodyTop = if (dark) Color(0xFF333338) else Color(0xFFF4F4F6)
-        val bodyBottom = if (dark) Color(0xFF17171A) else Color(0xFFD8D8DE)
-        val wheelColor = if (dark) Color(0xFF3D3D42) else Color.White
-        val centerColor = if (dark) Color(0xFF232327) else Color(0xFFE9E9EE)
-        val labelColor = if (dark) Color(0xFFC9C9D1) else Color(0xFF6E6E78)
-        val screenBg = if (dark) Color(0xFF101013) else Color(0xFFF8F8F8)
+        val bodyTop = if (dark) Color(0xFF1A1A1D) else Color.White
+        val bodyBottom = if (dark) Color.Black else Color(0xFFE3E3E9)
+        val wheelColor = if (dark) Color(0xFF242428) else Color.White
+        val centerColor = if (dark) Color.Black else Color(0xFFECECF1)
+        val labelColor = if (dark) Color(0xFFD8D8DE) else Color(0xFF55555F)
+        val screenBg = if (dark) Color.Black else Color.White
         val screenInk = if (dark) Color(0xFFF2F2F5) else Color(0xFF1A1A1E)
         val screenSub = if (dark) Color(0xFF9A9AA5) else Color(0xFF7A7A84)
         val wheelSound = remember { playerPrefs.getBoolean("ipod_wheel_sound", false) }
