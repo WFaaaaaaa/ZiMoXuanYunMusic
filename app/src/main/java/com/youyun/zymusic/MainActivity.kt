@@ -20525,6 +20525,8 @@ fun NowPlayingScreen(
                     MoreMenu()
                 }
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    val vinylMaxWidth = this.maxWidth
+                    val vinylMaxHeight = this.maxHeight
                     if (showLyrics) {
                         Box(
                             modifier = Modifier.fillMaxSize().pointerInput(Unit) {
@@ -20554,11 +20556,11 @@ fun NowPlayingScreen(
                             when {
                                 lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
                                 lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("暂无歌词", color = Color.White.copy(alpha = 0.55f), fontSize = 16.sp) }
-                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.playing, mainTextSizeSp = 28f, focusCenterPx = with(androidx.compose.ui.platform.LocalDensity.current) { (maxHeight / 2).toPx() }, onSeek = { if (lyricSelectMode) toggleLyricSelect(it) }, lyricAlign = "center", fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
+                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.playing, mainTextSizeSp = 28f, focusCenterPx = with(androidx.compose.ui.platform.LocalDensity.current) { (vinylMaxHeight / 2).toPx() }, onSeek = { if (lyricSelectMode) toggleLyricSelect(it) }, lyricAlign = "center", fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
                             }
                         }
                     } else {
-                        val discSize = minOf(maxWidth, maxHeight)
+                        val discSize = minOf(vinylMaxWidth, vinylMaxHeight)
                         val needleT by animateFloatAsState(
                             targetValue = if (engine.playing) 1f else 0f,
                             animationSpec = tween(650),
