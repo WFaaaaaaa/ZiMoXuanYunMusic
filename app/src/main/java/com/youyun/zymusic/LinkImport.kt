@@ -76,6 +76,7 @@ object LinkImport {
                     else -> emptyList()
                 }
             }
+            Douyin.isDouyinLink(text) -> Douyin.fetchTracks(text)
             text.contains("qishui") || text.contains("music.douyin.com") -> {
                 val playlistId = find("""share/playlist\?[^#]*playlist_id=(\d+)""")
                 val trackId = find("""share/track\?[^#]*track_id=(\d+)""")
@@ -83,7 +84,7 @@ object LinkImport {
                 when {
                     playlistId != null -> Platforms.sodaPlaylistTracks(playlistId)
                     trackId != null -> listOfNotNull(Platforms.sodaSongDetail(trackId))
-                    else -> null
+                    else -> emptyList()
                 }
             }
             text.contains("h5app.kuwo.cn/m/bodian") -> {
@@ -105,7 +106,7 @@ object LinkImport {
                 when {
                     playlistId != null -> Migu.playlistTracks(playlistId)
                     contentId != null -> listOfNotNull(Migu.songDetailByContentId(contentId))
-                    else -> null
+                    else -> emptyList()
                 }
             }
             text.contains("music.91q.com") || text.contains("music.taihe.com") -> {

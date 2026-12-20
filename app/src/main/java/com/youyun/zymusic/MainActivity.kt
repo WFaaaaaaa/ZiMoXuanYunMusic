@@ -1045,6 +1045,7 @@ private fun platformLabel(source: String): String = when (source) {
     "kuwo" -> "酷我"
     "soda" -> "汽水音乐"
     "bilibili" -> "哔哩哔哩"
+    "douyin" -> "抖音"
     "apple" -> "Apple Music"
     "youtube" -> "YouTube Music"
     "spotify" -> "Spotify"
@@ -1304,6 +1305,8 @@ object DownloadManager {
                 runCatching { MusicFreeEngine.mediaSource(context, track.extraId, dlQuality).url }.getOrNull()
             track.source == "bilibili" ->
                 runCatching { Bilibili.playUrl(track.extraId).first }.getOrNull()
+            track.source == "douyin" ->
+                runCatching { Douyin.playUrl(track.extraId).first }.getOrNull()
             track.source == "netease" && track.id > 0 ->
                 runCatching { Netease.fetchSongUrl(track.id, neteaseCookie.ifBlank { null }, neteaseDlQuality)?.takeIf { it.second != "trial" }?.first }.getOrNull()
             track.source == "kugou" || track.source == "kugou_concept" ->
@@ -2464,7 +2467,7 @@ class PlayerEngine {
     private fun platformAndId(item: QueueItem): Pair<String, String> {
         val platform = when {
             item.qqMid.isNotBlank() -> "qq"
-            item.source in listOf("kugou", "kugou_concept", "kuwo", "soda", "bilibili", "bodian", "migu", "qianqian") -> item.source
+            item.source in listOf("kugou", "kugou_concept", "kuwo", "soda", "bilibili", "bodian", "migu", "qianqian", "douyin") -> item.source
             else -> "netease"
         }
         val songId = when { platform == "qq" -> item.qqMid; platform == "netease" -> item.neteaseId.toString(); else -> item.extraId }
@@ -2758,6 +2761,15 @@ class PlayerEngine {
         suspend fun official(): String? {
             if ("official" in attemptTried) return null
             attemptTried.add("official")
+            if (platform == "douyin") {
+                val result = withContext(Dispatchers.IO) { Douyin.playUrl(item.extraId) }
+                if (result.first.isNullOrBlank()) { officialError = result.second; return null }
+                if (attempt == attemptId) {
+                    qualityLabel = result.second
+                    attemptOfficialUrl = result.first
+                }
+                return result.first
+            }
             if (platform == "bilibili") {
                 val result = withContext(Dispatchers.IO) { Bilibili.playUrl(item.extraId) }
                 if (result.first.isNullOrBlank()) { officialError = result.second; return null }
@@ -3830,6 +3842,7 @@ private sealed class AppRoute(val key: String) {
     object Rank : AppRoute("rank")
     object Downloads : AppRoute("downloads")
     object UserCenter : AppRoute("user-center")
+    object Beta : AppRoute("beta")
 }
 
 @Composable
@@ -5291,6 +5304,7 @@ fun ZYMusicApp() {
                         AppRoute.Stats -> PlayStatsScreen(onBack = { popRoute() })
                         AppRoute.Rank -> PlayRankScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it }, onOpenStats = { push(AppRoute.Stats) })
                         AppRoute.Downloads -> DownloadManagerScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it })
+                        AppRoute.Beta -> BetaScreen(zyToken = zyToken, zyPro = zyPro, onBack = { popRoute() }, onToast = { toast = it })
                         AppRoute.UserCenter -> UserCenterScreen(
                             zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyCreated = zyCreated, zyToken = zyToken, zyPro = zyPro,
                             platformPlaylists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + kuwoPlaylists + biliPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
@@ -5349,7 +5363,8 @@ fun ZYMusicApp() {
                                 }
                             },
                             onUserUpdated = { user -> saveZyUser(user) },
-                            onToast = { toast = it }
+                            onToast = { toast = it },
+                            onOpenBeta = { push(AppRoute.Beta) }
                         )
                         is AppRoute.Settings -> SettingsScreen(
                             active = isTop,
@@ -7502,7 +7517,9 @@ fun PlaylistsScreen(
             dismissText = "取消",
             onDismissRequest = { showImportDialog = false },
             onConfirm = {
-                scope.launch {
+                if (Douyin.isDouyinLink(link) && !prefs.getBoolean("zy_pro", false)) {
+                    onToast("抖音导入是 Pro 权益，开通 Pro 后可使用")
+                } else scope.launch {
                     val imported = withContext(Dispatchers.IO) {
                         runCatching {
                             LinkImport.resolve(context, link.trim(), cookie, qqCookie)
@@ -7524,7 +7541,7 @@ fun PlaylistsScreen(
             }
         ) {
                 Column {
-                    Text("粘贴各平台歌单/单曲分享链接（网易云、QQ、酷狗、酷我、汽水、波点、咪咕、千千、B站、Apple、YouTube、Spotify）", color = Muted, fontSize = 13.sp)
+                    Text("粘贴各平台歌单/单曲分享链接（网易云、QQ、酷狗、酷我、汽水、波点、咪咕、千千、B站、抖音、Apple、YouTube、Spotify）", color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = link, onValueChange = { link = it },
@@ -8604,6 +8621,10 @@ fun PlaylistDetailScreen(
     fun doImportMusic(rawText: String) {
         val text = rawText.trim()
         if (text.isBlank() || importingMusic) return
+        if (Douyin.isDouyinLink(text) && !detailPrefs.getBoolean("zy_pro", false)) {
+            onToast("抖音导入是 Pro 权益，开通 Pro 后可使用")
+            return
+        }
         importingMusic = true
         detailScope.launch {
             val imported = withContext(Dispatchers.IO) {
@@ -9945,13 +9966,179 @@ fun MineScreen(
 
 
 @Composable
+fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var info by remember { mutableStateOf<JSONObject?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var joining by remember { mutableStateOf(false) }
+    fun load() {
+        loading = true
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { zyApiJson("beta/info", zyToken) } }
+                .onSuccess { info = it }
+                .onFailure { onToast(it.message ?: "加载失败") }
+            loading = false
+        }
+    }
+    LaunchedEffect(Unit) { load() }
+    val gold = Color(0xFFC9821E)
+    val deep = Color(0xFF2A2118)
+    Column(
+        modifier = Modifier.fillMaxSize().background(Paper)
+            .padding(horizontal = 20.dp).padding(top = 54.dp, bottom = 24.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = null, tint = Ink)
+            }
+            Text("尝鲜测试", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Spacer(Modifier.width(10.dp))
+            Box(
+                modifier = Modifier.clip(RoundedCornerShape(7.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFFF3E3B8), Color(0xFFE4C87E))))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+                Text("PRO", color = Color(0xFF7A5C14), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Box(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                .background(Brush.linearGradient(listOf(deep, Color(0xFF4A3826), Color(0xFF8A6A3B))))
+                .padding(22.dp)
+        ) {
+            Column {
+                Icon(Icons.Filled.Radar, contentDescription = null, tint = Color(0xFFE4C87E), modifier = Modifier.size(34.dp))
+                Spacer(Modifier.height(12.dp))
+                Text("抢先体验新版本", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "尝鲜版本会先推送给报名用户，名额有限，先到先得。",
+                    color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp, lineHeight = 19.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                when {
+                    loading -> Text("正在加载…", color = Muted, fontSize = 14.sp)
+                    info == null -> Text("加载失败，下拉重试", color = Muted, fontSize = 14.sp)
+                    info!!.optBoolean("has_beta") -> {
+                        val j = info!!
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("当前尝鲜版本", color = Muted, fontSize = 12.sp)
+                                Spacer(Modifier.height(4.dp))
+                                Text(j.optString("version"), color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                    .background(if (j.optBoolean("is_open")) Color(0xFFEAF6EC) else ChipBg)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    if (j.optBoolean("is_open")) "报名开放中" else "报名未开放",
+                                    color = if (j.optBoolean("is_open")) Color(0xFF2E7D32) else Muted,
+                                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (j.optString("description").isNotBlank()) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(j.optString("description"), color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        val maxUsers = j.optInt("max_users")
+                        val joinedCount = j.optInt("joined_count")
+                        Row {
+                            Column(Modifier.weight(1f)) {
+                                Text("已报名", color = Muted, fontSize = 12.sp)
+                                Text("$joinedCount 人", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text("最多人数", color = Muted, fontSize = 12.sp)
+                                Text(if (maxUsers > 0) "$maxUsers 人" else "不限", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text("剩余名额", color = Muted, fontSize = 12.sp)
+                                Text(
+                                    if (maxUsers > 0) "${j.optInt("remaining")} 个" else "不限",
+                                    color = gold, fontSize = 17.sp, fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (maxUsers > 0) {
+                            Spacer(Modifier.height(14.dp))
+                            Box(
+                                Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp)).background(ChipBg)
+                            ) {
+                                Box(
+                                    Modifier.fillMaxWidth(
+                                        (joinedCount.toFloat() / maxUsers.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    ).fillMaxHeight().clip(RoundedCornerShape(999.dp))
+                                        .background(Brush.horizontalGradient(listOf(Color(0xFFE4C87E), gold)))
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        Text("暂无尝鲜版本", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text("有新版本开放尝鲜时会在这里显示，敬请期待。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        val j = info
+        val joined = j?.optBoolean("joined") == true
+        val canJoin = j?.optBoolean("can_join") == true
+        val btnText = when {
+            joined -> "已报名，等待推送"
+            !zyPro -> "Pro 专属，开通后可报名"
+            j?.optBoolean("has_beta") != true -> "暂无尝鲜版本"
+            j.optBoolean("is_full") -> "名额已满"
+            !j.optBoolean("is_open") -> "报名未开放"
+            joining -> "报名中…"
+            else -> "立即报名"
+        }
+        Box(
+            modifier = Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(999.dp))
+                .background(
+                    if (canJoin && !joining) Brush.linearGradient(listOf(Color(0xFFE4C87E), gold))
+                    else Brush.linearGradient(listOf(ChipBg, ChipBg))
+                )
+                .clickable(enabled = canJoin && !joining) {
+                    joining = true
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) { zyApiJson("beta/join", zyToken, JSONObject()) }
+                        }.onSuccess { info = it; onToast(it.optString("msg").ifBlank { "报名成功" }) }
+                            .onFailure { onToast(it.message ?: "报名失败"); load() }
+                        joining = false
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                btnText,
+                color = if (canJoin && !joining) Color.White else Muted,
+                fontSize = 16.sp, fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+
+@Composable
 fun UserCenterScreen(
     zyName: String, zyAvatar: String, zyEmail: String, zyCreated: String, zyToken: String, zyPro: Boolean = false,
     platformPlaylists: List<NeteasePlaylist> = emptyList(),
     onPlaylistsSynced: () -> Unit = {},
     onSyncApplied: () -> Unit = {},
     onBack: () -> Unit, onAvatarPicked: (Uri) -> Unit,
-    onUserUpdated: (JSONObject) -> Unit, onToast: (String) -> Unit
+    onUserUpdated: (JSONObject) -> Unit, onToast: (String) -> Unit, onOpenBeta: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val centerContext = androidx.compose.ui.platform.LocalContext.current
@@ -10517,7 +10704,8 @@ fun UserCenterScreen(
                 Column {
                     listOf(
                         Triple(Icons.Outlined.Extension, "数据同步" to "上传至云端 / 获取到本地", { dialog = "syncChoice" }),
-                        Triple(Icons.Filled.Star, "Pro权益" to if (zyPro) "Pro用户已激活" else "输入激活码激活", { proInput = ""; dialog = "pro" })
+                        Triple(Icons.Filled.Star, "Pro权益" to if (zyPro) "Pro用户已激活" else "输入激活码激活", { proInput = ""; dialog = "pro" }),
+                        Triple(Icons.Filled.Radar, "尝鲜测试" to if (zyPro) "Pro 专属 · 抢先体验新版本" else "Pro 专属权益", { onOpenBeta() })
                     ).forEachIndexed { index, (icon, texts, action) ->
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable { action() }.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -10534,7 +10722,7 @@ fun UserCenterScreen(
                             }
                             Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
                         }
-                        if (index < 1) Box(Modifier.padding(start = 66.dp).fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.06f)))
+                        if (index < 2) Box(Modifier.padding(start = 66.dp).fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.06f)))
                     }
                 }
             }
