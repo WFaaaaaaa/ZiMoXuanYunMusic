@@ -298,9 +298,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -10648,18 +10645,31 @@ fun SearchScreen(
                         }
                     }
                 } else {
-                    ScrollableTabRow(
-                        selectedTabIndex = tab, containerColor = Paper, contentColor = VinylOrange,
-                        edgePadding = 0.dp, minTabWidth = 40.dp
+                    Row(
+                        modifier = Modifier.fillMaxWidth().background(Paper)
+                            .horizontalScroll(rememberScrollState())
                     ) {
                         listOf("全部", "歌曲", "专辑", "歌手", "歌单", "MV").forEachIndexed { i, label ->
-                            Tab(
-                                selected = tab == i, onClick = { tab = i },
-                                modifier = Modifier.offset(x = if (i == 0) (-16).dp else 0.dp).width(40.dp),
-                                text = { Text(label, maxLines = 1, softWrap = false) }
-                            )
+                            Column(
+                                modifier = Modifier.width(40.dp).clickable { tab = i },
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    label, maxLines = 1, softWrap = false, fontSize = 14.sp,
+                                    color = if (tab == i) VinylOrange else Muted,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(top = 13.dp, bottom = 10.dp)
+                                )
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(3.dp).background(
+                                        if (tab == i) VinylOrange else Color.Transparent,
+                                        RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)
+                                    )
+                                )
+                            }
                         }
                     }
+                    HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
                     if (loading) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
