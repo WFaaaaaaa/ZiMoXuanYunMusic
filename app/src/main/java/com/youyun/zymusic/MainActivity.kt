@@ -19081,9 +19081,13 @@ fun NowPlayingScreen(
             volumeFraction = target.toFloat() / maxVol
             volumeTick++
         }
-        val progress = if (engine.durationMs > 0) {
-            (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
-        } else 0f
+        val progress = if (dragging) dragFraction
+            else if (engine.durationMs > 0) {
+                (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f)
+            } else 0f
+        val displayPositionMs = if (dragging && engine.durationMs > 0) {
+            (dragFraction * engine.durationMs).toLong()
+        } else engine.positionMs
 
         @Composable
         fun IpodScreen(modifier: Modifier) {
@@ -19205,20 +19209,74 @@ fun NowPlayingScreen(
                         }
                     }
                 } else {
-                    Box(
-                        Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
-                            .background(screenSub.copy(alpha = 0.25f))
+                    BoxWithConstraints(
+                        modifier = Modifier.fillMaxWidth().height(26.dp)
+                            .pointerInput(engine.durationMs) {
+                                if (engine.durationMs <= 0) return@pointerInput
+                                detectTapGestures { offset ->
+                                    dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                                    engine.seekTo((dragFraction * engine.durationMs).toLong())
+                                    dragging = false
+                                }
+                            }
+                            .pointerInput(engine.durationMs) {
+                                if (engine.durationMs <= 0) return@pointerInput
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        dragging = true
+                                        dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                                    },
+                                    onDragEnd = {
+                                        if (engine.durationMs > 0) {
+                                            engine.seekTo((dragFraction * engine.durationMs).toLong())
+                                        }
+                                        dragging = false
+                                    },
+                                    onDragCancel = { dragging = false }
+                                )
+                            },
+                        contentAlignment = Alignment.CenterStart
                     ) {
+                        val trackHeight = if (dragging) 8.dp else 5.dp
                         Box(
-                            Modifier.fillMaxWidth(progress).fillMaxHeight()
-                                .clip(RoundedCornerShape(3.dp)).background(screenInk)
-                        )
+                            Modifier.fillMaxWidth().height(trackHeight).clip(RoundedCornerShape(4.dp))
+                                .background(screenSub.copy(alpha = 0.25f))
+                        ) {
+                            Box(
+                                Modifier.fillMaxWidth(progress).fillMaxHeight()
+                                    .clip(RoundedCornerShape(4.dp)).background(screenInk)
+                            )
+                        }
+                        if (dragging) {
+                            Box(
+                                Modifier
+                                    .offset(x = (maxWidth * progress - 7.dp).coerceIn(0.dp, maxWidth - 14.dp))
+                                    .size(14.dp)
+                                    .shadow(2.dp, CircleShape)
+                                    .clip(CircleShape)
+                                    .background(screenInk)
+                                    .border(2.dp, screenBg, CircleShape)
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(5.dp))
-                    Row {
-                        Text(formatMs(engine.positionMs), color = screenSub, fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            formatMs(displayPositionMs),
+                            color = if (dragging) screenInk else screenSub,
+                            fontSize = if (dragging) 13.sp else 12.sp,
+                            fontWeight = if (dragging) FontWeight.Bold else FontWeight.Normal
+                        )
                         Spacer(Modifier.weight(1f))
-                        Text("-" + formatMs((engine.durationMs - engine.positionMs).coerceAtLeast(0L)), color = screenSub, fontSize = 12.sp)
+                        Text(
+                            "-" + formatMs((engine.durationMs - displayPositionMs).coerceAtLeast(0L)),
+                            color = if (dragging) screenInk else screenSub,
+                            fontSize = if (dragging) 13.sp else 12.sp,
+                            fontWeight = if (dragging) FontWeight.Bold else FontWeight.Normal
+                        )
                     }
                 }
             }
