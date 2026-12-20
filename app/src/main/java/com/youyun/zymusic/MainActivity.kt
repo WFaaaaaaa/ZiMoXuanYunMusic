@@ -85,6 +85,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.VolumeUp
@@ -9115,6 +9117,8 @@ fun PlaylistDetailScreen(
             "name" -> filtered.sortedBy { displayNameFor(it.second).lowercase() }
             "album" -> filtered.sortedBy { it.second.album.lowercase() }
             "artist" -> filtered.sortedBy { it.second.artists.lowercase() }
+            "time_desc" -> filtered.sortedByDescending { it.first }
+            "time_asc" -> filtered.sortedBy { it.first }
             else -> filtered
         }
     }
@@ -9601,7 +9605,9 @@ fun PlaylistDetailScreen(
                         Triple("original", "歌单原顺序", Icons.Outlined.LibraryMusic),
                         Triple("name", "按歌曲名排序", Icons.Outlined.GraphicEq),
                         Triple("album", "按专辑名排序", Icons.Outlined.Album),
-                        Triple("artist", "按歌手名排序", Icons.Outlined.Person)
+                        Triple("artist", "按歌手名排序", Icons.Outlined.Person),
+                        Triple("time_desc", "最新导入在前", Icons.Outlined.Schedule),
+                        Triple("time_asc", "最新导入在后", Icons.Outlined.History)
                     ).forEach { (value, label, icon) ->
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable {
