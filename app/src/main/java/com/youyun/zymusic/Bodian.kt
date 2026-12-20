@@ -486,14 +486,19 @@ object Bodian {
     }
 
     fun lyrics(extraId: String): List<Netease.LyricLine> = runCatching {
-        val inner = "type=lyric&req=2&lrcx=1&rid=$extraId&songname=&artist=&corp=kuwo&fromchannel=bodian"
+        val rid = extraId.filter { it.isDigit() }
+        if (rid.isBlank()) return emptyList()
+        val inner = "type=lyric&req=2&lrcx=1&rid=$rid&songname=&artist=&corp=kuwo&fromchannel=bodian"
         val q = Base64.encodeToString(inner.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         val url = "https://mlyric.kuwo.cn/mobi.s?f=bodian&q=${enc(q)}&uid=${enc(uid())}&token=${enc(token())}"
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15000
         conn.readTimeout = 15000
-        headers(true).forEach { (k, v) -> conn.setRequestProperty(k, v) }
-        val text = conn.inputStream.bufferedReader().use { it.readText() }
+        headers(true).forEach { (k, v) -> if (k != "Accept-Encoding") conn.setRequestProperty(k, v) }
+        val rawBytes = conn.inputStream.use { it.readBytes() }
+        val text = if (conn.contentEncoding?.contains("gzip", true) == true && rawBytes.isNotEmpty())
+            GZIPInputStream(rawBytes.inputStream()).bufferedReader().use { it.readText() }
+        else String(rawBytes, Charsets.UTF_8)
         val content = JSONObject(text).optJSONObject("data")?.optString("content") ?: ""
         if (content.isBlank()) return emptyList()
         val decoded = String(Base64.decode(content, Base64.DEFAULT), Charsets.UTF_8)

@@ -1579,7 +1579,7 @@ object DownloadManager {
                     track.source == "kugou" || track.source == "kugou_concept" ->
                         Platforms.kugouLyrics(track.name, track.artists, track.extraId, track.durationMs)
                     track.source == "kuwo" -> Platforms.kuwoLyrics(track.extraId, track.name, track.artists)
-                    track.source == "bodian" -> Bodian.lyrics(track.extraId)
+                    track.source == "bodian" -> Bodian.lyrics(track.extraId).ifEmpty { BuiltinSource.fetchLyrics(track.name, track.artists) }
                     track.source == "migu" -> Migu.lyrics(track.extraId)
                     track.source == "qianqian" -> Qianqian.lyrics(track.extraId)
                     track.source == "huawei" -> Huawei.lyrics(track.extraId)
@@ -5285,7 +5285,7 @@ fun ZYMusicApp() {
                 curItem?.source == "bilibili" -> Bilibili.lyrics(curItem.extraId)
                 curItem?.source == "kugou" || curItem?.source == "kugou_concept" -> Platforms.kugouLyrics(engine.currentTitle, engine.currentArtist, curItem.extraId, engine.durationMs)
                 curItem?.source == "kuwo" -> Platforms.kuwoLyrics(curItem.extraId, engine.currentTitle, engine.currentArtist)
-                curItem?.source == "bodian" -> Bodian.lyrics(curItem.extraId)
+                curItem?.source == "bodian" -> Bodian.lyrics(curItem.extraId).ifEmpty { BuiltinSource.fetchLyrics(engine.currentTitle, engine.currentArtist) }
                 curItem?.source == "migu" -> Migu.lyrics(curItem.extraId)
                 curItem?.source == "qianqian" -> Qianqian.lyrics(curItem.extraId)
                 curItem?.source == "huawei" -> Huawei.lyrics(curItem.extraId)
@@ -5708,7 +5708,7 @@ fun ZYMusicApp() {
                             val changed = playSource != source
                             playSource = source
                             engine.playSource = source
-                            if (source == "official" && engine.qualityLabel.contains("插件")) engine.qualityLabel = 
+                            if (source == "official" && engine.qualityLabel.contains("插件")) engine.qualityLabel = ""
                             prefs.edit().putString("play_source", source).apply()
                             val cur = engine.queue.getOrNull(engine.index)
                             if (changed && engine.playing && cur != null && cur.localUri == null && cur.source !in listOf("local", "apple", "youtube", "spotify")) engine.playAt(engine.index, engine.positionMs)
@@ -6170,7 +6170,7 @@ fun ZYMusicApp() {
                             onPlaySourceChange = { source ->
                                 playSource = source
                                 engine.playSource = source
-                                if (source == "official" && engine.qualityLabel.contains("插件")) engine.qualityLabel = 
+                                if (source == "official" && engine.qualityLabel.contains("插件")) engine.qualityLabel = ""
                                 prefs.edit().putString("play_source", source).apply()
                             },
                             neteaseLoggedIn = cookie.isNotBlank(),
@@ -6433,7 +6433,7 @@ fun ZYMusicApp() {
                             val changed = playSource != source
                             playSource = source
                             engine.playSource = source
-                            if (source == "official" && engine.qualityLabel.contains("插件")) engine.qualityLabel = 
+                            if (source == "official" && engine.qualityLabel.contains("插件")) engine.qualityLabel = ""
                             prefs.edit().putString("play_source", source).apply()
                             val cur = engine.queue.getOrNull(engine.index)
                             if (changed && engine.playing && cur != null && cur.localUri == null && cur.source !in listOf("local", "apple", "youtube", "spotify")) engine.playAt(engine.index, engine.positionMs)
@@ -21051,7 +21051,7 @@ fun NowPlayingScreen(
                     item?.source == "musicfree" -> Platforms.parseLrc(MusicFreeEngine.lyric(context, item.extraId))
                     item?.source == "bilibili" -> Bilibili.lyrics(item.extraId)
                     item?.source == "kugou" || item?.source == "kugou_concept" -> Platforms.kugouLyrics(engine.currentTitle, engine.currentArtist, item.extraId, engine.durationMs)
-                    item?.source == "bodian" -> Bodian.lyrics(item.extraId)
+                    item?.source == "bodian" -> Bodian.lyrics(item.extraId).ifEmpty { BuiltinSource.fetchLyrics(engine.currentTitle, engine.currentArtist) }
                     item?.source == "migu" -> Migu.lyrics(item.extraId)
                     item?.source == "qianqian" -> Qianqian.lyrics(item.extraId)
                     item?.source == "huawei" -> Huawei.lyrics(item.extraId)
