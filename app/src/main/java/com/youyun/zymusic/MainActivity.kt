@@ -1854,6 +1854,13 @@ class PlayerEngine {
     private var prepareJob: kotlinx.coroutines.Job? = null
     private var pendingError: String? = null
     private var failureReported = false
+    private var playJob: kotlinx.coroutines.Job? = null
+    private var fallbackJob: kotlinx.coroutines.Job? = null
+    private var attemptPlayKey: String = ""
+    private val failureCounts = mutableMapOf<String, Int>()
+    private val failureLastAtMs = mutableMapOf<String, Long>()
+    private var lastFailureToastKey: String = ""
+    private var lastFailureToastAtMs: Long = 0L
     var positionMs by mutableLongStateOf(0L)
     var durationMs by mutableLongStateOf(0L)
     var onNeedUrl: (suspend (Long) -> Pair<String, String>?)? = null
@@ -2496,6 +2503,42 @@ class PlayerEngine {
         return platform to songId
     }
 
+    private fun failureCooldownMs(key: String): Long {
+        val count = failureCounts[key] ?: 0
+        if (count <= 0) return 0L
+        val last = failureLastAtMs[key] ?: 0L
+        val window = when {
+            count >= 3 -> 30_000L
+            count == 2 -> 8_000L
+            else -> 3_000L
+        }
+        return (last + window - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
+    private fun notePlayFailure(key: String) {
+        if (key.isBlank()) return
+        val now = System.currentTimeMillis()
+        val last = failureLastAtMs[key] ?: 0L
+        failureCounts[key] = if (now - last > 60_000L) 1 else (failureCounts[key] ?: 0) + 1
+        failureLastAtMs[key] = now
+    }
+
+    private fun reportPlayFailure(attempt: Int, key: String, message: String) {
+        if (attempt != attemptId || failureReported) return
+        failureReported = true
+        notePlayFailure(key)
+        val toastKey = key + "|" + message
+        val now = System.currentTimeMillis()
+        if (toastKey == lastFailureToastKey && now - lastFailureToastAtMs < 15_000L) {
+            AppLog.event(AppLog.PLAY, "play_failure_toast_suppressed", "title" to currentTitle,
+                "attempt" to attempt)
+            return
+        }
+        lastFailureToastKey = toastKey
+        lastFailureToastAtMs = now
+        onError?.invoke(message)
+    }
+
     private fun handlePlaybackFailure(attempt: Int) {
         if (attempt != attemptId || started || failureReported || fallbackInProgress) return
         val livePlayer = player
@@ -2522,15 +2565,16 @@ class PlayerEngine {
         val item = attemptItem
         if (item == null || item.localUri != null) {
             logPauseSource("failure_local_or_no_item")
-            failureReported = true
             wantPlaying = false
             attemptWantPlaying = false
             playing = false
-            onError?.invoke(pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
+            reportPlayFailure(attempt, attemptPlayKey,
+                pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
             return
         }
+        if (fallbackJob?.isActive == true) return
         fallbackInProgress = true
-        scope?.launch {
+        fallbackJob = scope?.launch {
             val (platform, songId) = platformAndId(item)
             var next: BuiltinPlayResult? = null
             val current = attemptBuiltin
@@ -2549,9 +2593,6 @@ class PlayerEngine {
                 if (!builtinResult.url.isNullOrBlank()) {
                     next = builtinResult
                     if (builtinResult.kind == "backup") attemptTried.add("backup")
-                    if (builtinResult.rateLimited && builtinResult.error.isNotBlank()) {
-                        onError?.invoke(builtinResult.error + "，已切换备用音源")
-                    }
                 }
             }
             if (next == null && "backup" !in attemptTried) {
@@ -2587,11 +2628,11 @@ class PlayerEngine {
                 }
             } else {
                 logPauseSource("failure_fallback_exhausted")
-                failureReported = true
                 wantPlaying = false
             attemptWantPlaying = false
                 playing = false
-                onError?.invoke(failureMessage ?: pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
+                reportPlayFailure(attempt, attemptPlayKey,
+                    failureMessage ?: pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
             }
         }
     }
@@ -2620,12 +2661,21 @@ class PlayerEngine {
                 "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs), "reason" to "already_ready")
             return
         }
-        if (resumePositionMs <= 0L && playKey == inFlightPlayKey && inFlightAttempt == attemptId && !failureReported) {
+        if (playKey == inFlightPlayKey && inFlightAttempt == attemptId && !failureReported &&
+            playJob?.isActive == true) {
             AppLog.event(AppLog.PLAY, "play_request_deduped", "title" to item.title,
                 "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs), "reason" to "in_flight")
             return
         }
-        if (!forcePlay && resumePositionMs <= 0L && playKey == lastPlayKey && nowMs - lastPlayAtMs < 3000L &&
+        val cooldownMs = failureCooldownMs(playKey)
+        if (cooldownMs > 0L && !started) {
+            AppLog.event(AppLog.PLAY, "play_request_deduped", "title" to item.title,
+                "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs),
+                "reason" to "failure_cooldown", "cooldownMs" to cooldownMs,
+                "failureCount" to (failureCounts[playKey] ?: 0))
+            return
+        }
+        if (!forcePlay && playKey == lastPlayKey && nowMs - lastPlayAtMs < 3000L &&
             !(failureReported && !started)
         ) {
             AppLog.event(AppLog.PLAY, "play_request_deduped", "title" to item.title,
@@ -2653,7 +2703,11 @@ class PlayerEngine {
                 dataReminded = false
             }
         }
+        playJob?.cancel()
+        fallbackJob?.cancel()
+        fallbackInProgress = false
         val attempt = beginAttempt(item, resumePositionMs, wantPlaying)
+        attemptPlayKey = playKey
         inFlightPlayKey = playKey
         inFlightAttempt = attempt
         if (wantPlaying) {
@@ -2669,8 +2723,7 @@ class PlayerEngine {
         }
         if (item.source == "apple" || item.source == "youtube" || item.source == "spotify") {
             if (item.extraId.isBlank()) {
-                failureReported = true
-                onError?.invoke("播放失败，这首歌没有可用的播放来源")
+                reportPlayFailure(attempt, playKey, "播放失败，这首歌没有可用的播放来源")
                 return
             }
             stopDlnaForLocalPlayback()
@@ -2694,7 +2747,7 @@ class PlayerEngine {
             updateMediaService()
             return
         }
-        scope?.launch {
+        playJob = scope?.launch {
             var failureMessage: String? = null
             val preparedUrl = if (preparedNextIndex == i && preparedNextKey == playKey &&
                 System.currentTimeMillis() - preparedNextAtMs < 600_000L) preparedNextUrl else null
@@ -2729,12 +2782,11 @@ class PlayerEngine {
                     return@launch
                 }
                 logPauseSource("failure_no_url")
-                failureReported = true
                 started = false
                 wantPlaying = false
             attemptWantPlaying = false
                 playing = false
-                onError?.invoke(failureMessage ?: "播放失败，拿不到播放地址")
+                reportPlayFailure(attempt, playKey, failureMessage ?: "播放失败，拿不到播放地址")
                 return@launch
             }
             withContext(Dispatchers.Main) {
@@ -2781,6 +2833,7 @@ class PlayerEngine {
         preparedNextUrl = null
         preparedNextLabel = ""
         if (item.localUri != null || item.source in listOf("apple", "youtube", "spotify", "musicfree", "soda", "bilibili")) return
+        if (preparedNextKey == attemptPlayKey || failureCooldownMs(preparedNextKey) > 0L) return
         prepareJob = scope?.launch {
             delay(1200)
             if (preparedNextIndex != target || preparedNextKey != queueKeyOf(item)) return@launch
@@ -2852,15 +2905,43 @@ class PlayerEngine {
         }
     }
 
+    private suspend fun probePluginUrl(url: String): Boolean {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return true
+        return withContext(Dispatchers.IO) {
+            var conn: java.net.HttpURLConnection? = null
+            try {
+                conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 3000
+                    readTimeout = 3000
+                    instanceFollowRedirects = true
+                    setRequestProperty("Range", "bytes=0-1023")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
+                }
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    runCatching { conn.inputStream.use { it.read(ByteArray(1024)) } }
+                    true
+                } else code in listOf(401, 403, 405, 416)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                false
+            } finally {
+                runCatching { conn?.disconnect() }
+            }
+        }
+    }
+
     private suspend fun resolvePlayUrl(item: QueueItem, attempt: Int, excludeBuiltin: Boolean = false, onFailure: (String) -> Unit): String? {
+        val resolveStartedAt = System.currentTimeMillis()
         if (item.source == "musicfree") {
-            val result = onNeedMusicFreeUrl?.invoke(item)
+            val result = kotlinx.coroutines.withTimeoutOrNull(8000) { onNeedMusicFreeUrl?.invoke(item) }
             val mfUrl = result?.url
-            if (!mfUrl.isNullOrBlank()) {
+            if (!mfUrl.isNullOrBlank() && probePluginUrl(mfUrl)) {
                 if (attempt == attemptId) qualityLabel = result.qualityLabel.ifBlank { "MusicFree" }
                 return mfUrl
             }
-            onFailure("播放失败：" + (result?.error?.ifBlank { null } ?: "MusicFree 插件拿不到播放地址"))
+            onFailure("播放失败：" + (result?.error?.ifBlank { null }
+                ?: if (mfUrl.isNullOrBlank()) "MusicFree 插件拿不到播放地址" else "MusicFree 插件链接不可用"))
             return null
         }
         pendingSoda = null
@@ -2876,6 +2957,7 @@ class PlayerEngine {
         var builtinError = ""
         var pluginError = ""
         suspend fun official(): String? {
+            if (attempt != attemptId) return null
             if ("official" in attemptTried) return null
             attemptTried.add("official")
             if (platform == "douyin") {
@@ -2960,6 +3042,7 @@ class PlayerEngine {
             return url
         }
         suspend fun builtin(): String? {
+            if (attempt != attemptId) return null
             if (excludeBuiltin || "builtin" in attemptTried) return null
             attemptTried.add("builtin")
             val result = withContext(Dispatchers.IO) {
@@ -2974,17 +3057,23 @@ class PlayerEngine {
                 qualityLabel = result.qualityLabel
                 attemptBuiltin = result
                 if (result.kind == "backup") attemptTried.add("backup")
-                if (result.rateLimited && result.error.isNotBlank()) onError?.invoke(result.error + "，已切换备用音源")
             }
             return url
         }
         suspend fun plugin(): String? {
+            if (attempt != attemptId) return null
             if ("plugin" in attemptTried) return null
             attemptTried.add("plugin")
-            val result = onNeedPluginUrl?.invoke(item)
+            val result = kotlinx.coroutines.withTimeoutOrNull(8000) { onNeedPluginUrl?.invoke(item) }
             val pluginUrl = result?.url
             if (pluginUrl.isNullOrBlank()) {
-                pluginError = result?.error.orEmpty()
+                pluginError = result?.error?.ifBlank { null } ?: "插件拿不到播放地址"
+                return null
+            }
+            if (!probePluginUrl(pluginUrl)) {
+                pluginError = "插件链接不可用"
+                AppLog.event(AppLog.PLAY, "plugin_url_probe_failed", "title" to item.title,
+                    "attempt" to attempt)
                 return null
             }
             if (attempt == attemptId) qualityLabel = result.qualityLabel.ifBlank { "插件" }
@@ -3001,6 +3090,7 @@ class PlayerEngine {
             attemptPreviewChecked = true
             return trialUrl
         }
+        if (attempt != attemptId) return null
         if (url == null) {
             val parts = when (playSource) {
                 "plugin" -> listOf(pluginError, officialError, builtinError)
@@ -3014,7 +3104,8 @@ class PlayerEngine {
             "tried" to attemptTried.joinToString(","), "qualityLabel" to qualityLabel,
             "success" to (url != null), "officialError" to officialError,
             "builtinError" to builtinError, "pluginError" to pluginError,
-            "elapsedMs" to (System.currentTimeMillis() - attemptRequestedAt))
+            "attempt" to attempt,
+            "elapsedMs" to (System.currentTimeMillis() - resolveStartedAt))
         return url
     }
 
@@ -3130,6 +3221,8 @@ class PlayerEngine {
                         } else {
                             playing = mp.isPlaying
                         }
+                        failureCounts.remove(attemptPlayKey)
+                        failureLastAtMs.remove(attemptPlayKey)
                         AppLog.event(AppLog.PLAY, "playback_ready",
                             "title" to currentTitle, "qualityLabel" to qualityLabel,
                             "durationMs" to durationMs, "resumeMs" to resumePositionMs,
