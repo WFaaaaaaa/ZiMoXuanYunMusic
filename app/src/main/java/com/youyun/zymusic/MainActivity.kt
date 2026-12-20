@@ -13254,6 +13254,97 @@ private fun httpGetText(url: String, accept: String = "*/*"): Pair<String, Strin
     }
 }
 
+
+private data class PresetPluginRepo(
+    val id: String, val name: String, val owner: String, val description: String,
+    val kind: String, val type: String
+)
+
+private data class RepoPluginItem(
+    val name: String, val description: String = "", val version: String = "",
+    val urls: List<String> = emptyList(), val pdoneName: String = ""
+)
+
+private val presetPluginRepos = listOf(
+    PresetPluginRepo("pdone", "LX 音源仓库", "pdone/lx-music-source", "洛雪音源合集，每日探测维护", "lx", "pdone"),
+    PresetPluginRepo("liuyunss", "LX-source", "liuyunss/LX-source", "聚合 / Fish / 星尘等洛雪源，每日自动检测", "lx", "liuyunss"),
+    PresetPluginRepo("dialen", "Dialen 音源", "dialen2/lx-music-source", "五平台洛雪源，每日自动更新", "lx", "dialen"),
+    PresetPluginRepo("1010", "1010 音源", "Lingeng27/lx-music-1010-source", "五大平台洛雪源，手机版", "lx", "1010"),
+    PresetPluginRepo("qwerwhr", "MusicFree 插件", "qwerwhr/musicfree-plugins", "76 个 MusicFree 插件订阅源", "mf", "qwerwhr"),
+    PresetPluginRepo("hebijunge", "MusicFree 插件站", "hebijunge/musicfree-plugins", "58 个 MusicFree 插件订阅站", "mf", "hebijunge")
+)
+
+private fun mirrorUrls(ownerRepo: String, branch: String, path: String): List<String> = listOf(
+    "https://cdn.jsdelivr.net/gh/$ownerRepo@$branch/$path",
+    "https://gcore.jsdelivr.net/gh/$ownerRepo@$branch/$path",
+    "https://fastly.jsdelivr.net/gh/$ownerRepo@$branch/$path",
+    "https://gh-proxy.org/https://raw.githubusercontent.com/$ownerRepo/$branch/$path",
+    "https://raw.githubusercontent.com/$ownerRepo/$branch/$path"
+)
+
+private fun fetchFirstText(urls: List<String>): Pair<String, String> {
+    val errors = mutableListOf<String>()
+    for (url in urls) {
+        val (text, error) = httpGetText(url)
+        if (text.length > 20 && !text.trimStart().startsWith("<")) return text to ""
+        errors.add(error.ifBlank { "内容无效" })
+    }
+    return "" to errors.distinct().joinToString("；")
+}
+
+private fun fetchPresetRepoItems(repo: PresetPluginRepo): Pair<List<RepoPluginItem>, String> {
+    return when (repo.type) {
+        "pdone" -> {
+            val (names, error) = fetchRepoNames()
+            names.map { RepoPluginItem(it, "洛雪音源 · pdone 仓库", pdoneName = it) } to error
+        }
+        "liuyunss" -> listOf(
+            RepoPluginItem("聚合源", "四源合一 · 五平台（推荐）", urls = mirrorUrls("liuyunss/LX-source", "master", "juhe.js")),
+            RepoPluginItem("Fish 源", "五平台 · 酷我系 + QQ 官方 CDN", urls = mirrorUrls("liuyunss/LX-source", "master", "fish-music.js")),
+            RepoPluginItem("星尘源", "五平台 · 多路竞速", urls = mirrorUrls("liuyunss/LX-source", "master", "xingchen.js")),
+            RepoPluginItem("K×H 源", "网易高音质 · hires / master", urls = mirrorUrls("liuyunss/LX-source", "master", "kh.js")),
+            RepoPluginItem("Dialen 源", "五平台 · 每日自动更新", urls = mirrorUrls("liuyunss/LX-source", "master", "dialen.js")),
+            RepoPluginItem("轻量源", "酷狗 · 官方 CDN 直链", urls = mirrorUrls("liuyunss/LX-source", "master", "qingliang.js")),
+            RepoPluginItem("六音源", "v1.2.1 终版 · 自包含多平台", urls = mirrorUrls("liuyunss/LX-source", "master", "sixyin-v1.2.1.js"))
+        ) to ""
+        "dialen" -> listOf(
+            RepoPluginItem("Dialen 音源", "五平台洛雪源 · 每日自动更新", urls = mirrorUrls("dialen2/lx-music-source", "main", "lx-source.js"))
+        ) to ""
+        "1010" -> listOf(
+            RepoPluginItem("1010 音源（手机版）", "WY / QQ / KW / KG / MG 五大平台", urls = mirrorUrls("Lingeng27/lx-music-1010-source", "main", "1010-mobile.js"))
+        ) to ""
+        "qwerwhr", "hebijunge" -> {
+            val ownerRepo = if (repo.type == "qwerwhr") "qwerwhr/musicfree-plugins" else "hebijunge/musicfree-plugins"
+            val branch = if (repo.type == "qwerwhr") "main" else "master"
+            val file = if (repo.type == "qwerwhr") "plugins.json" else "plugins-cdn.json"
+            val (text, error) = fetchFirstText(mirrorUrls(ownerRepo, branch, file))
+            if (text.isBlank()) return emptyList<RepoPluginItem>() to error
+            val items = runCatching {
+                val arr = org.json.JSONObject(text).optJSONArray("plugins") ?: org.json.JSONArray()
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val name = o.optString("name")
+                    val url = o.optString("url")
+                    if (name.isBlank() || url.isBlank()) null
+                    else RepoPluginItem(name, "MusicFree 插件", o.optString("version"), listOf(url))
+                }
+            }.getOrDefault(emptyList())
+            if (items.isEmpty()) emptyList<RepoPluginItem>() to "仓库清单无法解析" else items to ""
+        }
+        else -> emptyList<RepoPluginItem>() to "未知仓库"
+    }
+}
+
+private fun fetchRepoItemScript(item: RepoPluginItem): Pair<String, String> {
+    if (item.pdoneName.isNotBlank()) return fetchRepoScript(item.pdoneName)
+    val urls = item.urls.flatMap { url ->
+        val m = Regex("""https://[^/]*jsdelivr\.net/gh/([^@]+)@([^/]+)/(.+)""").find(url)
+        if (m != null) mirrorUrls(m.groupValues[1], m.groupValues[2], m.groupValues[3]) else listOf(url)
+    }.distinct()
+    val (text, error) = fetchFirstText(urls)
+    return if (text.length > 100) text to "" else "" to error
+}
+
 private fun fetchRepoNames(): Pair<List<String>, String> {
     val errors = mutableListOf<String>()
     val (jsText, jsError) = httpGetText(
@@ -13389,7 +13480,10 @@ private fun PluginsSettingsContent(
     var busy by remember { mutableStateOf(false) }
     var showAddSheet by remember { mutableStateOf(false) }
     LaunchedEffect(addSignal) { if (addSignal > 0) showAddSheet = true }
-    var repoNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var selectedRepo by remember { mutableStateOf(presetPluginRepos.first()) }
+    var repoItems by remember { mutableStateOf<List<RepoPluginItem>>(emptyList()) }
+    var repoSearch by remember { mutableStateOf("") }
+    val repoCache = remember { mutableMapOf<String, List<RepoPluginItem>>() }
     var repoLoading by remember { mutableStateOf(false) }
     var repoError by remember { mutableStateOf("") }
     var platformPlugin by remember { mutableStateOf<LxPluginInfo?>(null) }
@@ -13432,25 +13526,28 @@ private fun PluginsSettingsContent(
         }
     }
 
-    fun downloadRepoAndImport(name: String) {
+    fun downloadRepoAndImport(item: RepoPluginItem) {
         scope.launch {
             busy = true
-            val (script, error) = withContext(Dispatchers.IO) { fetchRepoScript(name) }
+            val (script, error) = withContext(Dispatchers.IO) { fetchRepoItemScript(item) }
             busy = false
-            if (script.isBlank()) onToast("下载音源 $name 失败：$error") else importScript(script)
+            if (script.isBlank()) onToast("下载 ${item.name} 失败：$error") else importScript(script)
         }
     }
 
-    fun loadRepoList() {
+    fun loadRepoList(repo: PresetPluginRepo = selectedRepo) {
+        repoCache[repo.id]?.let { repoItems = it; repoError = ""; return }
         scope.launch {
             repoLoading = true
             repoError = ""
-            val (names, error) = withContext(Dispatchers.IO) { fetchRepoNames() }
+            repoItems = emptyList()
+            val (items, error) = withContext(Dispatchers.IO) { fetchPresetRepoItems(repo) }
             repoLoading = false
-            if (names.isEmpty()) {
-                repoError = "读取仓库音源列表失败：$error"
+            if (items.isEmpty()) {
+                repoError = "读取 ${repo.name} 失败：$error"
             } else {
-                repoNames = names
+                repoCache[repo.id] = items
+                if (selectedRepo.id == repo.id) repoItems = items
             }
         }
     }
@@ -13484,45 +13581,203 @@ private fun PluginsSettingsContent(
         if (repo) {
             Column {
                 Spacer(Modifier.height(4.dp))
+                SectionTitle("预置仓库")
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    presetPluginRepos.forEach { preset ->
+                        val selected = preset.id == selectedRepo.id
+                        Surface(
+                            color = if (selected) VinylOrange else CardBg,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.width(168.dp).clickable(enabled = !repoLoading) {
+                                selectedRepo = preset
+                                repoSearch = ""
+                                loadRepoList(preset)
+                            }
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        if (preset.kind == "mf") Icons.Outlined.Extension else Icons.Outlined.LibraryMusic,
+                                        contentDescription = null,
+                                        tint = if (selected) Color.White else VinylOrange,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        if (preset.kind == "mf") "MusicFree" else "洛雪 LX",
+                                        color = if (selected) Color.White.copy(alpha = 0.85f) else Muted,
+                                        fontSize = 11.sp, fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Spacer(Modifier.height(7.dp))
+                                Text(
+                                    preset.name, color = if (selected) Color.White else Ink,
+                                    fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1
+                                )
+                                Text(
+                                    preset.owner, color = if (selected) Color.White.copy(alpha = 0.8f) else Muted,
+                                    fontSize = 11.sp, maxLines = 1
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    preset.description, color = if (selected) Color.White.copy(alpha = 0.9f) else Muted,
+                                    fontSize = 11.sp, maxLines = 2, lineHeight = 15.sp
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        selectedRepo.name, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (repoItems.isNotEmpty()) {
+                        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp)) {
+                            Text(
+                                "${repoItems.size} 个插件", color = Muted, fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                if (repoItems.size > 8) {
+                    OutlinedTextField(
+                        value = repoSearch,
+                        onValueChange = { repoSearch = it },
+                        placeholder = { Text("搜索插件", style = searchFieldTextStyle(14.sp)) },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = VinylOrange,
+                            unfocusedBorderColor = SoftBlue,
+                            focusedContainerColor = CardBg,
+                            unfocusedContainerColor = CardBg
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
                 when {
-                    repoLoading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    repoLoading -> Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(vertical = 18.dp)
+                    ) {
                         CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text("正在读取仓库音源列表…", color = Muted, fontSize = 13.sp)
+                        Text("正在读取 ${selectedRepo.name}…", color = Muted, fontSize = 13.sp)
                     }
                     repoError.isNotBlank() -> Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text(repoError, color = Ink, fontSize = 13.sp)
+                            Text(repoError, color = Ink, fontSize = 13.sp, lineHeight = 19.sp)
                             Spacer(Modifier.height(12.dp))
                             Surface(color = VinylOrange, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { loadRepoList() }) {
                                 Text("重试", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp))
                             }
                         }
                     }
-                    else -> repoNames.forEach { name ->
-                        Surface(
-                            color = CardBg, shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).clickable(enabled = !busy) {
-                                onRepoOpenChange(false)
-                                downloadRepoAndImport(name)
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    else -> {
+                        val shownItems = repoItems.filter {
+                            repoSearch.isBlank() || it.name.contains(repoSearch.trim(), true) ||
+                                it.description.contains(repoSearch.trim(), true)
+                        }
+                        if (shownItems.isEmpty()) {
+                            Text("没有匹配的插件。", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
+                        }
+                        val avatarColors = listOf(
+                            Color(0xFFFF7A45), Color(0xFF4C8DFF), Color(0xFF1FA855), Color(0xFF9B6DFF),
+                            Color(0xFFFF4D8D), Color(0xFF00A8A8), Color(0xFFF5A623), Color(0xFF5B7FFF)
+                        )
+                        shownItems.forEach { item ->
+                            val installed = plugins.any { it.name == item.name }
+                            val avatarColor = avatarColors[(item.name.hashCode() and Int.MAX_VALUE) % avatarColors.size]
+                            Surface(
+                                color = CardBg, shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                    
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(color = avatarColor.copy(alpha = 0.16f), shape = RoundedCornerShape(14.dp), modifier = Modifier.size(46.dp)) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                item.name.trim().take(1).uppercase(), color = avatarColor,
+                                                fontWeight = FontWeight.Bold, fontSize = 18.sp
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                item.name, color = Ink, fontWeight = FontWeight.SemiBold,
+                                                fontSize = 15.sp, maxLines = 1, modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Spacer(Modifier.width(7.dp))
+                                            Surface(color = ChipBg, shape = RoundedCornerShape(999.dp)) {
+                                                Text(
+                                                    if (selectedRepo.kind == "mf") "MusicFree" else "洛雪",
+                                                    color = Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            item.description.ifBlank { selectedRepo.description },
+                                            color = Muted, fontSize = 12.sp, maxLines = 2, lineHeight = 16.sp
+                                        )
+                                        if (item.version.isNotBlank()) {
+                                            Text("版本 ${item.version}", color = Muted, fontSize = 11.sp)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Surface(
+                                        color = if (installed) ChipBg else VinylOrange,
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier.clickable(enabled = !busy) {
+                                            onRepoOpenChange(false)
+                                            downloadRepoAndImport(item)
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                if (installed) Icons.Filled.Refresh else Icons.Outlined.Download,
+                                                contentDescription = null,
+                                                tint = if (installed) Muted else Color.White,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                if (installed) "更新" else "下载",
+                                                color = if (installed) Muted else Color.White,
+                                                fontWeight = FontWeight.SemiBold, fontSize = 12.sp
+                                            )
+                                        }
+                                    }
                                 }
-                                Text("下载", color = VinylOrange, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             }
                         }
                     }
                 }
                 if (busy) {
                     Spacer(Modifier.height(8.dp))
-                    Text("正在下载导入…", color = Muted, fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在下载导入…", color = Muted, fontSize = 12.sp)
+                    }
                 }
             }
         } else {
@@ -13871,10 +14126,10 @@ private fun PluginsSettingsContent(
                         filePicker.launch("*/*")
                     }
                     Spacer(Modifier.height(10.dp))
-                    AddSourceOption(Icons.Outlined.LibraryMusic, "仓库获取", "从 lx-music-source 仓库选择音源下载") {
+                    AddSourceOption(Icons.Outlined.LibraryMusic, "仓库获取", "预置洛雪与 MusicFree 仓库，选择插件下载") {
                         showAddSheet = false
                         onRepoOpenChange(true)
-                        if (repoNames.isEmpty() && !repoLoading) loadRepoList()
+                        if (repoItems.isEmpty() && !repoLoading) loadRepoList()
                     }
                     Spacer(Modifier.height(16.dp))
                     OutlinedTextField(
