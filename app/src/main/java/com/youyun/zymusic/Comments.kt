@@ -45,6 +45,7 @@ object Comments {
         "bilibili" -> "哔哩哔哩"
         "soda" -> "汽水音乐"
         "bodian" -> "波点音乐"
+        "huawei" -> "华为音乐"
         "apple" -> "Apple Music"
         "spotify" -> "Spotify"
         "youtube" -> "YouTube Music"
