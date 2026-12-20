@@ -13508,7 +13508,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                         Column {
-                            SettingsEntryRow(Icons.Outlined.Info, "关于 ZYMusic", "1.0.0") { settingsPage = "about" }
+                            SettingsEntryRow(Icons.Outlined.Info, "关于 ZYMusic", "1.1.0") { settingsPage = "about" }
                             if (debugUnlocked) {
                                 SettingsEntryRow(Icons.Outlined.Extension, "DebugGing", "调试") { settingsPage = "debug" }
                             }
@@ -16626,39 +16626,95 @@ private fun DebugSettingsContent() {
 private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: () -> Unit = {}) {
     var iconTapCount by remember { mutableIntStateOf(0) }
     var lastIconTapAt by remember { mutableLongStateOf(0L) }
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    val aboutInfoContext = LocalContext.current
+    val packageInfo = remember {
+        runCatching {
+            aboutInfoContext.packageManager.getPackageInfo(aboutInfoContext.packageName, 0)
+        }.getOrNull()
+    }
+    val versionName = packageInfo?.versionName ?: "1.1.0"
+    val versionCode = packageInfo?.let {
+        if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else @Suppress("DEPRECATION") it.versionCode.toLong()
+    } ?: 0L
+    Surface(
+        color = CardBg, shape = RoundedCornerShape(28.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.app_icon),
-            contentDescription = "ZYMusic 图标",
-            modifier = Modifier.size(92.dp).clip(RoundedCornerShape(24.dp)).clickable {
-                val now = System.currentTimeMillis()
-                iconTapCount = if (now - lastIconTapAt > 2000L) 1 else iconTapCount + 1
-                lastIconTapAt = now
-                if (iconTapCount >= 10) {
-                    iconTapCount = 0
-                    onDebugUnlocked()
+        Box(
+            modifier = Modifier.background(
+                Brush.verticalGradient(
+                    listOf(VinylOrange.copy(alpha = 0.16f), Color.Transparent)
+                )
+            )
+        ) {
+            Icon(
+                Icons.Filled.Album, contentDescription = null,
+                tint = VinylOrange.copy(alpha = 0.10f),
+                modifier = Modifier.size(190.dp).align(Alignment.TopEnd).offset(x = 46.dp, y = (-46).dp)
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 30.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.app_icon),
+                    contentDescription = "ZYMusic 图标",
+                    modifier = Modifier.size(104.dp).clip(RoundedCornerShape(28.dp)).clickable {
+                        val now = System.currentTimeMillis()
+                        iconTapCount = if (now - lastIconTapAt > 2000L) 1 else iconTapCount + 1
+                        lastIconTapAt = now
+                        if (iconTapCount >= 10) {
+                            iconTapCount = 0
+                            onDebugUnlocked()
+                        }
+                    }
+                )
+                Spacer(Modifier.height(18.dp))
+                Text("ZYMusic", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text("用心听歌", color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(16.dp))
+                Surface(color = VinylOrange.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp)) {
+                    Text(
+                        "版本 $versionName" + if (versionCode > 0) " · $versionCode" else "",
+                        color = VinylOrange, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
                 }
             }
-        )
-        Spacer(Modifier.height(16.dp))
-        Text("ZYMusic", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(6.dp))
-        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp)) {
-            Text(
-                "版本 1.0.0", color = Muted, fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
-            )
         }
-        Spacer(Modifier.height(18.dp))
-        Text(
-            "一款简洁好看的音乐播放器，支持网易云与 QQ 音乐账号、本地音乐、逐字歌词和流光播放界面。",
-            color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 12.dp)
-        )
     }
+    Spacer(Modifier.height(14.dp))
+    Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            listOf(
+                "应用名称" to "ZYMusic",
+                "版本号" to versionName,
+                "构建号" to if (versionCode > 0) versionCode.toString() else "—",
+                "包名" to aboutInfoContext.packageName,
+                "系统" to "Android ${Build.VERSION.RELEASE}",
+                "设备" to listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }.joinToString(" ")
+            ).forEachIndexed { index, (label, value) ->
+                if (index > 0) HorizontalDivider(color = Paper)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 13.dp)
+                ) {
+                    Text(label, color = Muted, fontSize = 13.5.sp, modifier = Modifier.width(84.dp))
+                    Text(
+                        value, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+    Text(
+        "一款简洁好看的音乐播放器，聚合多平台账号、本地音乐、逐字歌词与流光播放界面。",
+        color = Muted, fontSize = 13.sp, lineHeight = 20.sp,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)
+    )
     Spacer(Modifier.height(22.dp))
     val aboutContext = LocalContext.current
     listOf(
