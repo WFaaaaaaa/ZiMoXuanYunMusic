@@ -95,9 +95,15 @@ object Platforms {
 
     private fun kugouSignedGet(
         api: String, extra: Map<String, String>, device: Map<String, String>,
-        uuidDash: Boolean = false, concept: Boolean = false
+        uuidDash: Boolean = false, concept: Boolean = false,
+        clientverOverride: String? = null, saltOverride: String? = null,
+        uaOverride: String? = null
     ): JSONObject {
-        val (url, headers) = kugouSignedUrl(api, extra, device, uuidDash = uuidDash, concept = concept)
+        val (url, headers) = kugouSignedUrl(
+            api, extra, device, uuidDash = uuidDash, concept = concept,
+            clientverOverride = clientverOverride, saltOverride = saltOverride,
+            uaOverride = uaOverride
+        )
         return JSONObject(get(url, headers))
     }
 
@@ -1249,7 +1255,9 @@ object Platforms {
         when {
             extraId.startsWith("hub:cloud:") -> {
                 val gcid = extraId.removePrefix("hub:cloud:")
-                val fields = cookieFields(if (concept) kugouConceptCookie else kugouCookie)
+                val fields = ensureKugouDfid(
+                    cookieFields(if (concept) kugouConceptCookie else kugouCookie), concept
+                )
                 if (gcid.isBlank() || fields["token"].orEmpty().isBlank()) return@runCatching emptyList()
                 val songs = mutableListOf<NeteaseTrack>()
                 for (page in 0 until 50) {
@@ -1264,7 +1272,10 @@ object Platforms {
                                 "extend_fields" to "abtags,hot_cmt,popularization",
                                 "userid" to fields["userid"].orEmpty(),
                                 "token" to fields["token"].orEmpty()
-                            ), fields, uuidDash = true, concept = concept
+                            ), fields, uuidDash = true, concept = concept,
+                            clientverOverride = if (concept) null else KUGOU_ANDROID_CLIENTVER,
+                            saltOverride = if (concept) null else KUGOU_ANDROID_SALT,
+                            uaOverride = if (concept) null else KUGOU_ANDROID_UA
                         )
                         val data = root.optJSONObject("data") ?: root
                         data.optJSONArray("songs") ?: data.optJSONArray("info") ?: data.optJSONArray("list")

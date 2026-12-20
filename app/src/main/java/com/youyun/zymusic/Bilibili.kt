@@ -379,7 +379,17 @@ object Bilibili {
         return result.distinctBy { it.id }
     }
 
+    private fun ensureLoginCookie() {
+        if (loginCookie.isNotBlank()) return
+        loginCookie = runCatching {
+            AppContextHolder.context
+                .getSharedPreferences("zymusic", android.content.Context.MODE_PRIVATE)
+                .getString("bilibili_cookie", "") ?: ""
+        }.getOrDefault("")
+    }
+
     fun fetchFavTracks(mediaId: Long): List<NeteaseTrack> {
+        ensureLoginCookie()
         val result = mutableListOf<NeteaseTrack>()
         var page = 1
         while (page <= 50) {
@@ -571,6 +581,7 @@ object Bilibili {
     }
 
     fun hubTracks(extraId: String): List<NeteaseTrack> = runCatching {
+        ensureLoginCookie()
         when {
             extraId == "hub:watchlater" -> {
                 val root = runCatching {
