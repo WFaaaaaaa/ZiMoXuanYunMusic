@@ -16217,6 +16217,7 @@ private fun DebugSettingsContent() {
                             when (key) {
                                 "netease" -> Netease.fetchSongUrl(track.id, p.getString("netease_cookie", ""), quality)
                                     ?.let { it.first to (Netease.qualityLevels.firstOrNull { q -> q.first == it.second }?.second ?: it.second) }
+                                    ?: ("" to "无直链")
                                 "qq" -> QqMusic.fetchSongUrl(track.qqMid, track.qqMediaMid, p.getString("qq_cookie", ""), quality)
                                     .let { (it.url ?: "") to it.qualityLabel.ifBlank { it.error } }
                                 "kugou" -> Platforms.kugouPlayUrl(track.extraId).let { (it.first ?: "") to it.second }
