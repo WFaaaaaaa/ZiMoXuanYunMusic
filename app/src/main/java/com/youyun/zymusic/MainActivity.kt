@@ -20373,76 +20373,134 @@ fun NowPlayingScreen(
                 kotlinx.coroutines.delay(16)
             }
         }
-        val needleAngle by animateFloatAsState(if (engine.playing) 24f else 2f, tween(650, easing = FastOutSlowInEasing), label = "vinyl-needle")
         val progress = if (dragging) dragFraction else if (engine.durationMs > 0) (engine.positionMs.toFloat() / engine.durationMs).coerceIn(0f, 1f) else 0f
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(coverPalette.vibrant.copy(alpha = 0.55f), Color(0xFF121216), Color(0xFF0B0B0E))))) {
-            val vinylMaxWidth = this.maxWidth
-            val vinylMaxHeight = this.maxHeight
-            Column(modifier = Modifier.fillMaxSize().padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 18.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp, start = 26.dp, end = 26.dp)) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val landscape = maxWidth > maxHeight
+            Column(
+                modifier = Modifier.fillMaxSize().padding(
+                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp,
+                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 12.dp,
+                    start = 22.dp, end = 22.dp
+                )
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(engine.currentTitle.ifBlank { "未在播放" }, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { copyTitle() }))
-                        Spacer(Modifier.height(4.dp))
-                        Text(engine.currentArtist, color = Color.White.copy(alpha = 0.62f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    IconButton(onClick = { onClose() }, modifier = Modifier.size(42.dp)) {
+                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "收起", tint = Color.White, modifier = Modifier.size(30.dp))
                     }
-                    IconButton(onClick = { onToggleFavorite() }) {
-                        Icon(if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, contentDescription = "收藏", tint = if (isFavorite) Color(0xFFE5484D) else Color.White, modifier = Modifier.size(26.dp))
+                    Spacer(Modifier.weight(1f))
+                    Surface(
+                        color = Color.White.copy(alpha = 0.08f), shape = CircleShape,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                        modifier = Modifier.size(42.dp).clickable { onToggleFavorite() }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = "收藏",
+                                tint = if (isFavorite) Color(0xFFE5484D) else Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
+                    Spacer(Modifier.width(10.dp))
                     MoreMenu()
                 }
-                Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     if (showLyrics) {
-                        Box(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    var downTime = 0L
+                                    var downPos = Offset.Zero
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull() ?: continue
+                                        when (event.type) {
+                                            PointerEventType.Press -> {
+                                                downTime = change.uptimeMillis
+                                                downPos = change.position
+                                            }
+                                            PointerEventType.Release -> {
+                                                val dt = change.uptimeMillis - downTime
+                                                val dist = (change.position - downPos).getDistance()
+                                                if (dt in 1..350 && dist < 24f && !lyricSelectMode) {
+                                                    showLyrics = false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        ) {
                             when {
                                 lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
                                 lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("暂无歌词", color = Color.White.copy(alpha = 0.55f), fontSize = 16.sp) }
-                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.playing, mainTextSizeSp = 25f, focusCenterPx = null, onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) }, lyricAlign = lyricAlign, fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
-                            }
-                            Surface(
-                                color = Color.White.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.align(Alignment.TopEnd).clickable { showLyrics = false }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Filled.Album, contentDescription = "返回唱片", tint = Color.White, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("唱片", color = Color.White, fontSize = 12.sp)
-                                }
+                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.playing, mainTextSizeSp = 25f, focusCenterPx = null, onSeek = { if (lyricSelectMode) toggleLyricSelect(it) }, lyricAlign = "center", fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
                             }
                         }
                     } else {
-                        val discSize = minOf(vinylMaxWidth - 30.dp, vinylMaxHeight * 0.42f, 340.dp).coerceAtLeast(120.dp)
-                        Box(modifier = Modifier.size(discSize + 44.dp), contentAlignment = Alignment.Center) {
-                            Box(modifier = Modifier.size(discSize).graphicsLayer(rotationZ = discRotation).clip(CircleShape).background(Color(0xFF0A0A0C)).border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape).clickable { showLyrics = true }, contentAlignment = Alignment.Center) {
-                                Canvas(Modifier.fillMaxSize()) {
-                                    val c = center
-                                    for (i in 1..11) drawCircle(Color.White.copy(alpha = 0.05f), radius = size.minDimension * 0.045f * i, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.1f))
+                        val discSize = minOf(maxWidth, maxHeight)
+                        Box(
+                            modifier = Modifier.size(discSize).aspectRatio(1f)
+                                .graphicsLayer(rotationZ = discRotation)
+                                .clip(CircleShape)
+                                .clickable { showLyrics = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(Modifier.fillMaxSize()) {
+                                val c = center
+                                val r = size.minDimension / 2f
+                                drawCircle(Color.Black.copy(alpha = 0.30f), radius = r, center = c)
+                                drawCircle(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.20f),
+                                            Color.White.copy(alpha = 0.05f),
+                                            Color.Black.copy(alpha = 0.22f),
+                                            Color.White.copy(alpha = 0.10f)
+                                        ),
+                                        center = c, radius = r
+                                    ),
+                                    radius = r, center = c
+                                )
+                                for (i in 1..26) {
+                                    drawCircle(
+                                        Color.White.copy(alpha = if (i % 4 == 0) 0.10f else 0.045f),
+                                        radius = r * (0.34f + 0.025f * i),
+                                        center = c,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.1f)
+                                    )
                                 }
-                                CoverImage(engine.currentCover, Modifier.size(discSize * 0.58f).clip(CircleShape))
-                                Box(Modifier.size(14.dp).clip(CircleShape).background(Color(0xFF17171C)).border(2.dp, Color.White.copy(alpha = 0.75f), CircleShape))
+                                drawCircle(Color.White.copy(alpha = 0.18f), radius = r - 1f, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f))
                             }
-                            Box(modifier = Modifier.align(Alignment.TopEnd).offset(x = (-18).dp, y = 2.dp).size(34.dp).clip(CircleShape).background(Color(0xFF2A2A30)).border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape), contentAlignment = Alignment.Center) {
-                                Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFC9C9D1)))
-                            }
-                            Box(modifier = Modifier.align(Alignment.TopEnd).offset(x = (-30).dp, y = 14.dp).width(7.dp).height(discSize * 0.46f).graphicsLayer(rotationZ = needleAngle, transformOrigin = TransformOrigin(0.5f, 0f)).clip(RoundedCornerShape(4.dp)).background(Brush.verticalGradient(listOf(Color(0xFFE6E6EC), Color(0xFF8E8E99)))))
+                            CoverImage(engine.currentCover, Modifier.size(discSize * 0.63f).aspectRatio(1f).clip(CircleShape))
+                            Box(Modifier.size(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).border(1.5.dp, Color.White.copy(alpha = 0.65f), CircleShape))
                         }
                     }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            engine.currentTitle.ifBlank { "未在播放" }, color = Color.White,
+                            fontWeight = FontWeight.SemiBold, fontSize = if (landscape) 17.sp else 21.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { copyTitle() })
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(engine.currentArtist, color = Color.White.copy(alpha = 0.62f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     Surface(color = Color.Transparent, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)), modifier = Modifier.clickable { showQualitySheet = true }) {
                         Text(engine.qualityLabel.ifBlank { "音质" }, color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 3.dp))
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(if (landscape) 6.dp else 14.dp))
                 AppleMusicProgress(flow = true, progress = progress, dragging = dragging, translucent = true, onDrag = { dragging = true; dragFraction = it }, onFinished = { if (engine.durationMs > 0) engine.seekTo((dragFraction * engine.durationMs).toLong()); dragging = false })
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(formatClock(if (dragging) (dragFraction * engine.durationMs).toLong() else engine.positionMs), color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp)
                     Spacer(Modifier.weight(1f))
                     Text(formatClock(engine.durationMs), color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp)
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(if (landscape) 2.dp else 8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
                     IconButton(onClick = { cyclePlayMode() }, modifier = Modifier.size(48.dp)) {
                         Icon(when { engine.repeatOne -> Icons.Filled.RepeatOne; engine.shuffle -> Icons.Filled.Shuffle; else -> Icons.Filled.Repeat }, contentDescription = "播放模式", tint = if (engine.shuffle || engine.repeatOne) Color.White else Color.White.copy(alpha = 0.55f), modifier = Modifier.size(25.dp))
@@ -20450,8 +20508,8 @@ fun NowPlayingScreen(
                     IconButton(onClick = { engine.previous() }, modifier = Modifier.size(54.dp)) {
                         Icon(painterResource(R.drawable.ic_player_previous), contentDescription = "上一首", tint = Color.White, modifier = Modifier.size(37.dp))
                     }
-                    Box(modifier = Modifier.size(66.dp).clip(CircleShape).background(Color.White).clickable { engine.toggle() }, contentAlignment = Alignment.Center) {
-                        Icon(painterResource(if (engine.playing) R.drawable.ic_player_pause else R.drawable.ic_player_play), contentDescription = if (engine.playing) "暂停" else "播放", tint = Color.Black, modifier = Modifier.size(40.dp))
+                    IconButton(onClick = { engine.toggle() }, modifier = Modifier.size(66.dp)) {
+                        Icon(painterResource(if (engine.playing) R.drawable.ic_player_pause else R.drawable.ic_player_play), contentDescription = if (engine.playing) "暂停" else "播放", tint = Color.White, modifier = Modifier.size(52.dp))
                     }
                     IconButton(onClick = { engine.next() }, modifier = Modifier.size(54.dp)) {
                         Icon(painterResource(R.drawable.ic_player_next), contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(37.dp))
@@ -21680,7 +21738,7 @@ fun NowPlayingScreen(
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
         Box(
             modifier = Modifier.fillMaxSize().background(
-                if (md3Style || posterStyle || (tileStyle && tileWallActive)) Brush.verticalGradient(
+                if (md3Style || posterStyle || vinylStyle || (tileStyle && tileWallActive)) Brush.verticalGradient(
                     listOf(coverPalette.vibrant.copy(alpha = expansion), coverPalette.vibrant.copy(alpha = expansion))
                 )
                 else if (flow) Brush.verticalGradient(
