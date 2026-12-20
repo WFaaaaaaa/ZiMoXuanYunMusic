@@ -1450,12 +1450,13 @@ object DownloadManager {
                 toast(context, "下载失败：${task.title}（无法创建文件）")
                 return
             }
+            val fileUri = uri
             task.status = "下载中"
             var done = 0L
             var windowStart = System.currentTimeMillis()
             var windowBytes = 0L
             input.use { input ->
-                resolver.openOutputStream(uri)?.use { output ->
+                resolver.openOutputStream(fileUri)?.use { output ->
                     output.write(head)
                     done += head.size
                     windowBytes += head.size
@@ -1483,19 +1484,19 @@ object DownloadManager {
                 }
             }
             if (task.cancelled) {
-                runCatching { resolver.delete(uri, null, null) }
+                runCatching { resolver.delete(fileUri, null, null) }
                 task.status = "已取消"
                 task.speedBps = 0
                 return
             }
             if (done == 0L) {
-                runCatching { resolver.delete(uri, null, null) }
+                runCatching { resolver.delete(fileUri, null, null) }
                 task.status = "失败：文件为空"
                 toast(context, "下载失败：${task.title}（文件为空）")
                 return
             }
             if (task.totalBytes > 0 && done != task.totalBytes) {
-                runCatching { resolver.delete(uri, null, null) }
+                runCatching { resolver.delete(fileUri, null, null) }
                 task.status = "失败：下载不完整"
                 toast(context, "下载失败：${task.title}（下载不完整，请重试）")
                 return
@@ -1503,7 +1504,7 @@ object DownloadManager {
             val mediaOk = runCatching {
                 val retriever = android.media.MediaMetadataRetriever()
                 try {
-                    retriever.setDataSource(context, uri)
+                    retriever.setDataSource(context, fileUri)
                     val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                     val mime = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE).orEmpty()
                     duration > 0 || mime.startsWith("audio/")
@@ -1512,7 +1513,7 @@ object DownloadManager {
                 }
             }.getOrDefault(false)
             if (!mediaOk) {
-                runCatching { resolver.delete(uri, null, null) }
+                runCatching { resolver.delete(fileUri, null, null) }
                 task.status = "失败：文件不是可播放音频"
                 toast(context, "下载失败：${task.title}（文件不是可播放音频）")
                 return
@@ -1520,7 +1521,7 @@ object DownloadManager {
             if (ext == "mp3" || ext == "flac") {
                 task.status = "写入封面歌词"
                 val embeddedSize = runCatching {
-                    embedDownloadTags(context, task, track, neteaseCookie, qqCookie, uri)
+                    embedDownloadTags(context, task, track, neteaseCookie, qqCookie, fileUri)
                 }.getOrDefault(-1L)
                 AppLog.event(
                     AppLog.SYSTEM, "download_embed_tags",
@@ -1528,17 +1529,17 @@ object DownloadManager {
                     "result" to embeddedSize
                 )
                 if (embeddedSize == -1L) {
-                    runCatching { resolver.delete(uri, null, null) }
+                    runCatching { resolver.delete(fileUri, null, null) }
                     task.status = "失败：写入封面歌词时文件损坏"
                     toast(context, "下载失败：${task.title}（写入封面歌词失败，请重试）")
                     return
                 }
                 if (embeddedSize > 0) done = embeddedSize
             }
-            if (Build.VERSION.SDK_INT >= 29 && uri.authority == android.provider.MediaStore.AUTHORITY) {
+            if (Build.VERSION.SDK_INT >= 29 && fileUri.authority == android.provider.MediaStore.AUTHORITY) {
                 values.clear()
                 values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
-                runCatching { resolver.update(uri, values, null, null) }
+                runCatching { resolver.update(fileUri, values, null, null) }
             }
             task.progress = 1f
             task.speedBps = 0
@@ -1550,7 +1551,7 @@ object DownloadManager {
                     0,
                     DoneItem(
                         task.title, task.artist, task.coverUrl,
-                        "${task.fileName}.$ext", uri.toString(), done, System.currentTimeMillis(),
+                        "${task.fileName}.$ext", fileUri.toString(), done, System.currentTimeMillis(),
                         task.qualityLabel, task.source, task.album
                     )
                 )
