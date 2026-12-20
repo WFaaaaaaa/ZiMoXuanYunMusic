@@ -1189,20 +1189,25 @@ object DownloadManager {
         val title: String,
         val artist: String,
         val coverUrl: String,
-        val fileName: String
+        val fileName: String,
+        val album: String = "",
+        val source: String = ""
     ) {
         var progress by mutableStateOf(0f)
         var downloadedBytes by mutableStateOf(0L)
         var totalBytes by mutableStateOf(0L)
         var speedBps by mutableStateOf(0L)
         var status by mutableStateOf("等待中")
+        var qualityLabel by mutableStateOf("")
+        var formatLabel by mutableStateOf("")
         @Volatile var paused = false
         @Volatile var cancelled = false
     }
 
     data class DoneItem(
         val title: String, val artist: String, val coverUrl: String,
-        val fileName: String, val uri: String, val sizeBytes: Long, val timeMs: Long
+        val fileName: String, val uri: String, val sizeBytes: Long, val timeMs: Long,
+        val qualityLabel: String = "", val source: String = "", val album: String = ""
     )
 
     val tasks = mutableStateListOf<Task>()
@@ -1223,7 +1228,8 @@ object DownloadManager {
                     DoneItem(
                         o.optString("title"), o.optString("artist"), o.optString("cover"),
                         o.optString("fileName"), o.optString("uri"),
-                        o.optLong("size"), o.optLong("time")
+                        o.optLong("size"), o.optLong("time"),
+                        o.optString("quality"), o.optString("source"), o.optString("album")
                     )
                 )
             }
@@ -1238,6 +1244,7 @@ object DownloadManager {
                     JSONObject().put("title", item.title).put("artist", item.artist)
                         .put("cover", item.coverUrl).put("fileName", item.fileName)
                         .put("uri", item.uri).put("size", item.sizeBytes).put("time", item.timeMs)
+                        .put("quality", item.qualityLabel).put("source", item.source).put("album", item.album)
                 )
             }
             context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
@@ -1269,7 +1276,7 @@ object DownloadManager {
         downloadable.forEach { track ->
             val safeName = (track.name + " - " + track.artists)
                 .replace(Regex("[\\/:*?\"<>|]"), "_").take(80)
-            val task = Task(nextId++, track.name, track.artists, track.coverUrl, safeName)
+            val task = Task(nextId++, track.name, track.artists, track.coverUrl, safeName, track.album, track.source)
             tasks.add(task)
             scope.launch { runTask(appContext, task, track, neteaseCookie, qqCookie) }
         }
@@ -1351,6 +1358,8 @@ object DownloadManager {
             finalUrl.contains(".m4a", ignoreCase = true) -> "m4a"
             else -> "mp3"
         }
+        task.formatLabel = ext.uppercase()
+        task.qualityLabel = downloadQualityLabel(track.source, dlQuality, neteaseDlQuality, qqDlQuality, ext)
         var uri: Uri? = null
         try {
             val conn = java.net.URL(finalUrl).openConnection() as java.net.HttpURLConnection
@@ -1452,7 +1461,8 @@ object DownloadManager {
                     0,
                     DoneItem(
                         task.title, task.artist, task.coverUrl,
-                        "${task.fileName}.$ext", uri.toString(), done, System.currentTimeMillis()
+                        "${task.fileName}.$ext", uri.toString(), done, System.currentTimeMillis(),
+                        task.qualityLabel, task.source, task.album
                     )
                 )
                 persistDone(context)
@@ -11842,14 +11852,164 @@ private fun formatDownloadBytes(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
+private fun downloadQualityLabel(source: String, dlQuality: String, neteaseQuality: String, qqQuality: String, ext: String): String = when {
+    ext.equals("flac", ignoreCase = true) && (neteaseQuality == "hires" || qqQuality == "qqhires" || dlQuality == "hires") -> "Hi-Res"
+    ext.equals("flac", ignoreCase = true) -> "无损"
+    qqQuality == "qq320" || neteaseQuality == "exhigh" || dlQuality == "exhigh" -> "极高 320k"
+    qqQuality == "qq96" || neteaseQuality == "standard" || dlQuality == "standard" -> "标准"
+    source == "bilibili" || source == "douyin" -> "视频音频"
+    else -> "高品质"
+}
+
+private fun downloadSourceLabel(source: String): String = when (source) {
+    "netease" -> "网易云音乐"
+    "qq" -> "QQ音乐"
+    "kugou" -> "酷狗音乐"
+    "kugou_concept" -> "酷狗概念版"
+    "kuwo" -> "酷我音乐"
+    "soda" -> "汽水音乐"
+    "bodian" -> "波点音乐"
+    "bilibili" -> "哔哩哔哩"
+    "douyin" -> "抖音"
+    "migu" -> "咪咕音乐"
+    "qianqian" -> "千千音乐"
+    "musicfree" -> "MusicFree 插件"
+    "local" -> "本地"
+    "" -> "未知来源"
+    else -> source
+}
+
+private fun downloadFormatLabel(fileName: String): String =
+    fileName.substringAfterLast('.', "").uppercase().ifBlank { "音频" }
+
+private fun inferredQualityLabel(format: String, bitrateBps: Long, stored: String): String = when {
+    format.equals("FLAC", ignoreCase = true) && bitrateBps >= 1500000 -> "Hi-Res 无损"
+    format.equals("FLAC", ignoreCase = true) -> "无损"
+    bitrateBps >= 300000 -> "极高 320k"
+    bitrateBps >= 180000 -> "高品质"
+    bitrateBps >= 110000 -> "标准 128k"
+    bitrateBps > 0 -> "标准"
+    stored.isNotBlank() -> stored
+    else -> "未知"
+}
+
+private data class DownloadedAudioInfo(
+    val durationMs: Long = 0L,
+    val bitrateBps: Long = 0L,
+    val sampleRate: Int = 0,
+    val channels: Int = 0,
+    val mime: String = "",
+    val album: String = "",
+    val year: String = "",
+    val genre: String = ""
+)
+
+private fun readDownloadedAudioInfo(context: Context, uriText: String): DownloadedAudioInfo {
+    var durationMs = 0L
+    var bitrateBps = 0L
+    var sampleRate = 0
+    var channels = 0
+    var mime = ""
+    var album = ""
+    var year = ""
+    var genre = ""
+    val uri = runCatching { Uri.parse(uriText) }.getOrNull() ?: return DownloadedAudioInfo()
+    runCatching {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            durationMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            bitrateBps = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull() ?: 0L
+            mime = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE) ?: ""
+            album = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: ""
+            year = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_YEAR) ?: ""
+            genre = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_GENRE) ?: ""
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+    runCatching {
+        val extractor = android.media.MediaExtractor()
+        try {
+            extractor.setDataSource(context, uri, null)
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val trackMime = if (format.containsKey(android.media.MediaFormat.KEY_MIME)) format.getString(android.media.MediaFormat.KEY_MIME) ?: "" else ""
+                if (!trackMime.startsWith("audio")) continue
+                if (mime.isBlank()) mime = trackMime
+                if (format.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE)) sampleRate = format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)
+                if (format.containsKey(android.media.MediaFormat.KEY_CHANNEL_COUNT)) channels = format.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)
+                if (bitrateBps <= 0 && format.containsKey(android.media.MediaFormat.KEY_BIT_RATE)) bitrateBps = format.getInteger(android.media.MediaFormat.KEY_BIT_RATE).toLong()
+                if (durationMs <= 0 && format.containsKey(android.media.MediaFormat.KEY_DURATION)) durationMs = format.getLong(android.media.MediaFormat.KEY_DURATION) / 1000
+                break
+            }
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+    return DownloadedAudioInfo(durationMs, bitrateBps, sampleRate, channels, mime, album, year, genre)
+}
+
+private fun formatAudioDuration(durationMs: Long): String {
+    if (durationMs <= 0) return "未知"
+    val totalSeconds = durationMs / 1000
+    val hours = totalSeconds / 3600
+    val minutes = totalSeconds % 3600 / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) String.format("%d:%02d:%02d", hours, minutes, seconds)
+    else String.format("%d:%02d", minutes, seconds)
+}
+
+private fun formatDownloadTime(timeMs: Long): String =
+    if (timeMs <= 0) "未知" else java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(timeMs))
+
+@Composable
+private fun DownloadInfoChip(text: String, highlighted: Boolean = false) {
+    Surface(color = if (highlighted) VinylOrange.copy(alpha = 0.14f) else ChipBg, shape = RoundedCornerShape(999.dp)) {
+        Text(
+            text,
+            color = if (highlighted) VinylOrange else Muted,
+            fontSize = 11.sp,
+            fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+private fun DownloadCircleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, tint: Color, filled: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        color = if (filled) VinylOrange else ChipBg,
+        shape = CircleShape,
+        modifier = Modifier.size(38.dp).clickable { onClick() }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = description, tint = if (filled) Color.White else tint, modifier = Modifier.size(19.dp))
+        }
+    }
+}
+
+@Composable
+private fun DownloadInfoRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Muted, fontSize = 13.sp, modifier = Modifier.width(86.dp))
+        Text(value.ifBlank { "未知" }, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+    }
+}
+
 @Composable
 fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -> Unit) {
     val context = LocalContext.current
+    var infoItem by remember { mutableStateOf<DownloadManager.DoneItem?>(null) }
+    var infoTask by remember { mutableStateOf<DownloadManager.Task?>(null) }
     LaunchedEffect(Unit) { DownloadManager.ensureLoaded(context) }
+    val totalSize = DownloadManager.doneItems.sumOf { it.sizeBytes }
     Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-            contentPadding = PaddingValues(bottom = 96.dp)
+            contentPadding = PaddingValues(bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
                 Spacer(Modifier.height(10.dp))
@@ -11857,57 +12017,102 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
                     IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) {
                         Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
                     }
-                    Text("下载管理", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("下载管理", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Text("下载进度与已下载音乐", color = Muted, fontSize = 12.sp)
+                    }
                 }
-                SectionTitle("正在下载 (${DownloadManager.tasks.size})")
-                if (DownloadManager.tasks.isEmpty()) {
-                    Text("暂无下载任务，在歌单里点下载后这里看进度", color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(14.dp))
+                Surface(color = CardBg, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(VinylOrange.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(24.dp))
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("已下载 ${DownloadManager.doneItems.size} 首", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("占用 ${formatDownloadBytes(totalSize)}", color = Muted, fontSize = 12.sp)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(DownloadManager.tasks.size.toString(), color = VinylOrange, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text("正在下载", color = Muted, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+            item { SectionTitle("正在下载 (${DownloadManager.tasks.size})") }
+            if (DownloadManager.tasks.isEmpty()) {
+                item {
+                    Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "暂无下载任务，在歌单里点下载后这里看进度",
+                            color = Muted, fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp)
+                        )
+                    }
                 }
             }
             itemsIndexed(DownloadManager.tasks, key = { _, task -> task.id }) { _, task ->
-                Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                val failed = task.status.startsWith("失败") || task.status == "已取消"
+                Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CoverImage(task.coverUrl, Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)))
+                            CoverImage(task.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(13.dp)))
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(task.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(2.dp))
                                 Text(task.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    DownloadInfoChip(task.status, highlighted = !failed)
+                                    if (task.qualityLabel.isNotBlank()) DownloadInfoChip(task.qualityLabel)
+                                    if (task.formatLabel.isNotBlank()) DownloadInfoChip(task.formatLabel)
+                                }
                             }
                             Text(
-                                if (task.totalBytes > 0) "${(task.progress * 100).toInt()}%" else task.status,
-                                color = VinylOrange, fontWeight = FontWeight.Bold, fontSize = 14.sp
+                                if (task.totalBytes > 0) "${(task.progress * 100).toInt()}%" else "--",
+                                color = VinylOrange, fontWeight = FontWeight.Bold, fontSize = 16.sp
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(13.dp))
                         LinearProgressIndicator(
                             progress = { task.progress },
                             color = VinylOrange,
                             trackColor = ChipBg,
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp))
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp))
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 buildString {
-                                    append(task.status)
-                                    append(" · ")
                                     append(formatDownloadBytes(task.downloadedBytes))
                                     if (task.totalBytes > 0) append(" / " + formatDownloadBytes(task.totalBytes))
                                     if (task.speedBps > 0) append(" · " + formatDownloadBytes(task.speedBps) + "/s")
+                                    if (task.speedBps > 0 && task.totalBytes > task.downloadedBytes) {
+                                        val etaSeconds = (task.totalBytes - task.downloadedBytes) / task.speedBps
+                                        append(" · 约剩 " + if (etaSeconds >= 60) "${etaSeconds / 60}分${etaSeconds % 60}秒" else "${etaSeconds}秒")
+                                    }
                                 },
-                                color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f)
+                                color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
-                            if (!task.status.startsWith("失败") && task.status != "已取消") {
-                                TextButton(onClick = { DownloadManager.togglePause(task) }) {
-                                    Text(if (task.paused) "继续" else "暂停", color = VinylOrange, fontSize = 13.sp)
+                            DownloadCircleButton(Icons.Outlined.Info, "音频信息", VinylOrange) { infoTask = task }
+                            Spacer(Modifier.width(8.dp))
+                            if (!failed) {
+                                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { DownloadManager.togglePause(task) }) {
+                                    Text(if (task.paused) "继续" else "暂停", color = VinylOrange, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                                 }
-                                TextButton(onClick = { DownloadManager.cancel(task) }) {
-                                    Text("取消", color = Color(0xFFD64545), fontSize = 13.sp)
+                                Spacer(Modifier.width(8.dp))
+                                Surface(color = Color(0xFFD64545).copy(alpha = 0.1f), shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { DownloadManager.cancel(task) }) {
+                                    Text("取消", color = Color(0xFFD64545), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                                 }
                             } else {
-                                TextButton(onClick = { DownloadManager.tasks.remove(task) }) {
-                                    Text("清除", color = Muted, fontSize = 13.sp)
+                                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { DownloadManager.tasks.remove(task) }) {
+                                    Text("清除", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                                 }
                             }
                         }
@@ -11916,47 +12121,167 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
             }
             item { SectionTitle("已下载 (${DownloadManager.doneItems.size})") }
             if (DownloadManager.doneItems.isEmpty()) {
-                item { Text("还没有已下载的音乐", color = Muted, fontSize = 13.sp) }
+                item {
+                    Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Outlined.Download, contentDescription = null, tint = Muted, modifier = Modifier.size(30.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Text("还没有已下载的音乐", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("下载完成的歌曲会保存在这里", color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                }
             } else {
                 itemsIndexed(DownloadManager.doneItems, key = { index, item -> index.toString() + "|" + item.uri }) { index, item ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            engine.playQueue(
-                                DownloadManager.doneItems.map {
-                                    QueueItem(it.title, it.artist, localUri = Uri.parse(it.uri), coverUrl = it.coverUrl, source = "local")
-                                },
-                                index
-                            )
-                        }.padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CoverImage(item.coverUrl, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${item.artist} · ${formatDownloadBytes(item.sizeBytes)}", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(onClick = {
-                            engine.playQueue(
-                                listOf(QueueItem(item.title, item.artist, localUri = Uri.parse(item.uri), coverUrl = item.coverUrl, source = "local")),
-                                0
-                            )
-                        }) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted)
-                        }
-                        IconButton(onClick = {
-                            DownloadManager.removeDone(context, item, deleteFile = true)
-                            onToast("已删除下载文件")
-                        }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "删除", tint = Muted, modifier = Modifier.size(21.dp))
+                    val format = downloadFormatLabel(item.fileName)
+                    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                engine.playQueue(
+                                    DownloadManager.doneItems.map {
+                                        QueueItem(it.title, it.artist, localUri = Uri.parse(it.uri), coverUrl = it.coverUrl, source = "local")
+                                    },
+                                    index
+                                )
+                            }.padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CoverImage(item.coverUrl, Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)))
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(2.dp))
+                                Text(item.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(7.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    DownloadInfoChip(item.qualityLabel.ifBlank { inferredQualityLabel(format, 0, "") }, highlighted = true)
+                                    DownloadInfoChip(format)
+                                    DownloadInfoChip(formatDownloadBytes(item.sizeBytes))
+                                }
+                            }
+                            DownloadCircleButton(Icons.Outlined.Info, "音频信息", VinylOrange) { infoItem = item }
+                            Spacer(Modifier.width(8.dp))
+                            DownloadCircleButton(Icons.Filled.PlayArrow, "播放", VinylOrange, filled = true) {
+                                engine.playQueue(
+                                    listOf(QueueItem(item.title, item.artist, localUri = Uri.parse(item.uri), coverUrl = item.coverUrl, source = "local")),
+                                    0
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            DownloadCircleButton(Icons.Filled.Delete, "删除", Muted) {
+                                DownloadManager.removeDone(context, item, deleteFile = true)
+                                onToast("已删除下载文件")
+                            }
                         }
                     }
                 }
             }
         }
     }
+    infoItem?.let { item ->
+        var audioInfo by remember(item.uri) { mutableStateOf<DownloadedAudioInfo?>(null) }
+        LaunchedEffect(item.uri) {
+            audioInfo = withContext(Dispatchers.IO) { readDownloadedAudioInfo(context, item.uri) }
+        }
+        val format = downloadFormatLabel(item.fileName)
+        val info = audioInfo
+        ZyDialog(onDismissRequest = { infoItem = null }) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 22.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CoverImage(item.coverUrl, Modifier.size(58.dp).clip(RoundedCornerShape(15.dp)))
+                        Spacer(Modifier.width(13.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(3.dp))
+                            Text(item.artist, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(
+                            Icons.Filled.Close, contentDescription = "关闭", tint = Muted,
+                            modifier = Modifier.size(23.dp).clickable { infoItem = null }
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        DownloadInfoChip(
+                            if (info == null) item.qualityLabel.ifBlank { "读取中" }
+                            else inferredQualityLabel(format, info.bitrateBps, item.qualityLabel),
+                            highlighted = true
+                        )
+                        DownloadInfoChip(format)
+                        DownloadInfoChip(formatDownloadBytes(item.sizeBytes))
+                        if (info != null && info.durationMs > 0) DownloadInfoChip(formatAudioDuration(info.durationMs))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (info == null) {
+                        Text("正在读取音频信息…", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 14.dp))
+                    } else {
+                        DownloadInfoRow("音质", inferredQualityLabel(format, info.bitrateBps, item.qualityLabel))
+                        if (item.qualityLabel.isNotBlank()) DownloadInfoRow("下载音质", item.qualityLabel)
+                        DownloadInfoRow("格式", if (info.mime.isNotBlank()) "$format（${info.mime}）" else format)
+                        DownloadInfoRow("码率", if (info.bitrateBps > 0) "${info.bitrateBps / 1000} kbps" else "未知")
+                        DownloadInfoRow("采样率", if (info.sampleRate > 0) String.format("%.1f kHz", info.sampleRate / 1000f) else "未知")
+                        DownloadInfoRow(
+                            "声道",
+                            when (info.channels) {
+                                1 -> "单声道"
+                                2 -> "立体声"
+                                else -> if (info.channels > 0) "${info.channels} 声道" else "未知"
+                            }
+                        )
+                        DownloadInfoRow("时长", formatAudioDuration(info.durationMs))
+                        DownloadInfoRow("文件大小", formatDownloadBytes(item.sizeBytes))
+                        DownloadInfoRow("专辑", item.album.ifBlank { info.album })
+                        if (info.year.isNotBlank()) DownloadInfoRow("年份", info.year)
+                        if (info.genre.isNotBlank()) DownloadInfoRow("流派", info.genre)
+                        DownloadInfoRow("来源", downloadSourceLabel(item.source))
+                        DownloadInfoRow("下载时间", formatDownloadTime(item.timeMs))
+                        DownloadInfoRow("文件名", item.fileName)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    ZyDialogButton("知道了", primary = true, modifier = Modifier.fillMaxWidth()) { infoItem = null }
+                }
+            }
+        }
+    }
+    infoTask?.let { task ->
+        ZyDialog(onDismissRequest = { infoTask = null }) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 22.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CoverImage(task.coverUrl, Modifier.size(58.dp).clip(RoundedCornerShape(15.dp)))
+                        Spacer(Modifier.width(13.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(task.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(3.dp))
+                            Text(task.artist, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(
+                            Icons.Filled.Close, contentDescription = "关闭", tint = Muted,
+                            modifier = Modifier.size(23.dp).clickable { infoTask = null }
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    DownloadInfoRow("状态", task.status)
+                    DownloadInfoRow("音质", task.qualityLabel.ifBlank { "获取地址后确定" })
+                    DownloadInfoRow("格式", task.formatLabel.ifBlank { "获取地址后确定" })
+                    DownloadInfoRow("专辑", task.album)
+                    DownloadInfoRow("来源", downloadSourceLabel(task.source))
+                    DownloadInfoRow(
+                        "进度",
+                        buildString {
+                            append(formatDownloadBytes(task.downloadedBytes))
+                            if (task.totalBytes > 0) append(" / " + formatDownloadBytes(task.totalBytes) + "（${(task.progress * 100).toInt()}%）")
+                        }
+                    )
+                    if (task.speedBps > 0) DownloadInfoRow("速度", formatDownloadBytes(task.speedBps) + "/s")
+                    Spacer(Modifier.height(16.dp))
+                    ZyDialogButton("知道了", primary = true, modifier = Modifier.fillMaxWidth()) { infoTask = null }
+                }
+            }
+        }
+    }
 }
-
 
 private data class RankItem(val userId: Int, val name: String, val avatar: String, val isPro: Boolean, val plays: Int, val seconds: Long)
 
