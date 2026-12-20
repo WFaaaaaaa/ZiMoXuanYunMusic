@@ -6509,6 +6509,56 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left",
     )
 }
 
+
+data class LyricStyleSpec(
+    val value: String,
+    val label: String,
+    val description: String,
+    val forcedAlign: String? = null,
+    val sizeScale: Float = 1f,
+    val translationSizeSp: Float = 17f,
+    val lineSpacingOffsetDp: Float = 0f,
+    val leftInsetDp: Float? = null,
+    val rightInsetDp: Float = 16f,
+    val fontWeight: Int = 0,
+    val distanceBlur: Boolean = true,
+    val blurOffsetPx: Int = 0,
+    val lightweight: Boolean = false
+)
+
+val LyricStyleSpecs = listOf(
+    LyricStyleSpec("classic", "经典锚点", "锚点滚动，逐字扫光"),
+    LyricStyleSpec("aurora", "极光", "青紫流光底，柔焦距离模糊", sizeScale = 1.04f, lineSpacingOffsetDp = 6f, fontWeight = 650, blurOffsetPx = 6),
+    LyricStyleSpec("cinema", "电影", "居中大字，上下黑边字幕感", forcedAlign = "center", sizeScale = 1.08f, translationSizeSp = 15f, lineSpacingOffsetDp = 10f, fontWeight = 600, distanceBlur = false),
+    LyricStyleSpec("poster", "海报大字", "贴边大字重，紧凑行距", forcedAlign = "left", sizeScale = 1.18f, translationSizeSp = 15f, lineSpacingOffsetDp = -4f, leftInsetDp = 18f, fontWeight = 800),
+    LyricStyleSpec("minimal", "极简", "小字宽行距，无模糊轻量显示", sizeScale = 0.88f, translationSizeSp = 14f, lineSpacingOffsetDp = 12f, leftInsetDp = 32f, rightInsetDp = 28f, fontWeight = 400, distanceBlur = false, lightweight = true),
+    LyricStyleSpec("neon", "霓虹", "深蓝紫底，左侧光带", sizeScale = 1.02f, lineSpacingOffsetDp = 4f, leftInsetDp = 30f, fontWeight = 700, blurOffsetPx = 4),
+    LyricStyleSpec("vinyl", "黑胶", "暖色底与唱片同心圆纹", lineSpacingOffsetDp = 5f, fontWeight = 600, blurOffsetPx = 2),
+    LyricStyleSpec("spatial", "空间", "居中景深，强距离模糊", forcedAlign = "center", sizeScale = 1.06f, lineSpacingOffsetDp = 14f, fontWeight = 650, blurOffsetPx = 12)
+)
+
+fun lyricStyleSpec(value: String): LyricStyleSpec = LyricStyleSpecs.firstOrNull { it.value == value } ?: LyricStyleSpecs.first()
+
+@Composable
+fun LyricStyleBackdrop(style: String) {
+    when (style) {
+        "aurora" -> Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF062A33).copy(alpha = 0.72f), Color(0xFF1B1040).copy(alpha = 0.72f), Color(0xFF003B2E).copy(alpha = 0.66f)))))
+        "cinema" -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
+        "poster" -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.18f), Color.Transparent, Color.Black.copy(alpha = 0.42f)))))
+        "minimal" -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
+        "neon" -> Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF050816).copy(alpha = 0.82f), Color(0xFF240046).copy(alpha = 0.72f)))))
+        "vinyl" -> {
+            Box(Modifier.fillMaxSize().background(Color(0xFF1A120B).copy(alpha = 0.62f)))
+            Canvas(Modifier.fillMaxSize()) {
+                val c = androidx.compose.ui.geometry.Offset(size.width * 1.02f, size.height * 0.08f)
+                for (i in 1..9) drawCircle(Color.White.copy(alpha = 0.055f), radius = size.minDimension * 0.09f * i, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f))
+                drawCircle(Color(0xFFFF8A3D).copy(alpha = 0.20f), radius = size.minDimension * 0.075f, center = c)
+            }
+        }
+        "spatial" -> Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.58f)))))
+    }
+}
+
 @Composable
 fun LyricKtLyricsView(
     lyrics: List<Netease.LyricLine>,
@@ -6519,27 +6569,36 @@ fun LyricKtLyricsView(
     focusCenterPx: Float?,
     onSeek: (Long) -> Unit,
     lyricAlign: String = "left",
+    lyricStyle: String = "classic",
     fontScale: Float = 1f,
     mainMode: String = "original",
     onLongPressLine: ((Int) -> Unit)? = null,
     selectedBegins: Set<Long> = emptySet(),
     selectionMode: Boolean = false
 ) {
-    val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, lyricAlign, mainMode) { buildLyricSong(lyrics, lyricAlign, mainMode) }
+    val styleSpec = lyricStyleSpec(lyricStyle)
+    val effectiveAlign = styleSpec.forcedAlign ?: lyricAlign
+    val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, effectiveAlign, mainMode) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
+    Box(Modifier.fillMaxSize()) {
+    LyricStyleBackdrop(styleSpec.value)
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
             NativeLyricsView(context).apply {
                 setTypography(
                     LyricTypography(
-                        mainTextSizeSp = mainTextSizeSp * fontScale,
-                        translationTextSizeSp = 17f,
-                        leftContentInsetDp = if (lyricAlign == "center") 16f else 24f,
-                        rightContentInsetDp = 16f,
-                        centerAligned = lyricAlign == "center"
+                        mainTextSizeSp = mainTextSizeSp * fontScale * styleSpec.sizeScale,
+                        translationTextSizeSp = styleSpec.translationSizeSp,
+                        lineSpacingOffsetDp = styleSpec.lineSpacingOffsetDp,
+                        leftContentInsetDp = styleSpec.leftInsetDp ?: if (effectiveAlign == "center") 16f else 24f,
+                        rightContentInsetDp = styleSpec.rightInsetDp,
+                        centerAligned = effectiveAlign == "center"
                     )
                 )
                 setFocusCenter(focusCenterPx)
+                setFontWeight(styleSpec.fontWeight)
+                setDistanceBlur(styleSpec.distanceBlur, styleSpec.blurOffsetPx)
+                setLightweightMode(styleSpec.lightweight)
                 showAnnotations(true, true)
             }
         },
@@ -6553,15 +6612,19 @@ fun LyricKtLyricsView(
             }
             view.setTypography(
                 LyricTypography(
-                    mainTextSizeSp = mainTextSizeSp * fontScale,
-                    translationTextSizeSp = 17f,
-                    leftContentInsetDp = if (lyricAlign == "center") 16f else 24f,
-                    rightContentInsetDp = 16f,
-                    centerAligned = lyricAlign == "center"
+                    mainTextSizeSp = mainTextSizeSp * fontScale * styleSpec.sizeScale,
+                    translationTextSizeSp = styleSpec.translationSizeSp,
+                        lineSpacingOffsetDp = styleSpec.lineSpacingOffsetDp,
+                    leftContentInsetDp = styleSpec.leftInsetDp ?: if (effectiveAlign == "center") 16f else 24f,
+                    rightContentInsetDp = styleSpec.rightInsetDp,
+                    centerAligned = effectiveAlign == "center"
                 )
             )
+            view.setFontWeight(styleSpec.fontWeight)
+            view.setDistanceBlur(styleSpec.distanceBlur, styleSpec.blurOffsetPx)
+            view.setLightweightMode(styleSpec.lightweight)
             view.showAnnotations(true, true)
-            val contentKey = songKey + "|" + lyricAlign + "|" + mainMode + "|" + lyrics.size + "|" + (lyrics.firstOrNull()?.timeMs ?: 0) + "|" + (lyrics.lastOrNull()?.timeMs ?: 0) + "|" + lyrics.sumOf { it.text.length + it.pronunciation.length }
+            val contentKey = songKey + "|" + effectiveAlign + "|" + styleSpec.value + "|" + mainMode + "|" + lyrics.size + "|" + (lyrics.firstOrNull()?.timeMs ?: 0) + "|" + (lyrics.lastOrNull()?.timeMs ?: 0) + "|" + lyrics.sumOf { it.text.length + it.pronunciation.length }
             val previousTag = view.tag as? String
             when {
                 previousTag == null || !previousTag.startsWith(songKey + "|") -> {
@@ -6578,6 +6641,14 @@ fun LyricKtLyricsView(
             }
         }
     )
+    if (styleSpec.value == "cinema") {
+        Box(Modifier.fillMaxWidth().height(54.dp).align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.88f)))
+        Box(Modifier.fillMaxWidth().height(54.dp).align(Alignment.BottomCenter).background(Color.Black.copy(alpha = 0.88f)))
+    }
+    if (styleSpec.value == "neon") {
+        Box(Modifier.width(4.dp).fillMaxHeight().align(Alignment.CenterStart).background(Brush.verticalGradient(listOf(Color(0xFF00E5FF), Color(0xFFFF2E9E), Color(0xFF7C4DFF)))))
+    }
+    }
 }
 
 @Composable
@@ -18891,6 +18962,7 @@ fun NowPlayingScreen(
     var showMoreSheet by rememberSaveable { mutableStateOf(false) }
     var showTimerSheet by rememberSaveable { mutableStateOf(false) }
     var showLyricSheet by rememberSaveable { mutableStateOf(false) }
+    var showLyricStyleSheet by rememberSaveable { mutableStateOf(false) }
     var showAddToSheet by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showThemeSheet by rememberSaveable { mutableStateOf(false) }
@@ -18910,6 +18982,7 @@ fun NowPlayingScreen(
     var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
     var playerStyle by rememberSaveable { mutableStateOf("classic") }
     var lyricAlign by rememberSaveable { mutableStateOf("left") }
+    var lyricStyle by rememberSaveable { mutableStateOf("classic") }
     var lyricFontScale by rememberSaveable { mutableFloatStateOf(1f) }
     var lyricMainMode by rememberSaveable { mutableStateOf("original") }
     val lyrics = remember { mutableStateListOf<Netease.LyricLine>() }
@@ -19018,6 +19091,7 @@ fun NowPlayingScreen(
     }
     LaunchedEffect(Unit) {
         lyricAlign = playerPrefs.getString("lyric_align", "left") ?: "left"
+        lyricStyle = playerPrefs.getString("lyric_style", "classic") ?: "classic"
         lyricFontScale = playerPrefs.getFloat("lyric_font_scale", 1f)
         lyricMainMode = playerPrefs.getString("lyric_main_mode", "original") ?: "original"
         playerStyle = playerPrefs.getString("player_style", "classic") ?: "classic"
@@ -19038,7 +19112,7 @@ fun NowPlayingScreen(
         }
     }
 
-    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet)) {
+    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showLyricStyleSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet)) {
         when {
             showDeviceSheet -> showDeviceSheet = false
             showPlaybackSheet -> { showPlaybackSheet = false; showMoreSheet = true }
@@ -19050,6 +19124,7 @@ fun NowPlayingScreen(
             showThemeSheet -> showThemeSheet = false
             showQueueSheet -> showQueueSheet = false
             showAddToSheet -> showAddToSheet = false
+            showLyricStyleSheet -> { showLyricStyleSheet = false; showLyricSheet = true }
             showLyricSheet -> showLyricSheet = false
             showTimerSheet -> showTimerSheet = false
             showMoreSheet -> showMoreSheet = false
@@ -19236,6 +19311,7 @@ fun NowPlayingScreen(
                                 focusCenterPx = null,
                                 onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                                 lyricAlign = lyricAlign,
+                                lyricStyle = lyricStyle,
                                 fontScale = lyricFontScale,
                                 mainMode = lyricMainMode,
                                 onLongPressLine = { startLyricSelect(it) },
@@ -19388,6 +19464,7 @@ fun NowPlayingScreen(
                                     focusCenterPx = null,
                                     onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                                     lyricAlign = lyricAlign,
+                                lyricStyle = lyricStyle,
                                     fontScale = lyricFontScale,
                                     mainMode = lyricMainMode,
                                     onLongPressLine = { startLyricSelect(it) },
@@ -20074,6 +20151,7 @@ fun NowPlayingScreen(
                                     focusCenterPx = null,
                                     onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                                     lyricAlign = lyricAlign,
+                                lyricStyle = lyricStyle,
                                     fontScale = lyricFontScale,
                                     mainMode = lyricMainMode,
                                     onLongPressLine = { startLyricSelect(it) },
@@ -20501,6 +20579,7 @@ fun NowPlayingScreen(
                             focusCenterPx = focusCenterPx,
                             onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                             lyricAlign = lyricAlign,
+                                lyricStyle = lyricStyle,
                             fontScale = lyricFontScale,
                             mainMode = lyricMainMode,
                             onLongPressLine = { startLyricSelect(it) },
@@ -20882,6 +20961,7 @@ fun NowPlayingScreen(
                                         focusCenterPx = null,
                                         onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else if (showLyrics) engine.seekTo(it) },
                                         lyricAlign = lyricAlign,
+                                lyricStyle = lyricStyle,
                                         fontScale = lyricFontScale,
                                         mainMode = lyricMainMode,
                                         onLongPressLine = { startLyricSelect(it) },
@@ -21141,9 +21221,10 @@ fun NowPlayingScreen(
                     onToast = onToast
                 )
             }
-            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet) {
+            if (showMoreSheet || showThemeSheet || showLyricSheet || showLyricStyleSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet) {
                 val moreSheetPage = when {
                     showThemeSheet -> "theme"
+                    showLyricStyleSheet -> "lyricstyle"
                     showLyricSheet -> "lyric"
                     showTimerSheet -> "timer"
                     showAddToSheet -> "add"
@@ -21158,7 +21239,7 @@ fun NowPlayingScreen(
                 ModalBottomSheet(
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     onDismissRequest = {
-                        showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
+                        showMoreSheet = false; showThemeSheet = false; showLyricSheet = false; showLyricStyleSheet = false
                         showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false; showCommentSheet = false; showPlaybackSheet = false
                     },
                     containerColor = Color(0xFF1B1B1D),
@@ -21176,10 +21257,11 @@ fun NowPlayingScreen(
                             showVocalSheet -> { showVocalSheet = false; showMoreSheet = true }
                             showThemeSheet -> { showThemeSheet = false; showMoreSheet = true }
                             showAddToSheet -> { showAddToSheet = false; showMoreSheet = true }
+                            showLyricStyleSheet -> { showLyricStyleSheet = false; showLyricSheet = true }
                             showLyricSheet -> { showLyricSheet = false; showMoreSheet = true }
                             showTimerSheet -> { showTimerSheet = false; showMoreSheet = true }
                             else -> {
-                                showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
+                                showMoreSheet = false; showThemeSheet = false; showLyricSheet = false; showLyricStyleSheet = false
                                 showTimerSheet = false; showAddToSheet = false; showVocalSheet = false
                                 showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false
                                 showCommentSheet = false; showPlaybackSheet = false
@@ -21189,7 +21271,7 @@ fun NowPlayingScreen(
                     AnimatedContent(
                         targetState = moreSheetPage,
                         transitionSpec = {
-                            if (targetState == "more" || (targetState == "dlna" && initialState == "device")) {
+                            if (targetState == "more" || (targetState == "lyric" && initialState == "lyricstyle") || (targetState == "dlna" && initialState == "device")) {
                                 (slideInHorizontally(tween(300)) { -it } + fadeIn(tween(220))) togetherWith
                                     (slideOutHorizontally(tween(300)) { it } + fadeOut(tween(180)))
                             } else {
@@ -21313,6 +21395,22 @@ fun NowPlayingScreen(
                                     }
                                 }
                                 Spacer(Modifier.height(18.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.07f))
+                                        .clickable { showLyricSheet = false; showLyricStyleSheet = true }
+                                        .padding(horizontal = 16.dp, vertical = 15.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Outlined.Lyrics, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("歌词样式", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                        Text(lyricStyleSpec(lyricStyle).description, color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp)
+                                    }
+                                    Text(lyricStyleSpec(lyricStyle).label, color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp)
+                                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(Modifier.height(22.dp))
                                 Text("主歌词", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(10.dp))
                                 Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.07f)).padding(5.dp)) {
@@ -21366,6 +21464,66 @@ fun NowPlayingScreen(
                                     valueRange = 0.8f..1.4f,
                                     colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
                                 )
+                            }
+                            }
+                            "lyricstyle" -> {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { showLyricStyleSheet = false; showLyricSheet = true }) {
+                                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                    Text("歌词样式", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { showLyricStyleSheet = false; showLyricSheet = false; showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(24.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text("参考平铺封面项目的风格化歌词主题，切换后立即生效。", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp)
+                                Spacer(Modifier.height(16.dp))
+                                Column(modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    LyricStyleSpecs.chunked(2).forEach { rowSpecs ->
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            rowSpecs.forEach { spec ->
+                                                val selected = lyricStyle == spec.value
+                                                Column(
+                                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
+                                                        .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.07f))
+                                                        .border(if (selected) 1.5.dp else 0.dp, if (selected) VinylOrange else Color.Transparent, RoundedCornerShape(20.dp))
+                                                        .clickable {
+                                                            lyricStyle = spec.value
+                                                            playerPrefs.edit().putString("lyric_style", spec.value).apply()
+                                                        }
+                                                        .padding(14.dp)
+                                                ) {
+                                                    Box(modifier = Modifier.fillMaxWidth().height(86.dp).clip(RoundedCornerShape(14.dp))) {
+                                                        LyricStyleBackdrop(spec.value)
+                                                        Column(
+                                                            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+                                                            verticalArrangement = Arrangement.Center,
+                                                            horizontalAlignment = if (spec.forcedAlign == "center") Alignment.CenterHorizontally else Alignment.Start
+                                                        ) {
+                                                            Text("上一句歌词", color = Color.White.copy(alpha = 0.42f), fontSize = 11.sp, maxLines = 1)
+                                                            Spacer(Modifier.height(5.dp))
+                                                            Text("当前歌词", color = Color.White, fontSize = (17f * spec.sizeScale).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                            Spacer(Modifier.height(5.dp))
+                                                            Text("下一句歌词", color = Color.White.copy(alpha = 0.42f), fontSize = 11.sp, maxLines = 1)
+                                                        }
+                                                        if (selected) {
+                                                            Box(modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).size(22.dp).clip(CircleShape).background(VinylOrange), contentAlignment = Alignment.Center) {
+                                                                Icon(Icons.Filled.Check, contentDescription = "已选", tint = Color.White, modifier = Modifier.size(14.dp))
+                                                            }
+                                                        }
+                                                    }
+                                                    Spacer(Modifier.height(10.dp))
+                                                    Text(spec.label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                                    Spacer(Modifier.height(3.dp))
+                                                    Text(spec.description, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, lineHeight = 15.sp)
+                                                }
+                                            }
+                                            if (rowSpecs.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
                             }
                             }
                             "vocal" -> {
