@@ -1576,6 +1576,7 @@ object StatusBarLyricsOverlay {
     private var currentColorArgb: Int = Int.MIN_VALUE
     private var currentXDp: Float = Float.NaN
     private var currentYDp: Float = Float.NaN
+    private var currentScreenWidthPx: Int = 0
     private var scrollOffsetPx = 0f
     private var scrollMaxPx = 0
     private var scrollStartNanos = 0L
@@ -1627,11 +1628,16 @@ object StatusBarLyricsOverlay {
         if (!AndroidSettings.canDrawOverlays(context)) return
         val density = context.resources.displayMetrics.density
         val widthPx = (widthDp * density).toInt().coerceAtLeast(1)
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+        val screenSize = android.graphics.Point()
+        @Suppress("DEPRECATION") wm.defaultDisplay?.getRealSize(screenSize)
+        val screenWidthPx = if (screenSize.x > 0) screenSize.x else context.resources.displayMetrics.widthPixels
+        val screenHeightPx = if (screenSize.y > 0) screenSize.y else context.resources.displayMetrics.heightPixels
         val existing = textView
         if (existing != null && existing.parent != null && text == currentText && widthPx == currentWidthPx &&
-            textSizeSp == currentTextSizeSp && colorArgb == currentColorArgb && xDp == currentXDp && yDp == currentYDp
+            textSizeSp == currentTextSizeSp && colorArgb == currentColorArgb && xDp == currentXDp && yDp == currentYDp &&
+            screenWidthPx == currentScreenWidthPx
         ) return
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
         val view = existing ?: android.widget.TextView(context.applicationContext).apply {
             textSize = 13f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -1679,10 +1685,15 @@ object StatusBarLyricsOverlay {
         ).also { params = it }
         lp.width = widthPx
         lp.gravity = android.view.Gravity.TOP or android.view.Gravity.START
-        lp.x = (xDp * density).toInt()
+        lp.x = if (screenWidthPx > screenHeightPx) {
+            ((screenWidthPx - widthPx) / 2).coerceAtLeast(0)
+        } else {
+            (xDp * density).toInt()
+        }
         lp.y = (yDp * density).toInt()
         currentXDp = xDp
         currentYDp = yDp
+        currentScreenWidthPx = screenWidthPx
         runCatching {
             if (view.parent == null) wm.addView(view, lp) else wm.updateViewLayout(view, lp)
         }
@@ -1707,6 +1718,7 @@ object StatusBarLyricsOverlay {
         currentColorArgb = Int.MIN_VALUE
         currentXDp = Float.NaN
         currentYDp = Float.NaN
+        currentScreenWidthPx = 0
         val view = textView ?: return
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
         runCatching { if (view.parent != null) wm.removeView(view) }
@@ -15381,6 +15393,8 @@ private fun StatusLyricsSettingsContent(
     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(18.dp)) {
             val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
+            val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat().coerceAtLeast(1f)
+            val previewXDp = if (screenWidthDp > screenHeightDp) ((screenWidthDp - widthDp) / 2f).coerceAtLeast(0f) else xDp
             BoxWithConstraints(
                 modifier = Modifier.fillMaxWidth().height(58.dp)
                     .clip(RoundedCornerShape(12.dp))
@@ -15389,7 +15403,7 @@ private fun StatusLyricsSettingsContent(
                 val previewScale = maxWidth.value / screenWidthDp
                 Box(
                     modifier = Modifier
-                        .offset(x = (xDp * previewScale).dp, y = 9.dp)
+                        .offset(x = (previewXDp * previewScale).dp, y = 9.dp)
                         .width((widthDp * previewScale).dp)
                         .height(28.dp)
                         .clip(RoundedCornerShape(6.dp))
