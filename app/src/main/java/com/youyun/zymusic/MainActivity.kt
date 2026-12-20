@@ -7636,8 +7636,8 @@ fun HomeScreen(
         if (presentSources.size > 1) {
             item(key = "home-platform-filter") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 20.dp), modifier = Modifier.padding(top = 26.dp)) {
-                    item { HomeFilterChip("全部平台", platformFilter == "all") { platformFilter = "all" } }
-                    items(presentSources, key = { it }) { src -> HomeFilterChip(platformLabel(src), platformFilter == src) { platformFilter = src } }
+                    item { HomeTextTab("全部平台", platformFilter == "all") { platformFilter = "all" } }
+                    items(presentSources, key = { it }) { src -> HomeTextTab(platformLabel(src), platformFilter == src) { platformFilter = src } }
                 }
             }
         }
@@ -7670,7 +7670,7 @@ fun HomeScreen(
                 HomeSectionTitle("分类")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
                     itemsIndexed(categories, key = { index, item -> index.toString() + "-" + item.first }) { _, (title, _) ->
-                        HomeFilterChip(homeShortTitle(title), activeCategory.first == title) { selectedCategory = title }
+                        HomeTextTab(homeShortTitle(title), activeCategory.first == title) { selectedCategory = title }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -7694,10 +7694,19 @@ fun HomeScreen(
                 Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 28.dp)) {
                     Text(platformLabel(platformFilter) + "暂时没有内容", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(12.dp))
-                    HomeActionPill(Icons.Filled.Refresh, "全部平台", filled = true) { platformFilter = "all" }
+                    Text("切回全部平台", color = VinylOrange, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { platformFilter = "all" }.padding(horizontal = 4.dp, vertical = 6.dp))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeTextTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onClick() }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Text(label, color = if (selected) Ink else Muted, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+        Spacer(Modifier.height(5.dp))
+        Box(modifier = Modifier.width(18.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(if (selected) VinylOrange else Color.Transparent))
     }
 }
 
