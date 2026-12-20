@@ -7546,8 +7546,7 @@ private fun HomeDiagonalCovers(covers: List<String>, subtitle: String, onClick: 
     )
     val pool = covers.filter { it.isNotBlank() }.distinct().take(18)
     Box(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 18.dp)
-            .height(218.dp).clip(RoundedCornerShape(26.dp))
+        modifier = Modifier.fillMaxWidth().height(218.dp).clip(RoundedCornerShape(26.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF191B24), Color(0xFF3A2438), Color(0xFF102A33))))
             .clickable { onClick() }
     ) {
@@ -7668,6 +7667,8 @@ fun HomeScreen(
             }
         }
         item(key = "home-diagonal") {
+          Surface(color = ChipBg.copy(alpha = 0.55f), shape = RoundedCornerShape(28.dp), modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)) {
+            Column(modifier = Modifier.padding(12.dp)) {
             val diagonalCovers = (guessTracks.map { it.coverUrl } + featured.map { it.coverUrl } + personal.map { it.coverUrl } + recommended.map { it.coverUrl })
             HomeDiagonalCovers(
                 covers = diagonalCovers,
@@ -7686,6 +7687,8 @@ fun HomeScreen(
                 HomeQuickEntry(Icons.Filled.Folder, "本地音乐") { onLocal() }
                 HomeQuickEntry(Icons.Filled.Album, "专辑") { onAlbums() }
             }
+            }
+          }
         }
         item(key = "home-guess") {
             HomeSectionTitle("猜你喜欢", if (guessTracks.isNotEmpty()) "换一批" else "") { reloadGuess(true) }
