@@ -14189,9 +14189,40 @@ private fun PluginsSettingsContent(
         } else {
             Column {
                 Spacer(Modifier.height(4.dp))
+    SectionTitle("内置音源")
+    listOf(
+        Triple("内置音源（主）", "GD Studio 线路，播放兜底主力", "主"),
+        Triple("内置音源（白姬）", "暮光·白姬酷我线路", "白姬"),
+        Triple("内置音源（备）", "xfyun 线路，主线路失败时接替", "备")
+    ).forEach { (name, desc, badge) ->
+        Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(color = VinylOrange.copy(alpha = 0.14f), shape = RoundedCornerShape(14.dp), modifier = Modifier.size(46.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Extension, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(22.dp))
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Surface(color = VinylOrange.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp)) {
+                            Text("内置 · $badge", color = VinylOrange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                        }
+                    }
+                    Text(desc, color = Muted, fontSize = 12.sp, maxLines = 2)
+                }
+            }
+        }
+    }
     SectionTitle("已导入音源")
     if (plugins.isEmpty()) {
-        Text("还没有插件。点右上角 +，从文件导入或从仓库获取。", color = Muted, fontSize = 12.sp)
+        Text("还没有导入插件。点右上角 +，从文件导入或从仓库获取。", color = Muted, fontSize = 12.sp)
     } else {
         plugins.forEach { plugin ->
             Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
