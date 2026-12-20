@@ -5110,7 +5110,7 @@ fun ZYMusicApp() {
         }
 
         val playerInStack = routeStack.any { it is AppRoute.Player }
-        if (floatingBottomBar && !showSplash && !UiState.multiSelectActive && topRouteForStatus !is AppRoute.Settings) {
+        if (floatingBottomBar && !showSplash && !UiState.multiSelectActive && topRouteForStatus !is AppRoute.Settings && topRouteForStatus != AppRoute.Beta) {
             FloatingBottomNav(
                 tab = tab,
                 coverUrl = engine.currentCover,
@@ -5964,7 +5964,7 @@ fun ZYMusicApp() {
             animationSpec = tween(360),
             label = "capsule-bottom"
         )
-        if (!floatingBottomBar && !showSplash && !UiState.multiSelectActive && topRoute !is AppRoute.Settings && (topRoute !is AppRoute.Player || playerGestureActive)) {
+        if (!floatingBottomBar && !showSplash && !UiState.multiSelectActive && topRoute !is AppRoute.Settings && topRoute != AppRoute.Beta && (topRoute !is AppRoute.Player || playerGestureActive)) {
             AnimatedVisibility(
                 visible = engine.currentTitle.isNotBlank(),
                 enter = if (suppressCapsuleEnter) androidx.compose.animation.EnterTransition.None
@@ -10507,7 +10507,7 @@ fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (St
         modifier = Modifier.fillMaxSize()
             .graphicsLayer { translationX = size.width * slideX; alpha = 1f - slideX * 0.25f }
             .background(Paper)
-            .padding(horizontal = 18.dp).padding(top = 10.dp, bottom = 152.dp)
+            .padding(horizontal = 18.dp).padding(top = 10.dp, bottom = 24.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { goBack() }) {
