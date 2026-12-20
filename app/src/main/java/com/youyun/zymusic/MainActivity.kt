@@ -19933,7 +19933,7 @@ fun NowPlayingScreen(
     val posterStyle = playerStyle == "poster"
     val md3Style = playerStyle == "md3"
     val tileStyle = playerStyle == "tile"
-    val ipodStyle = playerStyle == "ipod"
+    val ipodStyle = playerStyle == "ipod" && zyPro
     val vinylStyle = playerStyle == "vinyl" && zyPro
     var tileWallActive by remember { mutableStateOf(false) }
     var tileInteractTick by remember { mutableIntStateOf(0) }
@@ -19953,7 +19953,7 @@ fun NowPlayingScreen(
     val playerSubColor = if (flow) Color.White.copy(alpha = 0.65f) else Muted
     val playerIconColor = if (flow || vinylStyle) lerp(Color.White, coverPalette.orb0, 0.20f) else Ink
     val playerIconDimColor = if (flow) lerp(Color.White, coverPalette.orb0, 0.20f).copy(alpha = 0.55f) else Muted
-    val playerCircleBg = if (flow) Color.White.copy(alpha = 0.12f) else ChipBg
+    val playerCircleBg = if (vinylStyle) Color.White.copy(alpha = 0.08f) else if (flow) Color.White.copy(alpha = 0.12f) else ChipBg
     val context = LocalContext.current
     val playerPrefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
     var dynamicCoverUrl by remember { mutableStateOf<String?>(null) }
@@ -20036,7 +20036,7 @@ fun NowPlayingScreen(
         playerStyle = playerPrefs.getString("player_style", "classic") ?: "classic"
     }
     LaunchedEffect(zyPro, playerStyle) {
-        if (playerStyle == "vinyl" && !zyPro) {
+        if ((playerStyle == "vinyl" || playerStyle == "ipod") && !zyPro) {
             playerStyle = "classic"
             playerPrefs.edit().putString("player_style", "classic").apply()
         }
@@ -20554,7 +20554,7 @@ fun NowPlayingScreen(
                             when {
                                 lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
                                 lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("暂无歌词", color = Color.White.copy(alpha = 0.55f), fontSize = 16.sp) }
-                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.playing, mainTextSizeSp = 25f, focusCenterPx = null, onSeek = { if (lyricSelectMode) toggleLyricSelect(it) }, lyricAlign = "center", fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
+                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.playing, mainTextSizeSp = 28f, focusCenterPx = with(androidx.compose.ui.platform.LocalDensity.current) { (maxHeight / 2).toPx() }, onSeek = { if (lyricSelectMode) toggleLyricSelect(it) }, lyricAlign = "center", fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
                             }
                         }
                     } else {
@@ -20604,9 +20604,9 @@ fun NowPlayingScreen(
                         Canvas(Modifier.fillMaxSize()) {
                             val w = size.width
                             val h = size.height
-                            val pivot = Offset(w * 0.60f, h * 0.06f)
-                            val restEnd = Offset(w * 0.18f, h * 0.24f)
-                            val playEnd = Offset(w * 0.335f, h * 0.415f)
+                            val pivot = Offset(w * 0.85f, h * 0.07f)
+                            val restEnd = Offset(w * 0.94f, h * 0.30f)
+                            val playEnd = Offset(w * 0.76f, h * 0.30f)
                             val end = Offset(
                                 restEnd.x + (playEnd.x - restEnd.x) * needleT,
                                 restEnd.y + (playEnd.y - restEnd.y) * needleT
@@ -22470,8 +22470,8 @@ fun NowPlayingScreen(
                                         Column(
                                             modifier = Modifier.width(118.dp)
                                                 .clickable {
-                                                    if (value == "vinyl" && !zyPro) {
-                                                        onToast("黑胶主题是 Pro 权益，开通 Pro 后可使用")
+                                                    if ((value == "vinyl" || value == "ipod") && !zyPro) {
+                                                        onToast(if (value == "vinyl") "黑胶主题是 Pro 权益，开通 Pro 后可使用" else "iPod 主题是 Pro 权益，开通 Pro 后可使用")
                                                     } else {
                                                         playerStyle = value
                                                         playerPrefs.edit().putString("player_style", value).apply()
@@ -22519,7 +22519,7 @@ fun NowPlayingScreen(
                                                         Icon(Icons.Filled.Check, contentDescription = "已选", tint = Color.Black, modifier = Modifier.size(16.dp))
                                                     }
                                                 }
-                                                if (value == "vinyl") {
+                                                if (value == "vinyl" || value == "ipod") {
                                                     Box(
                                                         modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
                                                             .clip(RoundedCornerShape(50))
@@ -23759,16 +23759,6 @@ fun NowPlayingScreen(
                                     },
                                     MoreSheetItem(Icons.Outlined.ChatBubbleOutline, "评论", "查看歌曲评论") {
                                         showCommentSheet = true
-                                    },
-                                    MoreSheetItem(
-                                        Icons.Filled.PlayArrow, "MV",
-                                        if (item?.source == "qq") "QQ音乐 MV" else if (item?.source == "netease" || item?.source.isNullOrBlank()) "网易云 MV" else "查找网易云 / QQ MV",
-                                        enabled = item != null
-                                    ) {
-                                        showMoreSheet = false
-                                        mvWasPlaying = engine.playing
-                                        if (engine.playing) engine.toggle()
-                                        showMvPlayer = true
                                     },
                                     MoreSheetItem(Icons.Outlined.Lyrics, "歌词", "歌词显示设置") {
                                         showLyricSheet = true
