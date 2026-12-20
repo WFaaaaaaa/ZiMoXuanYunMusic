@@ -857,4 +857,53 @@ object Netease {
             else -> emptyList()
         }
     }.getOrDefault(emptyList())
+    fun searchMvs(keyword: String, cookie: String?): List<MusicMv> {
+        val json = runCatching { cloudSearch(keyword, 1004, cookie, 30) }.getOrNull() ?: return emptyList()
+        val arr = json.optJSONObject("result")?.optJSONArray("mvs") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val item = arr.optJSONObject(i) ?: return@mapNotNull null
+            val id = item.optLong("id")
+            if (id <= 0) return@mapNotNull null
+            val artists = item.optJSONArray("artists")
+            val names = mutableListOf<String>()
+            if (artists != null) for (j in 0 until artists.length()) {
+                artists.optJSONObject(j)?.optString("name")?.takeIf { it.isNotBlank() }?.let { names.add(it) }
+            }
+            MusicMv(
+                id = id.toString(), source = "netease",
+                title = item.optString("name"),
+                artist = names.joinToString(" / ").ifBlank { item.optString("artistName") },
+                coverUrl = item.optString("cover").replace("http://", "https://"),
+                durationMs = item.optLong("duration"),
+                playCount = item.optLong("playCount")
+            )
+        }
+    }
+
+    fun songMvId(songId: Long, cookie: String?): Long {
+        if (songId <= 0) return 0L
+        val json = runCatching {
+            getJson("https://music.163.com/api/song/detail/?id=$songId&ids=[$songId]", cookie)
+        }.getOrNull() ?: return 0L
+        return json.optJSONArray("songs")?.optJSONObject(0)?.optLong("mvid") ?: 0L
+    }
+
+    fun fetchMvUrl(mvId: Long, cookie: String?): String {
+        if (mvId <= 0) return ""
+        val json = runCatching {
+            getJson("https://music.163.com/api/mv/detail?id=$mvId", cookie)
+        }.getOrNull() ?: return ""
+        val brs = json.optJSONObject("data")?.optJSONObject("brs") ?: return ""
+        for (key in listOf("1080", "720", "480", "240")) {
+            val url = brs.optString(key)
+            if (url.isNotBlank()) return url.replace("http://", "https://")
+        }
+        val keys = brs.keys()
+        while (keys.hasNext()) {
+            val url = brs.optString(keys.next())
+            if (url.isNotBlank()) return url.replace("http://", "https://")
+        }
+        return ""
+    }
+
 }

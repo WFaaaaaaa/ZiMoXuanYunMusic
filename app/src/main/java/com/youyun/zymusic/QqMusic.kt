@@ -1250,4 +1250,95 @@ object QqMusic {
             parseHubTracks(legacy?.optJSONArray("songlist"))
         }
     }.getOrDefault(emptyList())
+
+    fun searchMvs(keyword: String, cookie: String?): List<MusicMv> {
+        val root = runCatching {
+            musicu(
+                cookie, "music.search.SearchCgiService", "DoSearchForQQMusicDesktop",
+                JSONObject().put("num_per_page", 30).put("page_num", 1)
+                    .put("query", keyword).put("search_type", 4)
+            )
+        }.getOrNull() ?: return emptyList()
+        val list = root.optJSONObject("req")?.optJSONObject("data")
+            ?.optJSONObject("body")?.optJSONObject("mv")?.optJSONArray("list") ?: return emptyList()
+        return (0 until list.length()).mapNotNull { i ->
+            val item = list.optJSONObject(i) ?: return@mapNotNull null
+            val vid = item.optString("vid").ifBlank { item.optString("mv_vid") }
+                .ifBlank { item.optJSONObject("mv")?.optString("vid").orEmpty() }
+            if (vid.isBlank()) return@mapNotNull null
+            val singers = item.optJSONArray("singers") ?: item.optJSONArray("singer")
+            val names = mutableListOf<String>()
+            if (singers != null) for (j in 0 until singers.length()) {
+                singers.optJSONObject(j)?.optString("name")?.takeIf { it.isNotBlank() }?.let { names.add(it) }
+            }
+            val duration = item.optLong("duration")
+            MusicMv(
+                id = vid, source = "qq",
+                title = item.optString("title").ifBlank { item.optString("name") }
+                    .ifBlank { item.optString("mvname") },
+                artist = names.joinToString(" / ")
+                    .ifBlank { item.optString("singer_name") }
+                    .ifBlank { item.optString("singername") },
+                coverUrl = item.optString("picurl").ifBlank { item.optString("pic") }
+                    .ifBlank { item.optString("cover") }.ifBlank { item.optString("mv_pic_url") }
+                    .replace("http://", "https://"),
+                durationMs = if (duration > 10000) duration else duration * 1000,
+                playCount = item.optLong("playcnt", item.optLong("play_num"))
+            )
+        }
+    }
+
+    fun songMvVid(songMid: String, cookie: String?): String {
+        if (songMid.isBlank()) return ""
+        val url = "https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg?songmid=$songMid" +
+            "&tpl=yqq_song_detail&format=json&g_tk=5381&platform=yqq.json&needNewCode=0"
+        val headers = mutableMapOf("Referer" to "https://y.qq.com/")
+        val safe = safeCookie(cookie)
+        if (safe.isNotBlank()) headers["Cookie"] = safe
+        val resp = runCatching { request(url, headers = headers) }.getOrNull() ?: return ""
+        val item = runCatching { JSONObject(resp.body) }.getOrNull()
+            ?.optJSONArray("data")?.optJSONObject(0) ?: return ""
+        return item.optJSONObject("mv")?.optString("vid").orEmpty()
+            .ifBlank { item.optString("vid") }
+            .ifBlank { item.optString("mv_vid") }
+    }
+
+    fun fetchMvUrl(vid: String, cookie: String?): String {
+        if (vid.isBlank()) return ""
+        val guid = UUID.randomUUID().toString().replace("-", "")
+        for (format in listOf(265, 264)) {
+            val root = runCatching {
+                musicuAuth(
+                    cookie, "music.stream.MvUrlProxy", "GetMvUrls",
+                    JSONObject().put("vids", JSONArray().put(vid))
+                        .put("request_type", 10003).put("guid", guid)
+                        .put("videoformat", 1).put("format", format)
+                        .put("dolby", 1).put("use_new_domain", 1).put("use_ipv6", 1)
+                )
+            }.getOrNull() ?: continue
+            val data = root.optJSONObject("req")?.optJSONObject("data")?.optJSONObject(vid) ?: continue
+            var best = ""
+            var bestScore = -1
+            for (kind in listOf("mp4", "hls")) {
+                val arr = data.optJSONArray(kind) ?: continue
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val urls = mutableListOf<String>()
+                    val urlArr = item.optJSONArray("url")
+                    if (urlArr != null) for (j in 0 until urlArr.length()) {
+                        urlArr.optString(j).takeIf { it.isNotBlank() }?.let { urls.add(it) }
+                    }
+                    item.optString("m3u8").takeIf { it.isNotBlank() }?.let { urls.add(it) }
+                    item.optString("validUrl").takeIf { it.isNotBlank() }?.let { urls.add(it) }
+                    val first = urls.firstOrNull() ?: continue
+                    val score = item.optInt("filetype", item.optInt("newFileType")) +
+                        if (kind == "mp4") 1000 else 0
+                    if (score > bestScore) { bestScore = score; best = first }
+                }
+            }
+            if (best.isNotBlank()) return best.replace("http://", "https://")
+        }
+        return ""
+    }
+
 }

@@ -300,6 +300,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -10340,7 +10341,7 @@ fun SearchScreen(
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
     var query by rememberSaveable { mutableStateOf("") }
-    var tab by rememberSaveable { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
+    var tab by rememberSaveable { mutableIntStateOf(initialTab.coerceIn(0, 5)) }
     var loading by remember { mutableStateOf(false) }
     var searched by rememberSaveable { mutableStateOf(false) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
@@ -10349,6 +10350,9 @@ fun SearchScreen(
     val albums = remember { mutableStateListOf<Netease.SearchAlbum>() }
     val artists = remember { mutableStateListOf<Netease.SearchArtist>() }
     val playlists = remember { mutableStateListOf<NeteasePlaylist>() }
+    val mvs = remember { mutableStateListOf<MusicMv>() }
+    var playingMv by remember { mutableStateOf<MusicMv?>(null) }
+    var mvWasPlaying by remember { mutableStateOf(false) }
     val hot = remember { mutableStateListOf<String>() }
     val history = remember {
         mutableStateListOf<String>().apply {
@@ -10472,10 +10476,17 @@ fun SearchScreen(
                             }.getOrDefault(emptyList())
                         }.distinctBy { it.source + ":" + it.id + ":" + it.extraId }
                     }
+                    val mvsDeferred = async(Dispatchers.IO) {
+                        MusicMvResolver.search(
+                            word, selectedSources,
+                            cookie.ifBlank { null }, qqCookie.ifBlank { null }
+                        )
+                    }
                     val songList = songsDeferred.await()
                     val albumList = albumsDeferred.await()
                     val artistList = artistsDeferred.await()
                     val playlistList = playlistsDeferred.await()
+                    val mvList = mvsDeferred.await()
                     if (resultSources(musicSource) != listOf("netease") && songList.isEmpty()) {
                         onToast("所选平台搜索没有返回结果，可能需要登录或接口受限")
                     }
@@ -10483,6 +10494,7 @@ fun SearchScreen(
                     albums.clear(); albums.addAll(albumList)
                     artists.clear(); artists.addAll(artistList)
                     playlists.clear(); playlists.addAll(playlistList)
+                    mvs.clear(); mvs.addAll(mvList)
                 }
             }.onFailure {
                 if (it !is kotlinx.coroutines.CancellationException) onToast("搜索失败：${it.message}")
@@ -10602,8 +10614,11 @@ fun SearchScreen(
                         }
                     }
                 } else {
-                    TabRow(selectedTabIndex = tab, containerColor = Paper, contentColor = VinylOrange) {
-                        listOf("全部", "歌曲", "专辑", "歌手", "歌单").forEachIndexed { i, label ->
+                    ScrollableTabRow(
+                        selectedTabIndex = tab, containerColor = Paper, contentColor = VinylOrange,
+                        edgePadding = 0.dp
+                    ) {
+                        listOf("全部", "歌曲", "专辑", "歌手", "歌单", "MV").forEachIndexed { i, label ->
                             Tab(selected = tab == i, onClick = { tab = i }, text = { Text(label, maxLines = 1) })
                         }
                     }
@@ -10688,12 +10703,79 @@ fun SearchScreen(
                                     }
                                 }
                             }
+                            if (tab == 0 || tab == 5) {
+                                item { SectionTitle("MV", if (tab == 0 && mvs.size > 3) "更多" else "") { tab = 5 } }
+                                if (mvs.isEmpty()) {
+                                    item { Text("没有找到相关 MV", color = Muted, modifier = Modifier.padding(vertical = 12.dp)) }
+                                }
+                                val mvRows = (if (tab == 0) mvs.take(4) else mvs).chunked(2)
+                                itemsIndexed(mvRows) { _, row ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 14.dp)) {
+                                        row.forEach { mv ->
+                                            Column(
+                                                modifier = Modifier.weight(1f).clickable {
+                                                    mvWasPlaying = engine.playing
+                                                    if (engine.playing) engine.toggle()
+                                                    playingMv = mv
+                                                }
+                                            ) {
+                                                Box {
+                                                    CoverImage(
+                                                        mv.coverUrl,
+                                                        Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier.align(Alignment.Center).size(42.dp)
+                                                            .clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Filled.PlayArrow, contentDescription = "播放 MV",
+                                                            tint = Color.White, modifier = Modifier.size(26.dp)
+                                                        )
+                                                    }
+                                                    if (mv.durationMs > 0) {
+                                                        Text(
+                                                            formatMs(mv.durationMs), color = Color.White, fontSize = 11.sp,
+                                                            modifier = Modifier.align(Alignment.BottomEnd)
+                                                                .padding(8.dp)
+                                                                .clip(RoundedCornerShape(8.dp))
+                                                                .background(Color.Black.copy(alpha = 0.55f))
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(Modifier.height(6.dp))
+                                                Text(mv.title, fontSize = 13.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    platformLabel(mv.source) + if (mv.artist.isNotBlank()) " · " + mv.artist else "",
+                                                    fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
                             item { Spacer(Modifier.height(20.dp)) }
                         }
                     }
                 }
             }
         }
+    }
+    playingMv?.let { mv ->
+        MusicMvPlayerDialog(
+            title = mv.title,
+            artist = mv.artist,
+            resolve = { mv to MusicMvResolver.playUrl(mv, cookie.ifBlank { null }, qqCookie.ifBlank { null }) },
+            onClose = {
+                playingMv = null
+                if (mvWasPlaying && !engine.playing) engine.toggle()
+                mvWasPlaying = false
+            }
+        )
     }
 }
 
@@ -19827,6 +19909,8 @@ fun NowPlayingScreen(
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showCommentSheet by remember { mutableStateOf(false) }
     var showPlaybackSheet by remember { mutableStateOf(false) }
+    var showMvPlayer by remember { mutableStateOf(false) }
+    var mvWasPlaying by remember { mutableStateOf(false) }
     var commentHot by remember { mutableStateOf(true) }
     var commentList by remember { mutableStateOf<List<SongComment>>(emptyList()) }
     var commentPage by remember { mutableIntStateOf(0) }
@@ -23677,6 +23761,16 @@ fun NowPlayingScreen(
                                     MoreSheetItem(Icons.Outlined.ChatBubbleOutline, "评论", "查看歌曲评论") {
                                         showCommentSheet = true
                                     },
+                                    MoreSheetItem(
+                                        Icons.Filled.PlayArrow, "MV",
+                                        if (item?.source == "qq") "QQ音乐 MV" else if (item?.source == "netease" || item?.source.isNullOrBlank()) "网易云 MV" else "查找网易云 / QQ MV",
+                                        enabled = item != null
+                                    ) {
+                                        showMoreSheet = false
+                                        mvWasPlaying = engine.playing
+                                        if (engine.playing) engine.toggle()
+                                        showMvPlayer = true
+                                    },
                                     MoreSheetItem(Icons.Outlined.Lyrics, "歌词", "歌词显示设置") {
                                         showLyricSheet = true
                                     },
@@ -23768,6 +23862,33 @@ fun NowPlayingScreen(
                         }
                     }
                 }
+            }
+
+            if (showMvPlayer) {
+                val mvItem = engine.queue.getOrNull(engine.index)
+                MusicMvPlayerDialog(
+                    title = engine.currentTitle,
+                    artist = engine.currentArtist,
+                    resolve = {
+                        val mv = MusicMvResolver.forCurrentSong(
+                            source = mvItem?.source.orEmpty(),
+                            neteaseId = engine.currentNeteaseId,
+                            qqMid = engine.currentQqMid,
+                            title = engine.currentTitle,
+                            artist = engine.currentArtist,
+                            neteaseCookie = cookie.ifBlank { null },
+                            qqCookie = qqCookie.ifBlank { null }
+                        )
+                        mv to (mv?.let {
+                            MusicMvResolver.playUrl(it, cookie.ifBlank { null }, qqCookie.ifBlank { null })
+                        }.orEmpty())
+                    },
+                    onClose = {
+                        showMvPlayer = false
+                        if (mvWasPlaying && !engine.playing) engine.toggle()
+                        mvWasPlaying = false
+                    }
+                )
             }
 
             if (showSpeedSheet) {
