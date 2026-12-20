@@ -7199,13 +7199,13 @@ fun CapsulePlayer(
 @Composable
 private fun HomeFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
-        color = if (selected) VinylOrange else ChipBg,
+        color = if (selected) Ink else ChipBg,
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier.clickable { onClick() }
     ) {
         Text(
             label,
-            color = if (selected) Color.White else Ink,
+            color = if (selected) Paper else Ink,
             fontSize = 13.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
@@ -7252,70 +7252,22 @@ private fun interleavePlaylists(
 }
 
 @Composable
-private fun HomeSectionTitle(title: String, subtitle: String = "", onMore: (() -> Unit)? = null) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 14.dp)
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Ink)
-            if (subtitle.isNotBlank()) {
-                Spacer(Modifier.height(3.dp))
-                Text(subtitle, color = Muted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (onMore != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clickable { onMore() }.padding(vertical = 6.dp)
-            ) {
-                Text("查看更多", color = Muted, fontSize = 13.sp)
-                Icon(Icons.Filled.ChevronRight, contentDescription = "查看更多", tint = Muted, modifier = Modifier.size(18.dp))
-            }
+private fun HomeSectionTitle(title: String, actionLabel: String = "", onAction: (() -> Unit)? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 30.dp, bottom = 14.dp)) {
+        Text(title, color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        if (actionLabel.isNotBlank() && onAction != null) {
+            Text(actionLabel, color = Muted, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { onAction() }.padding(horizontal = 6.dp, vertical = 4.dp))
         }
     }
 }
 
 @Composable
 private fun HomePlaylistCard(playlist: NeteasePlaylist, widthDp: Int = 128, onClick: () -> Unit) {
-    Column(
-        modifier = (if (widthDp > 0) Modifier.width(widthDp.dp) else Modifier.fillMaxWidth())
-            .clickable { onClick() }
-    ) {
-        Box {
-            CoverImage(
-                playlist.coverUrl,
-                Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)),
-                small = true
-            )
-            Surface(
-                color = Color.Black.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-            ) {
-                Text(
-                    platformLabel(playlist.source),
-                    color = Color.White, fontSize = 10.sp, maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-            }
-            Row(
-                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                Text(
-                    if (playlist.playCount > 0) formatCount(playlist.playCount)
-                    else if (playlist.trackCount > 0) "${playlist.trackCount}首" else "",
-                    color = Color.White, fontSize = 11.sp, maxLines = 1
-                )
-            }
-        }
+    Column(modifier = (if (widthDp > 0) Modifier.width(widthDp.dp) else Modifier.fillMaxWidth()).clickable { onClick() }) {
+        CoverImage(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)), small = true)
         Spacer(Modifier.height(8.dp))
-        Text(
-            playlist.name, fontSize = 13.5.sp, color = Ink, maxLines = 2,
-            overflow = TextOverflow.Ellipsis, lineHeight = 18.sp, modifier = Modifier.height(38.dp)
-        )
+        Text(playlist.name, fontSize = 13.5.sp, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp, modifier = Modifier.height(38.dp))
+        Text(platformLabel(playlist.source) + if (playlist.trackCount > 0) " · " + playlist.trackCount + "首" else "", fontSize = 11.5.sp, color = Muted, maxLines = 1)
     }
 }
 
@@ -7607,16 +7559,11 @@ fun HomeScreen(
     var guessTracks by remember { mutableStateOf<List<NeteaseTrack>>(emptyList()) }
     var guessLoading by remember { mutableStateOf(true) }
     fun reloadGuess(shuffleOnly: Boolean) {
-        if (shuffleOnly && guessTracks.isNotEmpty()) {
-            guessTracks = guessTracks.shuffled()
-            return
-        }
+        if (shuffleOnly && guessTracks.isNotEmpty()) { guessTracks = guessTracks.shuffled(); return }
         if (guessLoading && guessTracks.isNotEmpty()) return
         guessLoading = true
         homeScope.launch {
-            guessTracks = withContext(Dispatchers.IO) {
-                runCatching { loadGuessYouLike(homePrefs) }.getOrDefault(emptyList())
-            }
+            guessTracks = withContext(Dispatchers.IO) { runCatching { loadGuessYouLike(homePrefs) }.getOrDefault(emptyList()) }
             guessLoading = false
         }
     }
@@ -7630,224 +7577,106 @@ fun HomeScreen(
         else sectionSnapshot.map { (title, list) -> title to list.filter { it.source == platformFilter } }.filter { it.second.isNotEmpty() }
         filtered.groupBy { homeSectionKind(it.first) }
     }
-    val personal = interleavePlaylists(
-        grouped["personal"].orEmpty().sortedBy { (title, _) ->
-            when {
-                title.contains("我的") || title.contains("收藏") || title.contains("喜欢") || title.contains("资料库") || title.contains("订阅") || title.contains("稍后") -> 0
-                title.contains("每日") || title.contains("私人") || title.contains("常听") -> 1
-                else -> 2
-            }
-        }, 8
-    )
+    val personal = interleavePlaylists(grouped["personal"].orEmpty(), 8)
     val featured = interleavePlaylists(grouped["featured"].orEmpty(), 10)
         .ifEmpty { if (platformFilter == "all") recommended.take(10) else emptyList() }
     val charts = interleavePlaylists(grouped["chart"].orEmpty(), 6)
     val categories = grouped["category"].orEmpty()
     val activeCategory = categories.firstOrNull { it.first == selectedCategory } ?: categories.firstOrNull()
-    val extraSections = remember(sectionSnapshot, platformFilter) {
-        if (platformFilter == "all") emptyList()
-        else sectionSnapshot.map { (title, list) -> title to list.filter { it.source == platformFilter } }
-            .filter { it.second.isNotEmpty() && homeSectionKind(it.first) == "featured" }.drop(1).take(3)
-    }
-    val heroCover = guessTracks.firstOrNull()?.coverUrl ?: featured.firstOrNull()?.coverUrl ?: recommended.firstOrNull()?.coverUrl.orEmpty()
-    val heroCovers = (guessTracks.map { it.coverUrl } + featured.map { it.coverUrl }).filter { it.isNotBlank() }.distinct().take(4)
-    val calendar = java.util.Calendar.getInstance()
-    val hour = calendar.get(java.util.Calendar.HOUR_OF_DAY)
+    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
     val greeting = when { hour < 6 -> "夜深了"; hour < 12 -> "上午好"; hour < 18 -> "下午好"; else -> "晚上好" }
-    val dateText = (calendar.get(java.util.Calendar.MONTH) + 1).toString() + "月" + calendar.get(java.util.Calendar.DAY_OF_MONTH) + "日 · " +
-        listOf("星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六")[calendar.get(java.util.Calendar.DAY_OF_WEEK) - 1]
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 104.dp)) {
-        item(key = "home-masthead") {
+        item(key = "home-top") {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Spacer(Modifier.height(18.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(dateText, color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(3.dp))
-                        Text("ZYMusic", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
-                    }
-                    Box(modifier = Modifier.size(44.dp).clip(CircleShape).background(Ink), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.MusicNote, contentDescription = null, tint = Paper, modifier = Modifier.size(22.dp))
-                    }
-                }
-                Spacer(Modifier.height(18.dp))
-                Surface(color = CardBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.fillMaxWidth().border(1.dp, OutlineSoft.copy(alpha = 0.7f), RoundedCornerShape(999.dp)).clickable { onSearch() }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 18.dp, vertical = 15.dp)) {
-                        Icon(Icons.Filled.Search, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.height(20.dp))
+                Text(greeting, color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(16.dp))
+                Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { onSearch() }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Icon(Icons.Filled.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text("想听什么？歌曲、歌手、专辑、MV", color = Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("搜索歌曲、歌手、专辑、MV", color = Muted, fontSize = 14.sp, maxLines = 1)
                     }
                 }
-            }
-        }
-        item(key = "home-hero") {
-            Box(
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp).fillMaxWidth().height(218.dp)
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF141B33), lerp(Color(0xFF141B33), VinylOrange, 0.55f), VinylOrange)))
-                    .clickable {
-                        if (guessTracks.isNotEmpty()) engine.playQueue(guessTracks.map { it.toQueueItem() }, 0)
-                        else featured.firstOrNull()?.let { onPlaylist(it) } ?: onSearch()
-                    }
-            ) {
-                if (heroCover.isNotBlank()) {
-                    CoverImage(heroCover, Modifier.align(Alignment.CenterEnd).offset(x = 34.dp).size(196.dp).clip(CircleShape))
-                    Box(modifier = Modifier.align(Alignment.CenterEnd).offset(x = 34.dp).size(196.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.22f)))
-                    Box(modifier = Modifier.align(Alignment.CenterEnd).offset(x = (-30).dp).size(54.dp).clip(CircleShape).background(Color(0xFF141B33)), contentAlignment = Alignment.Center) {
-                        Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.9f)))
-                    }
+                Spacer(Modifier.height(20.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    HomeQuickEntry(Icons.Filled.Radar, "私人雷达") { onRadar() }
+                    HomeQuickEntry(Icons.Filled.Favorite, "我的喜欢") { onFavorites() }
+                    HomeQuickEntry(Icons.Filled.Album, "发现歌单") { onMorePlaylists() }
+                    HomeQuickEntry(Icons.Filled.Folder, "本地音乐") { onLocal() }
+                    HomeQuickEntry(Icons.Filled.LibraryMusic, "专辑") { onAlbums() }
                 }
-                if (heroCovers.size > 1) {
-                    Row(horizontalArrangement = Arrangement.spacedBy((-12).dp), modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 16.dp)) {
-                        heroCovers.drop(1).take(3).forEach { cover ->
-                            CoverImage(cover, Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(12.dp)), small = true)
-                        }
-                    }
-                }
-                Column(modifier = Modifier.align(Alignment.CenterStart).padding(start = 24.dp, end = 150.dp)) {
-                    Text(greeting + " · 今日声场", color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        when {
-                            guessTracks.isNotEmpty() -> "按你的口味\n挑了 " + guessTracks.size + " 首"
-                            guessLoading -> "正在为你\n挑歌…"
-                            featured.isNotEmpty() -> "今天，从这张\n歌单开始"
-                            else -> "把喜欢的歌\n听成日常"
-                        },
-                        color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Surface(color = Color.White, shape = RoundedCornerShape(999.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color(0xFF141B33), modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(if (guessTracks.isNotEmpty()) "播放猜你喜欢" else "开始聆听", color = Color(0xFF141B33), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 20.dp), modifier = Modifier.padding(top = 18.dp)) {
-                item { HomeActionPill(Icons.Filled.Radar, "私人雷达", filled = true) { onRadar() } }
-                item { HomeActionPill(Icons.Filled.Favorite, "我的喜欢") { onFavorites() } }
-                item { HomeActionPill(Icons.Filled.Album, "发现歌单") { onMorePlaylists() } }
-                item { HomeActionPill(Icons.Filled.Folder, "本地音乐") { onLocal() } }
-                item { HomeActionPill(Icons.Filled.LibraryMusic, "专辑") { onAlbums() } }
             }
         }
         item(key = "home-guess") {
-            HomeEditorialTitle("01", "猜你喜欢", if (guessLoading) "正在按收藏与最近播放挑歌" else "收藏与最近播放的相似歌曲", "换一批") { reloadGuess(true) }
+            HomeSectionTitle("猜你喜欢", if (guessTracks.isNotEmpty()) "换一批" else "") { reloadGuess(true) }
             when {
-                guessTracks.isNotEmpty() -> LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                    itemsIndexed(guessTracks.take(12), key = { index, track -> index.toString() + "-" + track.source + "-" + track.id + "-" + track.qqMid }) { index, track ->
-                        HomeGuessCard(track, index + 1) { engine.playQueue(guessTracks.map { it.toQueueItem() }, index) }
-                    }
-                }
-                guessLoading -> LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                    items(4) {
-                        Column(modifier = Modifier.width(152.dp)) {
-                            Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(20.dp)).background(ChipBg))
-                            Spacer(Modifier.height(10.dp))
-                            Box(modifier = Modifier.fillMaxWidth(0.72f).height(14.dp).clip(RoundedCornerShape(7.dp)).background(ChipBg))
-                            Spacer(Modifier.height(6.dp))
-                            Box(modifier = Modifier.fillMaxWidth(0.48f).height(11.dp).clip(RoundedCornerShape(6.dp)).background(ChipBg))
+                guessTracks.isNotEmpty() -> Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                    guessTracks.take(6).forEachIndexed { index, track ->
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .clickable { engine.playQueue(guessTracks.map { it.toQueueItem() }, index) }
+                                .padding(vertical = 7.dp)) {
+                            CoverImage(track.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)), small = true)
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(track.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(2.dp))
+                                Text(track.artists, color = Muted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Muted, modifier = Modifier.size(22.dp))
                         }
                     }
                 }
-                else -> Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth().border(1.dp, OutlineSoft.copy(alpha = 0.55f), RoundedCornerShape(24.dp))) {
-                    Column(modifier = Modifier.padding(22.dp)) {
-                        Text("口味还在养成中", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        Text("收藏或多听几首歌，这里就会按你的口味推歌。先去搜一首喜欢的，或者打开本地音乐。", color = Muted, fontSize = 13.5.sp, lineHeight = 20.sp)
-                        Spacer(Modifier.height(16.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            HomeActionPill(Icons.Filled.Search, "去搜索", filled = true) { onSearch() }
-                            HomeActionPill(Icons.Filled.Folder, "本地音乐") { onLocal() }
-                        }
-                    }
-                }
+                guessLoading -> Text("正在按你的口味挑歌…", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                else -> Text("收藏或多听几首歌，这里就会推歌。", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             }
         }
         if (presentSources.size > 1) {
             item(key = "home-platform-filter") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 20.dp), modifier = Modifier.padding(top = 28.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 20.dp), modifier = Modifier.padding(top = 26.dp)) {
                     item { HomeFilterChip("全部平台", platformFilter == "all") { platformFilter = "all" } }
-                    items(presentSources, key = { it }) { src ->
-                        HomeFilterChip(platformLabel(src), platformFilter == src) { platformFilter = src }
-                    }
+                    items(presentSources, key = { it }) { src -> HomeFilterChip(platformLabel(src), platformFilter == src) { platformFilter = src } }
                 }
             }
         }
         if (personal.isNotEmpty()) {
             item(key = "home-personal") {
-                HomeEditorialTitle("02", "你的资料库", "每日推荐、我的歌单与收藏")
-                Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    personal.chunked(2).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            row.forEach { playlist -> Box(modifier = Modifier.weight(1f)) { HomeLibraryTile(playlist) { onPlaylist(playlist) } } }
-                            repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
+                HomeSectionTitle("我的歌单")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
+                    items(personal, key = { it.source + ":" + it.id + ":" + it.extraId }) { playlist -> HomePlaylistCard(playlist) { onPlaylist(playlist) } }
                 }
             }
         }
         if (featured.isNotEmpty()) {
             item(key = "home-featured") {
-                HomeEditorialTitle("03", "编辑精选", "各平台精选与热门歌单", "全部歌单") { onMorePlaylists() }
-                Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                    featured.firstOrNull()?.let { first ->
-                        Box(modifier = Modifier.fillMaxWidth().height(196.dp).clip(RoundedCornerShape(28.dp)).clickable { onPlaylist(first) }) {
-                            CoverImage(first.coverUrl, Modifier.fillMaxSize())
-                            Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)))))
-                            Surface(color = Color.White.copy(alpha = 0.92f), shape = RoundedCornerShape(999.dp), modifier = Modifier.align(Alignment.TopStart).padding(16.dp)) {
-                                Text(platformLabel(first.source) + " · 头条", color = Color(0xFF1B2340), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp))
-                            }
-                            Column(modifier = Modifier.align(Alignment.BottomStart).padding(20.dp)) {
-                                Text(first.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 28.sp)
-                                Spacer(Modifier.height(4.dp))
-                                Text(if (first.playCount > 0) formatCount(first.playCount) + " 次播放" else if (first.trackCount > 0) first.trackCount.toString() + " 首" else platformLabel(first.source), color = Color.White.copy(alpha = 0.85f), fontSize = 12.5.sp)
-                            }
-                        }
-                    }
-                    featured.drop(1).take(5).forEachIndexed { index, playlist ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { onPlaylist(playlist) }.padding(vertical = 13.dp)) {
-                            Text((index + 2).toString().padStart(2, '0'), color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
-                            CoverImage(playlist.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)), small = true)
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(playlist.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(3.dp))
-                                Text(platformLabel(playlist.source) + if (playlist.playCount > 0) " · " + formatCount(playlist.playCount) + " 次播放" else if (playlist.trackCount > 0) " · " + playlist.trackCount + "首" else "", color = Muted, fontSize = 12.sp, maxLines = 1)
-                            }
-                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
-                        }
-                        if (index < featured.drop(1).take(5).lastIndex) Box(modifier = Modifier.padding(start = 38.dp).fillMaxWidth().height(1.dp).background(OutlineSoft.copy(alpha = 0.55f)))
-                    }
+                HomeSectionTitle("精选歌单", "全部") { onMorePlaylists() }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
+                    items(featured, key = { it.source + ":" + it.id + ":" + it.extraId }) { playlist -> HomePlaylistCard(playlist) { onPlaylist(playlist) } }
                 }
             }
         }
         if (charts.isNotEmpty()) {
             item(key = "home-charts") {
-                HomeEditorialTitle("04", "此刻热榜", "现在大家都在听什么")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                    itemsIndexed(charts, key = { index, playlist -> index.toString() + "-" + playlist.source + "-" + playlist.id + "-" + playlist.extraId }) { index, playlist ->
-                        HomeChartCard(index + 1, playlist) { onPlaylist(playlist) }
-                    }
+                HomeSectionTitle("排行榜")
+                Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                    charts.forEachIndexed { index, playlist -> HomeRankRow(index + 1, playlist) { onPlaylist(playlist) } }
                 }
             }
         }
         if (categories.isNotEmpty() && activeCategory != null) {
             item(key = "home-categories") {
-                HomeEditorialTitle("05", "按心情选", "风格、场景与流派")
+                HomeSectionTitle("分类")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
                     itemsIndexed(categories, key = { index, item -> index.toString() + "-" + item.first }) { _, (title, _) ->
                         HomeFilterChip(homeShortTitle(title), activeCategory.first == title) { selectedCategory = title }
                     }
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
                 Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                     activeCategory.second.take(9).chunked(3).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(bottom = 4.dp)) {
                             row.forEach { playlist -> Box(modifier = Modifier.weight(1f)) { HomePlaylistCard(playlist, widthDp = 0) { onPlaylist(playlist) } } }
                             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
@@ -7855,51 +7684,33 @@ fun HomeScreen(
                 }
             }
         }
-        itemsIndexed(extraSections, key = { index, item -> "extra-" + index + "-" + item.first }) { index, (title, list) ->
-            HomeEditorialTitle("0" + (6 + index), homeShortTitle(title), platformLabel(list.first().source))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                items(list.take(10), key = { it.source + ":" + it.id + ":" + it.extraId }) { playlist ->
-                    HomePlaylistCard(playlist) { onPlaylist(playlist) }
-                }
-            }
-        }
         if (sectionSnapshot.isEmpty()) {
             item(key = "home-loading") {
-                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 36.dp)) {
-                    if (sectionsLoading || recommended.isEmpty()) {
-                        Text("歌单正在赶来…", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        Text("各平台内容加载中，稍等一下。", color = Muted, fontSize = 13.sp)
-                    } else {
-                        Text("暂时没有歌单", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        Text("登录平台账号后，这里会出现你的歌单与推荐。", color = Muted, fontSize = 13.sp)
-                    }
-                }
+                Text(if (sectionsLoading || recommended.isEmpty()) "歌单加载中…" else "暂时没有歌单，登录平台后会出现。",
+                    color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 28.dp))
             }
         } else if (platformFilter != "all" && personal.isEmpty() && featured.isEmpty() && charts.isEmpty() && categories.isEmpty()) {
             item(key = "home-filter-empty") {
-                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 32.dp)) {
-                    Text(platformLabel(platformFilter) + "暂时没有内容", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text("换个平台看看，或切回全部平台。", color = Muted, fontSize = 13.sp)
-                    Spacer(Modifier.height(14.dp))
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 28.dp)) {
+                    Text(platformLabel(platformFilter) + "暂时没有内容", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(12.dp))
                     HomeActionPill(Icons.Filled.Refresh, "全部平台", filled = true) { platformFilter = "all" }
                 }
-            }
-        }
-        item(key = "home-footer") {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 44.dp)) {
-                Box(modifier = Modifier.size(38.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(19.dp))
-                }
-                Spacer(Modifier.height(10.dp))
-                Text("ZYMusic · 把喜欢听成日常", color = Muted, fontSize = 12.sp)
             }
         }
     }
 }
 
+@Composable
+private fun HomeQuickEntry(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable { onClick() }.padding(horizontal = 6.dp, vertical = 4.dp)) {
+        Box(modifier = Modifier.size(52.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = label, tint = VinylOrange, modifier = Modifier.size(24.dp))
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(label, color = Ink, fontSize = 12.sp, maxLines = 1)
+    }
+}
 
 private data class CoverflowPlaylistEntry(
     val key: String,
@@ -10858,7 +10669,7 @@ fun SearchScreen(
                         listOf("全部", "歌曲", "专辑", "歌手", "歌单", "MV").forEachIndexed { i, label ->
                             Tab(
                                 selected = tab == i, onClick = { tab = i },
-                                modifier = Modifier.offset(x = if (i == 0) (-8).dp else 0.dp).width(40.dp),
+                                modifier = Modifier.offset(x = if (i == 0) (-16).dp else 0.dp).width(30.dp),
                                 text = { Text(label, maxLines = 1, softWrap = false) }
                             )
                         }
@@ -11544,12 +11355,12 @@ fun ProScreen(
     val gold = Color(0xFFB98A2F)
     val deepGold = Color(0xFF7A5C14)
     val cream = if (IsDarkTheme) Color(0xFF2A2418) else Color(0xFFFBF6EA)
-    val proUntil = proInfo?.optString("pro_until").orEmpty()
+    val proUntil = proInfo?.optString("pro_until").orEmpty().takeIf { it != "null" }.orEmpty()
     val daysLeft = proInfo?.optInt("pro_days_left") ?: 0
     val trialUsed = proInfo?.optBoolean("trial_used") ?: false
     val permanent = proInfo?.optBoolean("pro_permanent") == true
     val isRecipient = proShare?.optBoolean("is_recipient") ?: false
-    val shareUrl = proShare?.optString("share_url").orEmpty()
+    val shareUrl = proShare?.optString("share_url").orEmpty().takeIf { it != "null" && it.startsWith("http") }.orEmpty()
     val friend = proShare?.optJSONObject("friend")
     LazyColumn(modifier = Modifier.fillMaxSize().background(Paper).padding(horizontal = 20.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
         item {
