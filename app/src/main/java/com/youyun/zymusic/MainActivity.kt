@@ -753,7 +753,9 @@ private fun loadSavedTracks(prefs: android.content.SharedPreferences, key: Strin
                 artist = item.optString("artist"),
                 neteaseId = item.optLong("neteaseId", 0L).takeIf { it > 0 },
                 localUri = item.optString("localUri"),
-                coverUrl = item.optString("coverUrl"),
+                coverUrl = item.optString("coverUrl").ifBlank {
+                    item.optString("localUri").takeIf { it.isNotBlank() }?.let { "embedded:$it" } ?: ""
+                },
                 album = item.optString("album"),
                 qqMid = item.optString("qqMid"),
                 qqMediaMid = item.optString("qqMediaMid"),
@@ -1354,7 +1356,7 @@ object DownloadManager {
             toast(context, "下载失败：${task.title}（拿不到地址）")
             return
         }
-        val ext = when {
+        var ext = when {
             track.source == "bilibili" -> "m4a"
             finalUrl.contains(".flac", ignoreCase = true) -> "flac"
             finalUrl.contains(".m4a", ignoreCase = true) -> "m4a"
@@ -1369,6 +1371,10 @@ object DownloadManager {
             conn.readTimeout = 60000
             conn.setRequestProperty("Referer", if (track.source == "bilibili") Bilibili.REFERER else "https://music.163.com/")
             if (track.source == "bilibili") conn.setRequestProperty("User-Agent", Bilibili.UA)
+            val contentType = conn.contentType.orEmpty().lowercase()
+            if (ext == "mp3" && (contentType.contains("flac") || contentType.contains("x-flac"))) ext = "flac"
+            if (ext == "mp3" && (contentType.contains("mp4") || contentType.contains("m4a"))) ext = "m4a"
+            task.formatLabel = ext.uppercase()
             val total = conn.contentLengthLong
             task.totalBytes = if (total > 0) total else 0L
             val resolver = context.contentResolver
@@ -1448,6 +1454,17 @@ object DownloadManager {
                 toast(context, "下载失败：${task.title}（文件为空）")
                 return
             }
+            if (ext == "mp3" || ext == "flac") {
+                task.status = "写入封面歌词"
+                val embeddedSize = runCatching {
+                    embedDownloadTags(context, task, track, neteaseCookie, qqCookie, uri)
+                }.getOrDefault(-1L)
+                if (embeddedSize > 0) done = embeddedSize
+                AppLog.event(
+                    AppLog.SYSTEM, "download_embed_tags",
+                    "title" to task.title, "format" to ext, "success" to (embeddedSize > 0)
+                )
+            }
             if (Build.VERSION.SDK_INT >= 29 && uri.authority == android.provider.MediaStore.AUTHORITY) {
                 values.clear()
                 values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
@@ -1476,6 +1493,51 @@ object DownloadManager {
             task.speedBps = 0
         }
     }
+
+    private suspend fun embedDownloadTags(
+        context: Context, task: Task, track: NeteaseTrack,
+        neteaseCookie: String, qqCookie: String, uri: Uri
+    ): Long {
+        val lyricsLrc = runCatching {
+            if (track.source == "musicfree") {
+                MusicFreeEngine.lyric(context, track.extraId)
+            } else {
+                val lines = when {
+                    track.source == "bilibili" -> Bilibili.lyrics(track.extraId)
+                    track.source == "kugou" || track.source == "kugou_concept" ->
+                        Platforms.kugouLyrics(track.name, track.artists, track.extraId, track.durationMs)
+                    track.source == "kuwo" -> Platforms.kuwoLyrics(track.extraId, track.name, track.artists)
+                    track.source == "bodian" -> Bodian.lyrics(track.extraId)
+                    track.source == "migu" -> Migu.lyrics(track.extraId)
+                    track.source == "qianqian" -> Qianqian.lyrics(track.extraId)
+                    track.source == "huawei" -> Huawei.lyrics(track.extraId)
+                    track.source == "soda" -> Platforms.sodaLyrics(track.extraId)
+                    track.source == "qq" || track.qqMid.isNotBlank() ->
+                        QqMusic.fetchLyrics(track.qqMid, qqCookie.ifBlank { null })
+                    track.id > 0 -> Netease.fetchLyrics(track.id, neteaseCookie.ifBlank { null })
+                    else -> emptyList()
+                }.ifEmpty { BuiltinSource.fetchLyrics(track.name, track.artists) }
+                lines.joinToString("\n") { line ->
+                    val stamp = "[%02d:%02d.%02d]".format(
+                        line.timeMs / 60000, (line.timeMs / 1000) % 60, (line.timeMs % 1000) / 10
+                    )
+                    if (line.translation.isBlank()) stamp + line.text
+                    else stamp + line.text + "\n" + stamp + line.translation
+                }
+            }
+        }.getOrDefault("")
+        val coverBytes = if (track.coverUrl.startsWith("http")) runCatching {
+            val conn = java.net.URL(track.coverUrl).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 10000
+            conn.readTimeout = 15000
+            conn.setRequestProperty("Referer", "https://music.163.com/")
+            conn.inputStream.use { input ->
+                val bytes = input.readBytes()
+                if (bytes.size in 1..(8 * 1024 * 1024)) bytes else null
+            }
+        }.getOrNull() else null
+        return AudioTags.embed(context, uri, task.title, task.artist, task.album, coverBytes, lyricsLrc)
+    }
 }
 
 object ImageCache {
@@ -1489,7 +1551,7 @@ object ImageCache {
         memory.get(if (large) url + "#large" else if (small) url + "#small" else url)
 
     fun load(context: Context, url: String, large: Boolean = false, noCache: Boolean = false, small: Boolean = false): Bitmap? = runCatching {
-        if (noCache) {
+        if (noCache && url.startsWith("http")) {
             val bust = url + (if (url.contains("?")) "&" else "?") + "_t=" + System.currentTimeMillis()
             val conn = java.net.URL(bust).openConnection() as java.net.HttpURLConnection
             conn.connectTimeout = 10000
@@ -1519,7 +1581,9 @@ object ImageCache {
         val name = MessageDigest.getInstance("MD5").digest(cacheKey.toByteArray())
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val file = File(dir, name)
-        val bitmap = if (url.startsWith("/") && File(url).exists()) {
+        val bitmap = if (url.startsWith("embedded:") || url.startsWith("content://")) {
+            loadEmbeddedCover(context, url.removePrefix("embedded:"), large, small)
+        } else if (url.startsWith("/") && File(url).exists()) {
             decodeSampled(File(url).readBytes(), large, small)
         } else if (file.exists() && file.length() > 0) {
             decodeSampled(file.readBytes(), large, small)
@@ -1538,6 +1602,29 @@ object ImageCache {
         }
         if (bitmap != null) memory.put(cacheKey, bitmap)
         return bitmap
+    }
+
+    private fun loadEmbeddedCover(context: Context, uriText: String, large: Boolean, small: Boolean): Bitmap? {
+        val uri = runCatching { Uri.parse(uriText) }.getOrNull() ?: return null
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            runCatching { retriever.setDataSource(context, uri) }
+            val picture = runCatching { retriever.embeddedPicture }.getOrNull()
+            if (picture != null && picture.isNotEmpty()) {
+                decodeSampled(picture, large, small)?.let { return it }
+            }
+        } finally {
+            runCatching { retriever.release() }
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            val size = if (large) 1024 else if (small) 256 else 512
+            runCatching {
+                context.contentResolver.loadThumbnail(uri, android.util.Size(size, size), null)
+            }.getOrNull()?.let { return it }
+        }
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { decodeSampled(it.readBytes(), large, small) }
+        }.getOrNull()
     }
 
     private fun thumbnailUrl(url: String, large: Boolean = false, small: Boolean = false): String {
@@ -3968,6 +4055,7 @@ private fun loadLocalSongs(context: Context): List<LocalSong> {
         val dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
         while (cursor.moveToNext()) {
             val id = cursor.getLong(idCol)
+            val songUri = ContentUris.withAppendedId(collection, id)
             songs.add(
                 LocalSong(
                     id = id,
@@ -3975,9 +4063,10 @@ private fun loadLocalSongs(context: Context): List<LocalSong> {
                     artist = cursor.getString(artistCol)?.takeIf { it != "<unknown>" } ?: "未知歌手",
                     album = cursor.getString(albumCol) ?: "",
                     durationMs = cursor.getLong(durationCol),
-                    uri = ContentUris.withAppendedId(collection, id),
+                    uri = songUri,
                     folder = if (folderCol >= 0) cursor.getString(folderCol)?.trim('/')?.substringAfterLast('/') ?: "" else "",
-                    dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
+                    dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L,
+                    coverUrl = "embedded:$songUri"
                 )
             )
         }
@@ -12227,7 +12316,7 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
                             modifier = Modifier.fillMaxWidth().clickable {
                                 engine.playQueue(
                                     DownloadManager.doneItems.map {
-                                        QueueItem(it.title, it.artist, localUri = Uri.parse(it.uri), coverUrl = it.coverUrl, source = "local")
+                                        QueueItem(it.title, it.artist, localUri = Uri.parse(it.uri), coverUrl = it.coverUrl.ifBlank { "embedded:" + it.uri }, source = "local")
                                     },
                                     index
                                 )
@@ -12244,7 +12333,7 @@ fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (St
                                 Spacer(Modifier.width(10.dp))
                                 DownloadCircleButton(Icons.Filled.PlayArrow, "播放", VinylOrange, filled = true) {
                                     engine.playQueue(
-                                        listOf(QueueItem(item.title, item.artist, localUri = Uri.parse(item.uri), coverUrl = item.coverUrl, source = "local")),
+                                        listOf(QueueItem(item.title, item.artist, localUri = Uri.parse(item.uri), coverUrl = item.coverUrl.ifBlank { "embedded:" + item.uri }, source = "local")),
                                         0
                                     )
                                 }
@@ -18249,7 +18338,8 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                         add(LocalSong(o.optLong("id"), o.optString("title"), o.optString("artist"),
                             o.optString("album"), o.optLong("duration"), Uri.parse(o.optString("uri")),
                             o.optString("folder"), o.optLong("dateAdded"),
-                            o.optString("coverUrl"), o.optString("lyricsText"), o.optLong("matchedNeteaseId")))
+                            o.optString("coverUrl").ifBlank { "embedded:" + o.optString("uri") },
+                            o.optString("lyricsText"), o.optLong("matchedNeteaseId")))
                     }
                 }
             }
@@ -18288,7 +18378,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                     val old = previousById[fresh.id]
                     if (old == null) fresh else fresh.copy(
                         album = old.album.ifBlank { fresh.album },
-                        coverUrl = old.coverUrl,
+                        coverUrl = old.coverUrl.ifBlank { fresh.coverUrl },
                         lyricsText = old.lyricsText,
                         matchedNeteaseId = old.matchedNeteaseId
                     )
