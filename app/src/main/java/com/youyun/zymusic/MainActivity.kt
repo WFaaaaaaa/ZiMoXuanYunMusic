@@ -5216,6 +5216,14 @@ fun ZYMusicApp() {
                 curItem?.source == "migu" -> Migu.lyrics(curItem.extraId)
                 curItem?.source == "qianqian" -> Qianqian.lyrics(curItem.extraId)
                 curItem?.source == "huawei" -> Huawei.lyrics(curItem.extraId)
+                curItem?.localUri != null || curItem?.source == "local" -> {
+                    val cachedLines = LocalLyrics.cached(context, engine.currentTitle, engine.currentArtist, engine.durationMs)
+                    when {
+                        cachedLines.isNotEmpty() -> cachedLines
+                        curItem?.lyricsText?.isNotBlank() == true -> Platforms.parseLrc(curItem.lyricsText)
+                        else -> LocalLyrics.match(context, engine.currentTitle, engine.currentArtist, engine.durationMs, cookie, qqCookie)
+                    }
+                }
                 curItem?.lyricsText?.isNotBlank() == true -> Platforms.parseLrc(curItem.lyricsText)
                 curItem?.source == "soda" -> Platforms.sodaLyrics(curItem.extraId)
                 engine.currentQqMid.isNotBlank() -> QqMusic.fetchLyrics(engine.currentQqMid, qqCookie.ifBlank { null })
@@ -18534,7 +18542,14 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                         } ?: candidates.firstOrNull { c ->
                             norm(c.name.substringBefore("(").substringBefore("（")) == norm(cleanTitle)
                         }
-                        if (match == null) song else {
+                        if (match == null) {
+                            val matchedLyrics = LocalLyrics.match(context, song.title, song.artist, song.durationMs, force = true)
+                            if (matchedLyrics.isEmpty()) song else song.copy(
+                                lyricsText = matchedLyrics.joinToString("\n") { line ->
+                                    "[%02d:%02d.%02d]%s".format(line.timeMs / 60000, (line.timeMs / 1000) % 60, (line.timeMs % 1000) / 10, line.text)
+                                }
+                            )
+                        } else {
                             val lyricsText = when {
                                 match.source == "netease" && match.id > 0 ->
                                     Netease.fetchLyrics(match.id, null).joinToString("\n") { line ->
@@ -18561,8 +18576,8 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             updated.forEach { newSong ->
                 val idx = songs.indexOfFirst { it.id == newSong.id }
                 if (idx >= 0) {
-                    if (newSong.coverUrl.isNotBlank() && newSong.coverUrl != songs[idx].coverUrl) success++
-                    else if (newSong.coverUrl.isNotBlank() && songs[idx].coverUrl.isBlank()) success++
+                    if ((newSong.coverUrl.isNotBlank() && newSong.coverUrl != songs[idx].coverUrl) ||
+                        (newSong.lyricsText.isNotBlank() && newSong.lyricsText != songs[idx].lyricsText)) success++
                     songs[idx] = newSong
                 }
             }
@@ -18572,7 +18587,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             exitMulti()
             onToast(
                 if (success > 0) "智能补全完成，成功 $success 首，未匹配 ${targets.size - success} 首"
-                else "没有匹配到可补全的封面，换个歌名歌手再试试"
+                else "没有匹配到封面歌词，换个歌名歌手再试试"
             )
         }
     }
@@ -18580,7 +18595,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
         ZyDialog(onDismissRequest = {}) {
             ZyDialogSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                 Column(modifier = Modifier.padding(22.dp)) {
-                    Text("智能补全封面", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("智能补全封面歌词", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "正在匹配：$coverCurrent",
@@ -18675,7 +18690,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                 ) {
                     Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
                     Spacer(Modifier.width(18.dp))
-                    Text(if (completingCover) "正在智能补全…" else "智能补全封面", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    Text(if (completingCover) "正在智能补全…" else "智能补全封面歌词", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable {
@@ -19822,6 +19837,7 @@ fun NowPlayingScreen(
     var lyricMainMode by rememberSaveable { mutableStateOf("original") }
     val lyrics = remember { mutableStateListOf<Netease.LyricLine>() }
     var lyricsLoading by remember { mutableStateOf(false) }
+    var localLyricRematchTick by remember { mutableIntStateOf(0) }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableStateOf(0f) }
     val songId = engine.currentNeteaseId
@@ -19983,10 +19999,11 @@ fun NowPlayingScreen(
     }
 
     val currentQueueItem = engine.queue.getOrNull(engine.index)
-    LaunchedEffect(songId, qqMid, currentQueueItem?.source, currentQueueItem?.extraId, engine.currentTitle) {
+    LaunchedEffect(songId, qqMid, currentQueueItem?.source, currentQueueItem?.extraId, engine.currentTitle, localLyricRematchTick) {
         lyrics.clear()
         val item = engine.queue.getOrNull(engine.index)
-        if (songId != null || qqMid.isNotBlank() || item?.source in listOf("bilibili", "kugou", "kugou_concept", "kuwo", "soda", "bodian", "migu", "qianqian", "huawei") || item?.lyricsText?.isNotBlank() == true) {
+        val isLocalItem = item?.localUri != null || item?.source == "local"
+        if (songId != null || qqMid.isNotBlank() || isLocalItem || item?.source in listOf("bilibili", "kugou", "kugou_concept", "kuwo", "soda", "bodian", "migu", "qianqian", "huawei") || item?.lyricsText?.isNotBlank() == true) {
             lyricsLoading = true
             val list = withContext(Dispatchers.IO) {
                 when {
@@ -19999,6 +20016,15 @@ fun NowPlayingScreen(
                     item?.source == "huawei" -> Huawei.lyrics(item.extraId)
                     item?.source == "kuwo" -> Platforms.kuwoLyrics(item.extraId, engine.currentTitle, engine.currentArtist)
                     item?.source == "soda" -> Platforms.sodaLyrics(item.extraId)
+                    isLocalItem -> {
+                        val force = localLyricRematchTick > 0
+                        val cachedLines = if (force) emptyList() else LocalLyrics.cached(context, engine.currentTitle, engine.currentArtist, engine.durationMs)
+                        when {
+                            cachedLines.isNotEmpty() -> cachedLines
+                            !force && item?.lyricsText?.isNotBlank() == true -> Platforms.parseLrc(item.lyricsText)
+                            else -> LocalLyrics.match(context, engine.currentTitle, engine.currentArtist, engine.durationMs, cookie, qqCookie, force)
+                        }
+                    }
                     item?.lyricsText?.isNotBlank() == true -> Platforms.parseLrc(item.lyricsText)
                     qqMid.isNotBlank() -> QqMusic.fetchLyrics(qqMid, qqCookie.ifBlank { null })
                     else -> Netease.fetchLyrics(songId!!, cookie.ifBlank { null })
@@ -22445,6 +22471,30 @@ fun NowPlayingScreen(
                                     valueRange = 0.8f..1.4f,
                                     colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
                                 )
+                                val lyricItem = engine.queue.getOrNull(engine.index)
+                                if (lyricItem?.localUri != null || lyricItem?.source == "local") {
+                                    Spacer(Modifier.height(18.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                                            .background(Color.White.copy(alpha = 0.07f))
+                                            .clickable(enabled = !lyricsLoading) {
+                                                LocalLyrics.clearCache(context, engine.currentTitle, engine.currentArtist, engine.durationMs)
+                                                localLyricRematchTick++
+                                                onToast("正在重新匹配歌词…")
+                                            }.padding(horizontal = 18.dp, vertical = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                        Spacer(Modifier.width(14.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("重新匹配歌词", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                if (lyricsLoading) "正在按歌名歌手匹配…" else if (lyrics.isEmpty()) "本地歌曲暂无歌词，点按匹配" else "匹配不对时点按重新匹配",
+                                                color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             }
                             "vocal" -> {
