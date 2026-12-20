@@ -282,30 +282,54 @@ object Netease {
     fun fetchPlaylistTracks(playlistId: Long, cookie: String): List<NeteaseTrack> {
         val json = getJson("https://music.163.com/api/v6/playlist/detail?id=$playlistId&n=100000&s=0", cookie)
         val playlist = json.optJSONObject("playlist") ?: return emptyList()
-        val tracks = playlist.optJSONArray("tracks") ?: JSONArray()
-        val list = mutableListOf<NeteaseTrack>()
-        for (i in 0 until tracks.length()) {
-            val item = tracks.optJSONObject(i) ?: continue
-            val artists = item.optJSONArray("ar")
+        fun parseTrack(item: JSONObject): NeteaseTrack {
+            val artists = item.optJSONArray("ar") ?: item.optJSONArray("artists")
             val artistNames = mutableListOf<String>()
             if (artists != null) {
                 for (j in 0 until artists.length()) {
                     artists.optJSONObject(j)?.optString("name")?.takeIf { it.isNotBlank() }?.let { artistNames.add(it) }
                 }
             }
-            val album = item.optJSONObject("al")
-            list.add(
-                NeteaseTrack(
-                    id = item.optLong("id"),
-                    name = item.optString("name"),
-                    artists = artistNames.joinToString(" / "),
-                    album = album?.optString("name").orEmpty(),
-                    coverUrl = album?.optString("picUrl").orEmpty(),
-                    durationMs = item.optLong("dt")
-                )
+            val album = item.optJSONObject("al") ?: item.optJSONObject("album")
+            return NeteaseTrack(
+                id = item.optLong("id"),
+                name = item.optString("name"),
+                artists = artistNames.joinToString(" / "),
+                album = album?.optString("name").orEmpty(),
+                coverUrl = album?.optString("picUrl").orEmpty(),
+                durationMs = item.optLong("dt").takeIf { it > 0 } ?: item.optLong("duration")
             )
         }
-        return list
+        val byId = mutableMapOf<Long, NeteaseTrack>()
+        val tracks = playlist.optJSONArray("tracks") ?: JSONArray()
+        for (i in 0 until tracks.length()) {
+            val item = tracks.optJSONObject(i) ?: continue
+            val track = parseTrack(item)
+            if (track.id > 0) byId[track.id] = track
+        }
+        val trackIds = playlist.optJSONArray("trackIds") ?: JSONArray()
+        val allIds = mutableListOf<Long>()
+        for (i in 0 until trackIds.length()) {
+            val id = trackIds.optJSONObject(i)?.optLong("id") ?: 0L
+            if (id > 0) allIds.add(id)
+        }
+        if (allIds.isEmpty()) return byId.values.toList()
+        val missing = allIds.distinct().filter { it !in byId }
+        for (chunk in missing.chunked(200)) {
+            runCatching {
+                val detail = getJson(
+                    "https://music.163.com/api/song/detail/?ids=[" + chunk.joinToString(",") + "]",
+                    cookie
+                )
+                val songs = detail.optJSONArray("songs") ?: JSONArray()
+                for (i in 0 until songs.length()) {
+                    val item = songs.optJSONObject(i) ?: continue
+                    val track = parseTrack(item)
+                    if (track.id > 0) byId[track.id] = track
+                }
+            }
+        }
+        return allIds.mapNotNull { byId[it] }
     }
 
     fun fetchSongDetail(songId: Long, cookie: String?): NeteaseTrack? = runCatching {
