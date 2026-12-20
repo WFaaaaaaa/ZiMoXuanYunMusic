@@ -10858,7 +10858,7 @@ fun SearchScreen(
                         listOf("全部", "歌曲", "专辑", "歌手", "歌单", "MV").forEachIndexed { i, label ->
                             Tab(
                                 selected = tab == i, onClick = { tab = i },
-                                modifier = Modifier.width(64.dp),
+                                modifier = Modifier.width(40.dp),
                                 text = { Text(label, maxLines = 1, softWrap = false) }
                             )
                         }
