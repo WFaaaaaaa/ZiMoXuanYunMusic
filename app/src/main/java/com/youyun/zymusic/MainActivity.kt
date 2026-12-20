@@ -18680,6 +18680,70 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             )
         }
     }
+    var completingLyrics by remember { mutableStateOf(false) }
+    var lyricsDone by remember { mutableIntStateOf(0) }
+    var lyricsTotal by remember { mutableIntStateOf(0) }
+    var lyricsCurrent by remember { mutableStateOf("") }
+    fun smartMatchLyrics(targets: List<LocalSong>) {
+        if (targets.isEmpty() || completingLyrics || completingCover) return
+        completingLyrics = true
+        lyricsDone = 0
+        lyricsTotal = targets.size
+        lyricsCurrent = targets.first().title
+        scope.launch {
+            var success = 0
+            for (song in targets) {
+                lyricsCurrent = song.title
+                val matched = withContext(Dispatchers.IO) {
+                    runCatching {
+                        LocalLyrics.match(context, song.title, song.artist, song.durationMs, force = true)
+                    }.getOrDefault(emptyList())
+                }
+                if (matched.isNotEmpty()) {
+                    val text = matched.joinToString("\n") { line ->
+                        "[%02d:%02d.%02d]%s".format(line.timeMs / 60000, (line.timeMs / 1000) % 60, (line.timeMs % 1000) / 10, line.text)
+                    }
+                    val idx = songs.indexOfFirst { it.id == song.id }
+                    if (idx >= 0 && text.isNotBlank()) {
+                        songs[idx] = songs[idx].copy(lyricsText = text)
+                        success++
+                    }
+                }
+                lyricsDone++
+            }
+            persistSongs()
+            completingLyrics = false
+            showLocalOps = false
+            exitMulti()
+            onToast(
+                if (success > 0) "歌词匹配完成，成功 $success 首，未匹配 ${targets.size - success} 首"
+                else "没有匹配到歌词，换个歌名歌手再试试"
+            )
+        }
+    }
+    if (completingLyrics) {
+        ZyDialog(onDismissRequest = {}) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                Column(modifier = Modifier.padding(22.dp)) {
+                    Text("批量匹配歌词", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "正在匹配：$lyricsCurrent",
+                        color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    LinearProgressIndicator(
+                        progress = { if (lyricsTotal == 0) 0f else lyricsDone.toFloat() / lyricsTotal },
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                        color = VinylOrange,
+                        trackColor = ChipBg
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text("$lyricsDone / $lyricsTotal", color = Muted, fontSize = 13.sp)
+                }
+            }
+        }
+    }
     if (completingCover) {
         ZyDialog(onDismissRequest = {}) {
             ZyDialogSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
@@ -18780,6 +18844,16 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                     Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
                     Spacer(Modifier.width(18.dp))
                     Text(if (completingCover) "正在智能补全…" else "智能补全封面歌词", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        smartMatchLyrics(selectedSongs)
+                    }.padding(vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.Lyrics, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(18.dp))
+                    Text(if (completingLyrics) "正在匹配歌词…" else "匹配歌词", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable {
