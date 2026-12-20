@@ -7575,6 +7575,15 @@ private fun HomeDiagonalCovers(covers: List<String>, subtitle: String, onClick: 
                 }
             }
         }
+        Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0x00FA2C55), Color(0x55FA2C55), Color(0x5530C7FF), Color(0x00FFD60A)),
+                    start = androidx.compose.ui.geometry.Offset(-420f + phase * 1100f, 0f),
+                    end = androidx.compose.ui.geometry.Offset(80f + phase * 1100f, 520f)
+                )
+            )
+        )
         Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x66000000), Color(0xD9000000)))))
         Column(modifier = Modifier.align(Alignment.BottomStart).padding(20.dp)) {
             Text("聆听今日精选", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
