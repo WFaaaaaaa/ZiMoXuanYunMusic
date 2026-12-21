@@ -5550,12 +5550,15 @@ fun ZYMusicApp() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val toastState = remember { mutableStateOf("") }
     var toastSeq by remember { mutableLongStateOf(0L) }
-    var toast: String
-        get() = toastState.value
-        set(value) {
-            toastState.value = value
-            if (value.isNotBlank()) toastSeq++
+    var toast by remember {
+        object : kotlin.properties.ReadWriteProperty<Any?, String> {
+            override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): String = toastState.value
+            override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) {
+                toastState.value = value
+                if (value.isNotBlank()) toastSeq++
+            }
         }
+    }
     LaunchedEffect(toast, toastSeq) {
         if (toast.contains("登录")) AppLog.event(AppLog.LOGIN, "login_result",
             "success" to toast.contains("成功"), "message" to toast)
