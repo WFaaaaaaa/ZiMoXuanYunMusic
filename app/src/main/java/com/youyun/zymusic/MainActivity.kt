@@ -135,6 +135,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -5780,6 +5781,7 @@ private sealed class AppRoute(val key: String) {
     object Pro : AppRoute("pro")
     object Notifications : AppRoute("notifications")
     object Recognize : AppRoute("recognize")
+    object Feedback : AppRoute("feedback")
 }
 
 @Composable
@@ -5907,6 +5909,8 @@ fun ZYMusicApp() {
     var zyUpdate by remember { mutableStateOf<JSONObject?>(null) }
     var drawerOpen by remember { mutableStateOf(false) }
     var announcementUnread by remember { mutableIntStateOf(0) }
+    var bannerNotif by remember { mutableStateOf<JSONObject?>(null) }
+    var popupNotif by remember { mutableStateOf<JSONObject?>(null) }
     LaunchedEffect(Unit) {
         val vc = runCatching {
             val pi = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -5944,7 +5948,23 @@ fun ZYMusicApp() {
         }
         if (zyToken.isNotBlank()) {
             val notif = runCatching { withContext(Dispatchers.IO) { zyApiJson("notifications&limit=50", zyToken) } }.getOrNull()
-            if (notif != null) total += notif.optInt("unread", 0)
+            if (notif != null) {
+                total += notif.optInt("unread", 0)
+                val shown = prefs.getStringSet("zy_notif_shown", emptySet()) ?: emptySet()
+                val arr = notif.optJSONArray("notifications")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val n = arr.optJSONObject(i) ?: continue
+                        if (n.optBoolean("is_read")) continue
+                        val mode = n.optString("display_mode", "banner")
+                        if (mode == "list") continue
+                        if (n.optInt("id").toString() in shown) continue
+                        prefs.edit().putStringSet("zy_notif_shown", shown + n.optInt("id").toString()).apply()
+                        if (mode == "popup") popupNotif = n else bannerNotif = n
+                        break
+                    }
+                }
+            }
         }
         announcementUnread = total
     }
@@ -7502,6 +7522,12 @@ fun ZYMusicApp() {
                         AppRoute.Downloads -> DownloadManagerScreen(engine = engine, onBack = { popRoute() }, onToast = { showToast(it) })
                         AppRoute.Beta -> BetaScreen(zyToken = zyToken, zyPro = zyPro, onBack = { popRoute() }, onToast = { showToast(it) })
                         AppRoute.Pro -> ProScreen(zyToken = zyToken, zyPro = zyPro, onBack = { popRoute() }, onUserUpdated = { user -> saveZyUser(user) }, onToast = { showToast(it) })
+                        AppRoute.Feedback -> FeedbackScreen(
+                            zyToken = zyToken,
+                            onBack = { popRoute() },
+                            onGoLogin = { popRoute(); tab = 3 },
+                            onToast = { showToast(it) }
+                        )
                         AppRoute.Notifications -> NotificationCenterScreen(
                             zyToken = zyToken,
                             onBack = { popRoute() },
@@ -7938,6 +7964,7 @@ fun ZYMusicApp() {
                                 showToast("已退出网易云登录")
                             },
                             onToast = { showToast(it) },
+                            onOpenFeedback = { push(AppRoute.Feedback) },
                             onBack = { popRoute() }
                         )
                         is AppRoute.Search -> SearchScreen(
@@ -8180,6 +8207,55 @@ fun ZYMusicApp() {
             }
         }
 
+        AnimatedVisibility(
+            visible = bannerNotif != null,
+            enter = slideInVertically(tween(320)) { -it } + fadeIn(tween(240)),
+            exit = slideOutVertically(tween(260)) { -it } + fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.TopCenter).zIndex(44f)
+                .statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            val n = bannerNotif
+            if (n != null) {
+                Surface(
+                    color = CardBg, shape = RoundedCornerShape(22.dp), shadowElevation = 10.dp,
+                    modifier = Modifier.fillMaxWidth()
+                        .border(1.dp, VinylOrange.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
+                        .clickable { bannerNotif = null; push(AppRoute.Notifications) }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
+                    ) {
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Notifications, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(21.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(n.optString("title").ifBlank { "新通知" }, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(2.dp))
+                            Text(n.optString("content"), color = Muted, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            Icons.Outlined.Close, contentDescription = "关闭", tint = Muted,
+                            modifier = Modifier.size(20.dp).clickable { bannerNotif = null }
+                        )
+                    }
+                }
+            }
+        }
+        popupNotif?.let { n ->
+            ZyAlertDialog(
+                icon = Icons.Filled.Notifications,
+                title = n.optString("title").ifBlank { "通知" },
+                confirmText = "查看通知",
+                dismissText = "知道了",
+                onConfirm = { popupNotif = null; push(AppRoute.Notifications) },
+                onDismissRequest = { popupNotif = null }
+            ) {
+                ZyDialogBodyText(n.optString("content"))
+            }
+        }
         AnimatedVisibility(
             visible = toast.isNotBlank(),
             enter = slideInVertically(tween(240)) { it } + fadeIn(tween(200)),
@@ -14267,6 +14343,181 @@ private fun DrawerInfoRow(label: String, value: String, last: Boolean = false) {
     }
 }
 
+
+@Composable
+private fun FeedbackScreen(
+    zyToken: String,
+    onBack: () -> Unit,
+    onGoLogin: () -> Unit,
+    onToast: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var title by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+    var uploadLog by remember { mutableStateOf(false) }
+    var uploadDevice by remember { mutableStateOf(true) }
+    var submitting by remember { mutableStateOf(false) }
+    var mine by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    fun loadMine() {
+        if (zyToken.isBlank()) return
+        scope.launch {
+            val json = runCatching { withContext(Dispatchers.IO) { zyApiJson("feedback", zyToken) } }.getOrNull()
+            val arr = json?.optJSONArray("feedback")
+            if (arr != null) mine = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+        }
+    }
+    LaunchedEffect(zyToken) { loadMine() }
+    Column(
+        modifier = Modifier.fillMaxSize().background(Paper).verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("问题反馈", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Text("处理后会通过通知回复你", color = Muted, fontSize = 13.sp)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        if (zyToken.isBlank()) {
+            Surface(color = ChipBg, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text("请先登录 ZYMusic 账号", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("反馈要绑定你的账号，方便我们回复处理结果。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                    Spacer(Modifier.height(14.dp))
+                    Surface(
+                        color = VinylOrange, shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.clickable { onGoLogin() }
+                    ) {
+                        Text("去登录", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            return@Column
+        }
+        OutlinedTextField(
+            value = title, onValueChange = { title = it.take(120) },
+            label = { Text("标题") }, placeholder = { Text("一句话说清问题") },
+            singleLine = true, modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = content, onValueChange = { content = it.take(5000) },
+            label = { Text("反馈内容") }, placeholder = { Text("怎么复现、期望是什么，越具体越好") },
+            minLines = 5, modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(14.dp))
+        Surface(color = CardBg, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("上传日志", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("帮助定位问题，最多上传最近日志", color = Muted, fontSize = 12.sp)
+                    }
+                    Switch(checked = uploadLog, onCheckedChange = { uploadLog = it })
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(OutlineSoft.copy(alpha = 0.5f)))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("上传设备信息", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("仅型号、安卓版本与应用版本", color = Muted, fontSize = 12.sp)
+                    }
+                    Switch(checked = uploadDevice, onCheckedChange = { uploadDevice = it })
+                }
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Surface(
+            color = if (submitting) VinylOrange.copy(alpha = 0.5f) else VinylOrange,
+            shape = RoundedCornerShape(999.dp),
+            modifier = Modifier.fillMaxWidth().clickable(enabled = !submitting) {
+                if (title.isBlank()) { onToast("请填写标题"); return@clickable }
+                if (content.isBlank()) { onToast("请填写反馈内容"); return@clickable }
+                submitting = true
+                scope.launch {
+                    val logText = if (uploadLog) {
+                        runCatching {
+                            listOf(AppLog.LOGIN, AppLog.PLAY, AppLog.CRASH, AppLog.SYSTEM)
+                                .flatMap { cat -> AppLog.read(context, cat).map { cat + " " + it } }
+                                .takeLast(600).joinToString("\n").takeLast(180000)
+                        }.getOrDefault("")
+                    } else ""
+                    val pi = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+                    val device = if (uploadDevice) {
+                        (Build.MANUFACTURER ?: "") + " " + (Build.MODEL ?: "") +
+                            " · Android " + (Build.VERSION.RELEASE ?: "") +
+                            " · ZYMusic " + (pi?.versionName ?: "")
+                    } else ""
+                    val json = runCatching {
+                        withContext(Dispatchers.IO) {
+                            zyApiJson("feedback", zyToken, JSONObject()
+                                .put("title", title.trim())
+                                .put("content", content.trim())
+                                .put("log", logText)
+                                .put("device", device))
+                        }
+                    }.getOrNull()
+                    submitting = false
+                    if (json != null && json.optBoolean("ok")) {
+                        title = ""; content = ""
+                        onToast("反馈已提交，处理后会通过通知回复你")
+                        loadMine()
+                    } else {
+                        onToast(json?.optString("error")?.ifBlank { null } ?: "提交失败，请检查网络后重试")
+                    }
+                }
+            }
+        ) {
+            Text(
+                if (submitting) "提交中…" else "提交反馈",
+                color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 15.dp)
+            )
+        }
+        if (mine.isNotEmpty()) {
+            Spacer(Modifier.height(24.dp))
+            Text("我的反馈", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            mine.forEach { f ->
+                Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(f.optString("title"), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(
+                                when (f.optString("status")) {
+                                    "processing" -> "处理中"; "replied" -> "已回复"; "closed" -> "已关闭"; else -> "待处理"
+                                },
+                                color = VinylOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(f.optString("content"), color = Muted, fontSize = 13.sp, lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        if (f.optString("reply").isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text("回复：" + f.optString("reply"), color = Ink, fontSize = 13.sp, lineHeight = 19.sp,
+                                    modifier = Modifier.padding(12.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(f.optString("created_at"), color = Muted, fontSize = 11.5.sp)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(32.dp))
+    }
+}
+
 @Composable
 private fun NotificationCenterScreen(
     zyToken: String = "",
@@ -16795,6 +17046,7 @@ fun SettingsScreen(
     onNeteaseLoginSuccess: (String) -> Unit = {},
     onNeteaseLogout: () -> Unit = {},
     onToast: (String) -> Unit,
+    onOpenFeedback: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -17285,6 +17537,7 @@ fun SettingsScreen(
                 }
                 if (page == "about") {
                     AboutSettingsContent(
+                        onFeedback = onOpenFeedback,
                         onSpecialThanks = { settingsPage = "thanks" },
                         onDebugUnlocked = {
                             debugPrefs.edit().putBoolean("debug_unlocked", true).apply()
@@ -20163,7 +20416,7 @@ private fun DebugSettingsContent() {
 }
 
 @Composable
-private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: () -> Unit = {}) {
+private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: () -> Unit = {}, onFeedback: () -> Unit = {}) {
     var iconTapCount by remember { mutableIntStateOf(0) }
     var lastIconTapAt by remember { mutableLongStateOf(0L) }
     val aboutInfoContext = LocalContext.current
@@ -20260,6 +20513,30 @@ private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: (
                 }
                 Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
             }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Surface(
+        color = CardBg, shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth().clickable { onFeedback() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Feedback, contentDescription = "问题反馈", tint = VinylOrange, modifier = Modifier.size(23.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("问题反馈", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Spacer(Modifier.height(3.dp))
+                Text("遇到问题告诉我们，回复会通知你", color = Muted, fontSize = 13.sp)
+            }
+            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
         }
     }
     Spacer(Modifier.height(12.dp))
