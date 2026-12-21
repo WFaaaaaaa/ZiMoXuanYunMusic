@@ -5548,16 +5548,11 @@ fun ZYMusicApp() {
         }
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val toastState = remember { mutableStateOf("") }
+    var toast by remember { mutableStateOf("") }
     var toastSeq by remember { mutableLongStateOf(0L) }
-    var toast by remember {
-        object : kotlin.properties.ReadWriteProperty<Any?, String> {
-            override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): String = toastState.value
-            override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) {
-                toastState.value = value
-                if (value.isNotBlank()) toastSeq++
-            }
-        }
+    fun showToast(msg: String) {
+        toast = msg
+        if (msg.isNotBlank()) toastSeq++
     }
     LaunchedEffect(toast, toastSeq) {
         if (toast.contains("登录")) AppLog.event(AppLog.LOGIN, "login_result",
@@ -5649,7 +5644,7 @@ fun ZYMusicApp() {
     fun kickZyLogin(msg: String) {
         zyToken = ""; zyName = ""; zyAvatar = ""; zyEmail = ""; zyCreated = ""; zyPro = false; zyPro = false
         prefs.edit().remove("zy_token").remove("zy_pro").remove("zy_name").remove("zy_avatar").remove("zy_email").remove("zy_created").apply()
-        toast = msg
+        showToast(msg)
     }
     suspend fun syncListening(token: String) {
         val remote = runCatching { withContext(Dispatchers.IO) { zyApiJson("backup/listening", token) } }.getOrNull()
@@ -5680,7 +5675,7 @@ fun ZYMusicApp() {
         if (code.isBlank()) return@LaunchedEffect
         val expected = prefs.getString("zy_auth_state", "") ?: ""
         if (expected.isNotBlank() && ZyAuthDeepLink.state.isNotBlank() && expected != ZyAuthDeepLink.state) {
-            toast = "授权校验失败，请重新登录"
+            showToast("授权校验失败，请重新登录")
             ZyAuthDeepLink.code = ""
             return@LaunchedEffect
         }
@@ -5694,9 +5689,9 @@ fun ZYMusicApp() {
             prefs.edit().putString("zy_token", zyToken).remove("zy_auth_state").apply()
             json.optJSONObject("user")?.let { saveZyUser(it) }
             tab = 3
-            toast = "登录成功"
+            showToast("登录成功")
             scope.launch { syncListening(zyToken); checkAnnouncement() }
-        }.onFailure { toast = it.message ?: "授权失败，请重新登录" }
+        }.onFailure { showToast(it.message ?: "授权失败，请重新登录") }
     }
     LaunchedEffect(zyToken) {
         if (zyToken.isBlank()) return@LaunchedEffect
@@ -5765,11 +5760,11 @@ fun ZYMusicApp() {
                     huaweiPlaylists.clear()
                     prefs.edit().remove("huawei_session").remove("huawei_sns")
                         .remove("huawei_login_at").apply()
-                    toast = "华为音乐登录已过期，请重新登录"
+                    showToast("华为音乐登录已过期，请重新登录")
                 }
             }
         }
-        if (huaweiExpired) toast = "华为音乐登录已过期，请重新登录"
+        if (huaweiExpired) showToast("华为音乐登录已过期，请重新登录")
         Bodian.deviceId = prefs.getString("bodian_device_id", "") ?: ""
         if (Bodian.deviceId.isBlank()) {
             Bodian.deviceId = java.util.UUID.randomUUID().toString().replace("-", "")
@@ -5929,14 +5924,14 @@ fun ZYMusicApp() {
                 if (p == null) {
                     cookie = ""
                     prefs.edit().putString("netease_cookie", "").apply()
-                    toast = "网易云登录已失效，请重新扫码"
+                    showToast("网易云登录已失效，请重新扫码")
                 } else {
                     profile = p
                     val list = withContext(Dispatchers.IO) { Netease.fetchUserPlaylists(p.userId, cookie) }
                     myPlaylists.clear()
                     myPlaylists.addAll(list)
                 }
-            }.onFailure { toast = "获取歌单失败：${it.message}" }
+            }.onFailure { showToast("获取歌单失败：${it.message}") }
             accountLoading = false
         }
     }
@@ -5974,7 +5969,7 @@ fun ZYMusicApp() {
                     Bilibili.loginCookie = ""
                     biliPlaylists.clear()
                     prefs.edit().remove("bilibili_cookie").remove("bilibili_nickname").apply()
-                    toast = "哔哩哔哩登录已失效，请重新扫码"
+                    showToast("哔哩哔哩登录已失效，请重新扫码")
                     return@launch
                 }
                 biliNickname = profile.nickname
@@ -6039,7 +6034,7 @@ fun ZYMusicApp() {
                 fetch { Huawei.userPlaylists() }?.takeIf { it.isNotEmpty() }
                     ?.let { huaweiPlaylists.clear(); huaweiPlaylists.addAll(it) }
             }
-            if (expired.isNotEmpty()) expiredPlatforms = expired else toast = "歌单已同步"
+            if (expired.isNotEmpty()) expiredPlatforms = expired else showToast("歌单已同步")
         }
     }
 
@@ -6047,10 +6042,10 @@ fun ZYMusicApp() {
         val existing = collectedPlaylists.firstOrNull { it.source == playlist.source && it.id == playlist.id }
         if (existing != null) {
             collectedPlaylists.remove(existing)
-            toast = "已取消收藏歌单"
+            showToast("已取消收藏歌单")
         } else {
             collectedPlaylists.add(0, playlist)
-            toast = "已收藏到收藏歌单"
+            showToast("已收藏到收藏歌单")
         }
         saveCollectedPlaylists(prefs, collectedPlaylists)
     }
@@ -6175,10 +6170,10 @@ fun ZYMusicApp() {
         val existing = favoriteTracks.firstOrNull { it.key() == track.key() }
         if (existing != null) {
             favoriteTracks.remove(existing)
-            toast = "已取消收藏"
+            showToast("已取消收藏")
         } else {
             favoriteTracks.add(0, track)
-            toast = "已加入我喜欢"
+            showToast("已加入我喜欢")
         }
         saveSavedTracks(prefs, "favorite_tracks", favoriteTracks)
     }
@@ -6188,10 +6183,10 @@ fun ZYMusicApp() {
         val existing = favoriteTracks.firstOrNull { it.key() == saved.key() }
         if (existing != null) {
             favoriteTracks.remove(existing)
-            toast = "已取消收藏"
+            showToast("已取消收藏")
         } else {
             favoriteTracks.add(0, saved)
-            toast = "已加入红心音乐"
+            showToast("已加入红心音乐")
         }
         saveSavedTracks(prefs, "favorite_tracks", favoriteTracks)
     }
@@ -6227,7 +6222,7 @@ fun ZYMusicApp() {
 
     LaunchedEffect(Unit) {
         engine.attach(scope)
-        engine.onError = { toast = it }
+        engine.onError = { showToast(it) }
         engine.effectPreset = effect
         engine.customEqGains = eqGains
         engine.eqMode = eqMode
@@ -6628,7 +6623,7 @@ fun ZYMusicApp() {
     LaunchedEffect(toast, toastSeq) {
         if (toast.isNotBlank()) {
             delay(3000)
-            toast = ""
+            showToast("")
         }
     }
     if (expiredPlatforms.isNotEmpty()) {
@@ -6649,7 +6644,7 @@ fun ZYMusicApp() {
             listOf("杂口", "杂鱼", "雑魚").any { title.contains(it) } || title.contains("zako", ignoreCase = true)
         ) {
             easterEggKey = key
-            toast = "❤️杂鱼～杂鱼～❤️"
+            showToast("❤️杂鱼～杂鱼～❤️")
         }
     }
 
@@ -6721,7 +6716,7 @@ fun ZYMusicApp() {
                             onGuess = { tracks -> push(AppRoute.GuessYouLike(tracks)) },
                             onMoreCharts = { charts -> push(AppRoute.MoreCharts(charts)) },
                             onMorePlaylists = { push(AppRoute.MorePlaylists) },
-                            onToast = { toast = it }
+                            onToast = { showToast(it) }
                         )
                         1 -> PlaylistsScreen(
                             playlists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
@@ -6754,9 +6749,9 @@ fun ZYMusicApp() {
                             onOpenRecent = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-3L, "最近播放", recentTracks.firstOrNull()?.coverUrl.orEmpty(), recentTracks.size, 0, source = "local"), kind = "recent", subtitle = "本地歌单", collectable = false)) },
                             onLogin = { tab = 3 },
                             onRefreshRecommended = { loadRecommended() },
-                            onToast = { toast = it }
+                            onToast = { showToast(it) }
                         )
-                        2 -> LocalMusicScreen(engine, onBack = { tab = 0 }, onOpenGroup = { title, subtitle, songs -> push(AppRoute.LocalGroup(title, subtitle, songs)) }) { toast = it }
+                        2 -> LocalMusicScreen(engine, onBack = { tab = 0 }, onOpenGroup = { title, subtitle, songs -> push(AppRoute.LocalGroup(title, subtitle, songs)) }) { showToast(it) }
                         else -> MineScreen(
                             zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyLoggedIn = zyToken.isNotBlank(),
                             onZyLogin = {
@@ -6764,7 +6759,7 @@ fun ZYMusicApp() {
                                 prefs.edit().putString("zy_auth_state", state).apply()
                                 runCatching {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://zymusic.cv/Auth/?client=app&state=" + state)))
-                                }.onFailure { toast = "没有可用的浏览器" }
+                                }.onFailure { showToast("没有可用的浏览器") }
                             },
                             onZyAvatarPicked = { uri ->
                                 scope.launch {
@@ -6772,9 +6767,9 @@ fun ZYMusicApp() {
                                         .onSuccess { url ->
                                             zyAvatar = url
                                             prefs.edit().putString("zy_avatar", url).apply()
-                                            toast = "头像已同步"
+                                            showToast("头像已同步")
                                         }
-                                        .onFailure { toast = it.message ?: "头像上传失败" }
+                                        .onFailure { showToast(it.message ?: "头像上传失败") }
                                 }
                             },
                             onZyLogout = {
@@ -6782,7 +6777,7 @@ fun ZYMusicApp() {
                                 zyToken = ""; zyName = ""; zyAvatar = ""; zyEmail = ""; zyCreated = ""; zyPro = false
                                 prefs.edit().remove("zy_token").remove("zy_name").remove("zy_avatar").remove("zy_email").remove("zy_created").apply()
                                 scope.launch { runCatching { withContext(Dispatchers.IO) { zyApiJson("auth/logout", oldToken, JSONObject()) } } }
-                                toast = "已退出登录"
+                                showToast("已退出登录")
                             },
                             onOpenUserCenter = { push(AppRoute.UserCenter) },
                             onGoSource = { push(AppRoute.Settings("source")) },
@@ -6794,7 +6789,7 @@ fun ZYMusicApp() {
                             onStats = { push(AppRoute.Stats) },
                             onRank = { push(AppRoute.Rank) },
                             onDownloads = { push(AppRoute.Downloads) },
-                            onToast = { toast = it }
+                            onToast = { showToast(it) }
                         )
                     }
                 }
@@ -6947,7 +6942,7 @@ fun ZYMusicApp() {
                             engine.manualQualityOverride = true
                             if (changed && engine.playing && engine.playSource == "plugin" && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                         },
-                        onToast = { toast = it },
+                        onToast = { showToast(it) },
                         onClose = { popRoute() },
                         dynamicCoverEnabled = dynamicCoverEnabled,
                         zyPro = zyPro,
@@ -7123,7 +7118,7 @@ fun ZYMusicApp() {
                                 favoriteTracks = favoriteTracks,
                                 onToggleFavoriteTrack = { track -> toggleFavoriteTrack(track) },
                                 customName = route.customName,
-                                onBack = { popRoute() }, onToast = { toast = it }
+                                onBack = { popRoute() }, onToast = { showToast(it) }
                             )
                         }
                         is AppRoute.LocalGroup -> Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
@@ -7144,11 +7139,11 @@ fun ZYMusicApp() {
                                 collectable = false,
                                 favoriteTracks = favoriteTracks,
                                 onToggleFavoriteTrack = { track -> toggleFavoriteTrack(track) },
-                                onBack = { popRoute() }, onToast = { toast = it }
+                                onBack = { popRoute() }, onToast = { showToast(it) }
                             )
                         }
                         is AppRoute.Local -> Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
-                            LocalMusicScreen(engine, forceScan = route.forceScan, onBack = { popRoute() }, onOpenGroup = { title, subtitle, songs -> push(AppRoute.LocalGroup(title, subtitle, songs)) }) { toast = it }
+                            LocalMusicScreen(engine, forceScan = route.forceScan, onBack = { popRoute() }, onOpenGroup = { title, subtitle, songs -> push(AppRoute.LocalGroup(title, subtitle, songs)) }) { showToast(it) }
                         }
                         AppRoute.MorePlaylists -> MorePlaylistsScreen(
                             sections = homeSections.toList(),
@@ -7166,7 +7161,7 @@ fun ZYMusicApp() {
                             favoriteTracks = favoriteTracks,
                             onToggleFavoriteTrack = { track -> toggleFavoriteTrack(track) },
                             onBack = { popRoute() },
-                            onToast = { toast = it }
+                            onToast = { showToast(it) }
                         )
                         is AppRoute.MoreCharts -> MoreChartsScreen(
                             charts = route.charts,
@@ -7198,10 +7193,10 @@ fun ZYMusicApp() {
                             }
                         )
                         AppRoute.Stats -> PlayStatsScreen(onBack = { popRoute() })
-                        AppRoute.Rank -> PlayRankScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it }, onOpenStats = { push(AppRoute.Stats) })
-                        AppRoute.Downloads -> DownloadManagerScreen(engine = engine, onBack = { popRoute() }, onToast = { toast = it })
-                        AppRoute.Beta -> BetaScreen(zyToken = zyToken, zyPro = zyPro, onBack = { popRoute() }, onToast = { toast = it })
-                        AppRoute.Pro -> ProScreen(zyToken = zyToken, zyPro = zyPro, onBack = { popRoute() }, onUserUpdated = { user -> saveZyUser(user) }, onToast = { toast = it })
+                        AppRoute.Rank -> PlayRankScreen(engine = engine, onBack = { popRoute() }, onToast = { showToast(it) }, onOpenStats = { push(AppRoute.Stats) })
+                        AppRoute.Downloads -> DownloadManagerScreen(engine = engine, onBack = { popRoute() }, onToast = { showToast(it) })
+                        AppRoute.Beta -> BetaScreen(zyToken = zyToken, zyPro = zyPro, onBack = { popRoute() }, onToast = { showToast(it) })
+                        AppRoute.Pro -> ProScreen(zyToken = zyToken, zyPro = zyPro, onBack = { popRoute() }, onUserUpdated = { user -> saveZyUser(user) }, onToast = { showToast(it) })
                         AppRoute.UserCenter -> UserCenterScreen(
                             zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyCreated = zyCreated, zyToken = zyToken, zyPro = zyPro,
                             platformPlaylists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
@@ -7258,12 +7253,12 @@ fun ZYMusicApp() {
                             onAvatarPicked = { uri ->
                                 scope.launch {
                                     runCatching { withContext(Dispatchers.IO) { zyUploadAvatar(context, uri, zyToken) } }
-                                        .onSuccess { url -> zyAvatar = url; prefs.edit().putString("zy_avatar", url).apply(); toast = "头像已同步" }
-                                        .onFailure { toast = it.message ?: "头像上传失败" }
+                                        .onSuccess { url -> zyAvatar = url; prefs.edit().putString("zy_avatar", url).apply(); showToast("头像已同步") }
+                                        .onFailure { showToast(it.message ?: "头像上传失败") }
                                 }
                             },
                             onUserUpdated = { user -> saveZyUser(user) },
-                            onToast = { toast = it },
+                            onToast = { showToast(it) },
                             onOpenBeta = { push(AppRoute.Beta) },
                             onOpenPro = { push(AppRoute.Pro) }
                         )
@@ -7348,12 +7343,12 @@ fun ZYMusicApp() {
                             },
                             onClearHistory = {
                                 prefs.edit().remove("search_history").apply()
-                                toast = "搜索历史已清空"
+                                showToast("搜索历史已清空")
                             },
                             onClearRecent = {
                                 recentTracks.clear()
                                 saveSavedTracks(prefs, "recent_tracks", recentTracks)
-                                toast = "最近播放已清空"
+                                showToast("最近播放已清空")
                             },
                             resumeAfterInterrupt = resumeAfterInterrupt,
                             keepAlive = keepAlive,
@@ -7445,7 +7440,7 @@ fun ZYMusicApp() {
                                 qqNickname = session.nickname
                                 prefs.edit().putString("qq_cookie", session.cookie)
                                     .putString("qq_nickname", session.nickname).apply()
-                                toast = "QQ 音乐登录成功"
+                                showToast("QQ 音乐登录成功")
                                 loadRecommended()
                                 loadQqAccount()
                             },
@@ -7456,7 +7451,7 @@ fun ZYMusicApp() {
                                 qqPlaylists.clear()
                                 prefs.edit().remove("qq_cookie").remove("qq_nickname")
                                     .remove("qq_avatar").remove("qq_vip").apply()
-                                toast = "已退出 QQ 音乐登录"
+                                showToast("已退出 QQ 音乐登录")
                             },
                             kugouLoggedIn = kugouCookie.isNotBlank(),
                             sodaLoggedIn = sodaCookie.isNotBlank(),
@@ -7464,7 +7459,7 @@ fun ZYMusicApp() {
                                 kugouCookie = newCookie
                                 Platforms.kugouCookie = newCookie
                                 prefs.edit().putString("kugou_cookie", newCookie).apply()
-                                toast = "酷狗登录成功"
+                                showToast("酷狗登录成功")
                                 scope.launch {
                                     val list = withContext(Dispatchers.IO) { Platforms.kugouUserPlaylists() }
                                     if (list.isNotEmpty()) {
@@ -7478,14 +7473,14 @@ fun ZYMusicApp() {
                                 Platforms.kugouCookie = ""
                                 kugouPlaylists.clear()
                                 prefs.edit().remove("kugou_cookie").apply()
-                                toast = "已退出酷狗登录"
+                                showToast("已退出酷狗登录")
                             },
                             kugouConceptLoggedIn = kugouConceptCookie.isNotBlank(),
                             onKugouConceptLoginSuccess = { newCookie ->
                                 kugouConceptCookie = newCookie
                                 Platforms.kugouConceptCookie = newCookie
                                 prefs.edit().putString("kugou_concept_cookie", newCookie).apply()
-                                toast = "酷狗概念版登录成功"
+                                showToast("酷狗概念版登录成功")
                                 scope.launch {
                                     val list = withContext(Dispatchers.IO) { Platforms.kugouUserPlaylists(true) }
                                     if (list.isNotEmpty()) {
@@ -7499,14 +7494,14 @@ fun ZYMusicApp() {
                                 Platforms.kugouConceptCookie = ""
                                 kugouConceptPlaylists.clear()
                                 prefs.edit().remove("kugou_concept_cookie").apply()
-                                toast = "已退出酷狗概念版登录"
+                                showToast("已退出酷狗概念版登录")
                             },
                             bodianLoggedIn = bodianSession.isNotBlank(),
                             onBodianLoginSuccess = { newSession ->
                                 bodianSession = newSession
                                 Bodian.session = newSession
                                 prefs.edit().putString("bodian_session", newSession).apply()
-                                toast = "波点音乐登录成功"
+                                showToast("波点音乐登录成功")
                                 scope.launch {
                                     val list = withContext(Dispatchers.IO) { Bodian.userPlaylists() }
                                     if (list.isNotEmpty()) {
@@ -7520,7 +7515,7 @@ fun ZYMusicApp() {
                                 Bodian.session = ""
                                 bodianPlaylists.clear()
                                 prefs.edit().remove("bodian_session").apply()
-                                toast = "已退出波点音乐登录"
+                                showToast("已退出波点音乐登录")
                             },
                             huaweiLoggedIn = huaweiSession.isNotBlank() && !huaweiExpired,
                             onHuaweiLoginSuccess = { newSession, newSns ->
@@ -7534,7 +7529,7 @@ fun ZYMusicApp() {
                                 prefs.edit().putString("huawei_session", newSession)
                                     .putString("huawei_sns", newSns)
                                     .putLong("huawei_login_at", huaweiLoginAt).apply()
-                                toast = "华为音乐登录成功"
+                                showToast("华为音乐登录成功")
                                 scope.launch {
                                     val list = withContext(Dispatchers.IO) { Huawei.userPlaylists() }
                                     if (list.isNotEmpty()) {
@@ -7551,21 +7546,21 @@ fun ZYMusicApp() {
                                 huaweiPlaylists.clear()
                                 prefs.edit().remove("huawei_session").remove("huawei_sns")
                                     .remove("huawei_login_at").apply()
-                                toast = "已退出华为音乐登录"
+                                showToast("已退出华为音乐登录")
                             },
                             kuwoLoggedIn = kuwoCookie.isNotBlank(),
                             onKuwoLoginSuccess = { newCookie ->
                                 kuwoCookie = newCookie
                                 Platforms.kuwoCookie = newCookie
                                 prefs.edit().putString("kuwo_cookie", newCookie).apply()
-                                toast = "酷我登录成功"
+                                showToast("酷我登录成功")
                                 scope.launch {
                                     val list = withContext(Dispatchers.IO) { Platforms.kuwoUserPlaylists() }
                                     if (list.isNotEmpty()) {
                                         kuwoPlaylists.clear()
                                         kuwoPlaylists.addAll(list)
                                     } else {
-                                        toast = "酷我已登录，歌单暂时没拿到，可先用搜索和推荐"
+                                        showToast("酷我已登录，歌单暂时没拿到，可先用搜索和推荐")
                                     }
                                 }
                             },
@@ -7574,19 +7569,19 @@ fun ZYMusicApp() {
                                 Platforms.kuwoCookie = ""
                                 kuwoPlaylists.clear()
                                 prefs.edit().remove("kuwo_cookie").apply()
-                                toast = "已退出酷我登录"
+                                showToast("已退出酷我登录")
                             },
                             onSodaLoginSuccess = { newCookie ->
                                 sodaCookie = newCookie
                                 Platforms.sodaCookie = newCookie
                                 prefs.edit().putString("soda_cookie", newCookie).apply()
-                                toast = "汽水音乐登录成功"
+                                showToast("汽水音乐登录成功")
                             },
                             onSodaLogout = {
                                 sodaCookie = ""
                                 Platforms.sodaCookie = ""
                                 prefs.edit().remove("soda_cookie").apply()
-                                toast = "已退出汽水音乐登录"
+                                showToast("已退出汽水音乐登录")
                             },
                             biliLoggedIn = biliCookie.isNotBlank(),
                             biliNickname = biliNickname,
@@ -7594,7 +7589,7 @@ fun ZYMusicApp() {
                                 biliCookie = newCookie
                                 Bilibili.loginCookie = newCookie
                                 prefs.edit().putString("bilibili_cookie", newCookie).apply()
-                                toast = "哔哩哔哩登录成功"
+                                showToast("哔哩哔哩登录成功")
                                 loadBiliAccount()
                             },
                             onBiliLogout = {
@@ -7603,7 +7598,7 @@ fun ZYMusicApp() {
                                 Bilibili.loginCookie = ""
                                 biliPlaylists.clear()
                                 prefs.edit().remove("bilibili_cookie").remove("bilibili_nickname").apply()
-                                toast = "已退出哔哩哔哩登录"
+                                showToast("已退出哔哩哔哩登录")
                             },
                             onNeteaseLoginSuccess = { newCookie ->
                                 cookie = newCookie
@@ -7616,9 +7611,9 @@ fun ZYMusicApp() {
                                 profile = null
                                 myPlaylists.clear()
                                 prefs.edit().putString("netease_cookie", "").apply()
-                                toast = "已退出网易云登录"
+                                showToast("已退出网易云登录")
                             },
-                            onToast = { toast = it },
+                            onToast = { showToast(it) },
                             onBack = { popRoute() }
                         )
                         is AppRoute.Search -> SearchScreen(
@@ -7651,7 +7646,7 @@ fun ZYMusicApp() {
                                     )
                                 )
                             },
-                            onToast = { toast = it }
+                            onToast = { showToast(it) }
                         )
                         AppRoute.Player -> NowPlayingScreen(
                             active = isTop,
@@ -7688,7 +7683,7 @@ fun ZYMusicApp() {
                             engine.manualQualityOverride = true
                             if (changed && engine.playing && engine.playSource == "plugin" && engine.queue.isNotEmpty()) engine.playAt(engine.index, engine.positionMs)
                         },
-                            onToast = { toast = it },
+                            onToast = { showToast(it) },
                             onClose = { popRoute() },
                             dynamicCoverEnabled = dynamicCoverEnabled,
                         zyPro = zyPro,
