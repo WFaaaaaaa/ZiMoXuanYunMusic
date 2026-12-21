@@ -1284,6 +1284,90 @@ object Platforms {
 
     fun kugouHubTracks(extraId: String, concept: Boolean = false): List<NeteaseTrack> = runCatching {
         when {
+            extraId == "hub:daily" -> {
+                val fields = ensureKugouDfid(
+                    cookieFields(if (concept) kugouConceptCookie else kugouCookie), concept
+                )
+                if (fields["token"].orEmpty().isBlank()) return@runCatching emptyList()
+                val extra = linkedMapOf(
+                    "platform" to "ios",
+                    "userid" to (fields["userid"]?.takeIf { it.isNotBlank() } ?: "0"),
+                    "token" to fields["token"].orEmpty()
+                )
+                val root = kugouSignedPost(
+                    "https://gateway.kugou.com/everyday_song_recommend",
+                    extra, fields, body = "",
+                    extraHeaders = mapOf("x-router" to "everydayrec.service.kugou.com"),
+                    concept = concept,
+                    clientverOverride = if (concept) null else KUGOU_ANDROID_CLIENTVER,
+                    saltOverride = if (concept) null else KUGOU_ANDROID_SALT,
+                    uaOverride = if (concept) null else KUGOU_ANDROID_UA
+                )
+                val data = root.optJSONObject("data") ?: root
+                val rows = data.optJSONArray("song_list") ?: data.optJSONArray("songs")
+                    ?: data.optJSONArray("list") ?: return@runCatching emptyList()
+                val songs = mutableListOf<NeteaseTrack>()
+                for (i in 0 until rows.length()) {
+                    val o = rows.optJSONObject(i) ?: continue
+                    val audioInfo = o.optJSONObject("audio_info")
+                    val hash = o.optString("hash").ifBlank { audioInfo?.optString("hash").orEmpty() }
+                    if (hash.isBlank()) continue
+                    val fullName = o.optString("name").ifBlank { o.optString("filename") }
+                    val name = o.optString("songname")
+                        .ifBlank { audioInfo?.optString("songname").orEmpty() }
+                        .ifBlank {
+                            if (" - " in fullName) fullName.substringAfter(" - ").trim() else fullName.trim()
+                        }
+                    if (name.isBlank()) continue
+                    val singerArr = o.optJSONArray("singerinfo")
+                    val artists = if (singerArr != null && singerArr.length() > 0) {
+                        (0 until singerArr.length()).mapNotNull {
+                            singerArr.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() }
+                        }.joinToString(" / ")
+                    } else {
+                        o.optString("author_name").ifBlank { o.optString("singername") }
+                            .ifBlank { audioInfo?.optString("singername").orEmpty() }
+                            .ifBlank {
+                                if (" - " in fullName) fullName.substringBefore(" - ").trim() else ""
+                            }
+                    }
+                    val albumInfo = o.optJSONObject("albuminfo") ?: o.optJSONObject("album_info")
+                    val albumId = o.optString("album_id")
+                        .ifBlank { audioInfo?.optString("album_id").orEmpty() }
+                        .ifBlank { albumInfo?.optString("id").orEmpty() }
+                    val rawDuration = o.optLong("time_length").takeIf { it > 0 }
+                        ?: o.optLong("timelength").takeIf { it > 0 }
+                        ?: o.optString("timelen").toLongOrNull()?.takeIf { it > 0 }
+                        ?: o.optLong("duration").takeIf { it > 0 }
+                        ?: audioInfo?.optLong("timelength")?.takeIf { it > 0 }
+                        ?: audioInfo?.optLong("duration")?.takeIf { it > 0 }
+                        ?: 0L
+                    songs.add(
+                        NeteaseTrack(
+                            id = o.optLong("audio_id").takeIf { it > 0 }
+                                ?: audioInfo?.optLong("audio_id")?.takeIf { it > 0 }
+                                ?: hash.hashCode().toLong(),
+                            name = name,
+                            artists = artists.ifBlank { "未知歌手" },
+                            album = o.optString("album_name")
+                                .ifBlank { audioInfo?.optString("album_name").orEmpty() }
+                                .ifBlank { albumInfo?.optString("name").orEmpty() },
+                            coverUrl = o.optString("sizable_cover")
+                                .ifBlank { o.optString("image") }
+                                .ifBlank { o.optString("cover") }
+                                .ifBlank { audioInfo?.optString("image").orEmpty() }
+                                .ifBlank { o.optString("album_sizable_cover") }
+                                .ifBlank { albumInfo?.optString("sizable_cover").orEmpty() }
+                                .ifBlank { o.optJSONObject("trans_param")?.optString("union_cover").orEmpty() }
+                                .replace("{size}", "400").replace("http://", "https://"),
+                            durationMs = if (rawDuration in 1..9999) rawDuration * 1000 else rawDuration,
+                            source = kugouSource(concept),
+                            extraId = hash + "|" + albumId
+                        )
+                    )
+                }
+                songs.distinctBy { it.extraId }
+            }
             extraId.startsWith("hub:cloud:") -> {
                 val gcid = extraId.removePrefix("hub:cloud:")
                 val fields = ensureKugouDfid(

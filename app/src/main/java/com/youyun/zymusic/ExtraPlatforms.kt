@@ -109,6 +109,34 @@ object Migu {
         out.distinctBy { it.extraId }
     }.getOrDefault(emptyList())
 
+    fun hubTracks(extraId: String): List<NeteaseTrack> = runCatching {
+        if (extraId != "hub:daily" || token.isBlank()) return@runCatching emptyList()
+        val root = getJson(
+            "https://app.c.nf.migu.cn/pc/v1.0/template/todayRecommendList/release" +
+                "?actionId=1&index=1&templateVersion=5&signal=%7B%7D"
+        )
+        val out = mutableListOf<NeteaseTrack>()
+        fun walk(node: Any?) {
+            when (node) {
+                is JSONObject -> {
+                    val songData = node.optString("songData")
+                    val track = if (songData.isNotBlank()) {
+                        runCatching { trackOf(JSONObject(songData)) }.getOrNull() ?: trackOf(node)
+                    } else trackOf(node)
+                    if (track != null) {
+                        if (out.none { it.extraId == track.extraId }) out.add(track)
+                        return
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) walk(node.opt(keys.next()))
+                }
+                is JSONArray -> for (i in 0 until node.length()) walk(node.opt(i))
+            }
+        }
+        walk(root)
+        out
+    }.getOrDefault(emptyList())
+
     fun rankTracks(rankId: Long): List<NeteaseTrack> = runCatching {
         val root = getJson(
             "https://app.c.nf.migu.cn/pc/bmw/rank/rank-info/v1.0?rankId=$rankId&pageNo=1&pageSize=100"

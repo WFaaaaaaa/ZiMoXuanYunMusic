@@ -254,6 +254,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Check
@@ -4332,6 +4333,8 @@ private sealed class AppRoute(val key: String) {
     data class Local(val forceScan: Boolean = false) : AppRoute("local")
     data class LocalGroup(val title: String, val subtitle: String, val songs: List<LocalSong>) : AppRoute("local-group-$subtitle-$title")
     object MorePlaylists : AppRoute("more-playlists")
+    data class GuessYouLike(val initialTracks: List<NeteaseTrack>) : AppRoute("guess-you-like")
+    data class MoreCharts(val charts: List<NeteasePlaylist>) : AppRoute("more-charts")
     data class Saved(val title: String) : AppRoute("saved-$title")
     data class Settings(val page: String = "main") : AppRoute("settings-$page-${System.nanoTime()}")
     data class Search(val initialTab: Int) : AppRoute("search-$initialTab-${System.nanoTime()}")
@@ -5461,16 +5464,24 @@ fun ZYMusicApp() {
                     when (currentTab) {
                         0 -> HomeScreen(
                             engine = engine, recommended = recommended, sections = homeSections, sectionsLoading = recommendedLoading,
+                            zyPro = zyPro,
+                            selectedSources = resultSources(musicSource),
+                            dailyLogins = mapOf(
+                                "netease" to cookie,
+                                "qq" to qqCookie,
+                                "kugou" to kugouCookie,
+                                "kugou_concept" to kugouConceptCookie,
+                                "bodian" to bodianSession,
+                                "migu" to (prefs.getString("migu_token", "") ?: "")
+                            ),
                             onSearch = { push(AppRoute.Search(0)) },
-                            onAlbums = { push(AppRoute.Search(2)) },
-                            onLocal = { push(AppRoute.Local()) },
-                            onFavorites = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-1L, "喜欢的歌曲", favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), favoriteTracks.size, 0, source = "local", liked = true), kind = "favorites", subtitle = "本地歌单", collectable = false)) },
                             onPlaylist = { push(AppRoute.Playlist(it)) },
-                            onMorePlaylists = { push(AppRoute.MorePlaylists) },
-                            onRadar = {
-                                if (cookie.isBlank()) toast = "请先登录网易云"
-                                else push(AppRoute.Playlist(NeteasePlaylist(3136952023L, "私人雷达", "https://p1.music.126.net/J5Gf2W1XSuwOS0gegA9ryA==/109951168645398914.jpg", 35, 0L)))
-                            }
+                            onDailyPlaylist = { playlist ->
+                                push(AppRoute.Playlist(playlist = playlist, kind = "daily", subtitle = "日推音乐", collectable = false))
+                            },
+                            onGuess = { tracks -> push(AppRoute.GuessYouLike(tracks)) },
+                            onMoreCharts = { charts -> push(AppRoute.MoreCharts(charts)) },
+                            onToast = { toast = it }
                         )
                         1 -> PlaylistsScreen(
                             playlists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
@@ -5904,6 +5915,17 @@ fun ZYMusicApp() {
                             loading = recommendedLoading,
                             onBack = { popRoute() },
                             onRefresh = { loadRecommended() },
+                            onPlaylist = { push(AppRoute.Playlist(it)) }
+                        )
+                        is AppRoute.GuessYouLike -> GuessYouLikeScreen(
+                            engine = engine,
+                            zyPro = zyPro,
+                            initialTracks = route.initialTracks,
+                            onBack = { popRoute() }
+                        )
+                        is AppRoute.MoreCharts -> MoreChartsScreen(
+                            charts = route.charts,
+                            onBack = { popRoute() },
                             onPlaylist = { push(AppRoute.Playlist(it)) }
                         )
                         is AppRoute.Saved -> SavedTracksScreen(
@@ -7373,18 +7395,25 @@ private fun HomeRankRow(rank: Int, playlist: NeteasePlaylist, onClick: () -> Uni
     }
 }
 
-private suspend fun loadGuessYouLike(prefs: android.content.SharedPreferences): List<NeteaseTrack> {
+private suspend fun loadGuessYouLike(
+    prefs: android.content.SharedPreferences,
+    limit: Int = 20,
+    shuffle: Boolean = false
+): List<NeteaseTrack> {
     val favorites = loadSavedTracks(prefs, "favorite_tracks")
     val recent = loadSavedTracks(prefs, "recent_tracks")
+    val bigBatch = limit > 30
+    val seedTake = if (bigBatch) 40 else 20
     data class Seed(val track: SavedTrack, val weight: Double)
     val seedMap = LinkedHashMap<String, Seed>()
-    favorites.take(20).forEachIndexed { i, track ->
+    favorites.take(seedTake).forEachIndexed { i, track ->
         seedMap.putIfAbsent(track.key(), Seed(track, 3.0 * Math.pow(0.9, i / 5.0)))
     }
-    recent.take(20).forEachIndexed { i, track ->
+    recent.take(seedTake).forEachIndexed { i, track ->
         seedMap.putIfAbsent(track.key(), Seed(track, 1.0 * Math.pow(0.9, i / 3.0)))
     }
-    val seeds = seedMap.values.sortedByDescending { it.weight }.take(24)
+    val sortedSeeds = seedMap.values.sortedByDescending { it.weight }.take(if (bigBatch) 48 else 24)
+    val seeds = if (shuffle) sortedSeeds.shuffled() else sortedSeeds
     if (seeds.isEmpty()) return emptyList()
     val neteaseCookie = prefs.getString("netease_cookie", "") ?: ""
     val qqCookie = prefs.getString("qq_cookie", "") ?: ""
@@ -7396,8 +7425,9 @@ private suspend fun loadGuessYouLike(prefs: android.content.SharedPreferences): 
                 val track = seed.track
                 var list: List<NeteaseTrack> = emptyList()
                 if (track.source == "qq" && track.qqMid.isNotBlank()) {
-                    list = runCatching { QqMusic.similarSongs(track.qqMid, qqCookie.ifBlank { null }) }
-                        .getOrDefault(emptyList())
+                    list = runCatching {
+                        QqMusic.similarSongs(track.qqMid, qqCookie.ifBlank { null }, if (bigBatch) 14 else 8)
+                    }.getOrDefault(emptyList())
                 }
                 if (list.isEmpty()) {
                     val nid = track.neteaseId?.takeIf { it > 0 } ?: runCatching {
@@ -7405,11 +7435,12 @@ private suspend fun loadGuessYouLike(prefs: android.content.SharedPreferences): 
                             .firstOrNull { norm(it.name) == norm(track.title) }?.id
                     }.getOrNull()
                     if (nid != null) {
-                        list = runCatching { Netease.similarSongs(nid, neteaseCookie.ifBlank { null }) }
-                            .getOrDefault(emptyList())
+                        list = runCatching {
+                            Netease.similarSongs(nid, neteaseCookie.ifBlank { null }, if (bigBatch) 14 else 8)
+                        }.getOrDefault(emptyList())
                     }
                 }
-                seed to list
+                seed to if (shuffle) list.shuffled() else list
             }
         }.map { it.await() }
     }
@@ -7427,23 +7458,65 @@ private suspend fun loadGuessYouLike(prefs: android.content.SharedPreferences): 
         out.add(track)
         return true
     }
+    val artistCap = if (bigBatch) 4 else 2
     val maxRounds = perSeed.maxOfOrNull { kotlin.math.ceil(it.first.weight).toInt() } ?: 0
     for (round in 0 until maxRounds) {
         for ((seed, list) in perSeed) {
-            if (out.size >= 30) break
+            if (out.size >= limit) break
             if (round >= kotlin.math.ceil(seed.weight).toInt()) continue
-            list.getOrNull(round)?.let { tryAdd(it, 2) }
+            list.getOrNull(round)?.let { tryAdd(it, artistCap) }
         }
     }
-    if (out.size < 10) {
+    val maxListSize = perSeed.maxOfOrNull { it.second.size } ?: 0
+    for (round in 0 until maxListSize) {
+        for ((_, list) in perSeed) {
+            if (out.size >= limit) break
+            list.getOrNull(round)?.let { tryAdd(it, artistCap) }
+        }
+    }
+    if (out.size < limit) {
         for ((_, list) in perSeed) {
             for (track in list) {
-                if (out.size >= 30) break
+                if (out.size >= limit) break
                 tryAdd(track, Int.MAX_VALUE)
             }
         }
     }
-    return out
+    if (bigBatch && out.size < limit && out.isNotEmpty()) {
+        val hopSeeds = out.take(24)
+        val hopLists: List<List<NeteaseTrack>> = coroutineScope {
+            hopSeeds.map { track ->
+                async(Dispatchers.IO) {
+                    var list: List<NeteaseTrack> = emptyList()
+                    if (track.source == "qq" && track.qqMid.isNotBlank()) {
+                        list = runCatching { QqMusic.similarSongs(track.qqMid, qqCookie.ifBlank { null }, 10) }
+                            .getOrDefault(emptyList())
+                    }
+                    if (list.isEmpty() && track.id > 0) {
+                        list = runCatching { Netease.similarSongs(track.id, neteaseCookie.ifBlank { null }, 10) }
+                            .getOrDefault(emptyList())
+                    }
+                    list
+                }
+            }.map { it.await() }
+        }
+        val hopMax = hopLists.maxOfOrNull { it.size } ?: 0
+        for (round in 0 until hopMax) {
+            for (list in hopLists) {
+                if (out.size >= limit) break
+                list.getOrNull(round)?.let { tryAdd(it, artistCap) }
+            }
+        }
+        if (out.size < limit) {
+            for (list in hopLists) {
+                for (track in list) {
+                    if (out.size >= limit) break
+                    tryAdd(track, Int.MAX_VALUE)
+                }
+            }
+        }
+    }
+    return out.take(limit)
 }
 
 @Composable
@@ -7583,8 +7656,8 @@ private fun HomeDiagonalCovers(covers: List<String>, subtitle: String, onClick: 
             )
         )
         Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x66000000), Color(0xD9000000)))))
-        Column(modifier = Modifier.align(Alignment.BottomStart).padding(20.dp)) {
-            Text("聆听今日精选", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Column(modifier = Modifier.align(Alignment.BottomStart).padding(start = 20.dp, end = 84.dp, bottom = 20.dp)) {
+            Text("猜你喜欢", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             Text(subtitle, color = Color(0xFFD8D8DE), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -7593,7 +7666,104 @@ private fun HomeDiagonalCovers(covers: List<String>, subtitle: String, onClick: 
                 .clip(RoundedCornerShape(24.dp)).background(Color.White),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Filled.PlayArrow, contentDescription = "播放", tint = Color(0xFF191B24), modifier = Modifier.size(27.dp))
+            Icon(Icons.Filled.ChevronRight, contentDescription = "查看猜你喜欢", tint = Color(0xFF191B24), modifier = Modifier.size(28.dp))
+        }
+    }
+}
+
+private data class HomeDailyCard(
+    val source: String,
+    val playlist: NeteasePlaylist,
+    val tracks: List<NeteaseTrack>
+)
+
+private fun dailyExtraId(source: String): String = when (source) {
+    "netease" -> "hub:daily-songs"
+    "bodian" -> "hub:daily:0"
+    else -> "hub:daily"
+}
+
+private fun fetchHomeDailyTracks(source: String, logins: Map<String, String>): List<NeteaseTrack> {
+    val credential = logins[source].orEmpty()
+    if (credential.isBlank()) return emptyList()
+    return runCatching {
+        when (source) {
+            "netease" -> Netease.hubTracks("hub:daily-songs", credential)
+            "qq" -> QqMusic.hubTracks("hub:daily", credential)
+            "kugou" -> {
+                Platforms.kugouCookie = credential
+                Platforms.kugouHubTracks("hub:daily", false)
+            }
+            "kugou_concept" -> {
+                Platforms.kugouConceptCookie = credential
+                Platforms.kugouHubTracks("hub:daily", true)
+            }
+            "bodian" -> {
+                Bodian.session = credential
+                Bodian.hubTracks("hub:daily:0")
+            }
+            "migu" -> {
+                Migu.token = credential
+                Migu.hubTracks("hub:daily")
+            }
+            else -> emptyList()
+        }
+    }.getOrDefault(emptyList())
+}
+
+@Composable
+private fun HomeDailyCardView(
+    card: HomeDailyCard,
+    modifier: Modifier = Modifier,
+    onTrack: (Int) -> Unit,
+    onMore: () -> Unit
+) {
+    Surface(
+        color = CardBg,
+        shape = RoundedCornerShape(22.dp),
+        modifier = modifier.border(1.dp, OutlineSoft.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+    ) {
+        Column(modifier = Modifier.padding(bottom = 10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 6.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(platformLabel(card.source) + "日推", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Spacer(Modifier.height(2.dp))
+                    Text("今日推荐 · " + card.tracks.size + "首", color = Muted, fontSize = 12.sp, maxLines = 1)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { onMore() }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text("更多", color = Color(0xFFFA2C55), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Filled.ChevronRight, contentDescription = "更多", tint = Color(0xFFFA2C55), modifier = Modifier.size(17.dp))
+                }
+            }
+            card.tracks.take(5).forEachIndexed { index, track ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .clickable { onTrack(index) }.padding(horizontal = 16.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        (index + 1).toString(),
+                        color = if (index < 3) VinylOrange else Muted,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.width(24.dp)
+                    )
+                    CoverImage(track.coverUrl, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)), small = true)
+                    Spacer(Modifier.width(11.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(track.name, color = Ink, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(2.dp))
+                        Text(track.artists, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
         }
     }
 }
@@ -7604,192 +7774,190 @@ fun HomeScreen(
     recommended: List<NeteasePlaylist>,
     sections: List<Pair<String, List<NeteasePlaylist>>> = emptyList(),
     sectionsLoading: Boolean = false,
+    zyPro: Boolean = false,
+    selectedSources: List<String> = listOf("netease"),
+    dailyLogins: Map<String, String> = emptyMap(),
     onSearch: () -> Unit,
-    onAlbums: () -> Unit,
-    onLocal: () -> Unit,
-    onFavorites: () -> Unit,
     onPlaylist: (NeteasePlaylist) -> Unit,
-    onMorePlaylists: () -> Unit,
-    onRadar: () -> Unit = {}
+    onDailyPlaylist: (NeteasePlaylist) -> Unit,
+    onGuess: (List<NeteaseTrack>) -> Unit,
+    onMoreCharts: (List<NeteasePlaylist>) -> Unit,
+    onToast: (String) -> Unit = {}
 ) {
-    var platformFilter by remember { mutableStateOf("all") }
-    var selectedCategory by remember { mutableStateOf<String?>(null) }
     val homeContext = LocalContext.current
     val homePrefs = remember { homeContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
     val homeScope = rememberCoroutineScope()
+    val guessCap = if (zyPro) 100 else 20
     var guessTracks by remember { mutableStateOf<List<NeteaseTrack>>(emptyList()) }
     var guessLoading by remember { mutableStateOf(true) }
-    fun reloadGuess(shuffleOnly: Boolean) {
-        if (shuffleOnly && guessTracks.isNotEmpty()) { guessTracks = guessTracks.shuffled(); return }
-        if (guessLoading && guessTracks.isNotEmpty()) return
+    LaunchedEffect(guessCap) {
         guessLoading = true
-        homeScope.launch {
-            guessTracks = withContext(Dispatchers.IO) { runCatching { loadGuessYouLike(homePrefs) }.getOrDefault(emptyList()) }
-            guessLoading = false
+        guessTracks = withContext(Dispatchers.IO) {
+            runCatching { loadGuessYouLike(homePrefs, guessCap) }.getOrDefault(emptyList())
         }
+        guessLoading = false
     }
-    LaunchedEffect(Unit) { reloadGuess(false) }
+    val dailySources = selectedSources.filter { it in setOf("netease", "qq", "kugou", "kugou_concept", "bodian", "migu") }
+    val loginFingerprint = dailySources.joinToString("|") { it + ":" + dailyLogins[it].orEmpty().hashCode() }
+    var dailyCards by remember { mutableStateOf<List<HomeDailyCard>>(emptyList()) }
+    LaunchedEffect(dailySources, loginFingerprint) {
+        val logged = dailySources.filter { dailyLogins[it].orEmpty().isNotBlank() }
+        if (logged.isEmpty()) {
+            dailyCards = emptyList()
+            return@LaunchedEffect
+        }
+        val cards = coroutineScope {
+            logged.map { source ->
+                async(Dispatchers.IO) {
+                    val tracks = fetchHomeDailyTracks(source, dailyLogins)
+                    if (tracks.isEmpty()) null else HomeDailyCard(
+                        source = source,
+                        playlist = NeteasePlaylist(
+                            id = -910000L - resultSourceOrder.indexOf(source),
+                            name = platformLabel(source) + "日推",
+                            coverUrl = tracks.firstOrNull()?.coverUrl.orEmpty(),
+                            trackCount = tracks.size,
+                            playCount = 0L,
+                            source = source,
+                            extraId = dailyExtraId(source)
+                        ),
+                        tracks = tracks
+                    )
+                }
+            }.map { it.await() }
+        }
+        dailyCards = cards.filterNotNull()
+    }
     val sectionSnapshot = sections.toList()
-    val presentSources = remember(sectionSnapshot) {
-        resultSourceOrder.filter { src -> sectionSnapshot.any { sec -> sec.second.any { it.source == src } } }
+    val charts = remember(sectionSnapshot, selectedSources) {
+        val chartSections = sectionSnapshot
+            .map { (title, list) -> title to list.filter { it.source in selectedSources } }
+            .filter { homeSectionKind(it.first) == "chart" && it.second.isNotEmpty() }
+        interleavePlaylists(chartSections, 60)
     }
-    val grouped = remember(sectionSnapshot, platformFilter) {
-        val filtered = if (platformFilter == "all") sectionSnapshot
-        else sectionSnapshot.map { (title, list) -> title to list.filter { it.source == platformFilter } }.filter { it.second.isNotEmpty() }
-        filtered.groupBy { homeSectionKind(it.first) }
-    }
-    val personal = interleavePlaylists(grouped["personal"].orEmpty(), 8)
-    val featured = interleavePlaylists(grouped["featured"].orEmpty(), 10)
-        .ifEmpty { if (platformFilter == "all") recommended.take(10) else emptyList() }
-    val charts = interleavePlaylists(grouped["chart"].orEmpty(), 6)
-    val categories = grouped["category"].orEmpty()
-    val activeCategory = categories.firstOrNull { it.first == selectedCategory } ?: categories.firstOrNull()
-    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-    val greeting = when { hour < 6 -> "夜深了"; hour < 12 -> "上午好"; hour < 18 -> "下午好"; else -> "晚上好" }
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 104.dp)) {
         item(key = "home-top") {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Spacer(Modifier.height(14.dp))
-                Text(greeting, color = Color(0xFFFA2C55), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(2.dp))
-                Text("主页", color = Ink, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(14.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 12.dp)
+            ) {
+                IconButton(onClick = { onToast("侧边栏预留") }, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Filled.Menu, contentDescription = "侧边栏", tint = Ink, modifier = Modifier.size(25.dp))
+                }
+                Spacer(Modifier.width(4.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(14.dp))
-                        .background(ChipBg).clickable { onSearch() }.padding(horizontal = 14.dp)
+                    modifier = Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(999.dp))
+                        .background(ChipBg).clickable { onSearch() }.padding(start = 16.dp, end = 6.dp)
                 ) {
-                    Icon(Icons.Filled.Search, contentDescription = "搜索", tint = Muted, modifier = Modifier.size(21.dp))
-                    Spacer(Modifier.width(9.dp))
-                    Text("搜索歌曲、歌手、专辑", color = Muted, fontSize = 14.5.sp)
+                    Icon(Icons.Filled.Search, contentDescription = "搜索", tint = Muted, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "搜索歌曲、歌手、专辑",
+                        color = Muted,
+                        fontSize = 14.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier.size(36.dp).clip(CircleShape)
+                            .clickable { onToast("语音搜索预留") },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.Mic, contentDescription = "语音搜索", tint = Muted, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
         }
         item(key = "home-diagonal") {
-          Surface(color = ChipBg.copy(alpha = 0.55f), shape = RoundedCornerShape(28.dp), modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)) {
-            Column(modifier = Modifier.padding(12.dp)) {
-            val diagonalCovers = (guessTracks.map { it.coverUrl } + featured.map { it.coverUrl } + personal.map { it.coverUrl } + recommended.map { it.coverUrl })
-            HomeDiagonalCovers(
-                covers = diagonalCovers,
-                subtitle = if (guessTracks.isNotEmpty()) "按你的口味挑了 " + guessTracks.size + " 首 · 点按播放" else "漫游与时下流行 · 点按探索"
+            Surface(
+                color = ChipBg.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 14.dp)
             ) {
-                if (guessTracks.isNotEmpty()) engine.playQueue(guessTracks.map { it.toQueueItem() }, 0)
-                else featured.firstOrNull()?.let(onPlaylist) ?: onMorePlaylists()
+                Box(modifier = Modifier.padding(6.dp)) {
+                    val diagonalCovers = guessTracks.map { it.coverUrl } +
+                        dailyCards.flatMap { card -> card.tracks.take(5).map { it.coverUrl } } +
+                        charts.map { it.coverUrl } + recommended.map { it.coverUrl }
+                    HomeDiagonalCovers(
+                        covers = diagonalCovers,
+                        subtitle = when {
+                            guessTracks.isNotEmpty() -> "按你的口味挑了 " + guessTracks.size + " 首 · 点按查看"
+                            guessLoading -> "正在按你的口味挑歌…"
+                            else -> "收藏或多听几首歌，这里就会推歌"
+                        }
+                    ) { onGuess(guessTracks) }
+                }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                HomeQuickEntry(Icons.Filled.Radar, "私人雷达") { onRadar() }
-                HomeQuickEntry(Icons.Filled.Favorite, "我的喜欢") { onFavorites() }
-                HomeQuickEntry(Icons.Filled.LibraryMusic, "发现歌单") { onMorePlaylists() }
-                HomeQuickEntry(Icons.Filled.Folder, "本地音乐") { onLocal() }
-                HomeQuickEntry(Icons.Filled.Album, "专辑") { onAlbums() }
-            }
-            }
-          }
         }
-        item(key = "home-guess") {
-            HomeSectionTitle("猜你喜欢", if (guessTracks.isNotEmpty()) "换一批" else "") { reloadGuess(true) }
+        if (dailyCards.isNotEmpty()) {
+            item(key = "home-daily") {
+                HomeSectionTitle("日推音乐")
+                if (dailyCards.size == 1) {
+                    val card = dailyCards.first()
+                    HomeDailyCardView(
+                        card = card,
+                        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+                        onTrack = { index -> engine.playQueue(card.tracks.map { it.toQueueItem() }, index) },
+                        onMore = { onDailyPlaylist(card.playlist) }
+                    )
+                } else {
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val cardWidth = maxWidth - 56.dp
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp)
+                        ) {
+                            items(dailyCards, key = { it.source }) { card ->
+                                HomeDailyCardView(
+                                    card = card,
+                                    modifier = Modifier.width(cardWidth),
+                                    onTrack = { index -> engine.playQueue(card.tracks.map { it.toQueueItem() }, index) },
+                                    onMore = { onDailyPlaylist(card.playlist) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "home-charts") {
+            HomeSectionTitle("热门榜单", if (charts.size > 3) "查看更多" else "") { onMoreCharts(charts) }
             when {
-                guessTracks.isNotEmpty() -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                    itemsIndexed(guessTracks.take(10), key = { index, track -> index.toString() + track.id }) { index, track ->
-                        Column(modifier = Modifier.width(160.dp).clickable { engine.playQueue(guessTracks.map { it.toQueueItem() }, index) }) {
-                            CoverImage(track.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)), small = true)
-                            Spacer(Modifier.height(8.dp))
-                            Text(track.name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(track.artists, color = Muted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                charts.isNotEmpty() -> Surface(
+                    color = CardBg,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()
+                        .border(1.dp, OutlineSoft.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                        charts.take(3).forEachIndexed { index, playlist ->
+                            if (index > 0) {
+                                Box(
+                                    modifier = Modifier.padding(start = 96.dp, end = 16.dp).fillMaxWidth()
+                                        .height(1.dp).background(OutlineSoft.copy(alpha = 0.45f))
+                                )
+                            }
+                            HomeRankRow(index + 1, playlist) { onPlaylist(playlist) }
                         }
                     }
                 }
-                guessLoading -> Text("正在按你的口味挑歌…", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-                else -> Text("收藏或多听几首歌，这里就会推歌。", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                sectionsLoading -> Text(
+                    "榜单加载中…",
+                    color = Muted,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                else -> Text(
+                    "暂时没有榜单，换个结果平台试试。",
+                    color = Muted,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
             }
         }
-        if (presentSources.size > 1) {
-            item(key = "home-platform-filter") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 20.dp), modifier = Modifier.padding(top = 26.dp)) {
-                    item { HomeTextTab("全部平台", platformFilter == "all") { platformFilter = "all" } }
-                    items(presentSources, key = { it }) { src -> HomeTextTab(platformLabel(src), platformFilter == src) { platformFilter = src } }
-                }
-            }
-        }
-        if (personal.isNotEmpty()) {
-            item(key = "home-personal") {
-                HomeSectionTitle("我的歌单")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                    items(personal, key = { it.source + ":" + it.id + ":" + it.extraId }) { playlist -> HomePlaylistCard(playlist) { onPlaylist(playlist) } }
-                }
-            }
-        }
-        if (featured.isNotEmpty()) {
-            item(key = "home-featured") {
-                HomeSectionTitle("精选歌单", "全部") { onMorePlaylists() }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                    items(featured, key = { it.source + ":" + it.id + ":" + it.extraId }) { playlist -> HomePlaylistCard(playlist) { onPlaylist(playlist) } }
-                }
-            }
-        }
-        if (charts.isNotEmpty()) {
-            item(key = "home-charts") {
-                HomeSectionTitle("排行榜")
-                Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                    charts.forEachIndexed { index, playlist -> HomeRankRow(index + 1, playlist) { onPlaylist(playlist) } }
-                }
-            }
-        }
-        if (categories.isNotEmpty() && activeCategory != null) {
-            item(key = "home-categories") {
-                HomeSectionTitle("分类")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                    itemsIndexed(categories, key = { index, item -> index.toString() + "-" + item.first }) { _, (title, _) ->
-                        HomeTextTab(homeShortTitle(title), activeCategory.first == title) { selectedCategory = title }
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                    activeCategory.second.take(9).chunked(3).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(bottom = 4.dp)) {
-                            row.forEach { playlist -> Box(modifier = Modifier.weight(1f)) { HomePlaylistCard(playlist, widthDp = 0) { onPlaylist(playlist) } } }
-                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
-                }
-            }
-        }
-        if (sectionSnapshot.isEmpty()) {
-            item(key = "home-loading") {
-                Text(if (sectionsLoading || recommended.isEmpty()) "歌单加载中…" else "暂时没有歌单，登录平台后会出现。",
-                    color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 28.dp))
-            }
-        } else if (platformFilter != "all" && personal.isEmpty() && featured.isEmpty() && charts.isEmpty() && categories.isEmpty()) {
-            item(key = "home-filter-empty") {
-                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 28.dp)) {
-                    Text(platformLabel(platformFilter) + "暂时没有内容", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(12.dp))
-                    Text("切回全部平台", color = VinylOrange, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { platformFilter = "all" }.padding(horizontal = 4.dp, vertical = 6.dp))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeTextTab(label: String, selected: Boolean, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onClick() }.padding(horizontal = 10.dp, vertical = 6.dp)) {
-        Text(label, color = if (selected) Ink else Muted, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
-        Spacer(Modifier.height(5.dp))
-        Box(modifier = Modifier.width(18.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(if (selected) VinylOrange else Color.Transparent))
-    }
-}
-
-@Composable
-private fun HomeQuickEntry(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable { onClick() }.padding(horizontal = 6.dp, vertical = 4.dp)) {
-        Icon(icon, contentDescription = label, tint = Color(0xFFFA2C55), modifier = Modifier.size(26.dp))
-        Spacer(Modifier.height(7.dp))
-        Text(label, color = Ink, fontSize = 12.sp, maxLines = 1)
     }
 }
 
@@ -7967,7 +8135,7 @@ fun PlaylistsScreen(
                     "qq" -> if (playlist.extraId.startsWith("hub:")) QqMusic.hubTracks(playlist.extraId, qqCookie.ifBlank { null }) else QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
                     "kugou", "kugou_concept" -> if (playlist.extraId.startsWith("hub:")) Platforms.kugouHubTracks(playlist.extraId, playlist.source == "kugou_concept") else Platforms.kugouPlaylistTracks(playlist.id, playlist.source == "kugou_concept")
                     "bodian" -> if (playlist.extraId.startsWith("hub:")) Bodian.hubTracks(playlist.extraId) else Bodian.playlistTracks(playlist.id, playlist.extraId)
-                    "migu" -> if (playlist.extraId == "rank") Migu.rankTracks(playlist.id) else Migu.playlistTracks(playlist.id)
+                    "migu" -> if (playlist.extraId.startsWith("hub:")) Migu.hubTracks(playlist.extraId) else if (playlist.extraId == "rank") Migu.rankTracks(playlist.id) else Migu.playlistTracks(playlist.id)
                     "qianqian" -> Qianqian.playlistTracks(playlist.id)
                     "huawei" -> if (playlist.extraId == "liked") Huawei.likedTracks() else Huawei.playlistTracks(playlist.extraId)
                     "kuwo" -> if (playlist.extraId.startsWith("hub:")) Platforms.kuwoHubTracks(playlist.extraId) else Platforms.kuwoPlaylistTracks(playlist.id)
@@ -9381,6 +9549,162 @@ fun MorePlaylistsScreen(
 }
 
 @Composable
+fun GuessYouLikeScreen(
+    engine: PlayerEngine,
+    zyPro: Boolean,
+    initialTracks: List<NeteaseTrack>,
+    onBack: () -> Unit
+) {
+    val cap = if (zyPro) 100 else 20
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    val scope = rememberCoroutineScope()
+    var tracks by remember { mutableStateOf(initialTracks.take(cap)) }
+    var loadedCap by remember { mutableIntStateOf(if (initialTracks.isNotEmpty()) cap else 0) }
+    var loading by remember { mutableStateOf(false) }
+    fun reload(shuffle: Boolean) {
+        if (loading) return
+        loading = true
+        scope.launch {
+            tracks = withContext(Dispatchers.IO) {
+                runCatching { loadGuessYouLike(prefs, cap, shuffle) }.getOrDefault(emptyList())
+            }
+            loadedCap = cap
+            loading = false
+        }
+    }
+    LaunchedEffect(cap) {
+        if (cap > loadedCap) reload(false)
+        else tracks = tracks.take(cap)
+    }
+    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) {
+                    Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
+                }
+                Text("猜你喜欢", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
+                IconButton(onClick = { reload(true) }) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "换一批", tint = VinylOrange)
+                }
+            }
+            Text(
+                if (zyPro) "Pro 最多一次展示100首 · 共 " + tracks.size + " 首"
+                else "普通用户最多展示20首 · 共 " + tracks.size + " 首",
+                color = Muted, fontSize = 13.sp
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { if (tracks.isNotEmpty()) engine.playQueue(tracks.map { it.toQueueItem() }, 0) },
+                    enabled = tracks.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
+                    shape = RoundedCornerShape(24.dp)
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                    Text("播放全部")
+                }
+                Button(
+                    onClick = { reload(true) },
+                    enabled = !loading,
+                    colors = ButtonDefaults.buttonColors(containerColor = ChipBg, contentColor = Ink),
+                    shape = RoundedCornerShape(24.dp)
+                ) {
+                    Text(if (loading) "挑歌中…" else "换一批")
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            when {
+                loading && tracks.isEmpty() -> LoadingBox()
+                tracks.isEmpty() -> EmptyText("还没有推歌，收藏或多听几首歌后再来看看")
+                else -> LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
+                    itemsIndexed(
+                        tracks,
+                        key = { index, track -> index.toString() + "|" + track.source + ":" + track.id + ":" + track.qqMid + ":" + track.extraId }
+                    ) { index, track ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                .clickable { engine.playQueue(tracks.map { it.toQueueItem() }, index) }
+                                .padding(horizontal = 6.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                (index + 1).toString(),
+                                color = if (index < 3) VinylOrange else Muted,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.width(34.dp)
+                            )
+                            CoverImage(track.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)), small = true)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(track.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    track.artists + " · " + platformLabel(track.source),
+                                    color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (track.durationMs > 0) {
+                                Text(formatMs(track.durationMs), color = Muted, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MoreChartsScreen(
+    charts: List<NeteasePlaylist>,
+    onBack: () -> Unit,
+    onPlaylist: (NeteasePlaylist) -> Unit
+) {
+    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) {
+                    Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
+                }
+                Text("热门榜单", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
+            }
+            Text("共 " + charts.size + " 个榜单", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(14.dp))
+            if (charts.isEmpty()) {
+                EmptyText("暂时没有榜单")
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
+                    item {
+                        Surface(
+                            color = CardBg,
+                            shape = RoundedCornerShape(22.dp),
+                            modifier = Modifier.fillMaxWidth()
+                                .border(1.dp, OutlineSoft.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                        ) {
+                            Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                                charts.forEachIndexed { index, playlist ->
+                                    if (index > 0) {
+                                        Box(
+                                            modifier = Modifier.padding(start = 96.dp, end = 16.dp).fillMaxWidth()
+                                                .height(1.dp).background(OutlineSoft.copy(alpha = 0.45f))
+                                        )
+                                    }
+                                    HomeRankRow(index + 1, playlist) { onPlaylist(playlist) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun SavedTracksScreen(
     title: String,
     tracks: List<SavedTrack>,
@@ -9513,7 +9837,7 @@ fun PlaylistDetailScreen(
                     "qq" -> if (playlist.extraId.startsWith("hub:")) QqMusic.hubTracks(playlist.extraId, qqCookie.ifBlank { null }) else QqMusic.fetchPlaylistTracks(playlist.id, qqCookie.ifBlank { null })
                     "kugou", "kugou_concept" -> if (playlist.extraId.startsWith("hub:")) Platforms.kugouHubTracks(playlist.extraId, playlist.source == "kugou_concept") else Platforms.kugouPlaylistTracks(playlist.id, playlist.source == "kugou_concept")
                         "bodian" -> if (playlist.extraId.startsWith("hub:")) Bodian.hubTracks(playlist.extraId) else Bodian.playlistTracks(playlist.id, playlist.extraId)
-                        "migu" -> if (playlist.extraId == "rank") Migu.rankTracks(playlist.id) else Migu.playlistTracks(playlist.id)
+                        "migu" -> if (playlist.extraId.startsWith("hub:")) Migu.hubTracks(playlist.extraId) else if (playlist.extraId == "rank") Migu.rankTracks(playlist.id) else Migu.playlistTracks(playlist.id)
                         "qianqian" -> Qianqian.playlistTracks(playlist.id)
                         "huawei" -> if (playlist.extraId == "liked") Huawei.likedTracks() else Huawei.playlistTracks(playlist.extraId)
                     "kuwo" -> if (playlist.extraId.startsWith("hub:")) Platforms.kuwoHubTracks(playlist.extraId) else Platforms.kuwoPlaylistTracks(playlist.id)

@@ -541,6 +541,36 @@ object QqMusic {
         return runCatching { JSONObject(resp.body) }.getOrDefault(JSONObject())
     }
 
+    private fun musicuWeb(cookie: String?, module: String, method: String, param: JSONObject): JSONObject {
+        val key = musicKey(cookie)
+        val gtk = gtk(key)
+        val comm = JSONObject()
+            .put("cv", 4747474).put("ct", 24).put("format", "json")
+            .put("inCharset", "utf-8").put("outCharset", "utf-8")
+            .put("notice", 0).put("platform", "yqq.json").put("needNewCode", 1)
+            .put("uin", normalizedUin(cookie))
+            .put("g_tk_new_20200303", gtk).put("g_tk", gtk)
+        val values = parseCookie(cookie.orEmpty())
+        val euin = values["euin"]?.takeIf { it.isNotBlank() }
+            ?: values["encryptUin"]?.takeIf { it.isNotBlank() }
+            ?: values["encrypt_uin"]?.takeIf { it.isNotBlank() }
+        if (euin != null) comm.put("euin", euin)
+        val payload = JSONObject().put("comm", comm)
+            .put("req", JSONObject().put("module", module).put("method", method).put("param", param))
+            .toString()
+        val headers = mutableMapOf(
+            "Referer" to "https://y.qq.com/", "Origin" to "https://y.qq.com",
+            "Accept" to "application/json, text/plain, */*"
+        )
+        val safe = safeCookie(cookie)
+        if (safe.isNotBlank()) headers["Cookie"] = safe
+        val resp = request(
+            "https://u.y.qq.com/cgi-bin/musicu.fcg", method = "POST", body = payload,
+            contentType = "application/json", headers = headers
+        )
+        return runCatching { JSONObject(resp.body) }.getOrDefault(JSONObject())
+    }
+
     fun fetchRecommendedPlaylists(cookie: String?, limit: Int = 30): List<NeteasePlaylist> {
         val root = runCatching {
             musicu(
@@ -1240,6 +1270,46 @@ object QqMusic {
 
     fun hubTracks(extraId: String, cookie: String?): List<NeteaseTrack> = runCatching {
         val trimmed = extraId.trim()
+        if (trimmed == "hub:daily") {
+            if (cookie.isNullOrBlank() || normalizedUin(cookie) == "0" || musicKey(cookie).isBlank()) {
+                return@runCatching emptyList<NeteaseTrack>()
+            }
+            fun dailyPage(begin: Int): Pair<List<NeteaseTrack>, Int> {
+                val param = JSONObject().put("dirid", 202).put("optype", 3)
+                    .put("tag", 1).put("userinfo", 0).put("pic_dpi", 300)
+                    .put("song_begin", begin).put("song_num", 100)
+                var root = runCatching {
+                    musicuWeb(cookie, "music.srfDissInfo.aiDissInfo", "uniform_get_Dissinfo", param)
+                }.getOrNull()
+                var data = root?.optJSONObject("req")?.optJSONObject("data")
+                var page = data?.optJSONArray("cdlist")?.optJSONObject(0) ?: data
+                if (page?.optJSONArray("songlist") == null) {
+                    root = runCatching {
+                        musicuAuth(cookie, "music.srfDissInfo.aiDissInfo", "uniform_get_Dissinfo", param)
+                    }.getOrNull()
+                    data = root?.optJSONObject("req")?.optJSONObject("data")
+                    page = data?.optJSONArray("cdlist")?.optJSONObject(0) ?: data
+                }
+                val total = page?.optInt("total_song_num", 0)?.takeIf { it > 0 }
+                    ?: page?.optInt("songnum", 0) ?: 0
+                return parseHubTracks(page?.optJSONArray("songlist")) to total
+            }
+            val (first, total) = dailyPage(0)
+            if (first.isEmpty()) return@runCatching emptyList<NeteaseTrack>()
+            val out = first.toMutableList()
+            var begin = first.size
+            while (out.size < 30 && (total <= 0 || begin < total) && begin > 0) {
+                val (page, _) = dailyPage(begin)
+                if (page.isEmpty()) break
+                val before = out.size
+                page.forEach { track ->
+                    if (out.none { it.qqMid == track.qqMid }) out.add(track)
+                }
+                if (out.size == before) break
+                begin += page.size
+            }
+            return@runCatching out
+        }
         if (!trimmed.startsWith("hub:toplist:")) return@runCatching emptyList<NeteaseTrack>()
         val topId = trimmed.removePrefix("hub:toplist:").toIntOrNull()
             ?: return@runCatching emptyList<NeteaseTrack>()
