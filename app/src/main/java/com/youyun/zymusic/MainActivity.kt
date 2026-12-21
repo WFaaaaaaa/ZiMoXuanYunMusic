@@ -4101,12 +4101,12 @@ class PlayerEngine {
                     if (stagedTransition === staged) cancelStagedTransition()
                     return@launch
                 }
-                val withUrl = StagedTransition(target, item, url, resolved?.second, stagedPlayer, probe)
+                val withUrl = StagedTransition(target, item, url, resolved?.second.orEmpty(), stagedPlayer, probe)
                 stagedTransition = withUrl
                 preparedNextIndex = target
                 preparedNextKey = queueKeyOf(item)
                 preparedNextUrl = url
-                preparedNextLabel = resolved?.second
+                preparedNextLabel = resolved?.second.orEmpty()
                 preparedNextAtMs = System.currentTimeMillis()
                 withContext(Dispatchers.Main) {
                     stagedPlayer.volume = 0f
@@ -4283,7 +4283,7 @@ class PlayerEngine {
             if (resolved != null && cleanResolvedUrl != null &&
                 preparedNextIndex == target && preparedNextKey == queueKeyOf(item)) {
                 preparedNextUrl = cleanResolvedUrl
-                preparedNextLabel = resolved?.second
+                preparedNextLabel = resolved.second
                 preparedNextAtMs = System.currentTimeMillis()
                 AppLog.event(AppLog.PLAY, "next_link_prepared", "title" to item.title,
                     "source" to item.source, "shuffle" to shuffle)
