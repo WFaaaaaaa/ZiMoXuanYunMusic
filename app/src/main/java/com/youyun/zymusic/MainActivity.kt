@@ -339,6 +339,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.font.FontWeight
@@ -2513,6 +2515,27 @@ class PlayerEngine {
     var dspEqGains: List<Int> = List(10) { 0 }
     var dspExtras: List<Int> = listOf(100, 0, 0, 0, 0, 0)
     var fadeSec: Int = 0
+    var transitionMode: Int = 0
+    var transitionProAllowed: Boolean = false
+    private val mainProbe = TrackEnergyProbe()
+    private var stagedTransition: StagedTransition? = null
+    private var transitionJob: kotlinx.coroutines.Job? = null
+    private var transitionHandoff: Boolean = false
+
+    private class StagedTransition(
+        val targetIndex: Int,
+        val item: QueueItem,
+        val url: String,
+        val label: String,
+        val player: ExoPlayer,
+        val probe: TrackEnergyProbe,
+        var intro: EnergyProfile? = null,
+        var ready: Boolean = false,
+        var fading: Boolean = false,
+        var promoted: Boolean = false,
+        var outgoing: ExoPlayer? = null,
+        var plan: SmartTransitionPlan? = null
+    )
     private var fadeJob: kotlinx.coroutines.Job? = null
     private var attemptOfficialUrl: String? = null
     private var attemptPreviewChecked: Boolean = false
@@ -2646,7 +2669,7 @@ class PlayerEngine {
                             started = false
                             failureReported = false
                             handlePlaybackFailure(attemptId)
-                        } else if (p.isPlaying && fadeSec > 0 && fadeJob?.isActive != true && !ducked && durationMs > 0) {
+                        } else if (p.isPlaying && transitionMode == 2 && fadeSec > 0 && fadeJob?.isActive != true && !ducked && durationMs > 0) {
                             val fadeMs = minOf(fadeSec * 1000L, (durationMs / 2).coerceAtLeast(1L))
                             val remaining = (durationMs - positionMs).coerceAtLeast(0)
                             val target = when {
@@ -2664,6 +2687,8 @@ class PlayerEngine {
                     stalePollLoggedAttempt = attemptId
                     logStaleCallback("progress_poll", startedAttempt, currentTitle)
                 }
+                if (transitionMode == 1 && transitionProAllowed) maybeStageTransition()
+                else if (stagedTransition?.fading != true && stagedTransition != null) cancelStagedTransition()
                 delay(100)
             }
         }
@@ -3087,7 +3112,7 @@ class PlayerEngine {
         } else if (snapshot.webSource.isNotBlank()) {
             WebPlayer.pause()
             runCatching { player?.pause() }
-        } else {
+        } else if (!transitionHandoff) {
             runCatching { player?.pause() }
         }
     }
@@ -3130,7 +3155,7 @@ class PlayerEngine {
         pendingTx = null
         loading = false
         val retained = tx.snapshot.player
-        if (retained != null && retained !== player) {
+        if (retained != null && retained !== player && stagedTransition?.fading != true) {
             runCatching { retained.stop() }
             runCatching { retained.clearMediaItems() }
             runCatching { retained.release() }
@@ -3773,6 +3798,7 @@ class PlayerEngine {
     private fun playAtInternal(i: Int, resumePositionMs: Long, forcePlay: Boolean,
                                pendingQueue: List<QueueItem>?, shuffleNav: Int,
                                autoAdvance: Boolean = false) {
+        if (!transitionHandoff) cancelStagedTransition()
         attemptAutoAdvance = autoAdvance
         val effectiveQueue = pendingQueue ?: queue
         if (i !in effectiveQueue.indices) return
@@ -4006,6 +4032,222 @@ class PlayerEngine {
 
     private fun queueKeyOf(item: QueueItem): String = listOf(item.source, item.neteaseId?.toString().orEmpty(),
         item.qqMid, item.extraId, item.localUri?.toString().orEmpty(), item.title, item.artist).joinToString("|")
+
+
+    private fun cancelStagedTransition() {
+        val staged = stagedTransition ?: run { transitionJob?.cancel(); transitionJob = null; return }
+        transitionJob?.cancel(); transitionJob = null
+        stagedTransition = null
+        transitionHandoff = false
+        if (staged.promoted) {
+            staged.outgoing?.let { runCatching { it.stop() }; runCatching { it.release() } }
+            runCatching { staged.player.volume = 1f }
+        } else {
+            runCatching { staged.player.stop() }
+            runCatching { staged.player.release() }
+            staged.outgoing?.let { runCatching { it.volume = 1f } }
+            if (staged.fading) runCatching { player?.volume = 1f }
+        }
+    }
+
+    private fun maybeStageTransition() {
+        mainProbe.enabled = transitionMode == 1
+        if (transitionMode != 1 || !transitionProAllowed || dlnaActive || webSource.isNotBlank() || repeatOne ||
+            queue.size <= 1 || !playing || !wantPlaying || pendingTx != null ||
+            VocalSeparation.enabled || playSource == "plugin") {
+            if (stagedTransition?.fading != true) cancelStagedTransition()
+            return
+        }
+        val current = player ?: return
+        val dur = runCatching { current.duration }.getOrDefault(0L)
+        val pos = runCatching { current.currentPosition }.getOrDefault(0L)
+        if (dur <= 20000L || !runCatching { current.isPlaying }.getOrDefault(false)) return
+        val remaining = dur - pos
+        val target = if (shuffle) peekShuffleNext() ?: return else (index + 1) % queue.size
+        if (target == index) return
+        val item = queue.getOrNull(target) ?: return
+        if (item.source in listOf("apple", "youtube", "spotify", "musicfree", "soda", "bilibili")) return
+        val existing = stagedTransition
+        if (existing != null) {
+            if (existing.targetIndex != target || queueKeyOf(existing.item) != queueKeyOf(item)) {
+                if (!existing.fading) cancelStagedTransition() else return
+            } else {
+                if (existing.ready && !existing.fading) {
+                    val plan = smartTransitionPlan(mainProbe.profile(), existing.intro)
+                    val capped = minOf(plan.durationMs, dur / 3,
+                        (runCatching { existing.player.duration }.getOrDefault(0L) / 3).coerceAtLeast(250L))
+                        .coerceAtLeast(250L)
+                    if (remaining <= capped + 60L) startTransitionFade(existing, plan.copy(durationMs = minOf(capped, (remaining - 40L).coerceAtLeast(200L))))
+                }
+                return
+            }
+        }
+        if (remaining > 15000L || remaining <= 250L) return
+        val probe = TrackEnergyProbe().apply { enabled = true }
+        val stagedPlayer = buildExoPlayer(probe)
+        val staged = StagedTransition(target, item, "", "", stagedPlayer, probe)
+        stagedTransition = staged
+        scope?.launch {
+            try {
+                val resolved = if (item.localUri != null) item.localUri.toString() to "本地"
+                    else if (preparedNextIndex == target && preparedNextKey == queueKeyOf(item) &&
+                        !preparedNextUrl.isNullOrBlank() &&
+                        System.currentTimeMillis() - preparedNextAtMs < 600_000L)
+                        preparedNextUrl!! to preparedNextLabel
+                    else prepareResolve(item)
+                val url = cleanPlayUrl(resolved?.first)
+                if (url == null || stagedTransition !== staged) {
+                    if (stagedTransition === staged) cancelStagedTransition()
+                    return@launch
+                }
+                val withUrl = StagedTransition(target, item, url, resolved.second, stagedPlayer, probe)
+                stagedTransition = withUrl
+                preparedNextIndex = target
+                preparedNextKey = queueKeyOf(item)
+                preparedNextUrl = url
+                preparedNextLabel = resolved.second
+                preparedNextAtMs = System.currentTimeMillis()
+                withContext(Dispatchers.Main) {
+                    stagedPlayer.volume = 0f
+                    runCatching { stagedPlayer.setPlaybackSpeed(playbackSpeed) }
+                    stagedPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(url)))
+                    stagedPlayer.prepare()
+                }
+                val readyDeadline = System.currentTimeMillis() + 8000L
+                while (System.currentTimeMillis() < readyDeadline &&
+                    stagedPlayer.playbackState != Player.STATE_READY) {
+                    if (stagedTransition !== withUrl) return@launch
+                    stagedPlayer.playerError?.let { throw it }
+                    delay(25)
+                }
+                if (stagedPlayer.playbackState != Player.STATE_READY) {
+                    if (stagedTransition === withUrl) cancelStagedTransition()
+                    return@launch
+                }
+                if (stagedPlayer.duration > 3000L) {
+                    withContext(Dispatchers.Main) { stagedPlayer.volume = 0f; stagedPlayer.play() }
+                    val previewDeadline = System.currentTimeMillis() + 5000L
+                    while (System.currentTimeMillis() < previewDeadline &&
+                        stagedPlayer.currentPosition < 2000L &&
+                        stagedPlayer.playbackState != Player.STATE_ENDED) {
+                        if (stagedTransition !== withUrl) return@launch
+                        delay(25)
+                    }
+                    withUrl.intro = probe.profile()
+                    val startAt = (withUrl.intro?.leadingSilenceMs ?: 0L).coerceIn(0L, 1500L)
+                    withContext(Dispatchers.Main) {
+                        stagedPlayer.pause()
+                        stagedPlayer.seekTo(startAt)
+                    }
+                    val seekDeadline = System.currentTimeMillis() + 4000L
+                    while (System.currentTimeMillis() < seekDeadline &&
+                        stagedPlayer.playbackState != Player.STATE_READY) delay(25)
+                }
+                if (stagedTransition === withUrl) {
+                    withUrl.ready = true
+                    AppLog.event(AppLog.PLAY, "smart_transition_staged", "title" to item.title,
+                        "introRms" to (withUrl.intro?.rms ?: -1f),
+                        "leadingSilenceMs" to (withUrl.intro?.leadingSilenceMs ?: 0L))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.event(AppLog.PLAY, "smart_transition_stage_failed", "title" to item.title,
+                    "error" to (e.message ?: e.javaClass.simpleName))
+                if (stagedTransition === staged || stagedTransition?.player === stagedPlayer)
+                    cancelStagedTransition()
+            }
+        }
+    }
+
+    private fun startTransitionFade(staged: StagedTransition, plan: SmartTransitionPlan) {
+        val outgoing = player ?: return
+        staged.fading = true
+        staged.outgoing = outgoing
+        staged.plan = plan
+        val baseVolume = runCatching { outgoing.volume }.getOrDefault(1f).coerceIn(0.05f, 1f)
+        AppLog.event(AppLog.PLAY, "smart_transition_start", "from" to currentTitle,
+            "to" to staged.item.title, "durationMs" to plan.durationMs,
+            "incomingGain" to plan.incomingGain)
+        transitionJob?.cancel()
+        transitionJob = scope?.launch {
+            var elapsed = 0L
+            var waitingMs = 0L
+            var lastTick = System.currentTimeMillis()
+            withContext(Dispatchers.Main) {
+                staged.player.volume = 0f
+                staged.player.play()
+            }
+            while (elapsed < plan.durationMs) {
+                delay(40)
+                if (stagedTransition !== staged) return@launch
+                val now = System.currentTimeMillis()
+                val delta = (now - lastTick).coerceIn(0L, 1000L)
+                lastTick = now
+                if (!wantPlaying || !attemptWantPlaying) {
+                    withContext(Dispatchers.Main) {
+                        runCatching { outgoing.pause() }
+                        runCatching { staged.player.pause() }
+                    }
+                    continue
+                }
+                if (!runCatching { staged.player.isPlaying }.getOrDefault(false) &&
+                    staged.player.playbackState != Player.STATE_ENDED) {
+                    waitingMs += delta
+                    if (waitingMs > 500L && !staged.promoted) {
+                        AppLog.event(AppLog.PLAY, "smart_transition_cancel_stalled",
+                            "to" to staged.item.title)
+                        withContext(Dispatchers.Main) { cancelStagedTransition() }
+                        return@launch
+                    }
+                    continue
+                }
+                waitingMs = 0L
+                elapsed += delta
+                val progress = (elapsed.toFloat() / plan.durationMs).coerceIn(0f, 1f)
+                val gains = smartTransitionGains(progress, plan.incomingGain)
+                withContext(Dispatchers.Main) {
+                    runCatching { outgoing.volume = gains.first * baseVolume }
+                    runCatching { staged.player.volume = gains.second * baseVolume }
+                }
+                if (progress >= 0.5f && !staged.promoted) {
+                    staged.promoted = true
+                    withContext(Dispatchers.Main) {
+                        transitionHandoff = true
+                        try {
+                            playAtInternal(staged.targetIndex, 0L, true, null,
+                                if (shuffle) 1 else 0, autoAdvance = true)
+                        } finally {
+                            transitionHandoff = false
+                        }
+                    }
+                }
+                if (outgoing.playbackState == Player.STATE_ENDED && staged.promoted) break
+            }
+            withContext(Dispatchers.Main) {
+                if (stagedTransition === staged) {
+                    if (!staged.promoted) {
+                        staged.promoted = true
+                        transitionHandoff = true
+                        try {
+                            playAtInternal(staged.targetIndex, 0L, true, null,
+                                if (shuffle) 1 else 0, autoAdvance = true)
+                        } finally {
+                            transitionHandoff = false
+                        }
+                    }
+                    runCatching { outgoing.stop() }
+                    runCatching { outgoing.clearMediaItems() }
+                    runCatching { outgoing.release() }
+                    runCatching { staged.player.volume = baseVolume }
+                    mainProbe.reset()
+                    stagedTransition = null
+                    transitionJob = null
+                    AppLog.event(AppLog.PLAY, "smart_transition_done", "to" to staged.item.title)
+                }
+            }
+        }
+    }
 
     private fun schedulePrepareNext(currentIndex: Int) {
         prepareJob?.cancel()
@@ -4326,6 +4568,54 @@ class PlayerEngine {
     }
 
     @androidx.media3.common.util.UnstableApi
+    private fun buildExoPlayer(probe: TrackEnergyProbe, soda: Boolean = false): ExoPlayer {
+        val ctx = AppContextHolder.context
+        val renderersFactory = object : DefaultRenderersFactory(ctx) {
+            @androidx.media3.common.util.UnstableApi
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(EnergyProbeAudioProcessor(probe), VocalAudioProcessor(), DspEqAudioProcessor()))
+                .build()
+        }
+        if (!soda) renderersFactory
+            .setMediaCodecSelector(MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
+                val infos = MediaCodecUtil.getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
+                infos.sortedBy { info ->
+                    val name = info.name.lowercase()
+                    val software = name.startsWith("omx.google") || name.startsWith("c2.android") ||
+                        name.contains("software") || runCatching {
+                            android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+                                .codecInfos.firstOrNull { it.name == info.name }?.isSoftwareOnly == true
+                        }.getOrDefault(false)
+                    if (software) 0 else 1
+                }
+            })
+        return ExoPlayer.Builder(ctx, renderersFactory)
+            .setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(60000, 120000, 3000, 8000)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            )
+            .setWakeMode(
+                if (keepAlive) androidx.media3.common.C.WAKE_MODE_NETWORK
+                else androidx.media3.common.C.WAKE_MODE_LOCAL
+            )
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                false
+            )
+            .build()
+    }
+
     private fun startPlayer(source: Any, attempt: Int, resumePositionMs: Long = 0L) {
         if (attempt != attemptId) {
             logStaleCallback("start_player", attempt, attemptItem?.title ?: currentTitle)
@@ -4388,7 +4678,8 @@ class PlayerEngine {
         runCatching {
             val oldPlayer = player
             val retainedPlayer = pendingTx?.snapshot?.player
-            if (oldPlayer != null && oldPlayer !== retainedPlayer) {
+            if (oldPlayer != null && oldPlayer !== retainedPlayer &&
+                !(transitionHandoff && oldPlayer === stagedTransition?.outgoing)) {
                 runCatching { oldPlayer.stop() }
                 runCatching { oldPlayer.clearMediaItems() }
                 runCatching { oldPlayer.release() }
@@ -4397,53 +4688,13 @@ class PlayerEngine {
             val ctx = AppContextHolder.context
             val attemptTitle = attemptItem?.title ?: currentTitle
             val sodaStream = pendingSoda?.takeIf { it.encrypted && cleanPlayUrl(it.url) == uri.toString() }
-            val renderersFactory = object : DefaultRenderersFactory(ctx) {
-                @androidx.media3.common.util.UnstableApi
-                override fun buildAudioSink(
-                    context: Context,
-                    enableFloatOutput: Boolean,
-                    enableAudioTrackPlaybackParams: Boolean
-                ): AudioSink = DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(VocalAudioProcessor(), DspEqAudioProcessor()))
-                    .build()
-            }
-            if (sodaStream == null) renderersFactory
-                .setMediaCodecSelector(MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
-                    val infos = MediaCodecUtil.getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
-                    infos.sortedBy { info ->
-                        val name = info.name.lowercase()
-                        val software = name.startsWith("omx.google") || name.startsWith("c2.android") ||
-                            name.contains("software") || runCatching {
-                                android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
-                                    .codecInfos.firstOrNull { it.name == info.name }?.isSoftwareOnly == true
-                            }.getOrDefault(false)
-                        if (software) 0 else 1
-                    }
-                })
-            val mp = ExoPlayer.Builder(ctx, renderersFactory)
-                .setLoadControl(
-                    androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                        .setBufferDurationsMs(60000, 120000, 3000, 8000)
-                        .setPrioritizeTimeOverSizeThresholds(true)
-                        .build()
-                )
-                .setWakeMode(
-                    if (keepAlive) androidx.media3.common.C.WAKE_MODE_NETWORK
-                    else androidx.media3.common.C.WAKE_MODE_LOCAL
-                )
-                .setAudioAttributes(
-                    androidx.media3.common.AudioAttributes.Builder()
-                        .setUsage(androidx.media3.common.C.USAGE_MEDIA)
-                        .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC)
-                        .build(),
-                    false
-                )
-                .build()
+            val adopted = if (transitionHandoff) stagedTransition?.takeIf {
+                it.url == uri.toString() || it.item.localUri?.toString() == uri.toString()
+            } else null
+            val mp = adopted?.player ?: buildExoPlayer(mainProbe, sodaStream != null)
             player = mp
             runCatching { mp.setPlaybackSpeed(playbackSpeed) }
-            runCatching { mp.volume = if (ducked) 0.2f else if (fadeSec > 0 && resumePositionMs <= 0) 0.25f else 1f }
+            if (adopted == null) runCatching { mp.volume = if (ducked) 0.2f else if (transitionMode == 2 && fadeSec > 0 && resumePositionMs <= 0) 0.25f else 1f }
             var preparedHandled = false
             mp.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
@@ -4580,7 +4831,9 @@ class PlayerEngine {
                     }
                 }
             })
-            if (sodaStream != null) {
+            if (adopted != null) {
+                // already prepared and playing under the transition fade
+            } else if (sodaStream != null) {
                 mp.setMediaSource(SodaPlayer.mediaSource(ctx, sodaStream))
             } else if (pendingBiliUrl != null && pendingBiliUrl == uri.toString()) {
                 val httpFactory = DefaultHttpDataSource.Factory()
@@ -4593,8 +4846,20 @@ class PlayerEngine {
             } else {
                 mp.setMediaItem(MediaItem.fromUri(uri))
             }
-            mp.prepare()
+            if (adopted == null) mp.prepare()
             mp.playWhenReady = wantPlaying && attemptWantPlaying
+            if (adopted != null) {
+                durationMs = mp.duration.coerceAtLeast(0)
+                positionMs = runCatching { mp.currentPosition }.getOrDefault(0L)
+                applyEffect()
+                started = true
+                startedAttempt = attempt
+                pendingError = null
+                playing = wantPlaying && attemptWantPlaying
+                if (playing) runCatching { mp.play() }
+                updateMediaService()
+                finalizeTx(attempt, "smart_transition_handoff")
+            }
             attemptPreparedKey = preparedKey
             val prepareSeq = ++attemptPrepareSeq
             AppLog.event(AppLog.PLAY, "player_prepare", "title" to attemptTitle,
@@ -4797,7 +5062,7 @@ class PlayerEngine {
             attemptWantPlaying = false
             playing = false
             updateMediaService()
-            if (fadeSec > 0) {
+            if (transitionMode == 2 && fadeSec > 0) {
                 fadeJob = scope?.launch {
                     for (step in 4 downTo 0) {
                         runCatching { p.volume = step / 4f }
@@ -4814,14 +5079,14 @@ class PlayerEngine {
                 attemptWantPlaying = true
                 requestFocus()
                 checkResumeMobileData()
-                if (fadeSec > 0) p.volume = 0.05f
+                if (transitionMode == 2 && fadeSec > 0) p.volume = 0.05f
                 p.play()
                 started = true
                 startedAttempt = attemptId
                 pendingError = null
                 playing = true
                 updateMediaService()
-                if (fadeSec > 0) {
+                if (transitionMode == 2 && fadeSec > 0) {
                     fadeJob = scope?.launch {
                         for (step in 1..5) {
                             runCatching { p.volume = step / 5f }
@@ -4869,6 +5134,7 @@ class PlayerEngine {
     }
 
     fun seekTo(ms: Long) {
+        if (stagedTransition?.fading == true) cancelStagedTransition()
         val target = ms.coerceAtLeast(0)
         if (dlnaActive) {
             dlnaPositionBaseMs = target
@@ -4893,6 +5159,7 @@ class PlayerEngine {
     }
 
     fun release() {
+        cancelStagedTransition()
         attemptId++
         attemptFallbackGate.set(false)
         fallbackInProgress = false
@@ -5635,6 +5902,7 @@ fun ZYMusicApp() {
     var zyEmail by remember { mutableStateOf(prefs.getString("zy_email", "") ?: "") }
     var zyCreated by remember { mutableStateOf(prefs.getString("zy_created", "") ?: "") }
     var zyPro by remember { mutableStateOf(prefs.getBoolean("zy_pro", false)) }
+    LaunchedEffect(zyPro) { engine.transitionProAllowed = zyPro }
     var zyAnnouncement by remember { mutableStateOf<JSONObject?>(null) }
     var zyUpdate by remember { mutableStateOf<JSONObject?>(null) }
     var drawerOpen by remember { mutableStateOf(false) }
@@ -5822,6 +6090,10 @@ fun ZYMusicApp() {
     var flowTone by remember { mutableStateOf(prefs.getString("flow_tone", "dark") ?: "dark") }
     var capsuleTint by remember { mutableStateOf(prefs.getBoolean("capsule_tint", false)) }
     var floatingBottomBar by remember { mutableStateOf(prefs.getBoolean("floating_bottom_bar", false)) }
+    var liquidStrength by remember { mutableIntStateOf(prefs.getInt("liquid_strength", 2).coerceIn(0, 3)) }
+    var transitionMode by remember { mutableIntStateOf(
+        if (prefs.contains("transition_mode")) prefs.getInt("transition_mode", 0).coerceIn(0, 2)
+        else if (prefs.getInt("fade_duration_sec", 0) > 0) 2 else 0) }
     var statusLyricsEnabled by remember { mutableStateOf(prefs.getBoolean("status_lyrics_enabled", false)) }
     var statusLyricsColor by remember { mutableIntStateOf(prefs.getInt("status_lyrics_color", android.graphics.Color.WHITE)) }
     var statusLyricsX by remember { mutableFloatStateOf(prefs.getFloat("status_lyrics_x", 70f)) }
@@ -6252,6 +6524,7 @@ fun ZYMusicApp() {
         engine.eqMode = eqMode
         engine.dspEqGains = dspGains
         engine.fadeSec = fadeSec
+        engine.transitionMode = transitionMode
         engine.dspExtras = eqExtras
         engine.updateEqMode(eqMode)
         engine.onNeedUrl = { songId -> Netease.fetchSongUrl(songId, cookie.ifBlank { null }, if (engine.dataSaver && !engine.manualQualityOverride && isMobileDataNetwork(context)) "standard" else quality) }
@@ -6843,6 +7116,7 @@ fun ZYMusicApp() {
                 playing = engine.playing,
                 backdropLayer = floatingBackdropLayer,
                 backdropTopPx = floatingBackdropTopPx.floatValue,
+                liquidStrength = liquidStrength,
                 onSelect = {
                     tab = it
                     if (!playerInStack) routeStack.clear()
@@ -7415,6 +7689,18 @@ fun ZYMusicApp() {
                                 floatingBottomBar = value
                                 prefs.edit().putBoolean("floating_bottom_bar", value).apply()
                             },
+                            liquidStrength = liquidStrength,
+                            onLiquidStrengthChange = { value ->
+                                liquidStrength = value
+                                prefs.edit().putInt("liquid_strength", value).apply()
+                            },
+                            transitionMode = transitionMode,
+                            onTransitionModeChange = { value ->
+                                transitionMode = value
+                                prefs.edit().putInt("transition_mode", value).apply()
+                                engine.transitionMode = value
+                            },
+                            zyPro = zyPro,
                             statusLyricsEnabled = statusLyricsEnabled,
                             statusLyricsColor = statusLyricsColor,
                             statusLyricsX = statusLyricsX,
@@ -8022,6 +8308,7 @@ fun FloatingBottomNav(
     playing: Boolean,
     backdropLayer: androidx.compose.ui.graphics.layer.GraphicsLayer,
     backdropTopPx: Float = 0f,
+    liquidStrength: Int = 2,
     onSelect: (Int) -> Unit,
     onVinylClick: () -> Unit,
     onCoverExpandDrag: (Float) -> Unit = {},
@@ -8033,17 +8320,68 @@ fun FloatingBottomNav(
     val unselectedColor = if (IsDarkTheme) Color(0xFFB9C0D4) else Color(0xFF8A8A8A)
     var barOffset by remember { mutableStateOf(Offset.Zero) }
     val blurInset = 28.dp
-    val blurInsetPx = with(androidx.compose.ui.platform.LocalDensity.current) { blurInset.toPx() }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val blurInsetPx = with(density) { blurInset.toPx() }
+    val strength = liquidStrength.coerceIn(0, 3)
+    val tintAlpha = when (strength) { 0 -> 0.55f; 1 -> 0.30f; 2 -> 0.18f; else -> 0.10f }
+    val blurRadius = when (strength) { 0 -> 24.dp; 1 -> 18.dp; 2 -> 14.dp; else -> 10.dp }
+    val refractionPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 6.dp; 2 -> 11.dp; else -> 17.dp }.toPx() }
+    val chromaPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 1.dp; 2 -> 2.dp; else -> 3.5.dp }.toPx() }
+    var dragging by remember { mutableStateOf(false) }
+    val lensAnim = remember { Animatable(-1f) }
+    val scope = rememberCoroutineScope()
+    val liquidShader = remember {
+        if (Build.VERSION.SDK_INT >= 33) android.graphics.RuntimeShader(LIQUID_GLASS_AGSL) else null
+    }
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth().height(56.dp)
             .onGloballyPositioned { barOffset = it.positionInRoot() }
             .clip(shape)
     ) {
+        val barWidthPx = with(density) { maxWidth.toPx() }
+        val barHeightPx = with(density) { 56.dp.toPx() }
+        val vinylPx = if (hasSong) with(density) { 48.dp.toPx() } else 0f
+        val padPx = with(density) { 6.dp.toPx() }
+        val slotPx = ((barWidthPx - padPx * 2 - vinylPx) / 4f).coerceAtLeast(1f)
+        fun slotCenter(index: Int): Float {
+            val base = padPx + slotPx * (index + 0.5f)
+            return if (index >= 2) base + vinylPx else base
+        }
+        val lensTarget = slotCenter(tab.coerceIn(0, 3))
+        LaunchedEffect(tab, barWidthPx, hasSong) {
+            if (!dragging) {
+                if (lensAnim.value < 0f) lensAnim.snapTo(lensTarget)
+                else lensAnim.animateTo(
+                    lensTarget,
+                    spring(dampingRatio = 0.72f, stiffness = 380f)
+                )
+            }
+        }
+        val lensX = if (lensAnim.value < 0f) lensTarget else lensAnim.value
+        val lensScale by animateFloatAsState(
+            if (dragging) 1.14f else 1f,
+            spring(dampingRatio = 0.6f, stiffness = 420f), label = "liquid-lens-scale"
+        )
+        val glassModifier = if (Build.VERSION.SDK_INT >= 33 && strength > 0 && liquidShader != null) {
+            Modifier.graphicsLayer {
+                val shader = liquidShader
+                shader.setFloatUniform("size", barWidthPx, barHeightPx)
+                shader.setFloatUniform("lens", lensX + blurInsetPx, barHeightPx / 2f + blurInsetPx)
+                shader.setFloatUniform("lensHalf", slotPx * 0.46f * lensScale, barHeightPx * 0.40f * lensScale)
+                shader.setFloatUniform("amount", refractionPx * if (dragging) 1.6f else 1f)
+                shader.setFloatUniform("chroma", chromaPx * if (dragging) 1.6f else 1f)
+                shader.setFloatUniform("highlight", when (strength) { 1 -> 0.10f; 2 -> 0.16f; else -> 0.24f })
+                renderEffect = android.graphics.RenderEffect
+                    .createRuntimeShaderEffect(shader, "content")
+                    .asComposeRenderEffect()
+            }
+        } else Modifier
         if (Build.VERSION.SDK_INT >= 31) {
             Canvas(
                 modifier = Modifier.offset(x = -blurInset, y = -blurInset)
                     .requiredSize(maxWidth + blurInset * 2, 56.dp + blurInset * 2)
-                    .blur(24.dp)
+                    .blur(blurRadius)
+                    .then(glassModifier)
             ) {
                 drawContext.canvas.save()
                 drawContext.canvas.translate(-(barOffset.x - blurInsetPx), -(barOffset.y - blurInsetPx - backdropTopPx))
@@ -8051,14 +8389,14 @@ fun FloatingBottomNav(
                 drawContext.canvas.restore()
             }
             Box(modifier = Modifier.fillMaxSize().background(
-                (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.55f)
+                (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha)
             ))
         } else {
             val frostSample = rememberGraphicsLayer()
             val frostHorizontal = rememberGraphicsLayer()
             val frostVertical = rememberGraphicsLayer()
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val step = (density * 5f).coerceAtLeast(4f)
+                val step = (density.density * 5f).coerceAtLeast(4f)
                 val w = kotlin.math.ceil(size.width / step).toInt().coerceAtLeast(1)
                 val h = kotlin.math.ceil(size.height / step).toInt().coerceAtLeast(1)
                 for (layer in listOf(frostSample, frostHorizontal)) {
@@ -8086,11 +8424,63 @@ fun FloatingBottomNav(
             }
             Box(modifier = Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.62f),
-                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.72f),
-                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.80f)
+                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha + 0.07f),
+                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha + 0.14f),
+                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha + 0.20f)
                 )
             ))
+        }
+        if (strength > 0) {
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = if (IsDarkTheme) 0.14f else 0.30f),
+                            0.35f to Color.White.copy(alpha = 0.02f),
+                            1f to Color.White.copy(alpha = if (IsDarkTheme) 0.05f else 0.10f)
+                        )
+                    )
+                    .border(
+                        1.dp,
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (IsDarkTheme) 0.35f else 0.65f),
+                                Color.White.copy(alpha = 0.08f),
+                                Color.White.copy(alpha = if (IsDarkTheme) 0.18f else 0.35f)
+                            )
+                        ),
+                        shape
+                    )
+            )
+            val lensWidthDp = with(density) { (slotPx * 0.92f).toDp() }
+            Box(
+                modifier = Modifier
+                    .offset(x = with(density) { (lensX - slotPx * 0.46f).toDp() }, y = 6.dp)
+                    .size(lensWidthDp, 44.dp)
+                    .graphicsLayer {
+                        scaleX = lensScale
+                        scaleY = lensScale
+                    }
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (IsDarkTheme) 0.16f else 0.34f),
+                                Color.White.copy(alpha = if (IsDarkTheme) 0.05f else 0.10f)
+                            )
+                        )
+                    )
+                    .border(
+                        1.dp,
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (IsDarkTheme) 0.45f else 0.80f),
+                                Color.White.copy(alpha = 0.10f)
+                            )
+                        ),
+                        RoundedCornerShape(22.dp)
+                    )
+            )
         }
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
@@ -8104,19 +8494,67 @@ fun FloatingBottomNav(
                 Triple(Icons.Outlined.Folder, Icons.Outlined.Folder, 2),
                 Triple(Icons.Outlined.Person, Icons.Outlined.Person, 3)
             )
-            leftItems.forEach { (outlineIcon, filledIcon, index) ->
+            @Composable
+            fun TabItem(outlineIcon: androidx.compose.ui.graphics.vector.ImageVector,
+                        filledIcon: androidx.compose.ui.graphics.vector.ImageVector,
+                        index: Int) {
+                val center = slotCenter(index)
+                val proximity = (1f - kotlin.math.abs(lensX - center) / slotPx).coerceIn(0f, 1f)
+                val iconScale = 1f + proximity * if (dragging) 0.22f else 0.08f
                 Box(
-                    modifier = Modifier.weight(1f).fillMaxSize().clickable { onSelect(index) },
+                    modifier = Modifier.weight(1f).fillMaxSize()
+                        .clickable { onSelect(index) }
+                        .pointerInput(index, barWidthPx, hasSong, strength) {
+                            if (strength <= 0) return@pointerInput
+                            var dragX = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { offset ->
+                                    dragging = true
+                                    dragX = center - slotPx / 2f + offset.x
+                                    scope.launch { lensAnim.snapTo(dragX.coerceIn(slotCenter(0), slotCenter(3))) }
+                                },
+                                onDragEnd = {
+                                    dragging = false
+                                    val nearest = (0..3).minByOrNull { kotlin.math.abs(slotCenter(it) - lensAnim.value) } ?: tab
+                                    onSelect(nearest)
+                                    scope.launch {
+                                        lensAnim.animateTo(
+                                            slotCenter(nearest),
+                                            spring(dampingRatio = 0.66f, stiffness = 360f)
+                                        )
+                                    }
+                                },
+                                onDragCancel = {
+                                    dragging = false
+                                    scope.launch {
+                                        lensAnim.animateTo(
+                                            slotCenter(tab),
+                                            spring(dampingRatio = 0.72f, stiffness = 380f)
+                                        )
+                                    }
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragX += dragAmount
+                                    val clamped = dragX.coerceIn(slotCenter(0), slotCenter(3))
+                                    scope.launch { lensAnim.snapTo(clamped) }
+                                }
+                            )
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        if (tab == index) filledIcon else outlineIcon,
+                        if (tab == index || proximity > 0.6f) filledIcon else outlineIcon,
                         contentDescription = null,
-                        tint = if (tab == index) selectedColor else unselectedColor,
-                        modifier = Modifier.size(24.dp)
+                        tint = if (proximity > 0.35f) selectedColor else unselectedColor,
+                        modifier = Modifier.size(24.dp).graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
                     )
                 }
             }
+            leftItems.forEach { (outlineIcon, filledIcon, index) -> TabItem(outlineIcon, filledIcon, index) }
             if (hasSong) {
                 val transition = rememberInfiniteTransition(label = "vinyl-rotation")
                 val rotation by transition.animateFloat(
@@ -8159,22 +8597,39 @@ fun FloatingBottomNav(
                     )
                 }
             }
-            rightItems.forEach { (outlineIcon, filledIcon, index) ->
-                Box(
-                    modifier = Modifier.weight(1f).fillMaxSize().clickable { onSelect(index) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (tab == index) filledIcon else outlineIcon,
-                        contentDescription = null,
-                        tint = if (tab == index) selectedColor else unselectedColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
+            rightItems.forEach { (outlineIcon, filledIcon, index) -> TabItem(outlineIcon, filledIcon, index) }
         }
     }
 }
+
+private const val LIQUID_GLASS_AGSL = """
+uniform shader content;
+uniform float2 size;
+uniform float2 lens;
+uniform float2 lensHalf;
+uniform float amount;
+uniform float chroma;
+uniform float highlight;
+half4 main(float2 coord) {
+    float2 d = coord - lens;
+    float2 q = abs(d) - lensHalf;
+    float sdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+    float edge = smoothstep(26.0, -6.0, sdf);
+    float2 dir = d / max(length(d), 1.0);
+    float bend = edge * edge * amount;
+    float2 sampleCoord = coord - dir * bend;
+    half4 col;
+    col.r = content.eval(sampleCoord + dir * chroma * edge).r;
+    col.g = content.eval(sampleCoord).g;
+    col.b = content.eval(sampleCoord - dir * chroma * edge).b;
+    col.a = content.eval(sampleCoord).a;
+    float ring = smoothstep(3.0, 0.0, abs(sdf)) * highlight;
+    float topLight = smoothstep(0.0, -lensHalf.y, d.y) * edge * highlight * 0.6;
+    col.rgb += ring + topLight;
+    return col;
+}
+"""
+
 
 fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left", mainMode: String = "original"): LyricSong {
     val creditPattern = Regex("^\\s*(作词|作曲|编曲|制作人|制作|混音|母带|录音|和声编写|词曲|词|曲|Producer|Composer|Lyricist|Arranger)\\s*[:：].*")
@@ -13121,7 +13576,7 @@ fun MineScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Text("ZYMusic v1.1.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("ZYMusic v1.2.0", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -16304,6 +16759,11 @@ fun SettingsScreen(
     onCapsuleTintChange: (Boolean) -> Unit = {},
     floatingBottomBar: Boolean = false,
     onFloatingBottomBarChange: (Boolean) -> Unit = {},
+    liquidStrength: Int = 2,
+    onLiquidStrengthChange: (Int) -> Unit = {},
+    transitionMode: Int = 0,
+    onTransitionModeChange: (Int) -> Unit = {},
+    zyPro: Boolean = false,
     statusLyricsEnabled: Boolean = false,
     statusLyricsColor: Int = android.graphics.Color.WHITE,
     statusLyricsX: Float = 70f,
@@ -16485,7 +16945,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                         Column {
-                            SettingsEntryRow(Icons.Outlined.Info, "关于 ZYMusic", "1.1.0") { settingsPage = "about" }
+                            SettingsEntryRow(Icons.Outlined.Info, "关于 ZYMusic", "1.2.0") { settingsPage = "about" }
                             if (debugUnlocked) {
                                 SettingsEntryRow(Icons.Outlined.Extension, "DebugGing", "调试") { settingsPage = "debug" }
                             }
@@ -16901,7 +17361,10 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(16.dp))
                 Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                    SettingsSwitchLine("悬浮底部栏", floatingBottomBar) { onFloatingBottomBarChange(it) }
+                    Column {
+                        SettingsSwitchLine("悬浮底部栏", floatingBottomBar) { onFloatingBottomBarChange(it) }
+                        if (floatingBottomBar) LiquidStrengthRow(liquidStrength, onLiquidStrengthChange)
+                    }
                 }
                 }
                 if (page == "quality") {
@@ -17119,6 +17582,9 @@ fun SettingsScreen(
                         dataSaver = dataSaver,
                         fadeSec = fadeSec,
                         onFadeChange = onFadeChange,
+                        transitionMode = transitionMode,
+                        onTransitionModeChange = onTransitionModeChange,
+                        zyPro = zyPro,
                         dynamicCoverEnabled = dynamicCoverEnabled,
                         onDynamicCoverChange = onDynamicCoverChange,
                         onChange = onPlaybackSettingChange,
@@ -17131,6 +17597,8 @@ fun SettingsScreen(
                         onThemeModeChange = onThemeModeChange,
                         floatingBottomBar = floatingBottomBar,
                         onFloatingBottomBarChange = onFloatingBottomBarChange,
+                        liquidStrength = liquidStrength,
+                        onLiquidStrengthChange = onLiquidStrengthChange,
                         themeColorName = themeColorName,
                         monetEnabled = monetEnabled,
                         onMonetChange = onMonetChange,
@@ -18676,6 +19144,41 @@ private fun SettingsSwitchLine(title: String, checked: Boolean, onCheckedChange:
 }
 
 @Composable
+private fun LiquidStrengthRow(strength: Int, onChange: (Int) -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val labels = listOf("关闭", "弱", "中", "强")
+    Box {
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { menuOpen = true }
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("底部栏液态玻璃", color = Ink, fontSize = 15.sp)
+                Text("仅悬浮底部栏生效，拖动指示器折射背景", color = Muted, fontSize = 12.sp)
+            }
+            Text(labels[strength.coerceIn(0, 3)], color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.width(4.dp))
+            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+        }
+        Box(modifier = Modifier.align(Alignment.TopEnd)) {
+            ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                labels.forEachIndexed { value, label ->
+                    ZyDropdownMenuItem(
+                        text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Outlined.WaterDrop, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
+                        trailingIcon = if (strength == value) {
+                            { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                        onClick = { menuOpen = false; onChange(value) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PlaybackSettingsContent(
     resumeAfterInterrupt: Boolean,
     keepAlive: Boolean,
@@ -18686,6 +19189,9 @@ private fun PlaybackSettingsContent(
     dataSaver: Boolean = false,
     fadeSec: Int = 0,
     onFadeChange: (Int) -> Unit = {},
+    transitionMode: Int = 0,
+    onTransitionModeChange: (Int) -> Unit = {},
+    zyPro: Boolean = false,
     dynamicCoverEnabled: Boolean = false,
     onDynamicCoverChange: (Boolean) -> Unit = {},
     onChange: (String, Boolean) -> Unit,
@@ -18771,6 +19277,43 @@ private fun PlaybackSettingsContent(
                 keepScreenPrefs.edit().putBoolean("player_keep_screen_on", value).apply()
             }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
+            var transitionMenuOpen by remember { mutableStateOf(false) }
+            val transitionLabels = listOf("关闭", if (zyPro) "智能过渡" else "智能过渡 · Pro", "淡入淡出")
+            Box {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { transitionMenuOpen = true }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("歌曲衔接", color = Ink, fontSize = 15.sp)
+                        Text("智能过渡为 Pro 专属，分析两首歌能量自动衔接，投屏与网页源自动降级", color = Muted, fontSize = 12.sp)
+                    }
+                    Text(transitionLabels[transitionMode.coerceIn(0, 2)], color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+                }
+                Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                    ZyDropdownMenu(expanded = transitionMenuOpen, onDismissRequest = { transitionMenuOpen = false }) {
+                        transitionLabels.forEachIndexed { value, label ->
+                            ZyDropdownMenuItem(
+                                text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
+                                trailingIcon = if (transitionMode == value) {
+                                    { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                onClick = {
+                                    transitionMenuOpen = false
+                                    if (value == 1 && !zyPro) onToast("智能过渡是 Pro 权益，开通 Pro 后可用")
+                                    else onTransitionModeChange(value)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            if (transitionMode == 2) {
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
             var fadeMenuOpen by remember { mutableStateOf(false) }
             Box {
                 Row(
@@ -18799,6 +19342,7 @@ private fun PlaybackSettingsContent(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -18955,6 +19499,8 @@ private fun BeautySettingsContent(
     onThemeModeChange: (String) -> Unit = {},
     floatingBottomBar: Boolean = false,
     onFloatingBottomBarChange: (Boolean) -> Unit = {},
+    liquidStrength: Int = 2,
+    onLiquidStrengthChange: (Int) -> Unit = {},
     themeColorName: String,
     monetEnabled: Boolean = false,
     onMonetChange: (Boolean) -> Unit = {},
@@ -19118,6 +19664,7 @@ private fun BeautySettingsContent(
                 }
             }
             SettingsSwitchLine("悬浮底部栏", floatingBottomBar) { onFloatingBottomBarChange(it) }
+            if (floatingBottomBar) LiquidStrengthRow(liquidStrength, onLiquidStrengthChange)
             SettingsSwitchLine("播放界面背景流光", flowBackground) { onFlowBackgroundChange(it) }
             var ipodWheelSound by remember { mutableStateOf(prefs.getBoolean("ipod_wheel_sound", false)) }
             SettingsSwitchLine("iPod 转盘音效", ipodWheelSound) {
@@ -19642,7 +20189,7 @@ private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: (
             aboutInfoContext.packageManager.getPackageInfo(aboutInfoContext.packageName, 0)
         }.getOrNull()
     }
-    val versionName = packageInfo?.versionName ?: "1.1.0"
+    val versionName = packageInfo?.versionName ?: "1.2.0"
     val versionCode = packageInfo?.let {
         if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else @Suppress("DEPRECATION") it.versionCode.toLong()
     } ?: 0L
@@ -19703,7 +20250,6 @@ private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: (
     Spacer(Modifier.height(22.dp))
     val aboutContext = LocalContext.current
     listOf(
-        Triple(Icons.Outlined.Code, "GitHub", "https://github.com/Xiao-youyu/ZYMusic"),
         Triple(Icons.Outlined.Language, "官网", "https://zymusic.cv")
     ).forEachIndexed { index, (icon, title, url) ->
         if (index > 0) Spacer(Modifier.height(12.dp))
@@ -19800,6 +20346,7 @@ private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: (
                             Triple("Bili_Play_Android", "未声明", "https://github.com/soda-rx/Bili_Play_Android"),
                             Triple("otter-music", "未声明", "https://github.com/DJChanahCJD/otter-music"),
                             Triple("yieyu-music-app", "未声明", "https://github.com/Yieyuqwqs/yieyu-music-app"),
+                            Triple("CurrentMusicX", "GPL-3.0", "https://github.com/bileizhen/CurrentMusicX"),
                             Triple("暮光音乐", "", "")
                         ).forEach { (name, license, url) ->
                             Row(
