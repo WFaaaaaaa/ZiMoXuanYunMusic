@@ -2,6 +2,10 @@ package com.youyun.zymusic
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -42,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -100,7 +106,12 @@ fun MusicMvPlayerDialog(
         }
         if (playUrl.isBlank() || playUrl.equals("null", true) ||
             !(playUrl.startsWith("http://") || playUrl.startsWith("https://"))) {
-            error = if (mv == null) "这首歌没有找到 MV" else "MV 拿不到播放地址，可能需要登录会员或受版权限制"
+            error = when {
+                mv == null -> "这首歌没有找到 MV"
+                mv.blockReason.isNotBlank() -> mv.blockReason
+                mv.source == "qq" -> "QQ 音乐 MV 拿不到播放地址：可能未登录、登录已过期，或该 MV 需要会员/受地区版权限制，请重新登录 QQ 音乐后再试"
+                else -> "MV 拿不到播放地址，可能需要登录会员或受版权限制"
+            }
             loading = false
         } else {
             url = playUrl
@@ -126,7 +137,7 @@ fun MusicMvPlayerDialog(
             }
             override fun onPlayerError(e: PlaybackException) {
                 loading = false
-                error = "MV 播放失败，请稍后重试"
+                error = "MV 播放失败（${e.errorCodeName}），请关闭后重试"
             }
         })
         exo.setMediaItem(MediaItem.fromUri(url))
@@ -152,8 +163,27 @@ fun MusicMvPlayerDialog(
 
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = true)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            decorFitsSystemWindows = false
+        )
     ) {
+        val dialogView = LocalView.current
+        DisposableEffect(dialogView) {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            window?.setBackgroundDrawable(ColorDrawable(AndroidColor.BLACK))
+            window?.setDimAmount(0f)
+            window?.addFlags(
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            )
+            window?.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            onDispose { }
+        }
         Box(
             modifier = Modifier.fillMaxSize().background(Color.Black)
                 .clickable { controlsVisible = !controlsVisible }

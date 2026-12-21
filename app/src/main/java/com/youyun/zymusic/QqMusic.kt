@@ -1368,7 +1368,8 @@ object QqMusic {
                     .ifBlank { item.optString("cover") }.ifBlank { item.optString("mv_pic_url") }
                     .replace("http://", "https://"),
                 durationMs = if (duration > 10000) duration else duration * 1000,
-                playCount = item.optLong("play_count", item.optLong("playcnt", item.optLong("play_num")))
+                playCount = item.optLong("play_count", item.optLong("playcnt", item.optLong("play_num"))),
+                blockReason = stripTags(item.optString("msg"))
             )
         }
         val mobile = runCatching {
@@ -1415,47 +1416,116 @@ object QqMusic {
             .ifBlank { item.optString("mv_vid") }
     }
 
+    fun mvBlockReason(vid: String, cookie: String?): String {
+        if (vid.isBlank()) return ""
+        val root = runCatching {
+            musicuAuth(
+                cookie, "video.VideoDataServer", "get_video_info_batch",
+                JSONObject().put("vidlist", JSONArray().put(vid))
+                    .put("required", JSONArray().put("vid").put("msg").put("name"))
+            )
+        }.getOrNull() ?: return ""
+        return root.optJSONObject("req")?.optJSONObject("data")
+            ?.optJSONObject(vid)?.optString("msg").orEmpty().trim()
+    }
+
     fun fetchMvUrl(vid: String, cookie: String?): String {
         if (vid.isBlank()) return ""
         val guid = UUID.randomUUID().toString().replace("-", "")
-        for (format in listOf(265, 264)) {
-            val root = runCatching {
-                musicuAuth(
-                    cookie, "music.stream.MvUrlProxy", "GetMvUrls",
-                    JSONObject().put("vids", JSONArray().put(vid))
-                        .put("request_type", 10003).put("guid", guid)
-                        .put("videoformat", 1).put("format", format)
-                        .put("dolby", 1).put("use_new_domain", 1).put("use_ipv6", 1)
+        val uin = normalizedUin(cookie)
+        val key = musicKey(cookie)
+        val values = parseCookie(cookie.orEmpty())
+        val loginType = when {
+            values["tmeLoginType"] in setOf("1", "2") -> values["tmeLoginType"]
+            values["login_type"] in setOf("1", "2") -> values["login_type"]
+            key.startsWith("W_X", ignoreCase = true) || !values["wxuin"].isNullOrBlank() -> "1"
+            else -> "2"
+        }
+        fun fullUrl(raw: String): String {
+            val url = raw.trim()
+            if (!url.startsWith("http://") && !url.startsWith("https://")) return ""
+            val path = url.substringAfter("://").substringAfter('/', "")
+            return if (path.isBlank()) "" else url.replace("http://", "https://")
+        }
+        for (format in listOf(264, 265)) {
+            val comm = JSONObject()
+                .put("cv", 4747474).put("ct", 24).put("format", "json")
+                .put("inCharset", "utf-8").put("outCharset", "utf-8")
+                .put("notice", 0).put("platform", "yqq.json").put("needNewCode", 1)
+                .put("uin", uin).put("guid", guid.uppercase())
+                .put("g_tk", gtk(key)).put("g_tk_new_20200303", gtk(key))
+            if (key.isNotBlank()) {
+                comm.put("authst", key)
+                comm.put("tmeLoginType", loginType)
+            }
+            val payload = JSONObject().put("comm", comm)
+                .put(
+                    "req", JSONObject()
+                        .put("module", "music.stream.MvUrlProxy")
+                        .put("method", "GetMvUrls")
+                        .put(
+                            "param", JSONObject().put("vids", JSONArray().put(vid))
+                                .put("request_type", 10003).put("guid", guid)
+                                .put("videoformat", 1).put("format", format)
+                                .put("dolby", 1).put("use_new_domain", 1).put("use_ipv6", 1)
+                        )
+                ).toString()
+            val headers = mutableMapOf(
+                "Referer" to "https://y.qq.com/", "Origin" to "https://y.qq.com",
+                "Accept" to "application/json, text/plain, */*"
+            )
+            val safe = safeCookie(cookie)
+            if (safe.isNotBlank()) headers["Cookie"] = safe
+            val resp = runCatching {
+                request(
+                    "https://u.y.qq.com/cgi-bin/musicu.fcg", method = "POST", body = payload,
+                    contentType = "application/x-www-form-urlencoded", headers = headers
                 )
             }.getOrNull() ?: continue
+            val root = runCatching { JSONObject(resp.body) }.getOrNull() ?: continue
             val data = root.optJSONObject("req")?.optJSONObject("data")?.optJSONObject(vid) ?: continue
             var best = ""
             var bestScore = -1
+            var bestFileType = -1
+            val tierCodes = mutableListOf<String>()
             for (kind in listOf("mp4", "hls")) {
                 val arr = data.optJSONArray(kind) ?: continue
                 for (i in 0 until arr.length()) {
                     val item = arr.optJSONObject(i) ?: continue
+                    tierCodes.add("$kind${item.optInt("filetype")}:${item.optInt("code")}")
+                    if (item.optInt("code") != 0) continue
                     val urls = mutableListOf<String>()
-                    val urlArr = item.optJSONArray("url")
-                    if (urlArr != null) for (j in 0 until urlArr.length()) {
-                        urlArr.optString(j).takeIf { it.isNotBlank() }?.let { urls.add(it) }
-                    }
-                    item.optString("m3u8").takeIf { it.isNotBlank() }?.let { urls.add(it) }
-                    item.optString("validUrl").takeIf { it.isNotBlank() }?.let { urls.add(it) }
-                    for (key in listOf("freeflow_url", "comm_url")) {
-                        val extra = item.optJSONArray(key)
+                    for (field in listOf("freeflow_url", "comm_url", "url")) {
+                        val extra = item.optJSONArray(field)
                         if (extra != null) for (j in 0 until extra.length()) {
-                            extra.optString(j).takeIf { it.isNotBlank() }?.let { urls.add(it) }
+                            fullUrl(extra.optString(j)).takeIf { it.isNotBlank() }?.let { urls.add(it) }
                         }
-                        item.optString(key).takeIf { it.startsWith("http") }?.let { urls.add(it) }
+                        fullUrl(item.optString(field)).takeIf { it.isNotBlank() }?.let { urls.add(it) }
                     }
-                    val first = urls.firstOrNull() ?: continue
+                    fullUrl(item.optString("validUrl")).takeIf { it.isNotBlank() }?.let { urls.add(it) }
+                    fullUrl(item.optString("m3u8")).takeIf { it.isNotBlank() }?.let { urls.add(it) }
+                    val chosen = urls.lastOrNull { !it.contains("://mv6.") }
+                        ?: urls.lastOrNull() ?: continue
                     val score = item.optInt("filetype", item.optInt("newFileType")) +
                         if (kind == "mp4") 1000 else 0
-                    if (score > bestScore) { bestScore = score; best = first }
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = chosen
+                        bestFileType = item.optInt("filetype")
+                    }
                 }
             }
-            if (best.isNotBlank()) return best.replace("http://", "https://")
+            AppLog.event(
+                AppLog.PLAY, "mv_url", "platform" to "qq", "vid" to vid,
+                "format" to format, "http" to resp.code,
+                "reqCode" to (root.optJSONObject("req")?.optInt("code") ?: -1),
+                "svpFlag" to data.optInt("svp_flag"),
+                "tiers" to tierCodes.joinToString(","),
+                "chosenFileType" to bestFileType,
+                "chosenHost" to best.substringAfter("://").substringBefore('/'),
+                "loggedIn" to (uin != "0" && key.isNotBlank())
+            )
+            if (best.isNotBlank()) return best
         }
         return ""
     }

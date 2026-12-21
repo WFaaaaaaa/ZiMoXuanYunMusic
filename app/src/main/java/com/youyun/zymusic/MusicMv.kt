@@ -7,7 +7,8 @@ data class MusicMv(
     val artist: String,
     val coverUrl: String,
     val durationMs: Long = 0,
-    val playCount: Long = 0
+    val playCount: Long = 0,
+    var blockReason: String = ""
 )
 
 object MusicMvResolver {
@@ -49,7 +50,12 @@ object MusicMvResolver {
 
     fun playUrl(mv: MusicMv, neteaseCookie: String?, qqCookie: String?): String =
         when (mv.source) {
-            "qq" -> QqMusic.fetchMvUrl(mv.id, qqCookie)
+            "qq" -> QqMusic.fetchMvUrl(mv.id, qqCookie).also { url ->
+                if (url.isBlank() && mv.blockReason.isBlank()) {
+                    mv.blockReason = runCatching { QqMusic.mvBlockReason(mv.id, qqCookie) }
+                        .getOrDefault("")
+                }
+            }
             "kugou", "kugou_concept" -> Platforms.kugouMvUrl(mv.id)
             else -> Netease.fetchMvUrl(mv.id.toLongOrNull() ?: 0L, neteaseCookie)
         }

@@ -389,6 +389,7 @@ private var OnPrimary by mutableStateOf(Color(0xFFFFFFFF))
 private var OnChip by mutableStateOf(Color(0xFF1B2340))
 private var OutlineSoft by mutableStateOf(Color(0xFFD7DEEA))
 private var IsDarkTheme by mutableStateOf(false)
+private var LyricBlurEnabled by mutableStateOf(true)
 
 private fun themeColorValue(name: String): Color = when (name) {
     "mint" -> Color(0xFF3FA98A)
@@ -5509,6 +5510,7 @@ private sealed class AppRoute(val key: String) {
     object UserCenter : AppRoute("user-center")
     object Beta : AppRoute("beta")
     object Pro : AppRoute("pro")
+    object Notifications : AppRoute("notifications")
 }
 
 @Composable
@@ -5633,6 +5635,8 @@ fun ZYMusicApp() {
     var zyPro by remember { mutableStateOf(prefs.getBoolean("zy_pro", false)) }
     var zyAnnouncement by remember { mutableStateOf<JSONObject?>(null) }
     var zyUpdate by remember { mutableStateOf<JSONObject?>(null) }
+    var drawerOpen by remember { mutableStateOf(false) }
+    var announcementUnread by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         val vc = runCatching {
             val pi = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -5661,6 +5665,11 @@ fun ZYMusicApp() {
         val mark = latest.optInt("id").toString() + ":" + latest.optString("updated_at")
         if (prefs.getString("zy_ann_seen", "") != mark) zyAnnouncement = latest
     }
+    suspend fun refreshAnnouncementUnread() {
+        val json = runCatching { withContext(Dispatchers.IO) { zyApiJson("announcements&limit=50") } }.getOrNull() ?: return
+        val readIds = loadReadAnnouncementIds(prefs)
+        announcementUnread = parseAnnouncements(json).count { it.id !in readIds }
+    }
     fun saveZyUser(user: JSONObject) {
         zyName = user.optString("name")
         zyAvatar = user.optString("avatar_url")
@@ -5669,7 +5678,11 @@ fun ZYMusicApp() {
         zyPro = user.optBoolean("is_pro") || user.optInt("is_pro") == 1 || user.optString("plan") == "pro"
         prefs.edit().putString("zy_name", zyName).putString("zy_avatar", zyAvatar).putString("zy_email", zyEmail).putString("zy_created", zyCreated).putBoolean("zy_pro", zyPro).apply()
     }
-    LaunchedEffect(Unit) { checkAnnouncement() }
+    LaunchedEffect(Unit) {
+        LyricBlurEnabled = prefs.getBoolean("lyric_blur", true)
+        checkAnnouncement()
+        refreshAnnouncementUnread()
+    }
     LaunchedEffect(ZyAuthDeepLink.nonce) {
         val code = ZyAuthDeepLink.code
         if (code.isBlank()) return@LaunchedEffect
@@ -5912,6 +5925,7 @@ fun ZYMusicApp() {
         if (routeStack.isNotEmpty()) routeStack.removeAt(routeStack.lastIndex)
     }
 
+    BackHandler(enabled = drawerOpen) { drawerOpen = false }
     BackHandler(enabled = routeStack.isNotEmpty()) { popRoute() }
     BackHandler(enabled = routeStack.isEmpty() && tab != 0) { tab = 0 }
 
@@ -6662,6 +6676,7 @@ fun ZYMusicApp() {
         activity?.window?.let { window ->
             WindowInsetsControllerCompat(window, window.decorView).apply {
                 val whiteIcons = topRouteForStatus is AppRoute.Playlist || topRouteForStatus is AppRoute.LocalGroup ||
+                    topRouteForStatus is AppRoute.GuessYouLike ||
                     (topRouteForStatus is AppRoute.Player && flowBackground)
                 isAppearanceLightStatusBars = if (whiteIcons) false else !darkTheme
                 isAppearanceLightNavigationBars = if (whiteIcons) false else !darkTheme
@@ -6716,6 +6731,11 @@ fun ZYMusicApp() {
                             onGuess = { tracks -> push(AppRoute.GuessYouLike(tracks)) },
                             onMoreCharts = { charts -> push(AppRoute.MoreCharts(charts)) },
                             onMorePlaylists = { push(AppRoute.MorePlaylists) },
+                            onOpenDrawer = {
+                                drawerOpen = true
+                                scope.launch { refreshAnnouncementUnread() }
+                            },
+                            announcementUnread = announcementUnread,
                             onToast = { showToast(it) }
                         )
                         1 -> PlaylistsScreen(
@@ -7016,7 +7036,7 @@ fun ZYMusicApp() {
                 modifier = Modifier.fillMaxSize()
                     .background(Paper)
                     .padding(
-                        top = if (route is AppRoute.Playlist || route is AppRoute.LocalGroup) 0.dp else statusBarPadding,
+                        top = if (route is AppRoute.Playlist || route is AppRoute.LocalGroup || route is AppRoute.GuessYouLike) 0.dp else statusBarPadding,
                         bottom = navBarPadding
                     )
               ) {
@@ -7197,6 +7217,11 @@ fun ZYMusicApp() {
                         AppRoute.Downloads -> DownloadManagerScreen(engine = engine, onBack = { popRoute() }, onToast = { showToast(it) })
                         AppRoute.Beta -> BetaScreen(zyToken = zyToken, zyPro = zyPro, onBack = { popRoute() }, onToast = { showToast(it) })
                         AppRoute.Pro -> ProScreen(zyToken = zyToken, zyPro = zyPro, onBack = { popRoute() }, onUserUpdated = { user -> saveZyUser(user) }, onToast = { showToast(it) })
+                        AppRoute.Notifications -> NotificationCenterScreen(
+                            onBack = { popRoute() },
+                            onUnreadChange = { announcementUnread = it },
+                            onToast = { showToast(it) }
+                        )
                         AppRoute.UserCenter -> UserCenterScreen(
                             zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyCreated = zyCreated, zyToken = zyToken, zyPro = zyPro,
                             platformPlaylists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
@@ -7750,6 +7775,28 @@ fun ZYMusicApp() {
             }
         }
 
+        SideDrawer(
+            open = drawerOpen,
+            zyName = zyName,
+            zyAvatar = zyAvatar,
+            zyLoggedIn = zyToken.isNotBlank(),
+            zyPro = zyPro,
+            unreadCount = announcementUnread,
+            onClose = { drawerOpen = false },
+            onNotifications = { drawerOpen = false; push(AppRoute.Notifications) },
+            onUserCenter = {
+                drawerOpen = false
+                if (zyToken.isNotBlank()) push(AppRoute.UserCenter) else tab = 3
+            },
+            onPro = {
+                drawerOpen = false
+                if (zyToken.isNotBlank()) push(AppRoute.Pro) else tab = 3
+            },
+            onRank = { drawerOpen = false; push(AppRoute.Rank) },
+            onSettings = { drawerOpen = false; push(AppRoute.Settings()) },
+            modifier = Modifier.zIndex(25f)
+        )
+
         AnimatedVisibility(
             visible = showSplash,
             enter = fadeIn(tween(300)),
@@ -8169,6 +8216,7 @@ fun LyricKtLyricsView(
     selectedBegins: Set<Long> = emptySet(),
     selectionMode: Boolean = false
 ) {
+    val lyricBlur = LyricBlurEnabled
     val effectiveAlign = lyricAlign
     val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, effectiveAlign, mainMode) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
     Box(Modifier.fillMaxSize()) {
@@ -8188,7 +8236,7 @@ fun LyricKtLyricsView(
                 )
                 setFocusCenter(focusCenterPx)
                 setFontWeight(0)
-                setDistanceBlur(true, 0)
+                setDistanceBlur(lyricBlur, 0)
                 setLightweightMode(false)
                 setStyleTransform(null)
                 showAnnotations(true, true)
@@ -8213,7 +8261,7 @@ fun LyricKtLyricsView(
                 )
             )
             view.setFontWeight(0)
-            view.setDistanceBlur(true, 0)
+            view.setDistanceBlur(lyricBlur, 0)
             view.setLightweightMode(false)
             view.setStyleTransform(null)
             view.showAnnotations(true, true)
@@ -9209,6 +9257,8 @@ fun HomeScreen(
     onGuess: (List<NeteaseTrack>) -> Unit,
     onMoreCharts: (List<NeteasePlaylist>) -> Unit,
     onMorePlaylists: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
+    announcementUnread: Int = 0,
     onToast: (String) -> Unit = {}
 ) {
     val homeContext = LocalContext.current
@@ -9290,8 +9340,26 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 12.dp)
             ) {
-                IconButton(onClick = { onToast("侧边栏预留") }, modifier = Modifier.size(44.dp)) {
-                    SoftMenuIcon()
+                Box {
+                    IconButton(onClick = onOpenDrawer, modifier = Modifier.size(44.dp)) {
+                        SoftMenuIcon()
+                    }
+                    if (announcementUnread > 0) {
+                        Box(
+                            modifier = Modifier.align(Alignment.TopEnd)
+                                .padding(top = 3.dp, end = 1.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFE5484D))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (announcementUnread > 99) "99+" else announcementUnread.toString(),
+                                color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.width(4.dp))
                 Row(
@@ -13268,6 +13336,470 @@ fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (St
 }
 
 
+private data class AnnouncementItem(
+    val id: Int,
+    val title: String,
+    val content: String,
+    val createdAt: String
+)
+
+private fun parseAnnouncements(json: JSONObject): List<AnnouncementItem> {
+    val arr = json.optJSONArray("announcements")
+    val items = mutableListOf<AnnouncementItem>()
+    if (arr != null) {
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            items.add(
+                AnnouncementItem(
+                    id = obj.optInt("id"),
+                    title = obj.optString("title").ifBlank { "公告" },
+                    content = obj.optString("content"),
+                    createdAt = obj.optString("created_at")
+                )
+            )
+        }
+    }
+    if (items.isEmpty()) {
+        json.optJSONObject("latest")?.let { obj ->
+            items.add(
+                AnnouncementItem(
+                    id = obj.optInt("id"),
+                    title = obj.optString("title").ifBlank { "公告" },
+                    content = obj.optString("content"),
+                    createdAt = obj.optString("created_at")
+                )
+            )
+        }
+    }
+    return items
+}
+
+private fun loadReadAnnouncementIds(prefs: android.content.SharedPreferences): Set<Int> =
+    runCatching {
+        val arr = JSONArray(prefs.getString("zy_ann_read_ids", "") ?: "")
+        buildSet { for (i in 0 until arr.length()) add(arr.optInt(i)) }
+    }.getOrDefault(emptySet())
+
+private fun saveReadAnnouncementIds(prefs: android.content.SharedPreferences, ids: Set<Int>) {
+    val arr = JSONArray()
+    ids.forEach { arr.put(it) }
+    prefs.edit().putString("zy_ann_read_ids", arr.toString()).apply()
+}
+
+private fun formatAnnouncementTime(raw: String): String =
+    raw.take(16).replace("T", " ")
+
+@Composable
+private fun UnreadBadge(count: Int) {
+    if (count <= 0) return
+    Box(
+        modifier = Modifier.clip(CircleShape)
+            .background(Color(0xFFE5484D))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            if (count > 99) "99+" else count.toString(),
+            color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun DrawerMenuRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    badge: Int = 0,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = title, tint = VinylOrange, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        UnreadBadge(badge)
+        if (badge > 0) Spacer(Modifier.width(6.dp))
+        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun SideDrawer(
+    open: Boolean,
+    zyName: String,
+    zyAvatar: String,
+    zyLoggedIn: Boolean,
+    zyPro: Boolean,
+    unreadCount: Int,
+    onClose: () -> Unit,
+    onNotifications: () -> Unit,
+    onUserCenter: () -> Unit,
+    onPro: () -> Unit,
+    onRank: () -> Unit,
+    onSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = open,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(200)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.38f))
+                    .clickable { onClose() }
+            )
+        }
+        AnimatedVisibility(
+            visible = open,
+            enter = slideInHorizontally(animationSpec = tween(300)) { -it } + fadeIn(tween(220)),
+            exit = slideOutHorizontally(animationSpec = tween(260)) { -it } + fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight()
+        ) {
+            Column(
+                modifier = Modifier.fillMaxHeight()
+                    .width(300.dp)
+                    .clip(RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp))
+                    .background(Paper)
+                    .clickable { }
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 18.dp)
+            ) {
+                Surface(
+                    color = ChipBg, shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth().clickable { onUserCenter() }
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (zyLoggedIn && zyAvatar.isNotBlank()) {
+                                CoverImage(zyAvatar, Modifier.size(56.dp).clip(CircleShape), noCache = true)
+                            } else {
+                                Box(
+                                    modifier = Modifier.size(56.dp).clip(CircleShape).background(VinylOrange),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                                }
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    if (zyLoggedIn) zyName.ifBlank { "ZYMusic" } else "未登录",
+                                    color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    when {
+                                        zyPro -> "Pro 已开通"
+                                        zyLoggedIn -> "普通用户"
+                                        else -> "登录后同步歌单与权益"
+                                    },
+                                    color = Muted, fontSize = 12.5.sp, maxLines = 1
+                                )
+                            }
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Surface(
+                            color = if (zyPro) Color(0xFFC9A24B) else Color.White.copy(alpha = if (IsDarkTheme) 0.10f else 0.65f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Star, contentDescription = null,
+                                    tint = if (zyPro) Color.White else Muted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    if (zyPro) "PRO" else "免费版",
+                                    color = if (zyPro) Color.White else Muted,
+                                    fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                DrawerMenuRow(
+                    icon = Icons.Filled.Notifications,
+                    title = "通知中心",
+                    subtitle = if (unreadCount > 0) unreadCount.toString() + " 条未读公告" else "公告与版本更新",
+                    badge = unreadCount,
+                    onClick = onNotifications
+                )
+                DrawerMenuRow(
+                    icon = Icons.Filled.Person,
+                    title = "个人中心",
+                    subtitle = if (zyLoggedIn) "资料、同步与账号" else "登录 ZYMusic 账号",
+                    onClick = onUserCenter
+                )
+                DrawerMenuRow(
+                    icon = Icons.Filled.Star,
+                    title = "Pro权益",
+                    subtitle = if (zyPro) "Pro 已开通，查看权益" else "激活、试用与赠送好友",
+                    onClick = onPro
+                )
+                DrawerMenuRow(
+                    icon = Icons.Filled.EmojiEvents,
+                    title = "听歌排行",
+                    subtitle = "看看大家都在听什么",
+                    onClick = onRank
+                )
+                DrawerMenuRow(
+                    icon = Icons.Filled.Settings,
+                    title = "设置",
+                    subtitle = "播放、音质、主题与账号",
+                    onClick = onSettings
+                )
+                Spacer(Modifier.weight(1f))
+                Text("ZYMusic", color = Muted, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationCenterScreen(
+    onBack: () -> Unit,
+    onUnreadChange: (Int) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    val scope = rememberCoroutineScope()
+    var announcements by remember { mutableStateOf<List<AnnouncementItem>>(emptyList()) }
+    var readIds by remember { mutableStateOf(loadReadAnnouncementIds(prefs)) }
+    var loading by remember { mutableStateOf(true) }
+    var refreshing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var selected by remember { mutableStateOf<AnnouncementItem?>(null) }
+    val unreadCount = announcements.count { it.id !in readIds }
+
+    fun load(isRefresh: Boolean) {
+        if (loading && isRefresh) return
+        if (refreshing) return
+        if (isRefresh) refreshing = true else loading = true
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { zyApiJson("announcements&limit=50") } }
+                .onSuccess { json ->
+                    announcements = parseAnnouncements(json)
+                    error = null
+                    onUnreadChange(announcements.count { it.id !in readIds })
+                }
+                .onFailure {
+                    val msg = it.message ?: "通知加载失败"
+                    if (announcements.isEmpty()) error = msg else onToast("刷新失败：" + msg)
+                }
+            loading = false
+            refreshing = false
+        }
+    }
+
+    fun markRead(item: AnnouncementItem) {
+        if (item.id in readIds) return
+        val next = readIds + item.id
+        readIds = next
+        saveReadAnnouncementIds(prefs, next)
+        onUnreadChange(announcements.count { it.id !in next })
+    }
+
+    fun markAllRead() {
+        val next = readIds + announcements.map { it.id }
+        readIds = next
+        saveReadAnnouncementIds(prefs, next)
+        onUnreadChange(0)
+    }
+
+    LaunchedEffect(Unit) { load(false) }
+
+    Column(
+        modifier = Modifier.fillMaxSize().background(Paper).padding(horizontal = 20.dp)
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("通知中心", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Text(
+                    if (unreadCount > 0) unreadCount.toString() + " 条未读" else "公告与版本更新都在这里",
+                    color = Muted, fontSize = 12.5.sp
+                )
+            }
+            if (unreadCount > 0) {
+                Text(
+                    "全部已读", color = VinylOrange, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                        .clickable { markAllRead() }
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                )
+            }
+            IconButton(onClick = { load(true) }, enabled = !refreshing) {
+                Icon(
+                    Icons.Filled.Refresh, contentDescription = "刷新",
+                    tint = if (refreshing) Muted.copy(alpha = 0.4f) else Muted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        when {
+            loading && announcements.isEmpty() -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    CircularProgressIndicator(color = VinylOrange)
+                    Spacer(Modifier.height(14.dp))
+                    Text("正在加载通知…", color = Muted, fontSize = 13.sp)
+                }
+            }
+            error != null && announcements.isEmpty() -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Filled.Notifications, contentDescription = null, tint = Muted, modifier = Modifier.size(40.dp))
+                    Spacer(Modifier.height(14.dp))
+                    Text("通知加载失败", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(error.orEmpty(), color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(18.dp))
+                    Surface(
+                        color = VinylOrange, shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.clickable { load(true) }
+                    ) {
+                        Text(
+                            "重新加载", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 11.dp)
+                        )
+                    }
+                }
+            }
+            announcements.isEmpty() -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Filled.Notifications, contentDescription = null, tint = Muted, modifier = Modifier.size(40.dp))
+                    Spacer(Modifier.height(14.dp))
+                    Text("暂无通知", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("有新公告时会出现在这里", color = Muted, fontSize = 13.sp)
+                }
+            }
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 110.dp)
+                ) {
+                    itemsIndexed(announcements, key = { index, item -> index.toString() + "-" + item.id }) { _, item ->
+                        val unread = item.id !in readIds
+                        Surface(
+                            color = CardBg, shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.fillMaxWidth()
+                                .border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
+                                .clickable {
+                                    markRead(item)
+                                    selected = item
+                                }
+                        ) {
+                            Row(modifier = Modifier.padding(18.dp)) {
+                                Box(
+                                    modifier = Modifier.padding(top = 7.dp).size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (unread) Color(0xFFE5484D) else Color.Transparent)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        item.title, color = Ink, fontSize = 16.sp,
+                                        fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (item.content.isNotBlank()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            item.content, color = Muted, fontSize = 13.sp, lineHeight = 19.sp,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            formatAnnouncementTime(item.createdAt),
+                                            color = Muted, fontSize = 12.sp,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            if (unread) "未读" else "已读",
+                                            color = if (unread) Color(0xFFE5484D) else Muted,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    selected?.let { item ->
+        ZyAlertDialog(
+            icon = Icons.Filled.Notifications,
+            title = item.title,
+            confirmText = "知道了",
+            onConfirm = { selected = null },
+            onDismissRequest = { selected = null }
+        ) {
+            Column {
+                if (item.createdAt.isNotBlank()) {
+                    Text(formatAnnouncementTime(item.createdAt), color = Muted, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                }
+                Box(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(item.content.ifBlank { "（无内容）" }, color = Muted, fontSize = 14.sp, lineHeight = 21.sp)
+                }
+            }
+        }
+    }
+}
+
+
 @Composable
 fun ProScreen(
     zyToken: String,
@@ -13282,13 +13814,40 @@ fun ProScreen(
     var loading by remember { mutableStateOf(true) }
     var proInput by remember { mutableStateOf("") }
     var proInfo by remember { mutableStateOf<JSONObject?>(null) }
-    var proShare by remember { mutableStateOf<JSONObject?>(null) }
+    var proGift by remember { mutableStateOf<JSONObject?>(null) }
     fun loadPro() {
         scope.launch {
             runCatching { withContext(Dispatchers.IO) { zyApiJson("user/pro/status", zyToken) } }
-                .onSuccess { proInfo = it.optJSONObject("pro"); proShare = it.optJSONObject("share"); it.optJSONObject("user")?.let { u -> onUserUpdated(u) } }
+                .onSuccess { proInfo = it.optJSONObject("pro"); it.optJSONObject("user")?.let { u -> onUserUpdated(u) } }
                 .onFailure { onToast(it.message ?: "Pro 状态加载失败") }
+            runCatching { withContext(Dispatchers.IO) { zyApiJson("pro_gift_status", zyToken) } }
+                .onSuccess { proGift = it }
             loading = false
+        }
+    }
+    fun createGift() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { zyApiJson("pro_gift_create", zyToken, JSONObject()) } }
+                .onSuccess { json ->
+                    val url = json.optString("url").takeIf { it.startsWith("http") }.orEmpty()
+                    if (url.isBlank()) {
+                        onToast(json.optString("msg").ifBlank { "赠送链接生成失败" })
+                    } else {
+                        proGift = JSONObject(proGift?.toString() ?: "{}")
+                            .put("pending_url", url)
+                        onToast(json.optString("msg").ifBlank { "赠送链接已生成" })
+                        runCatching { withContext(Dispatchers.IO) { zyApiJson("pro_gift_status", zyToken) } }
+                            .onSuccess { status ->
+                                proGift = if (status.optString("pending_url").startsWith("http") ||
+                                    status.opt("gifted_to") != null && status.opt("gifted_to") != JSONObject.NULL
+                                ) status else JSONObject(status.toString()).put("pending_url", url)
+                            }
+                    }
+                }
+                .onFailure { onToast(it.message ?: "赠送链接生成失败") }
+            busy = false
         }
     }
     fun proAction(action: String, body: JSONObject = JSONObject(), okMsg: String) {
@@ -13298,9 +13857,9 @@ fun ProScreen(
             runCatching { withContext(Dispatchers.IO) { zyApiJson(action, zyToken, body) } }
                 .onSuccess { json ->
                     proInfo = json.optJSONObject("pro") ?: proInfo
-                    proShare = json.optJSONObject("share") ?: proShare
                     json.optJSONObject("user")?.let { onUserUpdated(it) }
                     onToast(json.optString("msg").ifBlank { okMsg })
+                    loadPro()
                 }
                 .onFailure { onToast(it.message ?: "操作失败") }
             busy = false
@@ -13314,9 +13873,23 @@ fun ProScreen(
     val daysLeft = proInfo?.optInt("pro_days_left") ?: 0
     val trialUsed = proInfo?.optBoolean("trial_used") ?: false
     val permanent = proInfo?.optBoolean("pro_permanent") == true
-    val isRecipient = proShare?.optBoolean("is_recipient") ?: false
-    val shareUrl = proShare?.optString("share_url").orEmpty().takeIf { it != "null" && it.startsWith("http") }.orEmpty()
-    val friend = proShare?.optJSONObject("friend")
+    val giftPermanent = proGift?.optBoolean("is_permanent") == true || permanent
+    val giftCanGift = proGift?.optBoolean("can_gift") == true
+    val giftedToRaw = proGift?.opt("gifted_to")
+    val giftedToName = when (giftedToRaw) {
+        is JSONObject -> giftedToRaw.optString("name").ifBlank { giftedToRaw.optString("email") }
+        is String -> giftedToRaw.takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+        else -> ""
+    }
+    val giftedAt = proGift?.optString("gifted_at").orEmpty()
+        .takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+    val hasGifted = giftedToName.isNotBlank() || giftedAt.isNotBlank() ||
+        (giftedToRaw != null && giftedToRaw != JSONObject.NULL &&
+            giftedToRaw.toString().isNotBlank() && giftedToRaw.toString() != "null" &&
+            giftedToRaw.toString() != "0" && giftedToRaw.toString() != "false" &&
+            giftedToRaw.toString() != "{}" && giftedToRaw.toString() != "[]")
+    val giftPendingUrl = proGift?.optString("pending_url").orEmpty()
+        .takeIf { it.startsWith("http") }.orEmpty()
     LazyColumn(modifier = Modifier.fillMaxSize().background(Paper).padding(horizontal = 20.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
         item {
             Spacer(Modifier.height(10.dp))
@@ -13324,7 +13897,7 @@ fun ProScreen(
                 IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink) }
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Pro 权益", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
-                    Text("到期、激活、试用与好友共享", color = Muted, fontSize = 12.5.sp)
+                    Text("到期、激活、试用与赠送好友", color = Muted, fontSize = 12.5.sp)
                 }
                 IconButton(onClick = { loading = true; loadPro() }) {
                     Icon(Icons.Filled.Refresh, contentDescription = "刷新", tint = Muted, modifier = Modifier.size(20.dp))
@@ -13378,7 +13951,7 @@ fun ProScreen(
                         "抖音链接导入完整音频" to "导入视频的完整声音",
                         "尝鲜测试抢先体验" to "新版本先于正式版推送",
                         "排行榜优雅橙金标识" to "听歌榜上的专属身份",
-                        "与一位好友共享 Pro" to "共享你的 Pro 时长与权益"
+                        "赠送好友 30 天 Pro" to "永久 Pro 专属赠送权益"
                     ).forEach { (title, subtitle) ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = if (IsDarkTheme) 0.08f else 0.72f)), contentAlignment = Alignment.Center) {
@@ -13439,14 +14012,14 @@ fun ProScreen(
                 }
             }
             Spacer(Modifier.height(26.dp))
-            Text("与好友共享", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Text("赠送好友30天Pro", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Text(
                 when {
-                    friend != null -> "已共享给 " + friend.optString("name").ifBlank { "好友" } + "，对方共享你的 Pro 时长。你可以随时解绑。"
-                    isRecipient -> "你正在使用好友共享的 Pro。被共享的 Pro 不能再共享给其他人。"
-                    zyPro -> "生成链接发给好友，好友点开接受后共享你的 Pro 时长与权益。每位 Pro 用户只能选择一位共享好友。"
-                    else -> "开通 Pro 后，可与一位好友共享你的 Pro 时长与权益。"
+                    hasGifted -> "你已把 30 天 Pro 赠送给 " + giftedToName.ifBlank { "好友" } + "，好友领取后立即生效。"
+                    !giftPermanent -> "仅永久Pro可赠送。开通永久 Pro 后，可把 30 天 Pro 赠送给一位好友。"
+                    giftPendingUrl.isNotBlank() -> "赠送链接已生成，发给好友点开领取 30 天 Pro。链接只能使用一次，不要发给陌生人。"
+                    else -> "生成一次性链接发给好友，好友点开即可领取 30 天 Pro。每位永久 Pro 只能赠送一次。"
                 },
                 color = Muted, fontSize = 13.sp, lineHeight = 20.sp
             )
@@ -13454,63 +14027,71 @@ fun ProScreen(
             Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     when {
-                        friend != null -> {
+                        loading && proGift == null -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(color = gold, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Text("正在确认赠送资格…", color = Muted, fontSize = 13.5.sp)
+                            }
+                        }
+                        hasGifted -> {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(modifier = Modifier.size(48.dp).clip(CircleShape).background(cream), contentAlignment = Alignment.Center) {
                                     Icon(Icons.Filled.Person, contentDescription = null, tint = gold, modifier = Modifier.size(24.dp))
                                 }
                                 Spacer(Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(friend.optString("name").ifBlank { "共享好友" }, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(giftedToName.ifBlank { "好友" }, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Spacer(Modifier.height(2.dp))
-                                    Text("正在共享你的 Pro", color = Muted, fontSize = 12.5.sp)
+                                    Text(
+                                        if (giftedAt.isNotBlank()) "已赠送 30 天 Pro · " + giftedAt.take(16).replace("T", " ") else "已赠送 30 天 Pro",
+                                        color = Muted, fontSize = 12.5.sp
+                                    )
                                 }
                                 Surface(color = cream, shape = RoundedCornerShape(999.dp)) {
-                                    Text("共享中", color = deepGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                    Text("已赠送", color = deepGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
                                 }
                             }
-                            Spacer(Modifier.height(16.dp))
-                            Surface(color = ChipBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) {
-                                proAction("user/pro/share/unbind", JSONObject(), "已解绑")
-                            }) {
-                                Text("解绑共享好友", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(vertical = 15.dp))
-                            }
                         }
-                        isRecipient -> {
+                        !giftPermanent -> {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Star, contentDescription = null, tint = gold, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Filled.Lock, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(12.dp))
-                                Text("共享权益生效中，跟随分享者的 Pro 到期时间。", color = Ink, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
+                                Text(
+                                    if (zyPro) "仅永久Pro可赠送，你当前的 Pro 不是永久版，暂时不能赠送。"
+                                    else "仅永久Pro可赠送，开通永久 Pro 后这里可以生成赠送链接。",
+                                    color = Muted, fontSize = 13.5.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f)
+                                )
                             }
                         }
-                        zyPro && shareUrl.isNotBlank() -> {
-                            Text("共享链接", color = Muted, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        giftPendingUrl.isNotBlank() -> {
+                            Text("赠送链接", color = Muted, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(8.dp))
                             Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                                Text(shareUrl, color = Muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
+                                Text(giftPendingUrl, color = Muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
                             }
                             Spacer(Modifier.height(14.dp))
                             Surface(color = deepGold, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable {
-                                clipboard.setText(AnnotatedString(shareUrl))
-                                onToast("共享链接已复制")
+                                clipboard.setText(AnnotatedString(giftPendingUrl))
+                                onToast("赠送链接已复制")
                             }) {
-                                Text("复制共享链接", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(vertical = 15.dp))
+                                Text("复制赠送链接", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(vertical = 15.dp))
                             }
                             Spacer(Modifier.height(10.dp))
-                            Text("好友点开链接并接受后开始共享，链接不要发给陌生人。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                            Text("好友点开链接即可领取 30 天 Pro，链接只能使用一次。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
                         }
-                        zyPro -> {
+                        giftCanGift -> {
                             Surface(color = deepGold, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) {
-                                proAction("user/pro/share/create", JSONObject(), "共享链接已生成")
+                                createGift()
                             }) {
-                                Text(if (busy) "生成中…" else "生成共享链接", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(vertical = 15.dp))
+                                Text(if (busy) "生成中…" else "生成赠送链接", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(vertical = 15.dp))
                             }
                         }
                         else -> {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Lock, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Filled.Star, contentDescription = null, tint = gold, modifier = Modifier.size(22.dp))
                                 Spacer(Modifier.width(12.dp))
-                                Text("开通或试用 Pro 后，这里可以生成好友共享链接。", color = Muted, fontSize = 13.5.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
+                                Text("当前没有可用的赠送机会，点右上角刷新可重新确认。", color = Muted, fontSize = 13.5.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -22698,6 +23279,7 @@ fun NowPlayingScreen(
         playerPrefs.edit().remove("lyric_style").apply()
         lyricFontScale = playerPrefs.getFloat("lyric_font_scale", 1f)
         lyricMainMode = playerPrefs.getString("lyric_main_mode", "original") ?: "original"
+        LyricBlurEnabled = playerPrefs.getBoolean("lyric_blur", true)
         playerStyle = playerPrefs.getString("player_style", "classic") ?: "classic"
     }
     LaunchedEffect(zyPro, playerStyle) {
@@ -23244,11 +23826,6 @@ fun NowPlayingScreen(
                         }
                     } else {
                         val discSize = minOf(vinylMaxWidth, vinylMaxHeight)
-                        val needleT by animateFloatAsState(
-                            targetValue = if (engine.playing) 1f else 0f,
-                            animationSpec = tween(650),
-                            label = "vinyl-needle"
-                        )
                         Box(modifier = Modifier.size(discSize).aspectRatio(1f), contentAlignment = Alignment.Center) {
                         Box(
                             modifier = Modifier.size(discSize).aspectRatio(1f)
@@ -23284,34 +23861,6 @@ fun NowPlayingScreen(
                                 drawCircle(Color.White.copy(alpha = 0.18f), radius = r - 1f, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f))
                             }
                             CoverImage(engine.currentCover, Modifier.size(discSize * 0.63f).aspectRatio(1f).clip(CircleShape))
-                            Box(Modifier.size(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).border(1.5.dp, Color.White.copy(alpha = 0.65f), CircleShape))
-                        }
-                        Canvas(Modifier.fillMaxSize()) {
-                            val w = size.width
-                            val h = size.height
-                            val pivot = Offset(w * 0.92f, h * 0.06f)
-                            val restEnd = Offset(w * 0.985f, h * 0.36f)
-                            val playEnd = Offset(w * 0.82f, h * 0.34f)
-                            val restAngle = kotlin.math.atan2(restEnd.y - pivot.y, restEnd.x - pivot.x)
-                            val playAngle = kotlin.math.atan2(playEnd.y - pivot.y, playEnd.x - pivot.x)
-                            val armLength = kotlin.math.sqrt((playEnd.x - pivot.x) * (playEnd.x - pivot.x) + (playEnd.y - pivot.y) * (playEnd.y - pivot.y))
-                            val angle = restAngle + (playAngle - restAngle) * needleT
-                            val end = Offset(pivot.x + kotlin.math.cos(angle) * armLength, pivot.y + kotlin.math.sin(angle) * armLength)
-                            val ux = kotlin.math.cos(angle)
-                            val uy = kotlin.math.sin(angle)
-                            val armW = w * 0.013f
-                            val counterEnd = Offset(pivot.x - ux * w * 0.045f, pivot.y - uy * w * 0.045f)
-                            drawLine(Color.Black.copy(alpha = 0.35f), pivot + Offset(3f, 5f), end + Offset(3f, 5f), strokeWidth = armW, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                            drawLine(Color(0xFF2A2D33), pivot, counterEnd, strokeWidth = armW * 2.2f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                            drawLine(Color(0xFFD8DCE3), pivot, end, strokeWidth = armW, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                            drawLine(Color(0xFF8E959F), pivot, end, strokeWidth = armW * 0.4f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                            val headEnd = Offset(end.x + ux * w * 0.038f, end.y + uy * w * 0.038f)
-                            drawLine(Color(0xFF2A2D33), end, headEnd, strokeWidth = armW * 1.9f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                            drawCircle(Color(0xFFE5484D), radius = w * 0.008f, center = headEnd)
-                            drawCircle(Color(0xFF23262C), radius = w * 0.040f, center = pivot)
-                            drawCircle(Color(0xFFC9CED7), radius = w * 0.040f, center = pivot, style = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.006f))
-                            drawCircle(Color(0xFF3A3F47), radius = w * 0.026f, center = pivot)
-                            drawCircle(Color(0xFFD8DCE3), radius = w * 0.014f, center = pivot)
                         }
                         }
                     }
@@ -25298,6 +25847,22 @@ fun NowPlayingScreen(
                                     valueRange = 0.8f..1.4f,
                                     colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange)
                                 )
+                                Spacer(Modifier.height(18.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("歌词模糊", color = Color.White, fontSize = 16.sp)
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            "离当前行越远越模糊，关后全部歌词清晰显示",
+                                            color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
+                                        )
+                                    }
+                                    Spacer(Modifier.width(14.dp))
+                                    IosSwitch(checked = LyricBlurEnabled) { enabled ->
+                                        LyricBlurEnabled = enabled
+                                        playerPrefs.edit().putBoolean("lyric_blur", enabled).apply()
+                                    }
+                                }
                                 val lyricItem = engine.queue.getOrNull(engine.index)
                                 if (lyricItem?.localUri != null || lyricItem?.source == "local") {
                                     Spacer(Modifier.height(18.dp))
