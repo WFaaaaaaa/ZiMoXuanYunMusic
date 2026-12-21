@@ -7296,6 +7296,28 @@ private fun HomeSectionTitle(
 }
 
 @Composable
+private fun HomeTextTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(
+            label,
+            color = if (selected) Ink else Muted,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+        Spacer(Modifier.height(5.dp))
+        Box(
+            modifier = Modifier.width(18.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
+                .background(if (selected) VinylOrange else Color.Transparent)
+        )
+    }
+}
+
+@Composable
 private fun SoftMenuIcon() {
     Canvas(modifier = Modifier.size(26.dp)) {
         val stroke = 2.1.dp.toPx()
