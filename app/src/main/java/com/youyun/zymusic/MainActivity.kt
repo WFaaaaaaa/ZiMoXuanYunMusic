@@ -8323,10 +8323,10 @@ fun FloatingBottomNav(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val blurInsetPx = with(density) { blurInset.toPx() }
     val strength = liquidStrength.coerceIn(0, 3)
-    val tintAlpha = when (strength) { 0 -> 0.55f; 1 -> 0.30f; 2 -> 0.18f; else -> 0.10f }
-    val blurRadius = when (strength) { 0 -> 24.dp; 1 -> 18.dp; 2 -> 14.dp; else -> 10.dp }
-    val refractionPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 6.dp; 2 -> 11.dp; else -> 17.dp }.toPx() }
-    val chromaPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 1.dp; 2 -> 2.dp; else -> 3.5.dp }.toPx() }
+    val tintAlpha = when (strength) { 0 -> 0.55f; 1 -> 0.32f; 2 -> 0.26f; else -> 0.20f }
+    val blurRadius = when (strength) { 0 -> 18.dp; 1 -> 4.dp; 2 -> 5.dp; else -> 12.dp }
+    val refractionPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 7.2.dp; 2 -> 9.dp; else -> 14.dp }.toPx() }
+    val chromaPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 1.2.dp; 2 -> 1.5.dp; else -> 2.3.dp }.toPx() }
     var dragging by remember { mutableStateOf(false) }
     val lensAnim = remember { Animatable(-1f) }
     val scope = rememberCoroutineScope()
@@ -8353,14 +8353,18 @@ fun FloatingBottomNav(
                 if (lensAnim.value < 0f) lensAnim.snapTo(lensTarget)
                 else lensAnim.animateTo(
                     lensTarget,
-                    spring(dampingRatio = 0.72f, stiffness = 380f)
+                    spring(dampingRatio = 1f, stiffness = 1000f)
                 )
             }
         }
         val lensX = if (lensAnim.value < 0f) lensTarget else lensAnim.value
         val lensScale by animateFloatAsState(
-            if (dragging) 1.14f else 1f,
-            spring(dampingRatio = 0.6f, stiffness = 420f), label = "liquid-lens-scale"
+            if (dragging) 1.5f else 1f,
+            spring(dampingRatio = 0.65f, stiffness = 250f), label = "liquid-lens-scale"
+        )
+        val pressProgress by animateFloatAsState(
+            if (dragging) 1f else 0f,
+            spring(dampingRatio = 1f, stiffness = 1000f), label = "liquid-press"
         )
         val glassModifier = if (Build.VERSION.SDK_INT >= 33 && strength > 0 && liquidShader != null) {
             Modifier.graphicsLayer {
@@ -8368,8 +8372,8 @@ fun FloatingBottomNav(
                 shader.setFloatUniform("size", barWidthPx, barHeightPx)
                 shader.setFloatUniform("lens", lensX + blurInsetPx, barHeightPx / 2f + blurInsetPx)
                 shader.setFloatUniform("lensHalf", slotPx * 0.46f * lensScale, barHeightPx * 0.40f * lensScale)
-                shader.setFloatUniform("amount", refractionPx * if (dragging) 1.6f else 1f)
-                shader.setFloatUniform("chroma", chromaPx * if (dragging) 1.6f else 1f)
+                shader.setFloatUniform("amount", refractionPx * (0.35f + 0.65f * pressProgress))
+                shader.setFloatUniform("chroma", chromaPx * pressProgress)
                 shader.setFloatUniform("highlight", when (strength) { 1 -> 0.10f; 2 -> 0.16f; else -> 0.24f })
                 renderEffect = android.graphics.RenderEffect
                     .createRuntimeShaderEffect(shader, "content")
@@ -8500,7 +8504,7 @@ fun FloatingBottomNav(
                         index: Int) {
                 val center = slotCenter(index)
                 val proximity = (1f - kotlin.math.abs(lensX - center) / slotPx).coerceIn(0f, 1f)
-                val iconScale = 1f + proximity * if (dragging) 0.22f else 0.08f
+                val iconScale = (1f + 0.2f * pressProgress) * (1f + proximity * 0.04f)
                 Box(
                     modifier = Modifier.weight(1f).fillMaxSize()
                         .clickable { onSelect(index) }
@@ -8511,7 +8515,7 @@ fun FloatingBottomNav(
                                 onDragStart = { offset ->
                                     dragging = true
                                     dragX = center - slotPx / 2f + offset.x
-                                    scope.launch { lensAnim.snapTo(dragX.coerceIn(slotCenter(0), slotCenter(3))) }
+                                    scope.launch { lensAnim.animateTo(dragX.coerceIn(slotCenter(0), slotCenter(3)), spring(dampingRatio = 1f, stiffness = 1000f)) }
                                 },
                                 onDragEnd = {
                                     dragging = false
@@ -8520,7 +8524,7 @@ fun FloatingBottomNav(
                                     scope.launch {
                                         lensAnim.animateTo(
                                             slotCenter(nearest),
-                                            spring(dampingRatio = 0.66f, stiffness = 360f)
+                                            spring(dampingRatio = 1f, stiffness = 1000f)
                                         )
                                     }
                                 },
@@ -8529,7 +8533,7 @@ fun FloatingBottomNav(
                                     scope.launch {
                                         lensAnim.animateTo(
                                             slotCenter(tab),
-                                            spring(dampingRatio = 0.72f, stiffness = 380f)
+                                            spring(dampingRatio = 1f, stiffness = 1000f)
                                         )
                                     }
                                 },
@@ -8537,7 +8541,7 @@ fun FloatingBottomNav(
                                     change.consume()
                                     dragX += dragAmount
                                     val clamped = dragX.coerceIn(slotCenter(0), slotCenter(3))
-                                    scope.launch { lensAnim.snapTo(clamped) }
+                                    scope.launch { lensAnim.animateTo(clamped, spring(dampingRatio = 1f, stiffness = 1000f)) }
                                 }
                             )
                         },
@@ -8614,10 +8618,16 @@ half4 main(float2 coord) {
     float2 d = coord - lens;
     float2 q = abs(d) - lensHalf;
     float sdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-    float edge = smoothstep(26.0, -6.0, sdf);
+    float height = max(lensHalf.y * 0.55, 1.0);
+    float depth = -sdf;
+    float bend = 0.0;
+    if (depth < height) {
+        float x = clamp(1.0 - max(depth, 0.0) / height, 0.0, 1.0);
+        bend = (1.0 - sqrt(1.0 - x * x)) * amount;
+    }
     float2 dir = d / max(length(d), 1.0);
-    float bend = edge * edge * amount;
     float2 sampleCoord = coord - dir * bend;
+    float edge = smoothstep(height, 0.0, depth);
     half4 col;
     col.r = content.eval(sampleCoord + dir * chroma * edge).r;
     col.g = content.eval(sampleCoord).g;
