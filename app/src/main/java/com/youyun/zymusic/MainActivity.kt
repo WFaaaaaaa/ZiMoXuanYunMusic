@@ -1171,6 +1171,7 @@ private fun SelectCircle(selected: Boolean) {
 object UiState {
     var multiSelectActive by mutableStateOf(false)
     var playlistVersion by mutableIntStateOf(0)
+    var mvRequest by mutableStateOf<MvOverlayRequest?>(null)
 }
 
 private fun writeDataZip(context: Context, uri: Uri): Boolean = runCatching {
@@ -5502,7 +5503,7 @@ private sealed class AppRoute(val key: String) {
     data class MoreCharts(val charts: List<NeteasePlaylist>) : AppRoute("more-charts")
     data class Saved(val title: String) : AppRoute("saved-$title")
     data class Settings(val page: String = "main") : AppRoute("settings-$page-${System.nanoTime()}")
-    data class Search(val initialTab: Int) : AppRoute("search-$initialTab-${System.nanoTime()}")
+    data class Search(val initialTab: Int, val initialQuery: String = "") : AppRoute("search-$initialTab-${initialQuery.hashCode()}-${System.nanoTime()}")
     object Player : AppRoute("player")
     object Stats : AppRoute("stats")
     object Rank : AppRoute("rank")
@@ -5511,6 +5512,7 @@ private sealed class AppRoute(val key: String) {
     object Beta : AppRoute("beta")
     object Pro : AppRoute("pro")
     object Notifications : AppRoute("notifications")
+    object Recognize : AppRoute("recognize")
 }
 
 @Composable
@@ -5666,9 +5668,17 @@ fun ZYMusicApp() {
         if (prefs.getString("zy_ann_seen", "") != mark) zyAnnouncement = latest
     }
     suspend fun refreshAnnouncementUnread() {
-        val json = runCatching { withContext(Dispatchers.IO) { zyApiJson("announcements&limit=50") } }.getOrNull() ?: return
-        val readIds = loadReadAnnouncementIds(prefs)
-        announcementUnread = parseAnnouncements(json).count { it.id !in readIds }
+        val json = runCatching { withContext(Dispatchers.IO) { zyApiJson("announcements&limit=50") } }.getOrNull()
+        var total = 0
+        if (json != null) {
+            val readIds = loadReadAnnouncementIds(prefs)
+            total += parseAnnouncements(json).count { it.id !in readIds }
+        }
+        if (zyToken.isNotBlank()) {
+            val notif = runCatching { withContext(Dispatchers.IO) { zyApiJson("notifications&limit=50", zyToken) } }.getOrNull()
+            if (notif != null) total += notif.optInt("unread", 0)
+        }
+        announcementUnread = total
     }
     fun saveZyUser(user: JSONObject) {
         zyName = user.optString("name")
@@ -6735,6 +6745,7 @@ fun ZYMusicApp() {
                                 drawerOpen = true
                                 scope.launch { refreshAnnouncementUnread() }
                             },
+                            onRecognize = { push(AppRoute.Recognize) },
                             announcementUnread = announcementUnread,
                             onToast = { showToast(it) }
                         )
@@ -6824,7 +6835,7 @@ fun ZYMusicApp() {
                 prefs.getBoolean("player_keep_screen_on", false)
             onDispose { keepScreenView.keepScreenOn = false }
         }
-        if (floatingBottomBar && !showSplash && !UiState.multiSelectActive && topRouteForStatus !is AppRoute.Settings && topRouteForStatus != AppRoute.Beta) {
+        if (floatingBottomBar && !showSplash && !UiState.multiSelectActive && UiState.mvRequest == null && topRouteForStatus !is AppRoute.Settings && topRouteForStatus != AppRoute.Beta) {
             FloatingBottomNav(
                 tab = tab,
                 coverUrl = engine.currentCover,
@@ -7218,8 +7229,10 @@ fun ZYMusicApp() {
                         AppRoute.Beta -> BetaScreen(zyToken = zyToken, zyPro = zyPro, onBack = { popRoute() }, onToast = { showToast(it) })
                         AppRoute.Pro -> ProScreen(zyToken = zyToken, zyPro = zyPro, onBack = { popRoute() }, onUserUpdated = { user -> saveZyUser(user) }, onToast = { showToast(it) })
                         AppRoute.Notifications -> NotificationCenterScreen(
+                            zyToken = zyToken,
                             onBack = { popRoute() },
                             onUnreadChange = { announcementUnread = it },
+                            onGoLogin = { popRoute(); tab = 3 },
                             onToast = { showToast(it) }
                         )
                         AppRoute.UserCenter -> UserCenterScreen(
@@ -7648,6 +7661,7 @@ fun ZYMusicApp() {
                             musicSource = musicSource,
                             cookie = cookie,
                             initialTab = route.initialTab,
+                            initialQuery = route.initialQuery,
                             onClose = { popRoute() },
                             onPlaylist = { push(AppRoute.Playlist(it)) },
                             onAlbum = { album ->
@@ -7671,6 +7685,20 @@ fun ZYMusicApp() {
                                     )
                                 )
                             },
+                            onToast = { showToast(it) }
+                        )
+                        AppRoute.Recognize -> RecognizeScreen(
+                            cookie = cookie,
+                            paper = Paper,
+                            ink = Ink,
+                            muted = Muted,
+                            cardBg = CardBg,
+                            chipBg = ChipBg,
+                            accent = VinylOrange,
+                            onBack = { popRoute() },
+                            onPlay = { track -> engine.playQueue(listOf(track.toQueueItem()), 0) },
+                            onSearch = { keyword -> push(AppRoute.Search(0, keyword)) },
+                            onGoLogin = { push(AppRoute.Settings("source")) },
                             onToast = { showToast(it) }
                         )
                         AppRoute.Player -> NowPlayingScreen(
@@ -7742,7 +7770,7 @@ fun ZYMusicApp() {
             animationSpec = tween(360),
             label = "capsule-bottom"
         )
-        if (!floatingBottomBar && !showSplash && !UiState.multiSelectActive && topRoute !is AppRoute.Settings && topRoute != AppRoute.Beta && (topRoute !is AppRoute.Player || playerGestureActive)) {
+        if (!floatingBottomBar && !showSplash && !UiState.multiSelectActive && UiState.mvRequest == null && topRoute !is AppRoute.Settings && topRoute != AppRoute.Beta && (topRoute !is AppRoute.Player || playerGestureActive)) {
             AnimatedVisibility(
                 visible = engine.currentTitle.isNotBlank(),
                 enter = if (suppressCapsuleEnter) androidx.compose.animation.EnterTransition.None
@@ -7781,19 +7809,17 @@ fun ZYMusicApp() {
             zyAvatar = zyAvatar,
             zyLoggedIn = zyToken.isNotBlank(),
             zyPro = zyPro,
+            zyToken = zyToken,
             unreadCount = announcementUnread,
+            favoriteCount = favoriteTracks.size,
+            playlistCount = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId }.size + collectedPlaylists.size + loadCustomPlaylistNames(prefs).size,
             onClose = { drawerOpen = false },
             onNotifications = { drawerOpen = false; push(AppRoute.Notifications) },
             onUserCenter = {
                 drawerOpen = false
                 if (zyToken.isNotBlank()) push(AppRoute.UserCenter) else tab = 3
             },
-            onPro = {
-                drawerOpen = false
-                if (zyToken.isNotBlank()) push(AppRoute.Pro) else tab = 3
-            },
             onRank = { drawerOpen = false; push(AppRoute.Rank) },
-            onSettings = { drawerOpen = false; push(AppRoute.Settings()) },
             modifier = Modifier.zIndex(25f)
         )
 
@@ -7851,12 +7877,28 @@ fun ZYMusicApp() {
                 ZyDialogBodyText("当前未连接 Wi-Fi，播放音乐会消耗移动数据流量。可在设置-播放设置里开启「数据播放自动省流」。")
             }
         }
+        UiState.mvRequest?.let { request ->
+            Box(
+                modifier = Modifier.fillMaxSize().zIndex(40f).background(Color.Black)
+            ) {
+                MusicMvPlayerOverlay(
+                    title = request.title,
+                    artist = request.artist,
+                    resolve = request.resolve,
+                    onClose = {
+                        UiState.mvRequest = null
+                        request.onClose()
+                    }
+                )
+            }
+        }
+
         AnimatedVisibility(
             visible = toast.isNotBlank(),
             enter = slideInVertically(tween(240)) { it } + fadeIn(tween(200)),
             exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.BottomCenter)
-                .zIndex(30f)
+                .zIndex(45f)
                 .padding(bottom = if (floatingBottomBar) 82.dp else if (routeStack.isEmpty() && engine.currentTitle.isNotBlank()) 172.dp else 84.dp)
         ) {
             Surface(color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(18.dp), shadowElevation = 8.dp) {
@@ -9258,6 +9300,7 @@ fun HomeScreen(
     onMoreCharts: (List<NeteasePlaylist>) -> Unit,
     onMorePlaylists: () -> Unit,
     onOpenDrawer: () -> Unit = {},
+    onRecognize: () -> Unit = {},
     announcementUnread: Int = 0,
     onToast: (String) -> Unit = {}
 ) {
@@ -9379,10 +9422,10 @@ fun HomeScreen(
                     )
                     Box(
                         modifier = Modifier.size(36.dp).clip(CircleShape)
-                            .clickable { onToast("语音搜索预留") },
+                            .clickable { onRecognize() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Filled.Mic, contentDescription = "语音搜索", tint = Muted, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Filled.Mic, contentDescription = "听歌识曲", tint = Muted, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -12389,6 +12432,7 @@ fun SearchScreen(
     musicSource: String = "netease",
     cookie: String,
     initialTab: Int = 0,
+    initialQuery: String = "",
     onClose: () -> Unit,
     onPlaylist: (NeteasePlaylist) -> Unit,
     onAlbum: (Netease.SearchAlbum) -> Unit = {},
@@ -12398,7 +12442,7 @@ fun SearchScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf(initialQuery) }
     var tab by rememberSaveable { mutableIntStateOf(initialTab.coerceIn(0, 5)) }
     var loading by remember { mutableStateOf(false) }
     var searched by rememberSaveable { mutableStateOf(false) }
@@ -12559,6 +12603,10 @@ fun SearchScreen(
             }
             loading = false
         }
+    }
+
+    LaunchedEffect(Unit) {
+        if (initialQuery.isNotBlank()) doSearch(initialQuery)
     }
 
     LaunchedEffect(Unit) {
@@ -12840,8 +12888,9 @@ fun SearchScreen(
             }
         }
     }
-    playingMv?.let { mv ->
-        MusicMvPlayerDialog(
+    LaunchedEffect(playingMv) {
+        val mv = playingMv ?: return@LaunchedEffect
+        UiState.mvRequest = MvOverlayRequest(
             title = mv.title,
             artist = mv.artist,
             resolve = { mv to MusicMvResolver.playUrl(mv, cookie.ifBlank { null }, qqCookie.ifBlank { null }) },
@@ -13340,8 +13389,103 @@ private data class AnnouncementItem(
     val id: Int,
     val title: String,
     val content: String,
-    val createdAt: String
+    val createdAt: String,
+    val isRead: Boolean = false
 )
+
+private fun parseUserNotifications(json: JSONObject): List<AnnouncementItem> {
+    val arr = json.optJSONArray("notifications")
+    val items = mutableListOf<AnnouncementItem>()
+    if (arr != null) {
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            items.add(
+                AnnouncementItem(
+                    id = obj.optInt("id"),
+                    title = obj.optString("title").ifBlank { "通知" },
+                    content = obj.optString("content"),
+                    createdAt = obj.optString("created_at"),
+                    isRead = obj.optBoolean("is_read")
+                )
+            )
+        }
+    }
+    return items
+}
+
+@Composable
+private fun NotifCenterEmpty(title: String, subtitle: String, actionText: String? = null, onAction: (() -> Unit)? = null) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Filled.Notifications, contentDescription = null, tint = Muted, modifier = Modifier.size(40.dp))
+        Spacer(Modifier.height(14.dp))
+        Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Text(subtitle, color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+        if (actionText != null && onAction != null) {
+            Spacer(Modifier.height(18.dp))
+            Surface(
+                color = VinylOrange, shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.clickable { onAction() }
+            ) {
+                Text(
+                    actionText, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 11.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotifCenterRow(item: AnnouncementItem, unread: Boolean, onClick: () -> Unit) {
+    Surface(
+        color = CardBg, shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth()
+            .border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
+            .clickable { onClick() }
+    ) {
+        Row(modifier = Modifier.padding(18.dp)) {
+            Box(
+                modifier = Modifier.padding(top = 7.dp).size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (unread) Color(0xFFE5484D) else Color.Transparent)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    item.title, color = Ink, fontSize = 16.sp,
+                    fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+                if (item.content.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        item.content, color = Muted, fontSize = 13.sp, lineHeight = 19.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        formatAnnouncementTime(item.createdAt),
+                        color = Muted, fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        if (unread) "未读" else "已读",
+                        color = if (unread) Color(0xFFE5484D) else Muted,
+                        fontSize = 12.sp,
+                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+    }
+}
 
 private fun parseAnnouncements(json: JSONObject): List<AnnouncementItem> {
     val arr = json.optJSONArray("announcements")
@@ -13445,15 +13589,70 @@ private fun SideDrawer(
     zyAvatar: String,
     zyLoggedIn: Boolean,
     zyPro: Boolean,
+    zyToken: String = "",
     unreadCount: Int,
+    favoriteCount: Int = 0,
+    playlistCount: Int = 0,
     onClose: () -> Unit,
     onNotifications: () -> Unit,
     onUserCenter: () -> Unit,
-    onPro: () -> Unit,
-    onRank: () -> Unit,
-    onSettings: () -> Unit,
+    onRank: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    var rankText by remember { mutableStateOf("") }
+    var rankSub by remember { mutableStateOf("") }
+    LaunchedEffect(open, zyToken, zyName) {
+        if (!open) return@LaunchedEffect
+        if (!zyLoggedIn || zyName.isBlank()) {
+            rankText = "未登录"
+            rankSub = "登录后查看你的听歌排行"
+            return@LaunchedEffect
+        }
+        rankText = "加载中…"
+        rankSub = "今日听歌时长榜"
+        val json = runCatching {
+            withContext(Dispatchers.IO) {
+                zyApiJson("rank/list&period=day&metric=seconds&limit=50")
+            }
+        }.getOrNull()
+        val arr = json?.optJSONArray("items")
+        var found = -1
+        var foundSeconds = 0L
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (o.optString("name") == zyName) {
+                    found = i
+                    foundSeconds = o.optLong("seconds")
+                    break
+                }
+            }
+        }
+        if (found >= 0) {
+            rankText = "第 " + (found + 1) + " 名"
+            val mins = foundSeconds / 60
+            rankSub = "今日已听 " + if (mins >= 60) (mins / 60).toString() + "时" + (mins % 60) + "分" else mins.toString() + "分"
+        } else if (arr != null) {
+            rankText = "暂未上榜"
+            rankSub = "今天听几首歌就能上榜"
+        } else {
+            rankText = "暂时拿不到"
+            rankSub = "网络恢复后再打开看看"
+        }
+    }
+    val stats = remember(open) {
+        if (open) runCatching { PlayStats.summary(prefs) }.getOrNull() else null
+    }
+    fun fmtDuration(seconds: Long): String {
+        val mins = seconds / 60
+        return when {
+            mins >= 60 -> (mins / 60).toString() + "时" + (mins % 60) + "分"
+            mins > 0 -> mins.toString() + "分"
+            else -> "0分"
+        }
+    }
     Box(modifier = modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = open,
@@ -13481,100 +13680,135 @@ private fun SideDrawer(
                     .clickable { }
                     .statusBarsPadding()
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp, vertical = 18.dp)
             ) {
                 Surface(
                     color = ChipBg, shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth().clickable { onUserCenter() }
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(18.dp)
+                    ) {
+                        if (zyLoggedIn && zyAvatar.isNotBlank()) {
+                            CoverImage(zyAvatar, Modifier.size(56.dp).clip(CircleShape), noCache = true)
+                        } else {
+                            Box(
+                                modifier = Modifier.size(56.dp).clip(CircleShape).background(VinylOrange),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (zyLoggedIn) zyName.ifBlank { "ZYMusic" } else "未登录",
+                                color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                when {
+                                    zyPro -> "Pro 已开通"
+                                    zyLoggedIn -> "普通用户"
+                                    else -> "登录后同步歌单与权益"
+                                },
+                                color = Muted, fontSize = 12.5.sp, maxLines = 1
+                            )
+                        }
+                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                DrawerMenuRow(
+                    icon = Icons.Filled.Notifications,
+                    title = "通知中心",
+                    subtitle = if (unreadCount > 0) unreadCount.toString() + " 条未读" else "公告与定向通知",
+                    badge = unreadCount,
+                    onClick = onNotifications
+                )
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    color = CardBg, shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
+                        .clickable { onRank() }
+                ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (zyLoggedIn && zyAvatar.isNotBlank()) {
-                                CoverImage(zyAvatar, Modifier.size(56.dp).clip(CircleShape), noCache = true)
-                            } else {
-                                Box(
-                                    modifier = Modifier.size(56.dp).clip(CircleShape).background(VinylOrange),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-                                }
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    if (zyLoggedIn) zyName.ifBlank { "ZYMusic" } else "未登录",
-                                    color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    when {
-                                        zyPro -> "Pro 已开通"
-                                        zyLoggedIn -> "普通用户"
-                                        else -> "登录后同步歌单与权益"
-                                    },
-                                    color = Muted, fontSize = 12.5.sp, maxLines = 1
-                                )
-                            }
-                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("当前排行", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            rankText.ifBlank { if (zyLoggedIn) "加载中…" else "未登录" },
+                            color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            rankSub.ifBlank { "今日听歌时长榜" },
+                            color = Muted, fontSize = 12.5.sp, maxLines = 1
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    color = CardBg, shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.BarChart, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("播放统计", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Spacer(Modifier.height(14.dp))
-                        Surface(
-                            color = if (zyPro) Color(0xFFC9A24B) else Color.White.copy(alpha = if (IsDarkTheme) 0.10f else 0.65f),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.Star, contentDescription = null,
-                                    tint = if (zyPro) Color.White else Muted,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    if (zyPro) "PRO" else "免费版",
-                                    color = if (zyPro) Color.White else Muted,
-                                    fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1
-                                )
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(fmtDuration(stats?.todaySeconds ?: 0), color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Spacer(Modifier.height(3.dp))
+                                Text("今日听歌", color = Muted, fontSize = 12.sp)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(fmtDuration(stats?.totalSeconds ?: 0), color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Spacer(Modifier.height(3.dp))
+                                Text("累计听歌", color = Muted, fontSize = 12.sp)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text((stats?.totalPlays ?: 0).toString(), color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Spacer(Modifier.height(3.dp))
+                                Text("累计播放", color = Muted, fontSize = 12.sp)
                             }
                         }
                     }
                 }
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    color = CardBg, shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                        DrawerInfoRow("喜欢的歌曲", favoriteCount.toString() + " 首")
+                        DrawerInfoRow("我的歌单", playlistCount.toString() + " 个")
+                        DrawerInfoRow(
+                            "账号状态",
+                            when {
+                                zyPro -> "Pro 已开通"
+                                zyLoggedIn -> "免费版"
+                                else -> "未登录"
+                            },
+                            last = true
+                        )
+                    }
+                }
                 Spacer(Modifier.height(18.dp))
-                DrawerMenuRow(
-                    icon = Icons.Filled.Notifications,
-                    title = "通知中心",
-                    subtitle = if (unreadCount > 0) unreadCount.toString() + " 条未读公告" else "公告与版本更新",
-                    badge = unreadCount,
-                    onClick = onNotifications
-                )
-                DrawerMenuRow(
-                    icon = Icons.Filled.Person,
-                    title = "个人中心",
-                    subtitle = if (zyLoggedIn) "资料、同步与账号" else "登录 ZYMusic 账号",
-                    onClick = onUserCenter
-                )
-                DrawerMenuRow(
-                    icon = Icons.Filled.Star,
-                    title = "Pro权益",
-                    subtitle = if (zyPro) "Pro 已开通，查看权益" else "激活、试用与赠送好友",
-                    onClick = onPro
-                )
-                DrawerMenuRow(
-                    icon = Icons.Filled.EmojiEvents,
-                    title = "听歌排行",
-                    subtitle = "看看大家都在听什么",
-                    onClick = onRank
-                )
-                DrawerMenuRow(
-                    icon = Icons.Filled.Settings,
-                    title = "设置",
-                    subtitle = "播放、音质、主题与账号",
-                    onClick = onSettings
-                )
-                Spacer(Modifier.weight(1f))
                 Text("ZYMusic", color = Muted, fontSize = 12.sp)
             }
         }
@@ -13582,9 +13816,25 @@ private fun SideDrawer(
 }
 
 @Composable
+private fun DrawerInfoRow(label: String, value: String, last: Boolean = false) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp)
+    ) {
+        Text(label, color = Muted, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+        Text(value, color = Ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+    }
+    if (!last) {
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(OutlineSoft.copy(alpha = 0.5f)))
+    }
+}
+
+@Composable
 private fun NotificationCenterScreen(
+    zyToken: String = "",
     onBack: () -> Unit,
     onUnreadChange: (Int) -> Unit,
+    onGoLogin: () -> Unit = {},
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -13596,7 +13846,13 @@ private fun NotificationCenterScreen(
     var refreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<AnnouncementItem?>(null) }
-    val unreadCount = announcements.count { it.id !in readIds }
+    var tab by remember { mutableIntStateOf(0) }
+    var notifications by remember { mutableStateOf<List<AnnouncementItem>>(emptyList()) }
+    var notifLoading by remember { mutableStateOf(false) }
+    var notifError by remember { mutableStateOf<String?>(null) }
+    val annUnread = announcements.count { it.id !in readIds }
+    val notifUnread = notifications.count { !it.isRead }
+    val unreadCount = annUnread + notifUnread
 
     fun load(isRefresh: Boolean) {
         if (loading && isRefresh) return
@@ -13607,12 +13863,27 @@ private fun NotificationCenterScreen(
                 .onSuccess { json ->
                     announcements = parseAnnouncements(json)
                     error = null
-                    onUnreadChange(announcements.count { it.id !in readIds })
                 }
                 .onFailure {
-                    val msg = it.message ?: "通知加载失败"
+                    val msg = it.message ?: "公告加载失败"
                     if (announcements.isEmpty()) error = msg else onToast("刷新失败：" + msg)
                 }
+            if (zyToken.isNotBlank()) {
+                notifLoading = notifications.isEmpty()
+                runCatching { withContext(Dispatchers.IO) { zyApiJson("notifications&limit=50", zyToken) } }
+                    .onSuccess { json ->
+                        notifications = parseUserNotifications(json)
+                        notifError = null
+                    }
+                    .onFailure {
+                        val msg = it.message ?: "通知加载失败"
+                        if (notifications.isEmpty()) notifError = msg else onToast("刷新失败：" + msg)
+                    }
+                notifLoading = false
+            }
+            onUnreadChange(
+                announcements.count { it.id !in readIds } + notifications.count { !it.isRead }
+            )
             loading = false
             refreshing = false
         }
@@ -13623,14 +13894,39 @@ private fun NotificationCenterScreen(
         val next = readIds + item.id
         readIds = next
         saveReadAnnouncementIds(prefs, next)
-        onUnreadChange(announcements.count { it.id !in next })
+        onUnreadChange(announcements.count { it.id !in next } + notifications.count { !it.isRead })
+    }
+
+    fun markNotifRead(item: AnnouncementItem) {
+        if (item.isRead) return
+        notifications = notifications.map { if (it.id == item.id) it.copy(isRead = true) else it }
+        onUnreadChange(annUnread + notifications.count { !it.isRead })
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    zyApiJson("notifications/read", zyToken, JSONObject().put("id", item.id))
+                }
+            }
+        }
     }
 
     fun markAllRead() {
-        val next = readIds + announcements.map { it.id }
-        readIds = next
-        saveReadAnnouncementIds(prefs, next)
-        onUnreadChange(0)
+        if (tab == 0) {
+            val next = readIds + announcements.map { it.id }
+            readIds = next
+            saveReadAnnouncementIds(prefs, next)
+            onUnreadChange(notifications.count { !it.isRead })
+        } else {
+            notifications = notifications.map { it.copy(isRead = true) }
+            onUnreadChange(annUnread)
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        zyApiJson("notifications/read", zyToken, JSONObject().put("all", true))
+                    }
+                }
+            }
+        }
     }
 
     LaunchedEffect(Unit) { load(false) }
@@ -13646,11 +13942,11 @@ private fun NotificationCenterScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("通知中心", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
                 Text(
-                    if (unreadCount > 0) unreadCount.toString() + " 条未读" else "公告与版本更新都在这里",
+                    if (unreadCount > 0) unreadCount.toString() + " 条未读" else "公告与定向通知都在这里",
                     color = Muted, fontSize = 12.5.sp
                 )
             }
-            if (unreadCount > 0) {
+            if ((tab == 0 && annUnread > 0) || (tab == 1 && notifUnread > 0)) {
                 Text(
                     "全部已读", color = VinylOrange, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(10.dp))
@@ -13667,7 +13963,74 @@ private fun NotificationCenterScreen(
             }
         }
         Spacer(Modifier.height(14.dp))
-        when {
+        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.padding(4.dp)) {
+                listOf("公告" to annUnread, "通知" to notifUnread).forEachIndexed { index, (label, badge) ->
+                    val selectedTab = tab == index
+                    Surface(
+                        color = if (selectedTab) CardBg else Color.Transparent,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.weight(1f).clickable { tab = index }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                label, color = if (selectedTab) Ink else Muted, fontSize = 14.sp,
+                                fontWeight = if (selectedTab) FontWeight.Bold else FontWeight.Normal
+                            )
+                            if (badge > 0) {
+                                Spacer(Modifier.width(6.dp))
+                                UnreadBadge(badge)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        if (tab == 1) {
+            when {
+                zyToken.isBlank() -> NotifCenterEmpty(
+                    "登录后查看你的通知",
+                    "定向通知只发给指定账号，需要先登录 ZYMusic",
+                    "去登录"
+                ) { onGoLogin() }
+                notifLoading && notifications.isEmpty() -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator(color = VinylOrange)
+                        Spacer(Modifier.height(14.dp))
+                        Text("正在加载通知…", color = Muted, fontSize = 13.sp)
+                    }
+                }
+                notifError != null && notifications.isEmpty() -> NotifCenterEmpty(
+                    "通知加载失败", notifError.orEmpty(), "重新加载"
+                ) { load(true) }
+                notifications.isEmpty() -> NotifCenterEmpty(
+                    "暂无通知", "有发给你的通知时会出现在这里"
+                )
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(bottom = 110.dp)
+                    ) {
+                        itemsIndexed(notifications, key = { index, item -> "n-" + index + "-" + item.id }) { _, item ->
+                            NotifCenterRow(item, !item.isRead) {
+                                markNotifRead(item)
+                                selected = item
+                            }
+                        }
+                    }
+                }
+            }
+        } else when {
             loading && announcements.isEmpty() -> {
                 Column(
                     modifier = Modifier.fillMaxSize(),
@@ -13710,7 +14073,7 @@ private fun NotificationCenterScreen(
                 ) {
                     Icon(Icons.Filled.Notifications, contentDescription = null, tint = Muted, modifier = Modifier.size(40.dp))
                     Spacer(Modifier.height(14.dp))
-                    Text("暂无通知", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("暂无公告", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Text("有新公告时会出现在这里", color = Muted, fontSize = 13.sp)
                 }
@@ -27082,9 +27445,10 @@ fun NowPlayingScreen(
                 }
             }
 
-            if (showMvPlayer) {
+            LaunchedEffect(showMvPlayer) {
+                if (!showMvPlayer) return@LaunchedEffect
                 val mvItem = engine.queue.getOrNull(engine.index)
-                MusicMvPlayerDialog(
+                UiState.mvRequest = MvOverlayRequest(
                     title = engine.currentTitle,
                     artist = engine.currentArtist,
                     resolve = {

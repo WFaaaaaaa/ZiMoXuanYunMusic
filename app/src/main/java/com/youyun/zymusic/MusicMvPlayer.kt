@@ -2,10 +2,6 @@ package com.youyun.zymusic
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
-import android.graphics.Color as AndroidColor
-import android.graphics.drawable.ColorDrawable
-import android.view.ViewGroup
-import android.view.WindowManager
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -46,15 +42,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -64,8 +61,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+class MvOverlayRequest(
+    val title: String,
+    val artist: String,
+    val resolve: () -> Pair<MusicMv?, String>,
+    val onClose: () -> Unit
+)
+
 @Composable
-fun MusicMvPlayerDialog(
+fun MusicMvPlayerOverlay(
     title: String,
     artist: String,
     resolve: () -> Pair<MusicMv?, String>,
@@ -90,9 +94,21 @@ fun MusicMvPlayerDialog(
         val activity = context as? Activity
         val previous = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val window = activity?.window
+        if (window != null) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                hide(WindowInsetsCompat.Type.systemBars())
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        }
         onDispose {
             exo.release()
             activity?.requestedOrientation = previous
+            if (window != null) {
+                WindowInsetsControllerCompat(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
@@ -161,30 +177,7 @@ fun MusicMvPlayerDialog(
 
     BackHandler { onClose() }
 
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = true,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        val dialogView = LocalView.current
-        DisposableEffect(dialogView) {
-            val window = (dialogView.parent as? DialogWindowProvider)?.window
-            window?.setBackgroundDrawable(ColorDrawable(AndroidColor.BLACK))
-            window?.setDimAmount(0f)
-            window?.addFlags(
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-            )
-            window?.setLayout(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            onDispose { }
-        }
-        Box(
+    Box(
             modifier = Modifier.fillMaxSize().background(Color.Black)
                 .clickable { controlsVisible = !controlsVisible }
         ) {
@@ -237,6 +230,7 @@ fun MusicMvPlayerDialog(
                 Row(
                     modifier = Modifier.fillMaxWidth().align(Alignment.TopStart)
                         .background(Color.Black.copy(alpha = 0.35f))
+                        .statusBarsPadding()
                         .padding(horizontal = 18.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -260,6 +254,7 @@ fun MusicMvPlayerDialog(
                     Column(
                         modifier = Modifier.fillMaxWidth().align(Alignment.BottomStart)
                             .background(Color.Black.copy(alpha = 0.35f))
+                            .navigationBarsPadding()
                             .padding(horizontal = 18.dp, vertical = 10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -303,7 +298,6 @@ fun MusicMvPlayerDialog(
                     }
                 }
             }
-        }
     }
 }
 
