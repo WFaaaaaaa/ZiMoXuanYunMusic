@@ -5909,8 +5909,6 @@ fun ZYMusicApp() {
     var zyUpdate by remember { mutableStateOf<JSONObject?>(null) }
     var drawerOpen by remember { mutableStateOf(false) }
     var announcementUnread by remember { mutableIntStateOf(0) }
-    var bannerNotif by remember { mutableStateOf<JSONObject?>(null) }
-    var popupNotif by remember { mutableStateOf<JSONObject?>(null) }
     LaunchedEffect(Unit) {
         val vc = runCatching {
             val pi = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -5950,20 +5948,6 @@ fun ZYMusicApp() {
             val notif = runCatching { withContext(Dispatchers.IO) { zyApiJson("notifications&limit=50", zyToken) } }.getOrNull()
             if (notif != null) {
                 total += notif.optInt("unread", 0)
-                val shown = prefs.getStringSet("zy_notif_shown", emptySet()) ?: emptySet()
-                val arr = notif.optJSONArray("notifications")
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val n = arr.optJSONObject(i) ?: continue
-                        if (n.optBoolean("is_read")) continue
-                        val mode = n.optString("display_mode", "banner")
-                        if (mode == "list") continue
-                        if (n.optInt("id").toString() in shown) continue
-                        prefs.edit().putStringSet("zy_notif_shown", shown + n.optInt("id").toString()).apply()
-                        if (mode == "popup") popupNotif = n else bannerNotif = n
-                        break
-                    }
-                }
             }
         }
         announcementUnread = total
@@ -8207,55 +8191,6 @@ fun ZYMusicApp() {
             }
         }
 
-        AnimatedVisibility(
-            visible = bannerNotif != null,
-            enter = slideInVertically(tween(320)) { -it } + fadeIn(tween(240)),
-            exit = slideOutVertically(tween(260)) { -it } + fadeOut(tween(180)),
-            modifier = Modifier.align(Alignment.TopCenter).zIndex(44f)
-                .statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp)
-        ) {
-            val n = bannerNotif
-            if (n != null) {
-                Surface(
-                    color = CardBg, shape = RoundedCornerShape(22.dp), shadowElevation = 10.dp,
-                    modifier = Modifier.fillMaxWidth()
-                        .border(1.dp, VinylOrange.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
-                        .clickable { bannerNotif = null; push(AppRoute.Notifications) }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
-                    ) {
-                        Box(Modifier.size(40.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Notifications, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(21.dp))
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(n.optString("title").ifBlank { "新通知" }, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(2.dp))
-                            Text(n.optString("content"), color = Muted, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Icon(
-                            Icons.Outlined.Close, contentDescription = "关闭", tint = Muted,
-                            modifier = Modifier.size(20.dp).clickable { bannerNotif = null }
-                        )
-                    }
-                }
-            }
-        }
-        popupNotif?.let { n ->
-            ZyAlertDialog(
-                icon = Icons.Filled.Notifications,
-                title = n.optString("title").ifBlank { "通知" },
-                confirmText = "查看通知",
-                dismissText = "知道了",
-                onConfirm = { popupNotif = null; push(AppRoute.Notifications) },
-                onDismissRequest = { popupNotif = null }
-            ) {
-                ZyDialogBodyText(n.optString("content"))
-            }
-        }
         AnimatedVisibility(
             visible = toast.isNotBlank(),
             enter = slideInVertically(tween(240)) { it } + fadeIn(tween(200)),
@@ -13916,7 +13851,10 @@ private data class AnnouncementItem(
     val title: String,
     val content: String,
     val createdAt: String,
-    val isRead: Boolean = false
+    val isRead: Boolean = false,
+    val displayMode: String = "detail",
+    val feedbackTitle: String = "",
+    val feedbackContent: String = ""
 )
 
 private fun parseUserNotifications(json: JSONObject): List<AnnouncementItem> {
@@ -13931,7 +13869,10 @@ private fun parseUserNotifications(json: JSONObject): List<AnnouncementItem> {
                     title = obj.optString("title").ifBlank { "通知" },
                     content = obj.optString("content"),
                     createdAt = obj.optString("created_at"),
-                    isRead = obj.optBoolean("is_read")
+                    isRead = obj.optBoolean("is_read"),
+                    displayMode = obj.optString("display_mode", "detail"),
+                    feedbackTitle = obj.optString("feedback_title"),
+                    feedbackContent = obj.optString("feedback_content")
                 )
             )
         }
@@ -14518,6 +14459,30 @@ private fun FeedbackScreen(
     }
 }
 
+
+@Composable
+private fun NotifDetailBody(item: AnnouncementItem) {
+    Column {
+        if (item.feedbackContent.isNotBlank()) {
+            Text("你的反馈", color = Muted, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    if (item.feedbackTitle.isNotBlank()) {
+                        Text(item.feedbackTitle, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    Text(item.feedbackContent, color = Muted, fontSize = 14.sp, lineHeight = 21.sp)
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Text("我们的回复", color = Muted, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+        }
+        Text(item.content.ifBlank { "（无内容）" }, color = Ink, fontSize = 15.5.sp, lineHeight = 25.sp)
+    }
+}
+
 @Composable
 private fun NotificationCenterScreen(
     zyToken: String = "",
@@ -14828,24 +14793,85 @@ private fun NotificationCenterScreen(
     }
 
     selected?.let { item ->
-        ZyAlertDialog(
-            icon = Icons.Filled.Notifications,
-            title = item.title,
-            confirmText = "知道了",
-            onConfirm = { selected = null },
-            onDismissRequest = { selected = null }
-        ) {
-            Column {
-                if (item.createdAt.isNotBlank()) {
-                    Text(formatAnnouncementTime(item.createdAt), color = Muted, fontSize = 12.sp)
-                    Spacer(Modifier.height(10.dp))
+        when (item.displayMode) {
+            "popup" -> ZyAlertDialog(
+                icon = Icons.Filled.Notifications,
+                title = item.title,
+                confirmText = "知道了",
+                onConfirm = { selected = null },
+                onDismissRequest = { selected = null }
+            ) {
+                Column {
+                    if (item.createdAt.isNotBlank()) {
+                        Text(formatAnnouncementTime(item.createdAt), color = Muted, fontSize = 12.sp)
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    Box(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        NotifDetailBody(item)
+                    }
                 }
+            }
+            "drawer" -> Box(modifier = Modifier.fillMaxSize().zIndex(30f)) {
                 Box(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState())
+                    modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f))
+                        .clickable { selected = null }
+                )
+                Surface(
+                    color = Paper, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .fillMaxHeight(0.72f)
                 ) {
-                    Text(item.content.ifBlank { "（无内容）" }, color = Muted, fontSize = 14.sp, lineHeight = 21.sp)
+                    Column(
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                            .padding(horizontal = 22.dp, vertical = 14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                                .width(44.dp).height(5.dp).clip(RoundedCornerShape(999.dp))
+                                .background(OutlineSoft)
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        Text(item.title, color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(formatAnnouncementTime(item.createdAt), color = Muted, fontSize = 12.5.sp)
+                        Spacer(Modifier.height(18.dp))
+                        NotifDetailBody(item)
+                        Spacer(Modifier.height(28.dp))
+                    }
                 }
+            }
+            else -> Column(
+                modifier = Modifier.fillMaxSize().zIndex(30f).background(Paper)
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 22.dp)
+            ) {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { selected = null }) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink)
+                    }
+                    Text(
+                        if (item.feedbackTitle.isNotBlank()) "反馈回复" else "通知详情",
+                        color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp)) {
+                    Text(
+                        if (item.feedbackTitle.isNotBlank()) "问题反馈" else "通知",
+                        color = VinylOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(item.title, color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold, lineHeight = 33.sp)
+                Spacer(Modifier.height(8.dp))
+                Text(formatAnnouncementTime(item.createdAt), color = Muted, fontSize = 12.5.sp)
+                Spacer(Modifier.height(22.dp))
+                NotifDetailBody(item)
+                Spacer(Modifier.height(40.dp))
             }
         }
     }

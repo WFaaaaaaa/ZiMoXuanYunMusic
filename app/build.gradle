@@ -18,7 +18,7 @@ android {
         applicationId 'com.youyun.zymusic'
         minSdk 29
         targetSdk 36
-        versionCode 256
+        versionCode 257
         versionName '1.2.0'
     }
 
