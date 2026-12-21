@@ -8106,6 +8106,7 @@ fun ZYMusicApp() {
                 if (zyToken.isNotBlank()) push(AppRoute.UserCenter) else tab = 3
             },
             onRank = { drawerOpen = false; push(AppRoute.Rank) },
+            onPro = { drawerOpen = false; push(AppRoute.Pro) },
             modifier = Modifier.zIndex(25f)
         )
 
@@ -9851,22 +9852,6 @@ fun HomeScreen(
                 Box {
                     IconButton(onClick = onOpenDrawer, modifier = Modifier.size(44.dp)) {
                         SoftMenuIcon()
-                    }
-                    if (announcementUnread > 0) {
-                        Box(
-                            modifier = Modifier.align(Alignment.TopEnd)
-                                .padding(top = 3.dp, end = 1.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFE5484D))
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                if (announcementUnread > 99) "99+" else announcementUnread.toString(),
-                                color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
                     }
                 }
                 Spacer(Modifier.width(4.dp))
@@ -14062,6 +14047,7 @@ private fun SideDrawer(
     onNotifications: () -> Unit,
     onUserCenter: () -> Unit,
     onRank: () -> Unit = {},
+    onPro: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -14187,18 +14173,32 @@ private fun SideDrawer(
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                DrawerMenuRow(
-                    icon = Icons.Filled.Notifications,
-                    title = "通知中心",
-                    subtitle = if (unreadCount > 0) unreadCount.toString() + " 条未读" else "公告与定向通知",
-                    badge = unreadCount,
-                    onClick = onNotifications
-                )
+                Surface(
+                    color = ChipBg, shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .border(1.dp, VinylOrange.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        DrawerMenuRow(
+                            icon = Icons.Filled.Notifications,
+                            title = "通知中心",
+                            subtitle = if (unreadCount > 0) unreadCount.toString() + " 条未读" else "公告与定向通知",
+                            badge = unreadCount,
+                            onClick = onNotifications
+                        )
+                        DrawerMenuRow(
+                            icon = Icons.Filled.Star,
+                            title = "Pro 权益",
+                            subtitle = if (zyPro) "Pro 已开通" else "开通后解锁全部权益",
+                            onClick = onPro
+                        )
+                    }
+                }
                 Spacer(Modifier.height(14.dp))
                 Surface(
-                    color = CardBg, shape = RoundedCornerShape(24.dp),
+                    color = ChipBg, shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth()
-                        .border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
+                        .border(1.dp, VinylOrange.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
                         .clickable { onRank() }
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
@@ -14223,9 +14223,9 @@ private fun SideDrawer(
                 }
                 Spacer(Modifier.height(12.dp))
                 Surface(
-                    color = CardBg, shape = RoundedCornerShape(24.dp),
+                    color = ChipBg, shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth()
-                        .border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
+                        .border(1.dp, VinylOrange.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -14251,26 +14251,6 @@ private fun SideDrawer(
                                 Text("累计播放", color = Muted, fontSize = 12.sp)
                             }
                         }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Surface(
-                    color = CardBg, shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.fillMaxWidth()
-                        .border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
-                        DrawerInfoRow("喜欢的歌曲", favoriteCount.toString() + " 首")
-                        DrawerInfoRow("我的歌单", playlistCount.toString() + " 个")
-                        DrawerInfoRow(
-                            "账号状态",
-                            when {
-                                zyPro -> "Pro 已开通"
-                                zyLoggedIn -> "免费版"
-                                else -> "未登录"
-                            },
-                            last = true
-                        )
                     }
                 }
                 Spacer(Modifier.height(18.dp))
