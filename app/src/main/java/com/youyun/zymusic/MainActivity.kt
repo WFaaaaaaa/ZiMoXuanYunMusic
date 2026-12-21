@@ -7275,9 +7275,20 @@ private fun interleavePlaylists(
 }
 
 @Composable
-private fun HomeSectionTitle(title: String, actionLabel: String = "", onAction: (() -> Unit)? = null) {
+private fun HomeSectionTitle(
+    title: String,
+    subtitle: String = "",
+    actionLabel: String = "",
+    onAction: (() -> Unit)? = null
+) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 32.dp, bottom = 12.dp)) {
-        Text(title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, color = Muted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
         if (actionLabel.isNotBlank() && onAction != null) {
             Text(actionLabel, color = Color(0xFFFA2C55), fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { onAction() }.padding(horizontal = 6.dp, vertical = 4.dp))
         }
@@ -7416,7 +7427,7 @@ private fun HomeRecommendedSection(
     onPlaylist: (NeteasePlaylist) -> Unit
 ) {
     if (playlists.isEmpty() && !loading) return
-    HomeSectionTitle("推荐歌单", if (playlists.isNotEmpty()) "查看更多" else "") { onMore() }
+    HomeSectionTitle("推荐歌单", "为你挑选的好歌单", if (playlists.isNotEmpty()) "查看更多" else "") { onMore() }
     if (playlists.isNotEmpty()) {
         PlaylistCoverRows(playlists.take(6), onPlaylist = onPlaylist)
     } else {
@@ -8065,7 +8076,7 @@ fun HomeScreen(
         }
         if (dailyCards.isNotEmpty()) {
             item(key = "home-daily") {
-                HomeSectionTitle("日推音乐")
+                HomeSectionTitle("日推音乐", if (dailyCards.size > 1) "按你的口味 · 每天更新 · " + dailyCards.size + " 个平台" else "按你的口味 · 每天更新")
                 if (dailyCards.size == 1) {
                     val card = dailyCards.first()
                     HomeDailyCardView(
@@ -8105,7 +8116,7 @@ fun HomeScreen(
             }
         }
         item(key = "home-charts") {
-            HomeSectionTitle("热门榜单", if (charts.size > 3) "查看更多" else "") { onMoreCharts(charts) }
+            HomeSectionTitle("热门榜单", "大家都在听", if (charts.size > 3) "查看更多" else "") { onMoreCharts(charts) }
             when {
                 charts.isNotEmpty() -> PlaylistCoverRows(
                     playlists = charts.take(3),
