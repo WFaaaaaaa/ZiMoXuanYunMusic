@@ -98,7 +98,8 @@ fun MusicMvPlayerDialog(
             if (mv.title.isNotBlank()) mvTitle = mv.title
             if (mv.artist.isNotBlank()) mvArtist = mv.artist
         }
-        if (playUrl.isBlank()) {
+        if (playUrl.isBlank() || playUrl.equals("null", true) ||
+            !(playUrl.startsWith("http://") || playUrl.startsWith("https://"))) {
             error = if (mv == null) "这首歌没有找到 MV" else "MV 拿不到播放地址，可能需要登录会员或受版权限制"
             loading = false
         } else {
@@ -107,7 +108,8 @@ fun MusicMvPlayerDialog(
     }
 
     LaunchedEffect(url) {
-        if (url.isBlank()) return@LaunchedEffect
+        if (url.isBlank() || url.equals("null", true) ||
+            !(url.startsWith("http://") || url.startsWith("https://"))) return@LaunchedEffect
         exo.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
             override fun onVideoSizeChanged(videoSize: VideoSize) {

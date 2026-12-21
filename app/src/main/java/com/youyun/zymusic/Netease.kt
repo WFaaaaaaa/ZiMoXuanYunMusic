@@ -397,6 +397,7 @@ object Netease {
                     val json = runCatching { JSONObject(result.body.ifBlank { "{}" }) }.getOrNull()
                     val item = json?.optJSONArray("data")?.optJSONObject(0)
                     val url = item?.optString("url").orEmpty()
+                        .takeUnless { it.isBlank() || it.equals("null", true) }.orEmpty()
                     val trial = item != null && !item.isNull("freeTrialInfo") &&
                         item.optJSONObject("freeTrialInfo") != null
                     AppLog.event(AppLog.PLAY, "url_candidate", "platform" to "netease",
@@ -461,6 +462,7 @@ object Netease {
         }.getOrNull() ?: return trialUrl?.let { it to "trial" }
         val item = plain.optJSONArray("data")?.optJSONObject(0) ?: return trialUrl?.let { it to "trial" }
         val url = item.optString("url")
+            .takeUnless { it.isBlank() || it.equals("null", true) }.orEmpty()
         val plainTrial = !item.isNull("freeTrialInfo") && item.optJSONObject("freeTrialInfo") != null
         AppLog.event(AppLog.PLAY, "url_fallback_plain", "platform" to "netease",
             "songId" to songId, "code" to plain.optInt("code"), "trial" to plainTrial,
