@@ -481,41 +481,19 @@ fun FloatingBottomNav(
                 (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha)
             ))
         } else {
-            val frostSample = rememberGraphicsLayer()
-            val frostHorizontal = rememberGraphicsLayer()
-            val frostVertical = rememberGraphicsLayer()
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val step = (density.density * 5f).coerceAtLeast(4f)
-                val w = kotlin.math.ceil(size.width / step).toInt().coerceAtLeast(1)
-                val h = kotlin.math.ceil(size.height / step).toInt().coerceAtLeast(1)
-                for (layer in listOf(frostSample, frostHorizontal)) {
-                    layer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-                    layer.blendMode = androidx.compose.ui.graphics.BlendMode.Plus
-                    layer.alpha = 0.2f
+                runCatching {
+                    drawContext.canvas.save()
+                    drawContext.canvas.translate(-barOffset.x, -(barOffset.y - backdropTopPx))
+                    drawLayer(backdropLayer)
+                    drawContext.canvas.restore()
                 }
-                frostVertical.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-                frostSample.record(size = IntSize(w + 4, h + 4)) {
-                    translate(left = 2f, top = 2f) {
-                        scale(1f / step, 1f / step, Offset.Zero) {
-                            translate(left = -barOffset.x, top = -(barOffset.y - backdropTopPx)) {
-                                drawLayer(backdropLayer)
-                            }
-                        }
-                    }
-                }
-                frostHorizontal.record(size = IntSize(w, h + 4)) {
-                    repeat(5) { i -> translate(left = -i.toFloat(), top = 0f) { drawLayer(frostSample) } }
-                }
-                frostVertical.record(size = IntSize(w, h)) {
-                    repeat(5) { i -> translate(left = 0f, top = -i.toFloat()) { drawLayer(frostHorizontal) } }
-                }
-                clipRect { scale(step, step, Offset.Zero) { drawLayer(frostVertical) } }
             }
             Box(modifier = Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha + 0.07f),
-                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha + 0.14f),
-                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha + 0.20f)
+                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = (tintAlpha + 0.28f).coerceAtMost(0.92f)),
+                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = (tintAlpha + 0.36f).coerceAtMost(0.95f)),
+                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = (tintAlpha + 0.44f).coerceAtMost(0.97f))
                 )
             ))
         }
