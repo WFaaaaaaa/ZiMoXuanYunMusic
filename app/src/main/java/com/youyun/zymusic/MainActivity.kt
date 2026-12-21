@@ -4580,7 +4580,17 @@ class PlayerEngine {
             ): AudioSink = DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(arrayOf(EnergyProbeAudioProcessor(probe), VocalAudioProcessor(), DspEqAudioProcessor()))
+                .setAudioProcessors(
+                    runCatching {
+                        arrayOf<androidx.media3.common.audio.AudioProcessor>(
+                            EnergyProbeAudioProcessor(probe), VocalAudioProcessor(), DspEqAudioProcessor()
+                        )
+                    }.getOrElse {
+                        arrayOf<androidx.media3.common.audio.AudioProcessor>(
+                            VocalAudioProcessor(), DspEqAudioProcessor()
+                        )
+                    }
+                )
                 .build()
         }
         if (!soda) renderersFactory
@@ -6972,7 +6982,7 @@ fun ZYMusicApp() {
     }
     val floatingBackdropLayer = rememberGraphicsLayer()
     val floatingBackdropTopPx = remember { mutableFloatStateOf(0f) }
-    val floatingBackdropEnabled = floatingBottomBar
+    val floatingBackdropEnabled = floatingBottomBar && Build.VERSION.SDK_INT >= 31
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         Column(modifier = Modifier.fillMaxSize()
             .then(if (floatingBackdropEnabled) Modifier.drawWithContent {

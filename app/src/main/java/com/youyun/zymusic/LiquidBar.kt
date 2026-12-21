@@ -481,19 +481,11 @@ fun FloatingBottomNav(
                 (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha)
             ))
         } else {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                runCatching {
-                    drawContext.canvas.save()
-                    drawContext.canvas.translate(-barOffset.x, -(barOffset.y - backdropTopPx))
-                    drawLayer(backdropLayer)
-                    drawContext.canvas.restore()
-                }
-            }
             Box(modifier = Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = (tintAlpha + 0.28f).coerceAtMost(0.92f)),
-                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = (tintAlpha + 0.36f).coerceAtMost(0.95f)),
-                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = (tintAlpha + 0.44f).coerceAtMost(0.97f))
+                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.94f),
+                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.96f),
+                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.98f)
                 )
             ))
         }
