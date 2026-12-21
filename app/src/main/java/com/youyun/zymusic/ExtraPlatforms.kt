@@ -34,7 +34,8 @@ object Migu {
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
             "Referer" to "https://music.migu.cn/v5/",
             "channel" to "014X031", "subchannel" to "014X031", "platform" to "H5",
-            "version" to "6.8.8", "ua" to "Android_migu", "appId" to "1101000001"
+            "version" to "6.8.8", "ua" to "Android_migu", "appId" to "1101000001",
+            "IMEI" to "h5page", "IMSI" to "h5page"
         )
         if (token.isNotBlank()) {
             map["pacmtoken"] = token
