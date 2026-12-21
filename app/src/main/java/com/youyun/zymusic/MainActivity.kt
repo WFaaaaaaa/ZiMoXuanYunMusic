@@ -383,18 +383,18 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
-private var Paper by mutableStateOf(Color(0xFFF7F9FF))
-private var VinylOrange by mutableStateOf(Color(0xFF5B8DEF))
-private var Ink by mutableStateOf(Color(0xFF1B2340))
-private var Muted by mutableStateOf(Color(0xFF8A94B8))
-private var CardBg by mutableStateOf(Color(0xFFFFFFFF))
-private var OnPrimary by mutableStateOf(Color(0xFFFFFFFF))
-private var OnChip by mutableStateOf(Color(0xFF1B2340))
-private var OutlineSoft by mutableStateOf(Color(0xFFD7DEEA))
-private var IsDarkTheme by mutableStateOf(false)
-private var LyricBlurEnabled by mutableStateOf(true)
+internal var Paper by mutableStateOf(Color(0xFFF7F9FF))
+internal var VinylOrange by mutableStateOf(Color(0xFF5B8DEF))
+internal var Ink by mutableStateOf(Color(0xFF1B2340))
+internal var Muted by mutableStateOf(Color(0xFF8A94B8))
+internal var CardBg by mutableStateOf(Color(0xFFFFFFFF))
+internal var OnPrimary by mutableStateOf(Color(0xFFFFFFFF))
+internal var OnChip by mutableStateOf(Color(0xFF1B2340))
+internal var OutlineSoft by mutableStateOf(Color(0xFFD7DEEA))
+internal var IsDarkTheme by mutableStateOf(false)
+internal var LyricBlurEnabled by mutableStateOf(true)
 
-private fun themeColorValue(name: String): Color = when (name) {
+internal fun themeColorValue(name: String): Color = when (name) {
     "mint" -> Color(0xFF3FA98A)
     "peach" -> Color(0xFFE08A6C)
     "lavender" -> Color(0xFF8B7FD4)
@@ -403,7 +403,7 @@ private fun themeColorValue(name: String): Color = when (name) {
     else -> Color(0xFF5B8DEF)
 }
 
-private fun applyAppTheme(dark: Boolean) {
+internal fun applyAppTheme(dark: Boolean) {
     IsDarkTheme = dark
     if (dark) {
         Paper = Color(0xFF0E1424)
@@ -427,7 +427,7 @@ private fun applyAppTheme(dark: Boolean) {
 }
 
 @Composable
-private fun ZyDialog(
+internal fun ZyDialog(
     onDismissRequest: () -> Unit,
     properties: DialogProperties = DialogProperties(),
     content: @Composable () -> Unit
@@ -452,7 +452,7 @@ private fun ZyDialog(
 }
 
 @Composable
-private fun ZyDialogSurface(
+internal fun ZyDialogSurface(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -468,7 +468,7 @@ private fun ZyDialogSurface(
 }
 
 @Composable
-private fun ZyDialogIcon(icon: ImageVector, tint: Color = VinylOrange) {
+internal fun ZyDialogIcon(icon: ImageVector, tint: Color = VinylOrange) {
     Box(
         modifier = Modifier
             .size(52.dp)
@@ -482,7 +482,7 @@ private fun ZyDialogIcon(icon: ImageVector, tint: Color = VinylOrange) {
 }
 
 @Composable
-private fun ZyDialogButton(
+internal fun ZyDialogButton(
     text: String,
     primary: Boolean,
     modifier: Modifier = Modifier,
@@ -515,7 +515,7 @@ private fun ZyDialogButton(
 }
 
 @Composable
-private fun ZyAlertDialog(
+internal fun ZyAlertDialog(
     icon: ImageVector,
     title: String,
     confirmText: String,
@@ -603,12 +603,12 @@ private fun ZyAlertDialog(
 }
 
 @Composable
-private fun ZyDialogBodyText(text: String) {
+internal fun ZyDialogBodyText(text: String) {
     Text(text, color = Muted, fontSize = 14.sp, lineHeight = 21.sp)
 }
 
 @Composable
-private fun ZyDropdownMenu(
+internal fun ZyDropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     offset: androidx.compose.ui.unit.DpOffset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
@@ -631,7 +631,7 @@ private fun ZyDropdownMenu(
 }
 
 @Composable
-private fun ZyDropdownMenuItem(
+internal fun ZyDropdownMenuItem(
     text: @Composable () -> Unit,
     onClick: () -> Unit,
     leadingIcon: (@Composable () -> Unit)? = null,
@@ -654,7 +654,7 @@ private fun ZyDropdownMenuItem(
 
 
 @Composable
-private fun PlaylistPickerSheetContent(
+internal fun PlaylistPickerSheetContent(
     title: String,
     subtitle: String,
     names: List<String>,
@@ -772,7 +772,7 @@ data class SavedTrack(
     )
 }
 
-private fun NeteaseTrack.toQueueItem(): QueueItem = QueueItem(
+internal fun NeteaseTrack.toQueueItem(): QueueItem = QueueItem(
     title = name, artist = artists,
     localUri = localUri.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
     neteaseId = if (source == "netease") id else null,
@@ -781,7 +781,7 @@ private fun NeteaseTrack.toQueueItem(): QueueItem = QueueItem(
     source = source, extraId = extraId, durationMs = durationMs
 )
 
-private fun QueueItem.toSavedTrack(): SavedTrack = SavedTrack(
+internal fun QueueItem.toSavedTrack(): SavedTrack = SavedTrack(
     title = title,
     artist = artist,
     neteaseId = neteaseId,
@@ -795,7 +795,7 @@ private fun QueueItem.toSavedTrack(): SavedTrack = SavedTrack(
     durationMs = durationMs
 )
 
-private fun loadSavedTracks(prefs: android.content.SharedPreferences, key: String): MutableList<SavedTrack> {
+internal fun loadSavedTracks(prefs: android.content.SharedPreferences, key: String): MutableList<SavedTrack> {
     val raw = prefs.getString(key, "") ?: ""
     if (raw.isBlank()) return mutableListOf()
     return runCatching {
@@ -821,7 +821,7 @@ private fun loadSavedTracks(prefs: android.content.SharedPreferences, key: Strin
     }.getOrDefault(mutableListOf())
 }
 
-private fun saveSavedTracks(prefs: android.content.SharedPreferences, key: String, tracks: List<SavedTrack>) {
+internal fun saveSavedTracks(prefs: android.content.SharedPreferences, key: String, tracks: List<SavedTrack>) {
     val arr = JSONArray()
     tracks.forEach { track ->
         arr.put(
@@ -842,7 +842,7 @@ private fun saveSavedTracks(prefs: android.content.SharedPreferences, key: Strin
     prefs.edit().putString(key, arr.toString()).apply()
 }
 
-private fun loadCollectedPlaylists(prefs: android.content.SharedPreferences, key: String = "collected_playlists"): MutableList<NeteasePlaylist> {
+internal fun loadCollectedPlaylists(prefs: android.content.SharedPreferences, key: String = "collected_playlists"): MutableList<NeteasePlaylist> {
     val raw = prefs.getString(key, "") ?: ""
     if (raw.isBlank()) return mutableListOf()
     return runCatching {
@@ -863,7 +863,7 @@ private fun loadCollectedPlaylists(prefs: android.content.SharedPreferences, key
     }.getOrDefault(mutableListOf())
 }
 
-private fun saveCollectedPlaylists(prefs: android.content.SharedPreferences, playlists: List<NeteasePlaylist>) {
+internal fun saveCollectedPlaylists(prefs: android.content.SharedPreferences, playlists: List<NeteasePlaylist>) {
     val arr = JSONArray()
     playlists.forEach { playlist ->
         arr.put(
@@ -882,7 +882,7 @@ private fun saveCollectedPlaylists(prefs: android.content.SharedPreferences, pla
     UiState.playlistVersion++
 }
 
-private fun loadCustomPlaylistNames(prefs: android.content.SharedPreferences): MutableList<String> {
+internal fun loadCustomPlaylistNames(prefs: android.content.SharedPreferences): MutableList<String> {
     val raw = prefs.getString("custom_playlist_names", "") ?: ""
     if (raw.isBlank()) return mutableListOf()
     return runCatching {
@@ -891,37 +891,37 @@ private fun loadCustomPlaylistNames(prefs: android.content.SharedPreferences): M
     }.getOrDefault(mutableListOf())
 }
 
-private fun saveCustomPlaylistNames(prefs: android.content.SharedPreferences, names: List<String>) {
+internal fun saveCustomPlaylistNames(prefs: android.content.SharedPreferences, names: List<String>) {
     val arr = JSONArray()
     names.forEach { arr.put(it) }
     prefs.edit().putString("custom_playlist_names", arr.toString()).apply()
     UiState.playlistVersion++
 }
 
-private fun customPlaylistKey(name: String): String = "custom_playlist_tracks_" + name.hashCode().toString()
+internal fun customPlaylistKey(name: String): String = "custom_playlist_tracks_" + name.hashCode().toString()
 
-private fun customPlaylistCoverPath(prefs: android.content.SharedPreferences, name: String): String =
+internal fun customPlaylistCoverPath(prefs: android.content.SharedPreferences, name: String): String =
     prefs.getString("custom_playlist_cover_" + name.hashCode().toString(), "") ?: ""
 
-private fun saveCustomPlaylistCover(prefs: android.content.SharedPreferences, name: String, path: String) {
+internal fun saveCustomPlaylistCover(prefs: android.content.SharedPreferences, name: String, path: String) {
     prefs.edit().putString("custom_playlist_cover_" + name.hashCode().toString(), path).apply()
     UiState.playlistVersion++
 }
 
-private fun loadPrefStringSet(prefs: android.content.SharedPreferences, key: String): MutableSet<String> =
+internal fun loadPrefStringSet(prefs: android.content.SharedPreferences, key: String): MutableSet<String> =
     runCatching {
         val arr = JSONArray(prefs.getString(key, "") ?: "")
         MutableList(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }.toMutableSet()
     }.getOrDefault(mutableSetOf())
 
-private fun savePrefStringSet(prefs: android.content.SharedPreferences, key: String, values: Set<String>) {
+internal fun savePrefStringSet(prefs: android.content.SharedPreferences, key: String, values: Set<String>) {
     val arr = JSONArray()
     values.forEach { arr.put(it) }
     prefs.edit().putString(key, arr.toString()).apply()
     UiState.playlistVersion++
 }
 
-private fun loadPrefStringMap(prefs: android.content.SharedPreferences, key: String): MutableMap<String, String> =
+internal fun loadPrefStringMap(prefs: android.content.SharedPreferences, key: String): MutableMap<String, String> =
     runCatching {
         val obj = JSONObject(prefs.getString(key, "") ?: "")
         val map = mutableMapOf<String, String>()
@@ -929,14 +929,14 @@ private fun loadPrefStringMap(prefs: android.content.SharedPreferences, key: Str
         map
     }.getOrDefault(mutableMapOf())
 
-private fun savePrefStringMap(prefs: android.content.SharedPreferences, key: String, values: Map<String, String>) {
+internal fun savePrefStringMap(prefs: android.content.SharedPreferences, key: String, values: Map<String, String>) {
     val obj = JSONObject()
     values.forEach { (k, v) -> obj.put(k, v) }
     prefs.edit().putString(key, obj.toString()).apply()
     UiState.playlistVersion++
 }
 
-private fun renameCustomPlaylist(prefs: android.content.SharedPreferences, oldName: String, newName: String): Boolean {
+internal fun renameCustomPlaylist(prefs: android.content.SharedPreferences, oldName: String, newName: String): Boolean {
     val names = loadCustomPlaylistNames(prefs)
     if (newName in names) return false
     val index = names.indexOf(oldName)
@@ -956,17 +956,17 @@ private fun renameCustomPlaylist(prefs: android.content.SharedPreferences, oldNa
     return true
 }
 
-private fun loadCustomPlaylistTracks(prefs: android.content.SharedPreferences, name: String): MutableList<SavedTrack> =
+internal fun loadCustomPlaylistTracks(prefs: android.content.SharedPreferences, name: String): MutableList<SavedTrack> =
     loadSavedTracks(prefs, customPlaylistKey(name))
 
-private fun clearCustomPlaylistData(prefs: android.content.SharedPreferences, name: String) {
+internal fun clearCustomPlaylistData(prefs: android.content.SharedPreferences, name: String) {
     prefs.edit()
         .remove(customPlaylistKey(name))
         .remove("custom_playlist_cover_" + name.hashCode().toString())
         .apply()
 }
 
-private fun deleteCustomPlaylist(prefs: android.content.SharedPreferences, name: String) {
+internal fun deleteCustomPlaylist(prefs: android.content.SharedPreferences, name: String) {
     val names = loadCustomPlaylistNames(prefs)
     names.remove(name)
     saveCustomPlaylistNames(prefs, names)
@@ -983,7 +983,7 @@ private fun deleteCustomPlaylist(prefs: android.content.SharedPreferences, name:
     UiState.playlistVersion++
 }
 
-private fun addTracksToCustomPlaylist(
+internal fun addTracksToCustomPlaylist(
     prefs: android.content.SharedPreferences,
     name: String,
     tracks: List<SavedTrack>
@@ -1019,9 +1019,9 @@ fun searchFieldTextStyle(size: androidx.compose.ui.unit.TextUnit): androidx.comp
         )
     )
 
-private data class LxImportPlaylist(val name: String, val tracks: List<SavedTrack>, val skipped: Int)
+internal data class LxImportPlaylist(val name: String, val tracks: List<SavedTrack>, val skipped: Int)
 
-private fun parseLxPlaylistFile(text: String): List<LxImportPlaylist> {
+internal fun parseLxPlaylistFile(text: String): List<LxImportPlaylist> {
     fun parseTracks(arr: JSONArray?): Pair<List<SavedTrack>, Int> {
         val tracks = mutableListOf<SavedTrack>()
         var skipped = 0
@@ -1102,13 +1102,13 @@ private fun parseLxPlaylistFile(text: String): List<LxImportPlaylist> {
     return out.filter { it.tracks.isNotEmpty() || it.skipped > 0 }
 }
 
-private fun importedPlaylistName(base: String, source: String): String {
+internal fun importedPlaylistName(base: String, source: String): String {
     val label = platformLabel(source)
     val clean = base.trim().ifBlank { "链接导入" }
     return if (clean.endsWith("- $label") || clean.endsWith("-$label")) clean else "$clean - $label"
 }
 
-private fun platformLabel(source: String): String = when (source) {
+internal fun platformLabel(source: String): String = when (source) {
     "qq" -> "QQ音乐"
     "kugou" -> "酷狗"
     "kugou_concept" -> "酷狗概念版"
@@ -1128,24 +1128,24 @@ private fun platformLabel(source: String): String = when (source) {
     else -> "网易云"
 }
 
-private val resultSourceOrder = listOf(
+internal val resultSourceOrder = listOf(
     "netease", "qq", "kugou", "kugou_concept", "kuwo", "soda", "bodian", "migu", "qianqian", "huawei", "bilibili", "apple", "youtube", "spotify", "musicfree"
 )
-private val combinedResultSources = listOf("netease", "qq", "kugou", "kuwo", "soda")
+internal val combinedResultSources = listOf("netease", "qq", "kugou", "kuwo", "soda")
 
-private fun resultSources(musicSource: String): List<String> {
+internal fun resultSources(musicSource: String): List<String> {
     if (musicSource == "both" || musicSource == "builtin") return combinedResultSources
     val selected = musicSource.split(",").map { it.trim() }
         .filter { it in resultSourceOrder }.distinct()
     return selected.ifEmpty { listOf("netease") }
 }
 
-private fun encodeResultSources(selected: List<String>): String {
+internal fun encodeResultSources(selected: List<String>): String {
     val ordered = resultSourceOrder.filter { it in selected }
     return if (ordered == combinedResultSources) "both" else ordered.joinToString(",")
 }
 
-private fun resultSourceLabel(musicSource: String): String {
+internal fun resultSourceLabel(musicSource: String): String {
     if (musicSource == "both" || musicSource == "builtin") return "结果 综合"
     val selected = resultSources(musicSource)
     if (selected.size > 2) return "结果 · 共${selected.size}个"
@@ -1154,7 +1154,7 @@ private fun resultSourceLabel(musicSource: String): String {
 
 
 @Composable
-private fun SelectCircle(selected: Boolean) {
+internal fun SelectCircle(selected: Boolean) {
     Box(
         modifier = Modifier.size(22.dp).clip(CircleShape)
             .background(if (selected) Color(0xFFE5484D) else Color.Transparent)
@@ -1177,7 +1177,7 @@ object UiState {
     var mvRequest by mutableStateOf<MvOverlayRequest?>(null)
 }
 
-private fun writeDataZip(context: Context, uri: Uri): Boolean = runCatching {
+internal fun writeDataZip(context: Context, uri: Uri): Boolean = runCatching {
     val prefs = context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
     val root = JSONObject().put("app", "ZYMusic").put("version", 1)
     val prefJson = JSONObject()
@@ -1203,7 +1203,7 @@ private fun writeDataZip(context: Context, uri: Uri): Boolean = runCatching {
     true
 }.getOrDefault(false)
 
-private fun readDataZip(context: Context, uri: Uri): Boolean = runCatching {
+internal fun readDataZip(context: Context, uri: Uri): Boolean = runCatching {
     val input = context.contentResolver.openInputStream(uri) ?: return false
     var text = ""
     java.util.zip.ZipInputStream(input).use { zip ->
@@ -5483,7 +5483,7 @@ class PlaybackService : Service() {
     }
 }
 
-private object NoIndication : IndicationNodeFactory {
+internal object NoIndication : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode =
         object : Modifier.Node(), DrawModifierNode {
             override fun ContentDrawScope.draw() { drawContent() }
@@ -5499,7 +5499,7 @@ object ZyAuthDeepLink {
     var nonce by mutableIntStateOf(0)
 }
 
-private fun zyApiJson(path: String, token: String = "", body: JSONObject? = null): JSONObject {
+internal fun zyApiJson(path: String, token: String = "", body: JSONObject? = null): JSONObject {
     val conn = java.net.URL("https://zymusic.cv/api/?action=" + path).openConnection() as java.net.HttpURLConnection
     conn.connectTimeout = 12000
     conn.readTimeout = 12000
@@ -5516,7 +5516,7 @@ private fun zyApiJson(path: String, token: String = "", body: JSONObject? = null
     return JSONObject(text)
 }
 
-private fun zyUploadAvatar(context: Context, uri: Uri, token: String): String {
+internal fun zyUploadAvatar(context: Context, uri: Uri, token: String): String {
     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
         ?: throw IllegalStateException("头像读取失败")
     if (bytes.size > 3 * 1024 * 1024) throw IllegalStateException("头像不能超过 3MB")
@@ -5620,7 +5620,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun loadLocalSongs(context: Context): List<LocalSong> {
+internal fun loadLocalSongs(context: Context): List<LocalSong> {
     val songs = mutableListOf<LocalSong>()
     val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -5669,18 +5669,18 @@ private fun loadLocalSongs(context: Context): List<LocalSong> {
     return songs
 }
 
-private fun formatPlaybackSpeed(speed: Float): String {
+internal fun formatPlaybackSpeed(speed: Float): String {
     val text = "%.2f".format(speed).trimEnd('0')
     return (if (text.endsWith(".")) text + "0" else text) + "x"
 }
 
-private fun formatMs(ms: Long): String {
+internal fun formatMs(ms: Long): String {
     if (ms <= 0) return "0:00"
     val totalSec = ms / 1000
     return "%d:%02d".format(totalSec / 60, totalSec % 60)
 }
 
-private fun makeQrBitmap(content: String, size: Int = 720): Bitmap {
+internal fun makeQrBitmap(content: String, size: Int = 720): Bitmap {
     val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565)
     for (x in 0 until size) {
@@ -5691,8 +5691,8 @@ private fun makeQrBitmap(content: String, size: Int = 720): Bitmap {
     return bitmap
 }
 
-private var ChipBg by mutableStateOf(Color(0xFFEAF1FF))
-private var SoftBlue by mutableStateOf(Color(0xFFDCE9FF))
+internal var ChipBg by mutableStateOf(Color(0xFFEAF1FF))
+internal var SoftBlue by mutableStateOf(Color(0xFFDCE9FF))
 
 @Composable
 fun SectionTitle(title: String, action: String = "", onAction: (() -> Unit)? = null) {
@@ -5733,7 +5733,7 @@ fun PlaylistGridCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
     }
 }
 
-private fun formatCount(count: Long): String = when {
+internal fun formatCount(count: Long): String = when {
     count >= 100000000 -> "%.1f亿".format(count / 100000000.0)
     count >= 10000 -> "%.1f万".format(count / 10000.0)
     else -> count.toString()
@@ -5755,7 +5755,7 @@ fun TrackRow(track: NeteaseTrack, isCurrent: Boolean, onClick: () -> Unit) {
     }
 }
 
-private sealed class AppRoute(val key: String) {
+internal sealed class AppRoute(val key: String) {
     data class Playlist(
         val playlist: NeteasePlaylist,
         val kind: String = "playlist",
@@ -5785,7 +5785,7 @@ private sealed class AppRoute(val key: String) {
 }
 
 @Composable
-private fun AnimatedRoute(content: @Composable () -> Unit) {
+internal fun AnimatedRoute(content: @Composable () -> Unit) {
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
     AnimatedVisibility(
@@ -8210,7 +8210,7 @@ fun ZYMusicApp() {
 }
 
 @Composable
-private fun SplashScreen() {
+internal fun SplashScreen() {
     val context = LocalContext.current
     val customSplash = remember {
         val prefs = context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
@@ -8312,345 +8312,6 @@ fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
 }
 
 
-@Composable
-fun FloatingBottomNav(
-    tab: Int,
-    coverUrl: String,
-    hasSong: Boolean,
-    playing: Boolean,
-    backdropLayer: androidx.compose.ui.graphics.layer.GraphicsLayer,
-    backdropTopPx: Float = 0f,
-    liquidStrength: Int = 2,
-    onSelect: (Int) -> Unit,
-    onVinylClick: () -> Unit,
-    onCoverExpandDrag: (Float) -> Unit = {},
-    onCoverExpandRelease: (Float) -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(28.dp)
-    val selectedColor = Color(0xFFFF1F3D)
-    val unselectedColor = if (IsDarkTheme) Color(0xFFB9C0D4) else Color(0xFF8A8A8A)
-    var barOffset by remember { mutableStateOf(Offset.Zero) }
-    val blurInset = 28.dp
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val blurInsetPx = with(density) { blurInset.toPx() }
-    val strength = liquidStrength.coerceIn(0, 3)
-    val tintAlpha = when (strength) { 0 -> 0.55f; 1 -> 0.32f; 2 -> 0.26f; else -> 0.20f }
-    val blurRadius = when (strength) { 0 -> 18.dp; 1 -> 4.dp; 2 -> 5.dp; else -> 12.dp }
-    val refractionPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 7.2.dp; 2 -> 9.dp; else -> 14.dp }.toPx() }
-    val chromaPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 1.2.dp; 2 -> 1.5.dp; else -> 2.3.dp }.toPx() }
-    var dragging by remember { mutableStateOf(false) }
-    val lensAnim = remember { Animatable(-1f) }
-    val scope = rememberCoroutineScope()
-    val liquidShader = remember {
-        if (Build.VERSION.SDK_INT >= 33) android.graphics.RuntimeShader(LIQUID_GLASS_AGSL) else null
-    }
-    BoxWithConstraints(
-        modifier = modifier.fillMaxWidth().height(56.dp)
-            .onGloballyPositioned { barOffset = it.positionInRoot() }
-            .clip(shape)
-    ) {
-        val barWidthPx = with(density) { maxWidth.toPx() }
-        val barHeightPx = with(density) { 56.dp.toPx() }
-        val vinylPx = if (hasSong) with(density) { 48.dp.toPx() } else 0f
-        val padPx = with(density) { 6.dp.toPx() }
-        val slotPx = ((barWidthPx - padPx * 2 - vinylPx) / 4f).coerceAtLeast(1f)
-        fun slotCenter(index: Int): Float {
-            val base = padPx + slotPx * (index + 0.5f)
-            return if (index >= 2) base + vinylPx else base
-        }
-        val lensTarget = slotCenter(tab.coerceIn(0, 3))
-        LaunchedEffect(tab, barWidthPx, hasSong) {
-            if (!dragging) {
-                if (lensAnim.value < 0f) lensAnim.snapTo(lensTarget)
-                else lensAnim.animateTo(
-                    lensTarget,
-                    spring(dampingRatio = 1f, stiffness = 1000f)
-                )
-            }
-        }
-        val lensX = if (lensAnim.value < 0f) lensTarget else lensAnim.value
-        val lensScale by animateFloatAsState(
-            if (dragging) 1.5f else 1f,
-            spring(dampingRatio = 0.65f, stiffness = 250f), label = "liquid-lens-scale"
-        )
-        val pressProgress by animateFloatAsState(
-            if (dragging) 1f else 0f,
-            spring(dampingRatio = 1f, stiffness = 1000f), label = "liquid-press"
-        )
-        val glassModifier = if (Build.VERSION.SDK_INT >= 33 && strength > 0 && liquidShader != null) {
-            Modifier.graphicsLayer {
-                val shader = liquidShader
-                shader.setFloatUniform("size", barWidthPx, barHeightPx)
-                shader.setFloatUniform("lens", lensX + blurInsetPx, barHeightPx / 2f + blurInsetPx)
-                shader.setFloatUniform("lensHalf", slotPx * 0.46f * lensScale, barHeightPx * 0.40f * lensScale)
-                shader.setFloatUniform("amount", refractionPx * (0.35f + 0.65f * pressProgress))
-                shader.setFloatUniform("chroma", chromaPx * pressProgress)
-                shader.setFloatUniform("highlight", when (strength) { 1 -> 0.10f; 2 -> 0.16f; else -> 0.24f })
-                renderEffect = android.graphics.RenderEffect
-                    .createRuntimeShaderEffect(shader, "content")
-                    .asComposeRenderEffect()
-            }
-        } else Modifier
-        if (Build.VERSION.SDK_INT >= 31) {
-            Canvas(
-                modifier = Modifier.offset(x = -blurInset, y = -blurInset)
-                    .requiredSize(maxWidth + blurInset * 2, 56.dp + blurInset * 2)
-                    .blur(blurRadius)
-                    .then(glassModifier)
-            ) {
-                drawContext.canvas.save()
-                drawContext.canvas.translate(-(barOffset.x - blurInsetPx), -(barOffset.y - blurInsetPx - backdropTopPx))
-                drawLayer(backdropLayer)
-                drawContext.canvas.restore()
-            }
-            Box(modifier = Modifier.fillMaxSize().background(
-                (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha)
-            ))
-        } else {
-            val frostSample = rememberGraphicsLayer()
-            val frostHorizontal = rememberGraphicsLayer()
-            val frostVertical = rememberGraphicsLayer()
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val step = (density.density * 5f).coerceAtLeast(4f)
-                val w = kotlin.math.ceil(size.width / step).toInt().coerceAtLeast(1)
-                val h = kotlin.math.ceil(size.height / step).toInt().coerceAtLeast(1)
-                for (layer in listOf(frostSample, frostHorizontal)) {
-                    layer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-                    layer.blendMode = androidx.compose.ui.graphics.BlendMode.Plus
-                    layer.alpha = 0.2f
-                }
-                frostVertical.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-                frostSample.record(size = IntSize(w + 4, h + 4)) {
-                    translate(left = 2f, top = 2f) {
-                        scale(1f / step, 1f / step, Offset.Zero) {
-                            translate(left = -barOffset.x, top = -(barOffset.y - backdropTopPx)) {
-                                drawLayer(backdropLayer)
-                            }
-                        }
-                    }
-                }
-                frostHorizontal.record(size = IntSize(w, h + 4)) {
-                    repeat(5) { i -> translate(left = -i.toFloat(), top = 0f) { drawLayer(frostSample) } }
-                }
-                frostVertical.record(size = IntSize(w, h)) {
-                    repeat(5) { i -> translate(left = 0f, top = -i.toFloat()) { drawLayer(frostHorizontal) } }
-                }
-                clipRect { scale(step, step, Offset.Zero) { drawLayer(frostVertical) } }
-            }
-            Box(modifier = Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha + 0.07f),
-                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha + 0.14f),
-                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = tintAlpha + 0.20f)
-                )
-            ))
-        }
-        if (strength > 0) {
-            Box(
-                modifier = Modifier.fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = if (IsDarkTheme) 0.14f else 0.30f),
-                            0.35f to Color.White.copy(alpha = 0.02f),
-                            1f to Color.White.copy(alpha = if (IsDarkTheme) 0.05f else 0.10f)
-                        )
-                    )
-                    .border(
-                        1.dp,
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = if (IsDarkTheme) 0.35f else 0.65f),
-                                Color.White.copy(alpha = 0.08f),
-                                Color.White.copy(alpha = if (IsDarkTheme) 0.18f else 0.35f)
-                            )
-                        ),
-                        shape
-                    )
-            )
-            val lensWidthDp = with(density) { (slotPx * 0.92f).toDp() }
-            Box(
-                modifier = Modifier
-                    .offset(x = with(density) { (lensX - slotPx * 0.46f).toDp() }, y = 6.dp)
-                    .size(lensWidthDp, 44.dp)
-                    .graphicsLayer {
-                        scaleX = lensScale
-                        scaleY = lensScale
-                    }
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = if (IsDarkTheme) 0.16f else 0.34f),
-                                Color.White.copy(alpha = if (IsDarkTheme) 0.05f else 0.10f)
-                            )
-                        )
-                    )
-                    .border(
-                        1.dp,
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = if (IsDarkTheme) 0.45f else 0.80f),
-                                Color.White.copy(alpha = 0.10f)
-                            )
-                        ),
-                        RoundedCornerShape(22.dp)
-                    )
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val leftItems = listOf(
-                Triple(Icons.Outlined.Home, Icons.Outlined.Home, 0),
-                Triple(Icons.Outlined.LibraryMusic, Icons.Outlined.LibraryMusic, 1)
-            )
-            val rightItems = listOf(
-                Triple(Icons.Outlined.Folder, Icons.Outlined.Folder, 2),
-                Triple(Icons.Outlined.Person, Icons.Outlined.Person, 3)
-            )
-            @Composable
-            fun TabItem(outlineIcon: androidx.compose.ui.graphics.vector.ImageVector,
-                        filledIcon: androidx.compose.ui.graphics.vector.ImageVector,
-                        index: Int) {
-                val center = slotCenter(index)
-                val proximity = (1f - kotlin.math.abs(lensX - center) / slotPx).coerceIn(0f, 1f)
-                val iconScale = (1f + 0.2f * pressProgress) * (1f + proximity * 0.04f)
-                Box(
-                    modifier = Modifier.weight(1f).fillMaxSize()
-                        .clickable { onSelect(index) }
-                        .pointerInput(index, barWidthPx, hasSong, strength) {
-                            if (strength <= 0) return@pointerInput
-                            var dragX = 0f
-                            detectHorizontalDragGestures(
-                                onDragStart = { offset ->
-                                    dragging = true
-                                    dragX = center - slotPx / 2f + offset.x
-                                    scope.launch { lensAnim.animateTo(dragX.coerceIn(slotCenter(0), slotCenter(3)), spring(dampingRatio = 1f, stiffness = 1000f)) }
-                                },
-                                onDragEnd = {
-                                    dragging = false
-                                    val nearest = (0..3).minByOrNull { kotlin.math.abs(slotCenter(it) - lensAnim.value) } ?: tab
-                                    onSelect(nearest)
-                                    scope.launch {
-                                        lensAnim.animateTo(
-                                            slotCenter(nearest),
-                                            spring(dampingRatio = 1f, stiffness = 1000f)
-                                        )
-                                    }
-                                },
-                                onDragCancel = {
-                                    dragging = false
-                                    scope.launch {
-                                        lensAnim.animateTo(
-                                            slotCenter(tab),
-                                            spring(dampingRatio = 1f, stiffness = 1000f)
-                                        )
-                                    }
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    dragX += dragAmount
-                                    val clamped = dragX.coerceIn(slotCenter(0), slotCenter(3))
-                                    scope.launch { lensAnim.animateTo(clamped, spring(dampingRatio = 1f, stiffness = 1000f)) }
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (tab == index || proximity > 0.6f) filledIcon else outlineIcon,
-                        contentDescription = null,
-                        tint = if (proximity > 0.35f) selectedColor else unselectedColor,
-                        modifier = Modifier.size(24.dp).graphicsLayer {
-                            scaleX = iconScale
-                            scaleY = iconScale
-                        }
-                    )
-                }
-            }
-            leftItems.forEach { (outlineIcon, filledIcon, index) -> TabItem(outlineIcon, filledIcon, index) }
-            if (hasSong) {
-                val transition = rememberInfiniteTransition(label = "vinyl-rotation")
-                val rotation by transition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 360f,
-                    animationSpec = infiniteRepeatable(tween(12000, easing = LinearEasing), RepeatMode.Restart),
-                    label = "vinyl-angle"
-                )
-                val coverDensity = androidx.compose.ui.platform.LocalDensity.current
-                val coverScreenHeightPx = with(coverDensity) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
-                Box(
-                    modifier = Modifier.size(48.dp).clickable { onVinylClick() }
-                        .pointerInput(coverScreenHeightPx) {
-                            var totalY = 0f
-                            var velocityY = 0f
-                            var lastTime = 0L
-                            detectVerticalDragGestures(
-                                onDragStart = { totalY = 0f; velocityY = 0f; lastTime = System.nanoTime() },
-                                onDragEnd = { onCoverExpandRelease(velocityY) },
-                                onDragCancel = { onCoverExpandRelease(0f) },
-                                onVerticalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    totalY += dragAmount
-                                    val now = System.nanoTime()
-                                    val dt = (now - lastTime) / 1e9f
-                                    if (dt > 0.001f) velocityY = velocityY * 0.6f + (dragAmount / dt) * 0.4f
-                                    lastTime = now
-                                    onCoverExpandDrag((-totalY / (coverScreenHeightPx * 0.72f)).coerceIn(0f, 1f))
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    CoverImage(
-                        coverUrl,
-                        Modifier.size(44.dp)
-                            .graphicsLayer(rotationZ = if (playing) rotation else 0f)
-                            .clip(CircleShape)
-                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
-                    )
-                }
-            }
-            rightItems.forEach { (outlineIcon, filledIcon, index) -> TabItem(outlineIcon, filledIcon, index) }
-        }
-    }
-}
-
-private const val LIQUID_GLASS_AGSL = """
-uniform shader content;
-uniform float2 size;
-uniform float2 lens;
-uniform float2 lensHalf;
-uniform float amount;
-uniform float chroma;
-uniform float highlight;
-half4 main(float2 coord) {
-    float2 d = coord - lens;
-    float2 q = abs(d) - lensHalf;
-    float sdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-    float height = max(lensHalf.y * 0.55, 1.0);
-    float depth = -sdf;
-    float bend = 0.0;
-    if (depth < height) {
-        float x = clamp(1.0 - max(depth, 0.0) / height, 0.0, 1.0);
-        bend = (1.0 - sqrt(1.0 - x * x)) * amount;
-    }
-    float2 dir = d / max(length(d), 1.0);
-    float2 sampleCoord = coord - dir * bend;
-    float edge = smoothstep(height, 0.0, depth);
-    half4 col;
-    col.r = content.eval(sampleCoord + dir * chroma * edge).r;
-    col.g = content.eval(sampleCoord).g;
-    col.b = content.eval(sampleCoord - dir * chroma * edge).b;
-    col.a = content.eval(sampleCoord).a;
-    float ring = smoothstep(3.0, 0.0, abs(sdf)) * highlight;
-    float topLight = smoothstep(0.0, -lensHalf.y, d.y) * edge * highlight * 0.6;
-    col.rgb += ring + topLight;
-    return col;
-}
-"""
 
 
 fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left", mainMode: String = "original"): LyricSong {
@@ -9031,7 +8692,7 @@ fun CapsulePlayer(
 @OptIn(ExperimentalFoundationApi::class)
 
 @Composable
-private fun HomeFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun HomeFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         color = if (selected) Ink else ChipBg,
         shape = RoundedCornerShape(18.dp),
@@ -9048,7 +8709,7 @@ private fun HomeFilterChip(label: String, selected: Boolean, onClick: () -> Unit
     }
 }
 
-private fun homeSectionKind(title: String): String = when {
+internal fun homeSectionKind(title: String): String = when {
     title.contains("排行榜") || title.contains("榜单") || title.contains("音乐区排行") -> "chart"
     title.contains("每日") || title.contains("私人") || title.contains("常听") ||
         title.contains("我的") || title.contains("收藏") || title.contains("稍后") ||
@@ -9059,10 +8720,10 @@ private fun homeSectionKind(title: String): String = when {
     else -> "category"
 }
 
-private fun homeShortTitle(title: String): String =
+internal fun homeShortTitle(title: String): String =
     title.substringAfter("·").trim().ifBlank { title }
 
-private fun interleavePlaylists(
+internal fun interleavePlaylists(
     sections: List<Pair<String, List<NeteasePlaylist>>>,
     limit: Int
 ): List<NeteasePlaylist> {
@@ -9086,7 +8747,7 @@ private fun interleavePlaylists(
 }
 
 @Composable
-private fun HomeSectionTitle(
+internal fun HomeSectionTitle(
     title: String,
     subtitle: String = "",
     actionLabel: String = "",
@@ -9107,7 +8768,7 @@ private fun HomeSectionTitle(
 }
 
 @Composable
-private fun HomeTextTab(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun HomeTextTab(label: String, selected: Boolean, onClick: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onClick() }
@@ -9129,7 +8790,7 @@ private fun HomeTextTab(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SoftMenuIcon() {
+internal fun SoftMenuIcon() {
     Canvas(modifier = Modifier.size(26.dp)) {
         val stroke = 2.1.dp.toPx()
         val left = 2.5.dp.toPx()
@@ -9148,7 +8809,7 @@ private fun SoftMenuIcon() {
 }
 
 @Composable
-private fun PlatformBadge(source: String, modifier: Modifier = Modifier) {
+internal fun PlatformBadge(source: String, modifier: Modifier = Modifier) {
     Surface(
         color = Color.White.copy(alpha = 0.88f),
         shape = RoundedCornerShape(999.dp),
@@ -9166,7 +8827,7 @@ private fun PlatformBadge(source: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PlaylistCoverTile(
+internal fun PlaylistCoverTile(
     playlist: NeteasePlaylist,
     rank: Int? = null,
     showName: Boolean = false,
@@ -9225,7 +8886,7 @@ private fun PlaylistCoverTile(
 }
 
 @Composable
-private fun PlaylistCoverRows(
+internal fun PlaylistCoverRows(
     playlists: List<NeteasePlaylist>,
     showName: Boolean = false,
     showRank: Boolean = false,
@@ -9253,7 +8914,7 @@ private fun PlaylistCoverRows(
 }
 
 @Composable
-private fun HomeRecommendedSection(
+internal fun HomeRecommendedSection(
     playlists: List<NeteasePlaylist>,
     loading: Boolean,
     onMore: () -> Unit,
@@ -9274,7 +8935,7 @@ private fun HomeRecommendedSection(
 }
 
 @Composable
-private fun HomePlaylistCard(playlist: NeteasePlaylist, widthDp: Int = 160, onClick: () -> Unit) {
+internal fun HomePlaylistCard(playlist: NeteasePlaylist, widthDp: Int = 160, onClick: () -> Unit) {
     Column(modifier = (if (widthDp > 0) Modifier.width(widthDp.dp) else Modifier.fillMaxWidth()).clickable { onClick() }) {
         CoverImage(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)), small = true)
         Spacer(Modifier.height(8.dp))
@@ -9284,7 +8945,7 @@ private fun HomePlaylistCard(playlist: NeteasePlaylist, widthDp: Int = 160, onCl
 }
 
 @Composable
-private fun HomeWideCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
+internal fun HomeWideCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
     Box(
         modifier = Modifier.width(248.dp).height(156.dp)
             .clip(RoundedCornerShape(22.dp)).clickable { onClick() }
@@ -9324,7 +8985,7 @@ private fun HomeWideCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HomeCompactRow(playlist: NeteasePlaylist, onClick: () -> Unit) {
+internal fun HomeCompactRow(playlist: NeteasePlaylist, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -9352,7 +9013,7 @@ private fun HomeCompactRow(playlist: NeteasePlaylist, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HomeRankRow(rank: Int, playlist: NeteasePlaylist, onClick: () -> Unit) {
+internal fun HomeRankRow(rank: Int, playlist: NeteasePlaylist, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -9388,7 +9049,7 @@ private fun HomeRankRow(rank: Int, playlist: NeteasePlaylist, onClick: () -> Uni
     }
 }
 
-private suspend fun loadGuessYouLike(
+internal suspend fun loadGuessYouLike(
     prefs: android.content.SharedPreferences,
     limit: Int = 20,
     shuffle: Boolean = false
@@ -9513,7 +9174,7 @@ private suspend fun loadGuessYouLike(
 }
 
 @Composable
-private fun HomeEditorialTitle(index: String, title: String, subtitle: String, actionLabel: String = "", onAction: (() -> Unit)? = null) {
+internal fun HomeEditorialTitle(index: String, title: String, subtitle: String, actionLabel: String = "", onAction: (() -> Unit)? = null) {
     Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 34.dp, bottom = 16.dp)) {
         Text(index, color = VinylOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 5.dp))
         Spacer(Modifier.width(10.dp))
@@ -9532,7 +9193,7 @@ private fun HomeEditorialTitle(index: String, title: String, subtitle: String, a
 }
 
 @Composable
-private fun HomeActionPill(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, filled: Boolean = false, onClick: () -> Unit) {
+internal fun HomeActionPill(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, filled: Boolean = false, onClick: () -> Unit) {
     Surface(
         color = if (filled) Ink else CardBg,
         shape = RoundedCornerShape(999.dp),
@@ -9547,7 +9208,7 @@ private fun HomeActionPill(icon: androidx.compose.ui.graphics.vector.ImageVector
 }
 
 @Composable
-private fun HomeGuessCard(track: NeteaseTrack, rank: Int, onClick: () -> Unit) {
+internal fun HomeGuessCard(track: NeteaseTrack, rank: Int, onClick: () -> Unit) {
     Column(modifier = Modifier.width(152.dp).clickable { onClick() }) {
         Box {
             CoverImage(track.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(20.dp)), small = true)
@@ -9571,7 +9232,7 @@ private fun HomeGuessCard(track: NeteaseTrack, rank: Int, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HomeLibraryTile(playlist: NeteasePlaylist, onClick: () -> Unit) {
+internal fun HomeLibraryTile(playlist: NeteasePlaylist, onClick: () -> Unit) {
     Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().border(1.dp, OutlineSoft.copy(alpha = 0.55f), RoundedCornerShape(18.dp)).clickable { onClick() }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CoverImage(playlist.coverUrl, Modifier.size(76.dp), small = true)
@@ -9586,7 +9247,7 @@ private fun HomeLibraryTile(playlist: NeteasePlaylist, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HomeChartCard(rank: Int, playlist: NeteasePlaylist, onClick: () -> Unit) {
+internal fun HomeChartCard(rank: Int, playlist: NeteasePlaylist, onClick: () -> Unit) {
     Box(modifier = Modifier.width(214.dp).height(132.dp).clip(RoundedCornerShape(22.dp)).clickable { onClick() }) {
         CoverImage(playlist.coverUrl, Modifier.fillMaxSize())
         Box(modifier = Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.18f)))))
@@ -9601,7 +9262,7 @@ private fun HomeChartCard(rank: Int, playlist: NeteasePlaylist, onClick: () -> U
 }
 
 @Composable
-private fun HomeDiagonalCovers(covers: List<String>, subtitle: String, onClick: () -> Unit) {
+internal fun HomeDiagonalCovers(covers: List<String>, subtitle: String, onClick: () -> Unit) {
     val transition = rememberInfiniteTransition(label = "home-diagonal-covers")
     val phase by transition.animateFloat(
         initialValue = 0f,
@@ -9664,19 +9325,19 @@ private fun HomeDiagonalCovers(covers: List<String>, subtitle: String, onClick: 
     }
 }
 
-private data class HomeDailyCard(
+internal data class HomeDailyCard(
     val source: String,
     val playlist: NeteasePlaylist,
     val tracks: List<NeteaseTrack>
 )
 
-private fun dailyExtraId(source: String): String = when (source) {
+internal fun dailyExtraId(source: String): String = when (source) {
     "netease" -> "hub:daily-songs"
     "bodian" -> "hub:daily:0"
     else -> "hub:daily"
 }
 
-private fun fetchHomeDailyTracks(source: String, logins: Map<String, String>): List<NeteaseTrack> {
+internal fun fetchHomeDailyTracks(source: String, logins: Map<String, String>): List<NeteaseTrack> {
     val credential = logins[source].orEmpty()
     if (credential.isBlank()) return emptyList()
     return runCatching {
@@ -9705,7 +9366,7 @@ private fun fetchHomeDailyTracks(source: String, logins: Map<String, String>): L
 }
 
 @Composable
-private fun HomeDailyCardView(
+internal fun HomeDailyCardView(
     card: HomeDailyCard,
     modifier: Modifier = Modifier,
     onTrack: (Int) -> Unit,
@@ -9988,7 +9649,7 @@ fun HomeScreen(
     }
 }
 
-private data class CoverflowPlaylistEntry(
+internal data class CoverflowPlaylistEntry(
     val key: String,
     val kind: String,
     val title: String,
@@ -11499,21 +11160,21 @@ fun PlaylistsScreen(
 }
 
 @Composable
-private fun LoadingBox() {
+internal fun LoadingBox() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(color = VinylOrange)
     }
 }
 
 @Composable
-private fun EmptyText(text: String) {
+internal fun EmptyText(text: String) {
     Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
         Text(text, color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
-private fun LoginPrompt(onLogin: () -> Unit) {
+internal fun LoginPrompt(onLogin: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 40.dp)) {
         Text("登录网易云后显示你的歌单", color = Muted)
         Spacer(Modifier.height(14.dp))
@@ -11524,7 +11185,7 @@ private fun LoginPrompt(onLogin: () -> Unit) {
 }
 
 @Composable
-private fun PlaylistGrid(playlists: List<NeteasePlaylist>, bottomPadding: androidx.compose.ui.unit.Dp = 0.dp, onPlaylist: (NeteasePlaylist) -> Unit) {
+internal fun PlaylistGrid(playlists: List<NeteasePlaylist>, bottomPadding: androidx.compose.ui.unit.Dp = 0.dp, onPlaylist: (NeteasePlaylist) -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -13589,2186 +13250,6 @@ fun MineScreen(
 }
 
 
-@Composable
-fun BetaScreen(zyToken: String, zyPro: Boolean, onBack: () -> Unit, onToast: (String) -> Unit) {
-    val scope = rememberCoroutineScope()
-    var entered by remember { mutableStateOf(false) }
-    var leaving by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { entered = true }
-    val slideX by animateFloatAsState(if (entered && !leaving) 0f else 1f, tween(280, easing = FastOutSlowInEasing), label = "beta-slide")
-    fun goBack() {
-        if (leaving) return
-        leaving = true
-        scope.launch { kotlinx.coroutines.delay(280); onBack() }
-    }
-    var info by remember { mutableStateOf<JSONObject?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var joining by remember { mutableStateOf(false) }
-    var downloading by remember { mutableStateOf(false) }
-    var downloadPercent by remember { mutableStateOf(-1) }
-    val betaContext = androidx.compose.ui.platform.LocalContext.current
-    fun load() {
-        loading = true
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { zyApiJson("beta/info", zyToken) } }
-                .onSuccess { info = it }
-                .onFailure { onToast(it.message ?: "加载失败") }
-            loading = false
-        }
-    }
-    LaunchedEffect(Unit) { load() }
-    val gold = Color(0xFFC9821E)
-    val deep = Color(0xFF2A2118)
-    Column(
-        modifier = Modifier.fillMaxSize()
-            .graphicsLayer { translationX = size.width * slideX; alpha = 1f - slideX * 0.25f }
-            .background(Paper)
-            .padding(horizontal = 18.dp).padding(top = 10.dp, bottom = 24.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { goBack() }) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = null, tint = Ink)
-            }
-            Text("尝鲜测试", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)
-            Spacer(Modifier.width(10.dp))
-            Box(
-                modifier = Modifier.clip(RoundedCornerShape(7.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFFF3E3B8), Color(0xFFE4C87E))))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text("PRO", color = Color(0xFF7A5C14), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        Spacer(Modifier.height(18.dp))
-        Box(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                .background(Brush.linearGradient(listOf(deep, Color(0xFF4A3826), Color(0xFF8A6A3B))))
-                .padding(22.dp)
-        ) {
-            Column {
-                Icon(Icons.Filled.Radar, contentDescription = null, tint = Color(0xFFE4C87E), modifier = Modifier.size(34.dp))
-                Spacer(Modifier.height(12.dp))
-                Text("抢先体验新版本", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "尝鲜版本会先推送给报名用户，名额有限，先到先得。",
-                    color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp, lineHeight = 19.sp
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
-                when {
-                    loading -> Text("正在加载…", color = Muted, fontSize = 14.sp)
-                    info == null -> Text("加载失败，下拉重试", color = Muted, fontSize = 14.sp)
-                    info!!.optBoolean("has_beta") -> {
-                        val j = info!!
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("当前尝鲜版本", color = Muted, fontSize = 12.sp)
-                                Spacer(Modifier.height(4.dp))
-                                Text(j.optString("version"), color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Box(
-                                modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                                    .background(if (j.optBoolean("is_open")) Color(0xFFEAF6EC) else ChipBg)
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    if (j.optBoolean("is_open")) "报名开放中" else "报名未开放",
-                                    color = if (j.optBoolean("is_open")) Color(0xFF2E7D32) else Muted,
-                                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                        if (j.optString("description").isNotBlank()) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(j.optString("description"), color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
-                        }
-                        Spacer(Modifier.height(18.dp))
-                        val maxUsers = j.optInt("max_users")
-                        val joinedCount = j.optInt("joined_count")
-                        Row {
-                            Column(Modifier.weight(1f)) {
-                                Text("已报名", color = Muted, fontSize = 12.sp)
-                                Text("$joinedCount 人", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text("最多人数", color = Muted, fontSize = 12.sp)
-                                Text(if (maxUsers > 0) "$maxUsers 人" else "不限", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text("剩余名额", color = Muted, fontSize = 12.sp)
-                                Text(
-                                    if (maxUsers > 0) "${j.optInt("remaining")} 个" else "不限",
-                                    color = gold, fontSize = 17.sp, fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        if (maxUsers > 0) {
-                            Spacer(Modifier.height(14.dp))
-                            Box(
-                                Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp)).background(ChipBg)
-                            ) {
-                                Box(
-                                    Modifier.fillMaxWidth(
-                                        (joinedCount.toFloat() / maxUsers.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                    ).fillMaxHeight().clip(RoundedCornerShape(999.dp))
-                                        .background(Brush.horizontalGradient(listOf(Color(0xFFE4C87E), gold)))
-                                )
-                            }
-                        }
-                    }
-                    else -> {
-                        Text("暂无尝鲜版本", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        Text("有新版本开放尝鲜时会在这里显示，敬请期待。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        val j = info
-        val joined = j?.optBoolean("joined") == true
-        val canJoin = j?.optBoolean("can_join") == true
-        val canDownload = j?.optBoolean("can_download") == true && zyPro
-        val btnText = when {
-            downloading -> if (downloadPercent in 0..100) "下载中 $downloadPercent%" else "下载中…"
-            canDownload -> "下载尝鲜版本" + (j?.optLong("apk_size")?.takeIf { it > 0 }?.let { "（${it / 1048576} MB）" } ?: "")
-            joined -> "已报名，等待推送"
-            !zyPro -> "Pro 专属，开通后可报名"
-            j?.optBoolean("has_beta") != true -> "暂无尝鲜版本"
-            j.optBoolean("is_full") -> "名额已满"
-            !j.optBoolean("is_open") -> "报名未开放"
-            joining -> "报名中…"
-            else -> "立即报名"
-        }
-        Box(
-            modifier = Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(999.dp))
-                .background(
-                    if ((canJoin && !joining) || (canDownload && !downloading)) Brush.linearGradient(listOf(Color(0xFFE4C87E), gold))
-                    else Brush.linearGradient(listOf(ChipBg, ChipBg))
-                )
-                .clickable(enabled = (canJoin && !joining) || (canDownload && !downloading)) {
-                    if (canDownload) {
-                        downloading = true
-                        downloadPercent = -1
-                        scope.launch {
-                            runCatching {
-                                val file = withContext(Dispatchers.IO) {
-                                    val conn = java.net.URL("https://zymusic.cv/api/?action=beta/download")
-                                        .openConnection() as java.net.HttpURLConnection
-                                    conn.connectTimeout = 15000
-                                    conn.readTimeout = 60000
-                                    conn.setRequestProperty("Authorization", "Bearer " + zyToken)
-                                    val code = conn.responseCode
-                                    if (code !in 200..299) {
-                                        val text = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                                        conn.disconnect()
-                                        throw IllegalStateException(
-                                            runCatching { JSONObject(text).optString("error") }.getOrDefault("")
-                                                .ifBlank { "下载失败（HTTP $code）" }
-                                        )
-                                    }
-                                    val total = conn.contentLengthLong
-                                    val expectedSize = j?.optLong("apk_size") ?: 0L
-                                    if (expectedSize > 0 && total > 0 && total != expectedSize) {
-                                        conn.disconnect()
-                                        throw IllegalStateException("安装包大小不一致，请重试")
-                                    }
-                                    val dir = java.io.File(betaContext.cacheDir, "share").apply { mkdirs() }
-                                    val outFile = java.io.File(dir, "ZYMusic-beta.apk")
-                                    var done = 0L
-                                    var lastPercent = -1
-                                    conn.inputStream.use { input ->
-                                        outFile.outputStream().use { output ->
-                                            val buffer = ByteArray(64 * 1024)
-                                            while (true) {
-                                                val read = input.read(buffer)
-                                                if (read < 0) break
-                                                output.write(buffer, 0, read)
-                                                done += read
-                                                if (total > 0) {
-                                                    val percent = (done * 100 / total).toInt().coerceIn(0, 100)
-                                                    if (percent != lastPercent) {
-                                                        lastPercent = percent
-                                                        withContext(Dispatchers.Main) { downloadPercent = percent }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    conn.disconnect()
-                                    if (outFile.length() <= 0L || done != outFile.length() ||
-                                        (total > 0 && done != total) ||
-                                        (expectedSize > 0 && done != expectedSize)
-                                    ) {
-                                        outFile.delete()
-                                        throw IllegalStateException("下载不完整，请重试")
-                                    }
-                                    outFile
-                                }
-                                val uri = androidx.core.content.FileProvider.getUriForFile(
-                                    betaContext, betaContext.packageName + ".fileprovider", file
-                                )
-                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(uri, "application/vnd.android.package-archive")
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                betaContext.startActivity(intent)
-                                onToast("下载完成，正在打开安装")
-                            }.onFailure { onToast(it.message ?: "下载失败") }
-                            downloading = false
-                            downloadPercent = -1
-                        }
-                        return@clickable
-                    }
-                    joining = true
-                    scope.launch {
-                        runCatching {
-                            withContext(Dispatchers.IO) { zyApiJson("beta/join", zyToken, JSONObject()) }
-                        }.onSuccess { info = it; onToast(it.optString("msg").ifBlank { "报名成功" }) }
-                            .onFailure { onToast(it.message ?: "报名失败"); load() }
-                        joining = false
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                btnText,
-                color = if ((canJoin && !joining) || canDownload || downloading) Color.White else Muted,
-                fontSize = 16.sp, fontWeight = FontWeight.Bold
-            )
-        }
-    }
-}
-
-
-private data class AnnouncementItem(
-    val id: Int,
-    val title: String,
-    val content: String,
-    val createdAt: String,
-    val isRead: Boolean = false,
-    val displayMode: String = "detail",
-    val feedbackTitle: String = "",
-    val feedbackContent: String = ""
-)
-
-private fun parseUserNotifications(json: JSONObject): List<AnnouncementItem> {
-    val arr = json.optJSONArray("notifications")
-    val items = mutableListOf<AnnouncementItem>()
-    if (arr != null) {
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            items.add(
-                AnnouncementItem(
-                    id = obj.optInt("id"),
-                    title = obj.optString("title").ifBlank { "通知" },
-                    content = obj.optString("content"),
-                    createdAt = obj.optString("created_at"),
-                    isRead = obj.optBoolean("is_read"),
-                    displayMode = obj.optString("display_mode", "detail"),
-                    feedbackTitle = obj.optString("feedback_title"),
-                    feedbackContent = obj.optString("feedback_content")
-                )
-            )
-        }
-    }
-    return items
-}
-
-@Composable
-private fun NotifCenterEmpty(title: String, subtitle: String, actionText: String? = null, onAction: (() -> Unit)? = null) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(Icons.Filled.Notifications, contentDescription = null, tint = Muted, modifier = Modifier.size(40.dp))
-        Spacer(Modifier.height(14.dp))
-        Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(6.dp))
-        Text(subtitle, color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
-        if (actionText != null && onAction != null) {
-            Spacer(Modifier.height(18.dp))
-            Surface(
-                color = VinylOrange, shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.clickable { onAction() }
-            ) {
-                Text(
-                    actionText, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 11.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun NotifCenterRow(item: AnnouncementItem, unread: Boolean, onClick: () -> Unit) {
-    Surface(
-        color = CardBg, shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.fillMaxWidth()
-            .border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
-            .clickable { onClick() }
-    ) {
-        Row(modifier = Modifier.padding(18.dp)) {
-            Box(
-                modifier = Modifier.padding(top = 7.dp).size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (unread) Color(0xFFE5484D) else Color.Transparent)
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    item.title, color = Ink, fontSize = 16.sp,
-                    fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis
-                )
-                if (item.content.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        item.content, color = Muted, fontSize = 13.sp, lineHeight = 19.sp,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        formatAnnouncementTime(item.createdAt),
-                        color = Muted, fontSize = 12.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        if (unread) "未读" else "已读",
-                        color = if (unread) Color(0xFFE5484D) else Muted,
-                        fontSize = 12.sp,
-                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun parseAnnouncements(json: JSONObject): List<AnnouncementItem> {
-    val arr = json.optJSONArray("announcements")
-    val items = mutableListOf<AnnouncementItem>()
-    if (arr != null) {
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            items.add(
-                AnnouncementItem(
-                    id = obj.optInt("id"),
-                    title = obj.optString("title").ifBlank { "公告" },
-                    content = obj.optString("content"),
-                    createdAt = obj.optString("created_at")
-                )
-            )
-        }
-    }
-    if (items.isEmpty()) {
-        json.optJSONObject("latest")?.let { obj ->
-            items.add(
-                AnnouncementItem(
-                    id = obj.optInt("id"),
-                    title = obj.optString("title").ifBlank { "公告" },
-                    content = obj.optString("content"),
-                    createdAt = obj.optString("created_at")
-                )
-            )
-        }
-    }
-    return items
-}
-
-private fun loadReadAnnouncementIds(prefs: android.content.SharedPreferences): Set<Int> =
-    runCatching {
-        val arr = JSONArray(prefs.getString("zy_ann_read_ids", "") ?: "")
-        buildSet { for (i in 0 until arr.length()) add(arr.optInt(i)) }
-    }.getOrDefault(emptySet())
-
-private fun saveReadAnnouncementIds(prefs: android.content.SharedPreferences, ids: Set<Int>) {
-    val arr = JSONArray()
-    ids.forEach { arr.put(it) }
-    prefs.edit().putString("zy_ann_read_ids", arr.toString()).apply()
-}
-
-private fun formatAnnouncementTime(raw: String): String =
-    raw.take(16).replace("T", " ")
-
-@Composable
-private fun UnreadBadge(count: Int) {
-    if (count <= 0) return
-    Box(
-        modifier = Modifier.size(9.dp).clip(CircleShape)
-            .background(Color(0xFFE5484D))
-    )
-}
-
-@Composable
-private fun DrawerMenuRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    badge: Int = 0,
-    onClick: () -> Unit
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 10.dp)
-    ) {
-        Box(
-            modifier = Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = title, tint = VinylOrange, modifier = Modifier.size(22.dp))
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Spacer(Modifier.height(2.dp))
-            Text(subtitle, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        UnreadBadge(badge)
-        if (badge > 0) Spacer(Modifier.width(6.dp))
-        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
-    }
-}
-
-@Composable
-private fun SideDrawer(
-    open: Boolean,
-    zyName: String,
-    zyAvatar: String,
-    zyLoggedIn: Boolean,
-    zyPro: Boolean,
-    zyToken: String = "",
-    unreadCount: Int,
-    favoriteCount: Int = 0,
-    playlistCount: Int = 0,
-    onClose: () -> Unit,
-    onNotifications: () -> Unit,
-    onUserCenter: () -> Unit,
-    onRank: () -> Unit = {},
-    onPro: () -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-    var rankText by remember { mutableStateOf("") }
-    var rankSub by remember { mutableStateOf("") }
-    LaunchedEffect(open, zyToken, zyName) {
-        if (!open) return@LaunchedEffect
-        if (!zyLoggedIn || zyName.isBlank()) {
-            rankText = "未登录"
-            rankSub = "登录后查看你的听歌排行"
-            return@LaunchedEffect
-        }
-        rankText = "加载中…"
-        rankSub = "今日听歌时长榜"
-        val json = runCatching {
-            withContext(Dispatchers.IO) {
-                zyApiJson("rank/list&period=day&metric=seconds&limit=50")
-            }
-        }.getOrNull()
-        val arr = json?.optJSONArray("items")
-        var found = -1
-        var foundSeconds = 0L
-        if (arr != null) {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (o.optString("name") == zyName) {
-                    found = i
-                    foundSeconds = o.optLong("seconds")
-                    break
-                }
-            }
-        }
-        if (found >= 0) {
-            rankText = "第 " + (found + 1) + " 名"
-            val mins = foundSeconds / 60
-            rankSub = "今日已听 " + if (mins >= 60) (mins / 60).toString() + "时" + (mins % 60) + "分" else mins.toString() + "分"
-        } else if (arr != null) {
-            rankText = "暂未上榜"
-            rankSub = "今天听几首歌就能上榜"
-        } else {
-            rankText = "暂时拿不到"
-            rankSub = "网络恢复后再打开看看"
-        }
-    }
-    val stats = remember(open) {
-        if (open) runCatching { PlayStats.summary(prefs) }.getOrNull() else null
-    }
-    fun fmtDuration(seconds: Long): String {
-        val mins = seconds / 60
-        return when {
-            mins >= 60 -> (mins / 60).toString() + "时" + (mins % 60) + "分"
-            mins > 0 -> mins.toString() + "分"
-            else -> "0分"
-        }
-    }
-    Box(modifier = modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = open,
-            enter = fadeIn(tween(220)),
-            exit = fadeOut(tween(200)),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Box(
-                modifier = Modifier.fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.38f))
-                    .clickable { onClose() }
-            )
-        }
-        AnimatedVisibility(
-            visible = open,
-            enter = slideInHorizontally(animationSpec = tween(300)) { -it } + fadeIn(tween(220)),
-            exit = slideOutHorizontally(animationSpec = tween(260)) { -it } + fadeOut(tween(180)),
-            modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight()
-        ) {
-            Column(
-                modifier = Modifier.fillMaxHeight()
-                    .width(300.dp)
-                    .clip(RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp))
-                    .background(Paper)
-                    .clickable { }
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 18.dp)
-            ) {
-                Surface(
-                    color = ChipBg, shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.fillMaxWidth().clickable { onUserCenter() }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(18.dp)
-                    ) {
-                        if (zyLoggedIn && zyAvatar.isNotBlank()) {
-                            CoverImage(zyAvatar, Modifier.size(56.dp).clip(CircleShape), noCache = true)
-                        } else {
-                            Box(
-                                modifier = Modifier.size(56.dp).clip(CircleShape).background(VinylOrange),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-                            }
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                if (zyLoggedIn) zyName.ifBlank { "ZYMusic" } else "未登录",
-                                color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                when {
-                                    zyPro -> "Pro 已开通"
-                                    zyLoggedIn -> "普通用户"
-                                    else -> "登录后同步歌单与权益"
-                                },
-                                color = Muted, fontSize = 12.5.sp, maxLines = 1
-                            )
-                        }
-                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Surface(
-                    color = ChipBg, shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.fillMaxWidth()
-                        .border(1.dp, VinylOrange.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                        DrawerMenuRow(
-                            icon = Icons.Filled.Notifications,
-                            title = "通知中心",
-                            subtitle = if (unreadCount > 0) unreadCount.toString() + " 条未读" else "公告与定向通知",
-                            badge = unreadCount,
-                            onClick = onNotifications
-                        )
-                        DrawerMenuRow(
-                            icon = Icons.Filled.Star,
-                            title = "Pro 权益",
-                            subtitle = if (zyPro) "Pro 已开通" else "开通后解锁全部权益",
-                            onClick = onPro
-                        )
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Surface(
-                    color = ChipBg, shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.fillMaxWidth()
-                        .border(1.dp, VinylOrange.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
-                        .clickable { onRank() }
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("当前排行", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.weight(1f))
-                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            rankText.ifBlank { if (zyLoggedIn) "加载中…" else "未登录" },
-                            color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            rankSub.ifBlank { "今日听歌时长榜" },
-                            color = Muted, fontSize = 12.5.sp, maxLines = 1
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Surface(
-                    color = ChipBg, shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.fillMaxWidth()
-                        .border(1.dp, VinylOrange.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.BarChart, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("播放统计", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(fmtDuration(stats?.todaySeconds ?: 0), color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                Spacer(Modifier.height(3.dp))
-                                Text("今日听歌", color = Muted, fontSize = 12.sp)
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(fmtDuration(stats?.totalSeconds ?: 0), color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                Spacer(Modifier.height(3.dp))
-                                Text("累计听歌", color = Muted, fontSize = 12.sp)
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text((stats?.totalPlays ?: 0).toString(), color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                Spacer(Modifier.height(3.dp))
-                                Text("累计播放", color = Muted, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(18.dp))
-                Text("ZYMusic", color = Muted, fontSize = 12.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun DrawerInfoRow(label: String, value: String, last: Boolean = false) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp)
-    ) {
-        Text(label, color = Muted, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
-        Text(value, color = Ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-    }
-    if (!last) {
-        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(OutlineSoft.copy(alpha = 0.5f)))
-    }
-}
-
-
-@Composable
-private fun FeedbackScreen(
-    zyToken: String,
-    onBack: () -> Unit,
-    onGoLogin: () -> Unit,
-    onToast: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var title by remember { mutableStateOf("") }
-    var content by remember { mutableStateOf("") }
-    var uploadLog by remember { mutableStateOf(false) }
-    var uploadDevice by remember { mutableStateOf(true) }
-    var submitting by remember { mutableStateOf(false) }
-    var mine by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    fun loadMine() {
-        if (zyToken.isBlank()) return
-        scope.launch {
-            val json = runCatching { withContext(Dispatchers.IO) { zyApiJson("feedback", zyToken) } }.getOrNull()
-            val arr = json?.optJSONArray("feedback")
-            if (arr != null) mine = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-        }
-    }
-    LaunchedEffect(zyToken) { loadMine() }
-    Column(
-        modifier = Modifier.fillMaxSize().background(Paper).verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-    ) {
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text("问题反馈", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
-                Text("处理后会通过通知回复你", color = Muted, fontSize = 13.sp)
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        if (zyToken.isBlank()) {
-            Surface(color = ChipBg, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Text("请先登录 ZYMusic 账号", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text("反馈要绑定你的账号，方便我们回复处理结果。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
-                    Spacer(Modifier.height(14.dp))
-                    Surface(
-                        color = VinylOrange, shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.clickable { onGoLogin() }
-                    ) {
-                        Text("去登录", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp))
-                    }
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-            return@Column
-        }
-        OutlinedTextField(
-            value = title, onValueChange = { title = it.take(120) },
-            label = { Text("标题") }, placeholder = { Text("一句话说清问题") },
-            singleLine = true, modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = content, onValueChange = { content = it.take(5000) },
-            label = { Text("反馈内容") }, placeholder = { Text("怎么复现、期望是什么，越具体越好") },
-            minLines = 5, modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(14.dp))
-        Surface(color = CardBg, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("上传日志", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("帮助定位问题，最多上传最近日志", color = Muted, fontSize = 12.sp)
-                    }
-                    Switch(checked = uploadLog, onCheckedChange = { uploadLog = it })
-                }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(OutlineSoft.copy(alpha = 0.5f)))
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("上传设备信息", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("仅型号、安卓版本与应用版本", color = Muted, fontSize = 12.sp)
-                    }
-                    Switch(checked = uploadDevice, onCheckedChange = { uploadDevice = it })
-                }
-            }
-        }
-        Spacer(Modifier.height(18.dp))
-        Surface(
-            color = if (submitting) VinylOrange.copy(alpha = 0.5f) else VinylOrange,
-            shape = RoundedCornerShape(999.dp),
-            modifier = Modifier.fillMaxWidth().clickable(enabled = !submitting) {
-                if (title.isBlank()) { onToast("请填写标题"); return@clickable }
-                if (content.isBlank()) { onToast("请填写反馈内容"); return@clickable }
-                submitting = true
-                scope.launch {
-                    val logText = if (uploadLog) {
-                        runCatching {
-                            listOf(AppLog.LOGIN, AppLog.PLAY, AppLog.CRASH, AppLog.SYSTEM)
-                                .flatMap { cat -> AppLog.read(context, cat).map { cat + " " + it } }
-                                .takeLast(600).joinToString("\n").takeLast(180000)
-                        }.getOrDefault("")
-                    } else ""
-                    val pi = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
-                    val device = if (uploadDevice) {
-                        (Build.MANUFACTURER ?: "") + " " + (Build.MODEL ?: "") +
-                            " · Android " + (Build.VERSION.RELEASE ?: "") +
-                            " · ZYMusic " + (pi?.versionName ?: "")
-                    } else ""
-                    val json = runCatching {
-                        withContext(Dispatchers.IO) {
-                            zyApiJson("feedback", zyToken, JSONObject()
-                                .put("title", title.trim())
-                                .put("content", content.trim())
-                                .put("log", logText)
-                                .put("device", device))
-                        }
-                    }.getOrNull()
-                    submitting = false
-                    if (json != null && json.optBoolean("ok")) {
-                        title = ""; content = ""
-                        onToast("反馈已提交，处理后会通过通知回复你")
-                        loadMine()
-                    } else {
-                        onToast(json?.optString("error")?.ifBlank { null } ?: "提交失败，请检查网络后重试")
-                    }
-                }
-            }
-        ) {
-            Text(
-                if (submitting) "提交中…" else "提交反馈",
-                color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 15.dp)
-            )
-        }
-        if (mine.isNotEmpty()) {
-            Spacer(Modifier.height(24.dp))
-            Text("我的反馈", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(10.dp))
-            mine.forEach { f ->
-                Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(f.optString("title"), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text(
-                                when (f.optString("status")) {
-                                    "processing" -> "处理中"; "replied" -> "已回复"; "closed" -> "已关闭"; else -> "待处理"
-                                },
-                                color = VinylOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(f.optString("content"), color = Muted, fontSize = 13.sp, lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        if (f.optString("reply").isNotBlank()) {
-                            Spacer(Modifier.height(10.dp))
-                            Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                                Text("回复：" + f.optString("reply"), color = Ink, fontSize = 13.sp, lineHeight = 19.sp,
-                                    modifier = Modifier.padding(12.dp))
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(f.optString("created_at"), color = Muted, fontSize = 11.5.sp)
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(32.dp))
-    }
-}
-
-
-@Composable
-private fun NotifDetailBody(item: AnnouncementItem) {
-    Column {
-        if (item.feedbackContent.isNotBlank()) {
-            Text("你的反馈", color = Muted, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    if (item.feedbackTitle.isNotBlank()) {
-                        Text(item.feedbackTitle, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    Text(item.feedbackContent, color = Muted, fontSize = 14.sp, lineHeight = 21.sp)
-                }
-            }
-            Spacer(Modifier.height(20.dp))
-            Text("我们的回复", color = Muted, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-        }
-        Text(item.content.ifBlank { "（无内容）" }, color = Ink, fontSize = 15.5.sp, lineHeight = 25.sp)
-    }
-}
-
-@Composable
-private fun NotificationCenterScreen(
-    zyToken: String = "",
-    onBack: () -> Unit,
-    onUnreadChange: (Int) -> Unit,
-    onGoLogin: () -> Unit = {},
-    onToast: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-    val scope = rememberCoroutineScope()
-    var announcements by remember { mutableStateOf<List<AnnouncementItem>>(emptyList()) }
-    var readIds by remember { mutableStateOf(loadReadAnnouncementIds(prefs)) }
-    var loading by remember { mutableStateOf(true) }
-    var refreshing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var selected by remember { mutableStateOf<AnnouncementItem?>(null) }
-    var tab by remember { mutableIntStateOf(0) }
-    var notifications by remember { mutableStateOf<List<AnnouncementItem>>(emptyList()) }
-    var notifLoading by remember { mutableStateOf(false) }
-    var notifError by remember { mutableStateOf<String?>(null) }
-    val annUnread = announcements.count { it.id !in readIds }
-    val notifUnread = notifications.count { !it.isRead }
-    val unreadCount = annUnread + notifUnread
-
-    fun load(isRefresh: Boolean) {
-        if (loading && isRefresh) return
-        if (refreshing) return
-        if (isRefresh) refreshing = true else loading = true
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { zyApiJson("announcements&limit=50") } }
-                .onSuccess { json ->
-                    announcements = parseAnnouncements(json)
-                    error = null
-                }
-                .onFailure {
-                    val msg = it.message ?: "公告加载失败"
-                    if (announcements.isEmpty()) error = msg else onToast("刷新失败：" + msg)
-                }
-            if (zyToken.isNotBlank()) {
-                notifLoading = notifications.isEmpty()
-                runCatching { withContext(Dispatchers.IO) { zyApiJson("notifications&limit=50", zyToken) } }
-                    .onSuccess { json ->
-                        notifications = parseUserNotifications(json)
-                        notifError = null
-                    }
-                    .onFailure {
-                        val msg = it.message ?: "通知加载失败"
-                        if (notifications.isEmpty()) notifError = msg else onToast("刷新失败：" + msg)
-                    }
-                notifLoading = false
-            }
-            onUnreadChange(
-                announcements.count { it.id !in readIds } + notifications.count { !it.isRead }
-            )
-            loading = false
-            refreshing = false
-        }
-    }
-
-    fun markRead(item: AnnouncementItem) {
-        if (item.id in readIds) return
-        val next = readIds + item.id
-        readIds = next
-        saveReadAnnouncementIds(prefs, next)
-        onUnreadChange(announcements.count { it.id !in next } + notifications.count { !it.isRead })
-    }
-
-    fun markNotifRead(item: AnnouncementItem) {
-        if (item.isRead) return
-        notifications = notifications.map { if (it.id == item.id) it.copy(isRead = true) else it }
-        onUnreadChange(annUnread + notifications.count { !it.isRead })
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    zyApiJson("notifications/read", zyToken, JSONObject().put("id", item.id))
-                }
-            }
-        }
-    }
-
-    fun markAllRead() {
-        if (tab == 0) {
-            val next = readIds + announcements.map { it.id }
-            readIds = next
-            saveReadAnnouncementIds(prefs, next)
-            onUnreadChange(notifications.count { !it.isRead })
-        } else {
-            notifications = notifications.map { it.copy(isRead = true) }
-            onUnreadChange(annUnread)
-            scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        zyApiJson("notifications/read", zyToken, JSONObject().put("all", true))
-                    }
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) { load(false) }
-
-    Column(
-        modifier = Modifier.fillMaxSize().background(Paper).padding(horizontal = 20.dp)
-    ) {
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text("通知中心", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
-                Text(
-                    if (unreadCount > 0) unreadCount.toString() + " 条未读" else "公告与定向通知都在这里",
-                    color = Muted, fontSize = 12.5.sp
-                )
-            }
-            if ((tab == 0 && annUnread > 0) || (tab == 1 && notifUnread > 0)) {
-                Text(
-                    "全部已读", color = VinylOrange, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
-                        .clickable { markAllRead() }
-                        .padding(horizontal = 8.dp, vertical = 8.dp)
-                )
-            }
-            IconButton(onClick = { load(true) }, enabled = !refreshing) {
-                Icon(
-                    Icons.Filled.Refresh, contentDescription = "刷新",
-                    tint = if (refreshing) Muted.copy(alpha = 0.4f) else Muted,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.padding(4.dp)) {
-                listOf("公告" to annUnread, "通知" to notifUnread).forEachIndexed { index, (label, badge) ->
-                    val selectedTab = tab == index
-                    Surface(
-                        color = if (selectedTab) CardBg else Color.Transparent,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.weight(1f).clickable { tab = index }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 9.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                label, color = if (selectedTab) Ink else Muted, fontSize = 14.sp,
-                                fontWeight = if (selectedTab) FontWeight.Bold else FontWeight.Normal
-                            )
-                            if (badge > 0) {
-                                Spacer(Modifier.width(6.dp))
-                                UnreadBadge(badge)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        if (tab == 1) {
-            when {
-                zyToken.isBlank() -> NotifCenterEmpty(
-                    "登录后查看你的通知",
-                    "定向通知只发给指定账号，需要先登录 ZYMusic",
-                    "去登录"
-                ) { onGoLogin() }
-                notifLoading && notifications.isEmpty() -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        CircularProgressIndicator(color = VinylOrange)
-                        Spacer(Modifier.height(14.dp))
-                        Text("正在加载通知…", color = Muted, fontSize = 13.sp)
-                    }
-                }
-                notifError != null && notifications.isEmpty() -> NotifCenterEmpty(
-                    "通知加载失败", notifError.orEmpty(), "重新加载"
-                ) { load(true) }
-                notifications.isEmpty() -> NotifCenterEmpty(
-                    "暂无通知", "有发给你的通知时会出现在这里"
-                )
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 110.dp)
-                    ) {
-                        itemsIndexed(notifications, key = { index, item -> "n-" + index + "-" + item.id }) { _, item ->
-                            NotifCenterRow(item, !item.isRead) {
-                                markNotifRead(item)
-                                selected = item
-                            }
-                        }
-                    }
-                }
-            }
-        } else when {
-            loading && announcements.isEmpty() -> {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    CircularProgressIndicator(color = VinylOrange)
-                    Spacer(Modifier.height(14.dp))
-                    Text("正在加载通知…", color = Muted, fontSize = 13.sp)
-                }
-            }
-            error != null && announcements.isEmpty() -> {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(Icons.Filled.Notifications, contentDescription = null, tint = Muted, modifier = Modifier.size(40.dp))
-                    Spacer(Modifier.height(14.dp))
-                    Text("通知加载失败", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text(error.orEmpty(), color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(18.dp))
-                    Surface(
-                        color = VinylOrange, shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.clickable { load(true) }
-                    ) {
-                        Text(
-                            "重新加载", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 11.dp)
-                        )
-                    }
-                }
-            }
-            announcements.isEmpty() -> {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(Icons.Filled.Notifications, contentDescription = null, tint = Muted, modifier = Modifier.size(40.dp))
-                    Spacer(Modifier.height(14.dp))
-                    Text("暂无公告", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text("有新公告时会出现在这里", color = Muted, fontSize = 13.sp)
-                }
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 110.dp)
-                ) {
-                    itemsIndexed(announcements, key = { index, item -> index.toString() + "-" + item.id }) { _, item ->
-                        val unread = item.id !in readIds
-                        Surface(
-                            color = CardBg, shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier.fillMaxWidth()
-                                .border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
-                                .clickable {
-                                    markRead(item)
-                                    selected = item
-                                }
-                        ) {
-                            Row(modifier = Modifier.padding(18.dp)) {
-                                Box(
-                                    modifier = Modifier.padding(top = 7.dp).size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(if (unread) Color(0xFFE5484D) else Color.Transparent)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        item.title, color = Ink, fontSize = 16.sp,
-                                        fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (item.content.isNotBlank()) {
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(
-                                            item.content, color = Muted, fontSize = 13.sp, lineHeight = 19.sp,
-                                            maxLines = 2, overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Spacer(Modifier.height(10.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            formatAnnouncementTime(item.createdAt),
-                                            color = Muted, fontSize = 12.sp,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            if (unread) "未读" else "已读",
-                                            color = if (unread) Color(0xFFE5484D) else Muted,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    selected?.let { item ->
-        when (item.displayMode) {
-            "popup" -> ZyAlertDialog(
-                icon = Icons.Filled.Notifications,
-                title = item.title,
-                confirmText = "知道了",
-                onConfirm = { selected = null },
-                onDismissRequest = { selected = null }
-            ) {
-                Column {
-                    if (item.createdAt.isNotBlank()) {
-                        Text(formatAnnouncementTime(item.createdAt), color = Muted, fontSize = 12.sp)
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    Box(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        NotifDetailBody(item)
-                    }
-                }
-            }
-            "drawer" -> Box(modifier = Modifier.fillMaxSize().zIndex(30f)) {
-                Box(
-                    modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f))
-                        .clickable { selected = null }
-                )
-                Surface(
-                    color = Paper, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .fillMaxHeight(0.72f)
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                            .padding(horizontal = 22.dp, vertical = 14.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                                .width(44.dp).height(5.dp).clip(RoundedCornerShape(999.dp))
-                                .background(OutlineSoft)
-                        )
-                        Spacer(Modifier.height(18.dp))
-                        Text(item.title, color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp)
-                        Spacer(Modifier.height(6.dp))
-                        Text(formatAnnouncementTime(item.createdAt), color = Muted, fontSize = 12.5.sp)
-                        Spacer(Modifier.height(18.dp))
-                        NotifDetailBody(item)
-                        Spacer(Modifier.height(28.dp))
-                    }
-                }
-            }
-            else -> Column(
-                modifier = Modifier.fillMaxSize().zIndex(30f).background(Paper)
-                    .verticalScroll(rememberScrollState()).padding(horizontal = 22.dp)
-            ) {
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { selected = null }) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink)
-                    }
-                    Text(
-                        if (item.feedbackTitle.isNotBlank()) "反馈回复" else "通知详情",
-                        color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp)) {
-                    Text(
-                        if (item.feedbackTitle.isNotBlank()) "问题反馈" else "通知",
-                        color = VinylOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                Text(item.title, color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold, lineHeight = 33.sp)
-                Spacer(Modifier.height(8.dp))
-                Text(formatAnnouncementTime(item.createdAt), color = Muted, fontSize = 12.5.sp)
-                Spacer(Modifier.height(22.dp))
-                NotifDetailBody(item)
-                Spacer(Modifier.height(40.dp))
-            }
-        }
-    }
-}
-
-
-@Composable
-fun ProScreen(
-    zyToken: String,
-    zyPro: Boolean,
-    onBack: () -> Unit,
-    onUserUpdated: (JSONObject) -> Unit,
-    onToast: (String) -> Unit
-) {
-    val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
-    var busy by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(true) }
-    var proInput by remember { mutableStateOf("") }
-    var proInfo by remember { mutableStateOf<JSONObject?>(null) }
-    var proGift by remember { mutableStateOf<JSONObject?>(null) }
-    fun loadPro() {
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { zyApiJson("user/pro/status", zyToken) } }
-                .onSuccess { proInfo = it.optJSONObject("pro"); it.optJSONObject("user")?.let { u -> onUserUpdated(u) } }
-                .onFailure { onToast(it.message ?: "Pro 状态加载失败") }
-            runCatching { withContext(Dispatchers.IO) { zyApiJson("pro_gift_status", zyToken) } }
-                .onSuccess { proGift = it }
-            loading = false
-        }
-    }
-    fun createGift() {
-        if (busy) return
-        busy = true
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { zyApiJson("pro_gift_create", zyToken, JSONObject()) } }
-                .onSuccess { json ->
-                    val url = json.optString("url").takeIf { it.startsWith("http") }.orEmpty()
-                    if (url.isBlank()) {
-                        onToast(json.optString("msg").ifBlank { "赠送链接生成失败" })
-                    } else {
-                        proGift = JSONObject(proGift?.toString() ?: "{}")
-                            .put("pending_url", url)
-                        onToast(json.optString("msg").ifBlank { "赠送链接已生成" })
-                        runCatching { withContext(Dispatchers.IO) { zyApiJson("pro_gift_status", zyToken) } }
-                            .onSuccess { status ->
-                                proGift = if (status.optString("pending_url").startsWith("http") ||
-                                    status.opt("gifted_to") != null && status.opt("gifted_to") != JSONObject.NULL
-                                ) status else JSONObject(status.toString()).put("pending_url", url)
-                            }
-                    }
-                }
-                .onFailure { onToast(it.message ?: "赠送链接生成失败") }
-            busy = false
-        }
-    }
-    fun proAction(action: String, body: JSONObject = JSONObject(), okMsg: String) {
-        if (busy) return
-        busy = true
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { zyApiJson(action, zyToken, body) } }
-                .onSuccess { json ->
-                    proInfo = json.optJSONObject("pro") ?: proInfo
-                    json.optJSONObject("user")?.let { onUserUpdated(it) }
-                    onToast(json.optString("msg").ifBlank { okMsg })
-                    loadPro()
-                }
-                .onFailure { onToast(it.message ?: "操作失败") }
-            busy = false
-        }
-    }
-    LaunchedEffect(Unit) { loadPro() }
-    val gold = Color(0xFFB98A2F)
-    val deepGold = Color(0xFF7A5C14)
-    val cream = if (IsDarkTheme) Color(0xFF2A2418) else Color(0xFFFBF6EA)
-    val proUntil = proInfo?.optString("pro_until").orEmpty().takeIf { it != "null" }.orEmpty()
-    val daysLeft = proInfo?.optInt("pro_days_left") ?: 0
-    val trialUsed = proInfo?.optBoolean("trial_used") ?: false
-    val permanent = proInfo?.optBoolean("pro_permanent") == true
-    val giftPermanent = proGift?.optBoolean("is_permanent") == true || permanent
-    val giftCanGift = proGift?.optBoolean("can_gift") == true
-    val giftedToRaw = proGift?.opt("gifted_to")
-    val giftedToName = when (giftedToRaw) {
-        is JSONObject -> giftedToRaw.optString("name").ifBlank { giftedToRaw.optString("email") }
-        is String -> giftedToRaw.takeIf { it.isNotBlank() && it != "null" }.orEmpty()
-        else -> ""
-    }
-    val giftedAt = proGift?.optString("gifted_at").orEmpty()
-        .takeIf { it.isNotBlank() && it != "null" }.orEmpty()
-    val hasGifted = giftedToName.isNotBlank() || giftedAt.isNotBlank() ||
-        (giftedToRaw != null && giftedToRaw != JSONObject.NULL &&
-            giftedToRaw.toString().isNotBlank() && giftedToRaw.toString() != "null" &&
-            giftedToRaw.toString() != "0" && giftedToRaw.toString() != "false" &&
-            giftedToRaw.toString() != "{}" && giftedToRaw.toString() != "[]")
-    val giftPendingUrl = proGift?.optString("pending_url").orEmpty()
-        .takeIf { it.startsWith("http") }.orEmpty()
-    LazyColumn(modifier = Modifier.fillMaxSize().background(Paper).padding(horizontal = 20.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
-        item {
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink) }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Pro 权益", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
-                    Text("到期、激活、试用与赠送好友", color = Muted, fontSize = 12.5.sp)
-                }
-                IconButton(onClick = { loading = true; loadPro() }) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新", tint = Muted, modifier = Modifier.size(20.dp))
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-            Box(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF2B2110), Color(0xFF6E5318), Color(0xFFC9A24B))))
-                    .padding(24.dp)
-            ) {
-                Box(modifier = Modifier.align(Alignment.TopEnd).size(92.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Star, contentDescription = null, tint = Color(0xFFF3E3B8), modifier = Modifier.size(42.dp))
-                }
-                Column {
-                    Surface(color = Color.White.copy(alpha = 0.16f), shape = RoundedCornerShape(999.dp)) {
-                        Text(if (zyPro) "PRO 已开通" else "PRO 未开通", color = Color(0xFFF7EBC8), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                    }
-                    Spacer(Modifier.height(18.dp))
-                    Text(
-                        when {
-                            loading -> "正在确认权益…"
-                            permanent -> "永久有效"
-                            zyPro && daysLeft > 0 -> "还剩 " + daysLeft + " 天"
-                            zyPro -> "权益生效中"
-                            else -> "解锁全部 Pro 特权"
-                        },
-                        color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        when {
-                            permanent -> "你的 Pro 没有到期时间"
-                            zyPro && proUntil.isNotBlank() -> "到期时间 " + proUntil.take(10)
-                            zyPro -> "感谢你支持 ZYMusic"
-                            trialUsed -> "输入激活码即可开通"
-                            else -> "可先免费试用 7 天，再决定要不要开通"
-                        },
-                        color = Color.White.copy(alpha = 0.82f), fontSize = 13.5.sp
-                    )
-                }
-            }
-            Spacer(Modifier.height(26.dp))
-            Text("功能特权", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(12.dp))
-            Surface(color = cream, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().border(1.dp, gold.copy(alpha = 0.28f), RoundedCornerShape(24.dp))) {
-                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                    listOf(
-                        "黑胶与 iPod 播放主题" to "两套 Pro 专属播放界面",
-                        "歌单 3D Coverflow" to "立体滑动浏览你的歌单",
-                        "抖音链接导入完整音频" to "导入视频的完整声音",
-                        "尝鲜测试抢先体验" to "新版本先于正式版推送",
-                        "排行榜优雅橙金标识" to "听歌榜上的专属身份",
-                        "赠送好友 30 天 Pro" to "永久 Pro 专属赠送权益"
-                    ).forEach { (title, subtitle) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = if (IsDarkTheme) 0.08f else 0.72f)), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = gold, modifier = Modifier.size(19.dp))
-                            }
-                            Spacer(Modifier.width(13.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(2.dp))
-                                Text(subtitle, color = Muted, fontSize = 12.5.sp)
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(26.dp))
-            Text("激活 Pro", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            Text(if (zyPro) "输入新的激活码可以续期，时长会累加。" else "输入激活码立即开通，试用不影响之后激活。", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
-            Spacer(Modifier.height(14.dp))
-            Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    OutlinedTextField(
-                        value = proInput, onValueChange = { proInput = it.trim().uppercase() },
-                        singleLine = true, label = { Text("激活码") }, modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Surface(
-                        color = if (!busy && proInput.isNotBlank()) deepGold else ChipBg,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().clickable(enabled = !busy && proInput.isNotBlank()) {
-                            proAction("user/pro/activate", JSONObject().put("code", proInput.trim()), "Pro 已激活")
-                            proInput = ""
-                        }
-                    ) {
-                        Text(
-                            if (busy) "处理中…" else if (zyPro) "续期激活" else "激活 Pro",
-                            color = if (!busy && proInput.isNotBlank()) Color.White else Muted,
-                            fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 15.dp)
-                        )
-                    }
-                    if (!trialUsed) {
-                        Spacer(Modifier.height(12.dp))
-                        Surface(color = cream, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().border(1.dp, gold.copy(alpha = 0.35f), RoundedCornerShape(16.dp)).clickable(enabled = !busy) {
-                            proAction("user/pro/trial", JSONObject(), "已领取 7 天试用")
-                        }) {
-                            Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 15.dp)) {
-                                Icon(Icons.Filled.Star, contentDescription = null, tint = gold, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(7.dp))
-                                Text("免费试用 7 天", color = deepGold, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    } else if (!zyPro) {
-                        Spacer(Modifier.height(12.dp))
-                        Text("免费试用已领取过，输入激活码即可继续使用 Pro。", color = Muted, fontSize = 12.5.sp)
-                    }
-                }
-            }
-            Spacer(Modifier.height(26.dp))
-            Text("赠送好友30天Pro", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                when {
-                    hasGifted -> "你已把 30 天 Pro 赠送给 " + giftedToName.ifBlank { "好友" } + "，好友领取后立即生效。"
-                    !giftPermanent -> "仅永久Pro可赠送。开通永久 Pro 后，可把 30 天 Pro 赠送给一位好友。"
-                    giftPendingUrl.isNotBlank() -> "赠送链接已生成，发给好友点开领取 30 天 Pro。链接只能使用一次，不要发给陌生人。"
-                    else -> "生成一次性链接发给好友，好友点开即可领取 30 天 Pro。每位永久 Pro 只能赠送一次。"
-                },
-                color = Muted, fontSize = 13.sp, lineHeight = 20.sp
-            )
-            Spacer(Modifier.height(14.dp))
-            Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().border(1.dp, OutlineSoft.copy(alpha = 0.6f), RoundedCornerShape(24.dp))) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    when {
-                        loading && proGift == null -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(color = gold, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(12.dp))
-                                Text("正在确认赠送资格…", color = Muted, fontSize = 13.5.sp)
-                            }
-                        }
-                        hasGifted -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(modifier = Modifier.size(48.dp).clip(CircleShape).background(cream), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Person, contentDescription = null, tint = gold, modifier = Modifier.size(24.dp))
-                                }
-                                Spacer(Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(giftedToName.ifBlank { "好友" }, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        if (giftedAt.isNotBlank()) "已赠送 30 天 Pro · " + giftedAt.take(16).replace("T", " ") else "已赠送 30 天 Pro",
-                                        color = Muted, fontSize = 12.5.sp
-                                    )
-                                }
-                                Surface(color = cream, shape = RoundedCornerShape(999.dp)) {
-                                    Text("已赠送", color = deepGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
-                                }
-                            }
-                        }
-                        !giftPermanent -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Lock, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    if (zyPro) "仅永久Pro可赠送，你当前的 Pro 不是永久版，暂时不能赠送。"
-                                    else "仅永久Pro可赠送，开通永久 Pro 后这里可以生成赠送链接。",
-                                    color = Muted, fontSize = 13.5.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                        giftPendingUrl.isNotBlank() -> {
-                            Text("赠送链接", color = Muted, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(8.dp))
-                            Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                                Text(giftPendingUrl, color = Muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
-                            }
-                            Spacer(Modifier.height(14.dp))
-                            Surface(color = deepGold, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable {
-                                clipboard.setText(AnnotatedString(giftPendingUrl))
-                                onToast("赠送链接已复制")
-                            }) {
-                                Text("复制赠送链接", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(vertical = 15.dp))
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Text("好友点开链接即可领取 30 天 Pro，链接只能使用一次。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
-                        }
-                        giftCanGift -> {
-                            Surface(color = deepGold, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) {
-                                createGift()
-                            }) {
-                                Text(if (busy) "生成中…" else "生成赠送链接", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(vertical = 15.dp))
-                            }
-                        }
-                        else -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Star, contentDescription = null, tint = gold, modifier = Modifier.size(22.dp))
-                                Spacer(Modifier.width(12.dp))
-                                Text("当前没有可用的赠送机会，点右上角刷新可重新确认。", color = Muted, fontSize = 13.5.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(28.dp))
-            Text("ZYMusic Pro · 优雅地听下去", color = Muted, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
-        }
-    }
-}
-
-
-@Composable
-fun UserCenterScreen(
-    zyName: String, zyAvatar: String, zyEmail: String, zyCreated: String, zyToken: String, zyPro: Boolean = false,
-    platformPlaylists: List<NeteasePlaylist> = emptyList(),
-    onPlaylistsSynced: () -> Unit = {},
-    onSyncApplied: () -> Unit = {},
-    onBack: () -> Unit, onAvatarPicked: (Uri) -> Unit,
-    onUserUpdated: (JSONObject) -> Unit, onToast: (String) -> Unit, onOpenBeta: () -> Unit = {}, onOpenPro: () -> Unit = {}
-) {
-    val scope = rememberCoroutineScope()
-    val centerContext = androidx.compose.ui.platform.LocalContext.current
-    val centerPrefs = remember { centerContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-    var entered by remember { mutableStateOf(false) }
-    var leaving by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { entered = true }
-    val slideX by animateFloatAsState(if (entered && !leaving) 0f else 1f, tween(280, easing = FastOutSlowInEasing), label = "user-center-slide")
-    fun goBack() {
-        if (leaving) return
-        leaving = true
-        scope.launch { kotlinx.coroutines.delay(280); onBack() }
-    }
-    var dialog by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var nameInput by remember { mutableStateOf(zyName) }
-    var emailInput by remember { mutableStateOf("") }
-    var codeInput by remember { mutableStateOf("") }
-    var passInput by remember { mutableStateOf("") }
-    var syncMode by remember { mutableStateOf("") }
-    var syncProgress by remember { mutableStateOf(0f) }
-    var syncItems by remember { mutableStateOf<List<String>>(emptyList()) }
-    var syncDone by remember { mutableStateOf(false) }
-    var countdown by remember { mutableIntStateOf(0) }
-    LaunchedEffect(countdown) {
-        if (countdown > 0) { kotlinx.coroutines.delay(1000); countdown-- }
-    }
-    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) onAvatarPicked(uri)
-    }
-    fun sendCode(action: String, body: JSONObject) {
-        if (busy || countdown > 0) return
-        busy = true
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { zyApiJson(action, zyToken, body) } }
-                .onSuccess { countdown = 60; onToast("验证码已发送到邮箱") }
-                .onFailure { onToast(it.message ?: "发送失败") }
-            busy = false
-        }
-    }
-    fun submit(action: String, body: JSONObject, okMsg: String) {
-        if (busy) return
-        busy = true
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { zyApiJson(action, zyToken, body) } }
-                .onSuccess { json ->
-                    json.optJSONObject("user")?.let { onUserUpdated(it) }
-                    dialog = ""; codeInput = ""; passInput = ""
-                    onToast(okMsg)
-                }
-                .onFailure { onToast(it.message ?: "操作失败") }
-            busy = false
-        }
-    }
-
-    fun stripLocalTracks(raw: String): String {
-        if (raw.isBlank()) return raw
-        return runCatching {
-            val arr = JSONArray(raw)
-            val out = JSONArray()
-            for (i in 0 until arr.length()) {
-                val item = arr.optJSONObject(i) ?: continue
-                if (item.optString("localUri").isNotBlank() || item.optString("source") == "local") continue
-                out.put(item)
-            }
-            out.toString()
-        }.getOrDefault(raw)
-    }
-    fun collectPlaylists(): JSONObject {
-        val obj = JSONObject()
-        obj.put("favorite_tracks", stripLocalTracks(centerPrefs.getString("favorite_tracks", "") ?: ""))
-        listOf("collected_playlists", "custom_playlist_names", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides", "playlist_track_remarks").forEach { k ->
-            obj.put(k, centerPrefs.getString(k, "") ?: "")
-        }
-        val names = loadCustomPlaylistNames(centerPrefs)
-        val tracks = JSONObject()
-        names.forEach { n -> tracks.put(n, stripLocalTracks(centerPrefs.getString(customPlaylistKey(n), "") ?: "")) }
-        obj.put("custom_tracks", tracks)
-        val platform = JSONArray()
-        platformPlaylists.forEach { playlist ->
-            platform.put(
-                JSONObject()
-                    .put("id", playlist.id).put("name", playlist.name).put("coverUrl", playlist.coverUrl)
-                    .put("trackCount", playlist.trackCount).put("playCount", playlist.playCount)
-                    .put("source", playlist.source).put("liked", playlist.liked).put("extraId", playlist.extraId)
-            )
-        }
-        obj.put("platform_playlists", platform.toString())
-        return obj
-    }
-    fun applyPlaylists(obj: JSONObject) {
-        fun parseArray(raw: String): JSONArray =
-            runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
-        fun trackKey(o: JSONObject): String = listOf(
-            o.optString("source"), o.optLong("neteaseId").toString(), o.optString("qqMid"),
-            o.optString("extraId"), o.optString("localUri"), o.optString("title"), o.optString("artist")
-        ).joinToString("|")
-        fun mergeTracks(localRaw: String, cloudRaw: String): String {
-            val out = JSONArray()
-            val seen = mutableSetOf<String>()
-            listOf(parseArray(localRaw), parseArray(cloudRaw)).forEach { arr ->
-                for (i in 0 until arr.length()) {
-                    val item = arr.optJSONObject(i) ?: continue
-                    if (seen.add(trackKey(item))) out.put(item)
-                }
-            }
-            return out.toString()
-        }
-        fun mergePlaylists(localRaw: String, cloudRaw: String): String {
-            val out = JSONArray()
-            val seen = mutableSetOf<String>()
-            listOf(parseArray(localRaw), parseArray(cloudRaw)).forEach { arr ->
-                for (i in 0 until arr.length()) {
-                    val item = arr.optJSONObject(i) ?: continue
-                    val key = item.optString("source") + "|" + item.optLong("id") + "|" + item.optString("extraId")
-                    if (seen.add(key)) out.put(item)
-                }
-            }
-            return out.toString()
-        }
-        fun mergeNames(localRaw: String, cloudRaw: String): String {
-            val out = JSONArray()
-            val seen = mutableSetOf<String>()
-            listOf(parseArray(localRaw), parseArray(cloudRaw)).forEach { arr ->
-                for (i in 0 until arr.length()) {
-                    val name = arr.optString(i)
-                    if (name.isNotBlank() && seen.add(name)) out.put(name)
-                }
-            }
-            return out.toString()
-        }
-        fun mergeMap(localRaw: String, cloudRaw: String): String {
-            val out = runCatching { JSONObject(localRaw) }.getOrDefault(JSONObject())
-            val cloud = runCatching { JSONObject(cloudRaw) }.getOrNull()
-            if (cloud != null) {
-                val it = cloud.keys()
-                while (it.hasNext()) { val k = it.next(); out.put(k, cloud.optString(k)) }
-            }
-            return out.toString()
-        }
-        val e = centerPrefs.edit()
-        if (obj.has("favorite_tracks")) {
-            e.putString("favorite_tracks", mergeTracks(
-                centerPrefs.getString("favorite_tracks", "") ?: "", obj.optString("favorite_tracks")
-            ))
-        }
-        if (obj.has("collected_playlists")) {
-            e.putString("collected_playlists", mergePlaylists(
-                centerPrefs.getString("collected_playlists", "") ?: "", obj.optString("collected_playlists")
-            ))
-        }
-        if (obj.has("platform_playlists")) {
-            e.putString("synced_platform_playlists", mergePlaylists(
-                centerPrefs.getString("synced_platform_playlists", "") ?: "", obj.optString("platform_playlists")
-            ))
-        }
-        val localNames = loadCustomPlaylistNames(centerPrefs)
-        val cloudNames = runCatching {
-            val arr = JSONArray(obj.optString("custom_playlist_names"))
-            MutableList(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
-        }.getOrDefault(emptyList())
-        val tracks = obj.optJSONObject("custom_tracks")
-        val trackNames = mutableListOf<String>()
-        if (tracks != null) { val kit = tracks.keys(); while (kit.hasNext()) trackNames.add(kit.next()) }
-        val mergedNames = (localNames + cloudNames + trackNames).distinct()
-        if (obj.has("custom_playlist_names") || tracks != null) {
-            val arr = JSONArray()
-            mergedNames.forEach { arr.put(it) }
-            e.putString("custom_playlist_names", arr.toString())
-        }
-        if (tracks != null) {
-            val it = tracks.keys()
-            while (it.hasNext()) {
-                val n = it.next()
-                e.putString(customPlaylistKey(n), mergeTracks(
-                    centerPrefs.getString(customPlaylistKey(n), "") ?: "", tracks.optString(n)
-                ))
-            }
-        }
-        listOf("pinned_playlists", "hidden_playlists").forEach { k ->
-            if (obj.has(k)) e.putString(k, mergeNames(centerPrefs.getString(k, "") ?: "", obj.optString(k)))
-        }
-        listOf("playlist_name_overrides", "playlist_cover_overrides", "playlist_track_remarks").forEach { k ->
-            if (obj.has(k)) e.putString(k, mergeMap(centerPrefs.getString(k, "") ?: "", obj.optString(k)))
-        }
-        e.apply()
-        UiState.playlistVersion++
-        onPlaylistsSynced()
-    }
-    fun collectSettings(): JSONObject {
-        val obj = JSONObject()
-        centerPrefs.all.forEach { (k, v) ->
-            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("password") || k.contains("local") || k in listOf("downloaded_items", "recent_tracks", "favorite_tracks", "collected_playlists", "custom_playlist_names", "synced_platform_playlists", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides", "playlist_track_remarks") || k.startsWith("custom_playlist_")) return@forEach
-            when (v) {
-                is String -> obj.put(k, JSONObject().put("t", "s").put("v", v))
-                is Boolean -> obj.put(k, JSONObject().put("t", "b").put("v", v))
-                is Int -> obj.put(k, JSONObject().put("t", "i").put("v", v))
-                is Long -> obj.put(k, JSONObject().put("t", "l").put("v", v))
-                is Float -> obj.put(k, JSONObject().put("t", "f").put("v", v.toDouble()))
-            }
-        }
-        return obj
-    }
-    fun applySettings(obj: JSONObject) {
-        val e = centerPrefs.edit()
-        val it = obj.keys()
-        while (it.hasNext()) {
-            val k = it.next()
-            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("local") || k in listOf("downloaded_items", "recent_tracks", "favorite_tracks", "collected_playlists", "custom_playlist_names", "synced_platform_playlists", "playlist_track_remarks")) continue
-            val o = obj.optJSONObject(k) ?: continue
-            when (o.optString("t")) {
-                "s" -> e.putString(k, o.optString("v"))
-                "b" -> e.putBoolean(k, o.optBoolean("v"))
-                "i" -> e.putInt(k, o.optInt("v"))
-                "l" -> e.putLong(k, o.optLong("v"))
-                "f" -> e.putFloat(k, o.optDouble("v").toFloat())
-            }
-        }
-        e.apply()
-    }
-    fun collectAccounts(): JSONObject {
-        val obj = JSONObject()
-        listOf("netease_cookie", "qq_cookie", "qq_nickname", "kugou_cookie", "kugou_concept_cookie", "kuwo_cookie", "bodian_session", "huawei_session", "huawei_sns",
-            "soda_cookie", "bilibili_cookie", "bilibili_nickname", "ms_token").forEach { k ->
-            centerPrefs.getString(k, "")?.takeIf { it.isNotBlank() }?.let { obj.put(k, it) }
-        }
-        val spotify = JSONObject()
-        centerContext.getSharedPreferences("spotify_auth", Context.MODE_PRIVATE).all.forEach { (k, v) ->
-            if (k in listOf("verifier", "state", "started")) return@forEach
-            if (v is String && v.isNotBlank()) spotify.put(k, v)
-            if (v is Long) spotify.put(k, v)
-            if (v is Boolean) spotify.put(k, v)
-        }
-        obj.put("spotify", spotify)
-        val web = JSONObject()
-        listOf("https://music.apple.com", "https://music.youtube.com", "https://www.youtube.com",
-            "https://accounts.google.com").forEach { url ->
-            android.webkit.CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }
-                ?.let { web.put(url, it) }
-        }
-        obj.put("web_cookies", web)
-        centerContext.getSharedPreferences("apple_music", Context.MODE_PRIVATE)
-            .getString("storefront", "")?.takeIf { it.isNotBlank() }?.let { obj.put("apple_storefront", it) }
-        obj.put("youtube_confirmed",
-            centerContext.getSharedPreferences("youtube_auth", Context.MODE_PRIVATE).getBoolean("confirmed", false))
-        return obj
-    }
-    fun applyAccounts(obj: JSONObject) {
-        val e = centerPrefs.edit()
-        listOf("netease_cookie", "qq_cookie", "qq_nickname", "kugou_cookie", "kugou_concept_cookie", "kuwo_cookie", "bodian_session", "huawei_session", "huawei_sns",
-            "soda_cookie", "bilibili_cookie", "bilibili_nickname", "ms_token").forEach { k ->
-            if (obj.has(k)) e.putString(k, obj.optString(k))
-        }
-        e.apply()
-        obj.optJSONObject("spotify")?.let { sp ->
-            val localId = Spotify.clientId(centerContext)
-            val cloudId = Spotify.sanitizeClientId(sp.optString("client_id"))
-            val keepLocal = Spotify.validClientId(localId) && cloudId != localId
-            val se = centerContext.getSharedPreferences("spotify_auth", Context.MODE_PRIVATE).edit()
-            val it = sp.keys()
-            while (it.hasNext()) {
-                val k = it.next()
-                if (k in listOf("verifier", "state", "started")) continue
-                if (keepLocal && k in listOf("client_id", "access", "refresh", "expires", "name", "premium")) continue
-                when (val v = sp.opt(k)) {
-                    is String -> se.putString(k, if (k == "client_id") cloudId else v)
-                    is Number -> se.putLong(k, v.toLong())
-                    is Boolean -> se.putBoolean(k, v)
-                }
-            }
-            se.apply()
-        }
-        obj.optJSONObject("web_cookies")?.let { web ->
-            val cm = android.webkit.CookieManager.getInstance()
-            cm.setAcceptCookie(true)
-            val it = web.keys()
-            while (it.hasNext()) {
-                val url = it.next()
-                web.optString(url).split(';').forEach { pair ->
-                    val clean = pair.trim()
-                    if (clean.contains("=")) cm.setCookie(url, clean + "; Path=/")
-                }
-            }
-            cm.flush()
-        }
-        if (obj.has("apple_storefront")) {
-            centerContext.getSharedPreferences("apple_music", Context.MODE_PRIVATE)
-                .edit().putString("storefront", obj.optString("apple_storefront")).apply()
-        }
-        if (obj.has("youtube_confirmed")) {
-            centerContext.getSharedPreferences("youtube_auth", Context.MODE_PRIVATE)
-                .edit().putBoolean("confirmed", obj.optBoolean("youtube_confirmed")).apply()
-        }
-    }
-    fun collectPluginScripts(): JSONArray {
-        val arr = JSONArray()
-        LxPluginStore.list(centerContext).forEach { pl ->
-            val script = LxPluginStore.script(centerContext, pl.id)
-            if (script.isNotBlank()) {
-                arr.put(JSONObject().put("name", pl.name).put("version", pl.version)
-                    .put("author", pl.author).put("enabled", pl.enabled).put("script", script))
-            }
-        }
-        return arr
-    }
-    fun applyPluginScripts(arr: JSONArray) {
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val script = o.optString("script")
-            if (script.isBlank()) continue
-            runCatching {
-                val info = LxPluginStore.import(centerContext, script)
-                LxPluginStore.setEnabled(centerContext, info.id, o.optBoolean("enabled", true))
-            }
-        }
-    }
-    fun runSync(upload: Boolean) {
-        if (busy) return
-        busy = true; syncDone = false; syncProgress = 0f; syncItems = emptyList()
-        dialog = "sync"
-        scope.launch {
-            val labels = listOf("歌单数据", "软件设置", "听歌时长", "插件本体", "平台登录")
-            val done = mutableListOf<String>()
-            runCatching {
-                var fullSettings: JSONObject? = null
-                if (upload) {
-                    val playlists = withContext(Dispatchers.IO) { collectPlaylists() }
-                    val plugins = withContext(Dispatchers.IO) { collectPluginScripts() }
-                    val accounts = collectAccounts()
-                    val hasPlaylists = listOf("favorite_tracks", "collected_playlists", "custom_playlist_names")
-                        .any { playlists.optString(it).let { v -> v.isNotBlank() && v != "[]" } } ||
-                        (playlists.optJSONObject("custom_tracks")?.length() ?: 0) > 0 ||
-                        (playlists.optString("platform_playlists").let { it.isNotBlank() && it != "[]" })
-                    val hasAccounts = listOf("netease_cookie", "qq_cookie", "kugou_cookie", "kugou_concept_cookie", "kuwo_cookie", "bodian_session", "huawei_session", "huawei_sns",
-                        "soda_cookie", "bilibili_cookie").any { accounts.optString(it).isNotBlank() } ||
-                        (accounts.optJSONObject("spotify")?.length() ?: 0) > 0 ||
-                        (accounts.optJSONObject("web_cookies")?.length() ?: 0) > 0
-                    if (!hasPlaylists && plugins.length() == 0 && !hasAccounts) {
-                        throw IllegalStateException("本机暂无可同步数据，已取消上传，避免覆盖云端")
-                    }
-                    fullSettings = collectSettings().put("_plugins_full", plugins).put("_accounts", accounts)
-                    withContext(Dispatchers.IO) {
-                        zyApiJson("backup/playlists", zyToken, JSONObject().put("data", playlists))
-                    }
-                    done.add(labels[0]); syncItems = done.toList(); syncProgress = 1f / labels.size
-                    withContext(Dispatchers.IO) {
-                        zyApiJson("backup/settings", zyToken, JSONObject().put("data", fullSettings))
-                    }
-                    done.add(labels[1]); syncItems = done.toList(); syncProgress = 2f / labels.size
-                    withContext(Dispatchers.IO) {
-                        zyApiJson("backup/listening", zyToken, JSONObject().put("data", PlayStats.exportJson(centerPrefs)))
-                    }
-                    done.add(labels[2]); syncItems = done.toList(); syncProgress = 3f / labels.size
-                    done.add(labels[3]); syncItems = done.toList(); syncProgress = 4f / labels.size
-                    done.add(labels[4]); syncItems = done.toList(); syncProgress = 1f
-                } else {
-                    labels.forEachIndexed { idx, label ->
-                        withContext(Dispatchers.IO) {
-                            when (idx) {
-                                0 -> zyApiJson("backup/playlists", zyToken).optJSONObject("data")?.let { applyPlaylists(it) }
-                                1 -> zyApiJson("backup/settings", zyToken).optJSONObject("data")?.let { applySettings(it) }
-                                2 -> zyApiJson("backup/listening", zyToken).optJSONObject("data")?.let { PlayStats.importMerge(centerPrefs, it) }
-                                3 -> zyApiJson("backup/settings", zyToken).optJSONObject("data")
-                                    ?.optJSONArray("_plugins_full")?.let { applyPluginScripts(it) }
-                                else -> zyApiJson("backup/settings", zyToken).optJSONObject("data")
-                                    ?.optJSONObject("_accounts")?.let { applyAccounts(it) }
-                            }
-                        }
-                        done.add(label)
-                        syncItems = done.toList()
-                        syncProgress = (idx + 1).toFloat() / labels.size
-                    }
-                    onSyncApplied()
-                }
-            }.onSuccess { syncDone = true; onToast(if (upload) "已上传至云端" else "已获取到本地") }
-             .onFailure { syncDone = true; onToast(it.message ?: "同步失败") }
-            busy = false
-        }
-    }
-    val maskedEmail = remember(zyEmail) {
-        val at = zyEmail.indexOf('@')
-        if (at <= 1) zyEmail else zyEmail.take(2) + "***" + zyEmail.substring(at)
-    }
-    val joinedDate = zyCreated.take(10).replace('-', '.')
-    val accompanyDays = remember(zyCreated) {
-        runCatching {
-            val d = java.time.LocalDate.parse(zyCreated.take(10))
-            (java.time.temporal.ChronoUnit.DAYS.between(d, java.time.LocalDate.now()) + 1).coerceAtLeast(1)
-        }.getOrDefault(1L)
-    }
-    if (dialog == "name") {
-        ZyAlertDialog(
-            icon = Icons.Outlined.Edit, title = "修改昵称", confirmText = "保存", dismissText = "取消",
-            confirmEnabled = !busy && nameInput.isNotBlank(),
-            onDismissRequest = { dialog = "" },
-            onConfirm = { submit("user/profile", JSONObject().put("name", nameInput.trim()), "昵称已同步") }
-        ) {
-            OutlinedTextField(value = nameInput, onValueChange = { nameInput = it.take(30) }, singleLine = true, label = { Text("昵称") }, modifier = Modifier.fillMaxWidth())
-        }
-    }
-    if (dialog == "email") {
-        ZyAlertDialog(
-            icon = Icons.Filled.Email, title = "换绑邮箱", confirmText = "确认换绑", dismissText = "取消",
-            confirmEnabled = !busy && emailInput.isNotBlank() && codeInput.length >= 6,
-            onDismissRequest = { dialog = "" },
-            onConfirm = { submit("user/email", JSONObject().put("email", emailInput.trim()).put("code", codeInput.trim()), "邮箱已换绑") }
-        ) {
-            Column {
-                OutlinedTextField(value = emailInput, onValueChange = { emailInput = it }, singleLine = true, label = { Text("新邮箱") }, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(value = codeInput, onValueChange = { codeInput = it.filter { c -> c.isDigit() }.take(6) }, singleLine = true, label = { Text("验证码") }, modifier = Modifier.fillMaxWidth(), trailingIcon = {
-                    TextButton(onClick = { sendCode("user/email/code", JSONObject().put("email", emailInput.trim())) }, enabled = !busy && countdown == 0 && emailInput.isNotBlank()) {
-                        Text(if (countdown > 0) countdown.toString() + " 秒后重发" else "发送验证码", color = VinylOrange, fontSize = 13.sp)
-                    }
-                })
-            }
-        }
-    }
-    if (dialog == "password") {
-        ZyAlertDialog(
-            icon = Icons.Filled.Lock, title = "修改登录密码", confirmText = "保存", dismissText = "取消",
-            confirmEnabled = !busy && codeInput.length >= 6 && passInput.length >= 6,
-            onDismissRequest = { dialog = "" },
-            onConfirm = { submit("user/password", JSONObject().put("code", codeInput.trim()).put("password", passInput), "密码已修改") }
-        ) {
-            Column {
-                Text("验证码将发送到 " + maskedEmail, color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(value = codeInput, onValueChange = { codeInput = it.filter { c -> c.isDigit() }.take(6) }, singleLine = true, label = { Text("验证码") }, modifier = Modifier.fillMaxWidth(), trailingIcon = {
-                    TextButton(onClick = { sendCode("user/password/code", JSONObject()) }, enabled = !busy && countdown == 0) {
-                        Text(if (countdown > 0) countdown.toString() + " 秒后重发" else "发送验证码", color = VinylOrange, fontSize = 13.sp)
-                    }
-                })
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(value = passInput, onValueChange = { passInput = it }, singleLine = true, label = { Text("新密码（至少 6 位）") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-            }
-        }
-    }
-
-    if (dialog == "syncChoice") {
-        ZyAlertDialog(
-            icon = Icons.Outlined.Extension, title = "数据同步", confirmText = "上传至云端", dismissText = "取消",
-            confirmEnabled = !busy,
-            onDismissRequest = { dialog = "" },
-            onConfirm = { syncMode = "upload"; runSync(true) }
-        ) {
-            Column {
-                Text("歌单同步自建、收藏、喜欢的歌曲和平台歌单，不含本地音乐。另同步设置、听歌时长和插件列表。", color = Muted, fontSize = 14.sp, lineHeight = 21.sp)
-                Spacer(Modifier.height(14.dp))
-                Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { syncMode = "download"; runSync(false) }) {
-                    Text("获取到本地", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp))
-                }
-            }
-        }
-    }
-    if (dialog == "sync") {
-        ZyAlertDialog(
-            icon = Icons.Outlined.Extension, title = if (syncMode == "upload") "上传至云端" else "获取到本地",
-            confirmText = if (syncDone) "确定" else "同步中", dismissText = "取消",
-            confirmEnabled = syncDone,
-            onDismissRequest = { if (syncDone) dialog = "" },
-            onConfirm = { dialog = "" }
-        ) {
-            Column {
-                LinearProgressIndicator(progress = { syncProgress }, modifier = Modifier.fillMaxWidth(), color = VinylOrange)
-                Spacer(Modifier.height(12.dp))
-                if (syncItems.isEmpty()) Text("正在准备…", color = Muted, fontSize = 14.sp)
-                syncItems.forEach { item ->
-                    Text((if (syncMode == "upload") "已上传：" else "已获取：") + item, color = Ink, fontSize = 14.sp, modifier = Modifier.padding(vertical = 3.dp))
-                }
-            }
-        }
-    }
-    LazyColumn(modifier = Modifier.fillMaxSize().graphicsLayer { translationX = size.width * slideX; alpha = 1f - slideX * 0.25f }.background(Paper).padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
-        item {
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { goBack() }) { Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink) }
-                Text("个人中心", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
-            }
-            Spacer(Modifier.height(14.dp))
-            Box(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                    .background(Brush.linearGradient(listOf(CardBg, ChipBg, lerp(SoftBlue, VinylOrange, 0.12f))))
-                    .border(1.dp, OutlineSoft.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
-                    .padding(20.dp)
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(modifier = Modifier.clickable { avatarPicker.launch("image/*") }) {
-                            if (zyAvatar.isNotBlank()) {
-                                CoverImage(zyAvatar, Modifier.size(72.dp).clip(CircleShape))
-                            } else {
-                                Box(Modifier.size(72.dp).clip(CircleShape).background(VinylOrange), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
-                                }
-                            }
-                        }
-                        Spacer(Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(zyName.ifBlank { "ZYMusic" }, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                Spacer(Modifier.width(8.dp))
-                                Box(
-                                    modifier = Modifier.width(76.dp).height(24.dp).clip(RoundedCornerShape(7.dp))
-                                        .background(if (zyPro) Brush.linearGradient(listOf(Color(0xFFF3E3B8), Color(0xFFE4C87E))) else Brush.linearGradient(listOf(CardBg.copy(alpha = 0.8f), CardBg.copy(alpha = 0.8f))))
-                                        .border(1.dp, if (zyPro) Color(0xFFD9BE7A) else OutlineSoft.copy(alpha = 0.7f), RoundedCornerShape(7.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(if (zyPro) "Pro用户" else "注册用户", color = if (zyPro) Color(0xFF7A5C14) else Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                }
-                            }
-                            Spacer(Modifier.height(3.dp))
-                            Text("@" + zyEmail.substringBefore('@').ifBlank { "ZYMusic" }, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(22.dp))
-            Text("资料与安全", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(10.dp))
-            Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    listOf(
-                        Triple(Icons.Outlined.Edit, "昵称" to zyName.ifBlank { "ZYMusic" }, { nameInput = zyName; dialog = "name" }),
-                        Triple(Icons.Filled.Email, "注册邮箱" to maskedEmail, { emailInput = ""; codeInput = ""; dialog = "email" }),
-                        Triple(Icons.Filled.Lock, "登录密码" to "验证注册邮箱后修改", { codeInput = ""; passInput = ""; dialog = "password" })
-                    ).forEachIndexed { index, (icon, texts, action) ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { action() }.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
-                                Icon(icon, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(texts.first, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
-                                Spacer(Modifier.height(2.dp))
-                                Text(texts.second, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
-                        }
-                        if (index < 2) Box(Modifier.padding(start = 66.dp).fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.06f)))
-                    }
-                }
-            }
-            Spacer(Modifier.height(22.dp))
-            Text("操作", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(10.dp))
-            Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    listOf(
-                        Triple(Icons.Outlined.Extension, "数据同步" to "上传至云端 / 获取到本地", { dialog = "syncChoice" }),
-                        Triple(Icons.Filled.Star, "Pro权益" to if (zyPro) "Pro用户已激活" else "输入激活码激活", { onOpenPro() }),
-                        Triple(Icons.Filled.Radar, "尝鲜测试" to if (zyPro) "Pro 专属 · 抢先体验新版本" else "Pro 专属权益", { onOpenBeta() })
-                    ).forEachIndexed { index, (icon, texts, action) ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { action() }.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
-                                Icon(icon, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(texts.first, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
-                                Spacer(Modifier.height(2.dp))
-                                Text(texts.second, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
-                        }
-                        if (index < 2) Box(Modifier.padding(start = 66.dp).fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.06f)))
-                    }
-                }
-            }
-        }
-    }
-}
 
 object PlayStats {
     private const val KEY = "play_stats_v1"
@@ -16054,7 +13535,7 @@ object PlayStats {
     }
 }
 
-private fun formatListenDuration(seconds: Long): String {
+internal fun formatListenDuration(seconds: Long): String {
     if (seconds < 60) return "${seconds}秒"
     val minutes = seconds / 60
     if (minutes < 60) return "${minutes}分钟"
@@ -16064,13 +13545,13 @@ private fun formatListenDuration(seconds: Long): String {
 }
 
 
-private fun formatDownloadBytes(bytes: Long): String = when {
+internal fun formatDownloadBytes(bytes: Long): String = when {
     bytes >= 1024L * 1024 -> String.format("%.1f MB", bytes / 1024f / 1024f)
     bytes >= 1024 -> String.format("%.0f KB", bytes / 1024f)
     else -> "$bytes B"
 }
 
-private fun downloadQualityLabel(source: String, dlQuality: String, neteaseQuality: String, qqQuality: String, ext: String): String = when {
+internal fun downloadQualityLabel(source: String, dlQuality: String, neteaseQuality: String, qqQuality: String, ext: String): String = when {
     ext.equals("flac", ignoreCase = true) && (neteaseQuality == "hires" || qqQuality == "qqhires" || dlQuality == "hires") -> "Hi-Res"
     ext.equals("flac", ignoreCase = true) -> "无损"
     qqQuality == "qq320" || neteaseQuality == "exhigh" || dlQuality == "exhigh" -> "极高 320k"
@@ -16079,7 +13560,7 @@ private fun downloadQualityLabel(source: String, dlQuality: String, neteaseQuali
     else -> "高品质"
 }
 
-private fun downloadSourceLabel(source: String): String = when (source) {
+internal fun downloadSourceLabel(source: String): String = when (source) {
     "netease" -> "网易云音乐"
     "qq" -> "QQ音乐"
     "kugou" -> "酷狗音乐"
@@ -16098,10 +13579,10 @@ private fun downloadSourceLabel(source: String): String = when (source) {
     else -> source
 }
 
-private fun downloadFormatLabel(fileName: String): String =
+internal fun downloadFormatLabel(fileName: String): String =
     fileName.substringAfterLast('.', "").uppercase().ifBlank { "音频" }
 
-private fun inferredQualityLabel(format: String, bitrateBps: Long, stored: String): String = when {
+internal fun inferredQualityLabel(format: String, bitrateBps: Long, stored: String): String = when {
     format.equals("FLAC", ignoreCase = true) && bitrateBps >= 1500000 -> "Hi-Res 无损"
     format.equals("FLAC", ignoreCase = true) -> "无损"
     bitrateBps >= 300000 -> "极高 320k"
@@ -16112,7 +13593,7 @@ private fun inferredQualityLabel(format: String, bitrateBps: Long, stored: Strin
     else -> "未知"
 }
 
-private data class DownloadedAudioInfo(
+internal data class DownloadedAudioInfo(
     val durationMs: Long = 0L,
     val bitrateBps: Long = 0L,
     val sampleRate: Int = 0,
@@ -16123,7 +13604,7 @@ private data class DownloadedAudioInfo(
     val genre: String = ""
 )
 
-private fun readDownloadedAudioInfo(context: Context, uriText: String): DownloadedAudioInfo {
+internal fun readDownloadedAudioInfo(context: Context, uriText: String): DownloadedAudioInfo {
     var durationMs = 0L
     var bitrateBps = 0L
     var sampleRate = 0
@@ -16169,7 +13650,7 @@ private fun readDownloadedAudioInfo(context: Context, uriText: String): Download
     return DownloadedAudioInfo(durationMs, bitrateBps, sampleRate, channels, mime, album, year, genre)
 }
 
-private fun formatAudioDuration(durationMs: Long): String {
+internal fun formatAudioDuration(durationMs: Long): String {
     if (durationMs <= 0) return "未知"
     val totalSeconds = durationMs / 1000
     val hours = totalSeconds / 3600
@@ -16179,11 +13660,11 @@ private fun formatAudioDuration(durationMs: Long): String {
     else String.format("%d:%02d", minutes, seconds)
 }
 
-private fun formatDownloadTime(timeMs: Long): String =
+internal fun formatDownloadTime(timeMs: Long): String =
     if (timeMs <= 0) "未知" else java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(timeMs))
 
 @Composable
-private fun DownloadInfoChip(text: String, highlighted: Boolean = false) {
+internal fun DownloadInfoChip(text: String, highlighted: Boolean = false) {
     Surface(color = if (highlighted) VinylOrange.copy(alpha = 0.14f) else ChipBg, shape = RoundedCornerShape(999.dp)) {
         Text(
             text,
@@ -16198,7 +13679,7 @@ private fun DownloadInfoChip(text: String, highlighted: Boolean = false) {
 }
 
 @Composable
-private fun DownloadCircleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, tint: Color, filled: Boolean = false, onClick: () -> Unit) {
+internal fun DownloadCircleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, tint: Color, filled: Boolean = false, onClick: () -> Unit) {
     Surface(
         color = if (filled) VinylOrange else ChipBg,
         shape = CircleShape,
@@ -16210,771 +13691,6 @@ private fun DownloadCircleButton(icon: androidx.compose.ui.graphics.vector.Image
     }
 }
 
-@Composable
-private fun DownloadInfoRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Muted, fontSize = 13.sp, modifier = Modifier.width(86.dp))
-        Text(value.ifBlank { "未知" }, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-    }
-}
-
-@Composable
-fun DownloadManagerScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -> Unit) {
-    val context = LocalContext.current
-    var infoItem by remember { mutableStateOf<DownloadManager.DoneItem?>(null) }
-    var infoTask by remember { mutableStateOf<DownloadManager.Task?>(null) }
-    LaunchedEffect(Unit) { DownloadManager.ensureLoaded(context) }
-    val totalSize = DownloadManager.doneItems.sumOf { it.sizeBytes }
-    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-            contentPadding = PaddingValues(bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            item {
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) {
-                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("下载管理", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        Text("下载进度与已下载音乐", color = Muted, fontSize = 12.sp)
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Surface(color = CardBg, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(VinylOrange.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Filled.Download, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(24.dp))
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("已下载 ${DownloadManager.doneItems.size} 首", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            Text("占用 ${formatDownloadBytes(totalSize)}", color = Muted, fontSize = 12.sp)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(DownloadManager.tasks.size.toString(), color = VinylOrange, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            Text("正在下载", color = Muted, fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-            item { SectionTitle("正在下载 (${DownloadManager.tasks.size})") }
-            if (DownloadManager.tasks.isEmpty()) {
-                item {
-                    Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            "暂无下载任务，在歌单里点下载后这里看进度",
-                            color = Muted, fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp)
-                        )
-                    }
-                }
-            }
-            itemsIndexed(DownloadManager.tasks, key = { _, task -> task.id }) { _, task ->
-                val failed = task.status.startsWith("失败") || task.status == "已取消"
-                Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CoverImage(task.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(13.dp)))
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(task.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(2.dp))
-                                Text(task.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    DownloadInfoChip(task.status, highlighted = !failed)
-                                    if (task.qualityLabel.isNotBlank()) DownloadInfoChip(task.qualityLabel)
-                                    if (task.formatLabel.isNotBlank()) DownloadInfoChip(task.formatLabel)
-                                }
-                            }
-                            Text(
-                                if (task.totalBytes > 0) "${(task.progress * 100).toInt()}%" else "--",
-                                color = VinylOrange, fontWeight = FontWeight.Bold, fontSize = 16.sp
-                            )
-                        }
-                        Spacer(Modifier.height(13.dp))
-                        LinearProgressIndicator(
-                            progress = { task.progress },
-                            color = VinylOrange,
-                            trackColor = ChipBg,
-                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp))
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                buildString {
-                                    append(formatDownloadBytes(task.downloadedBytes))
-                                    if (task.totalBytes > 0) append(" / " + formatDownloadBytes(task.totalBytes))
-                                    if (task.speedBps > 0) append(" · " + formatDownloadBytes(task.speedBps) + "/s")
-                                    if (task.speedBps > 0 && task.totalBytes > task.downloadedBytes) {
-                                        val etaSeconds = (task.totalBytes - task.downloadedBytes) / task.speedBps
-                                        append(" · 约剩 " + if (etaSeconds >= 60) "${etaSeconds / 60}分${etaSeconds % 60}秒" else "${etaSeconds}秒")
-                                    }
-                                },
-                                color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            DownloadCircleButton(Icons.Outlined.Info, "音频信息", VinylOrange) { infoTask = task }
-                            Spacer(Modifier.width(8.dp))
-                            if (!failed) {
-                                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { DownloadManager.togglePause(task) }) {
-                                    Text(if (task.paused) "继续" else "暂停", color = VinylOrange, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Surface(color = Color(0xFFD64545).copy(alpha = 0.1f), shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { DownloadManager.cancel(task) }) {
-                                    Text("取消", color = Color(0xFFD64545), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-                                }
-                            } else {
-                                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { DownloadManager.tasks.remove(task) }) {
-                                    Text("清除", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            item { SectionTitle("已下载 (${DownloadManager.doneItems.size})") }
-            if (DownloadManager.doneItems.isEmpty()) {
-                item {
-                    Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Outlined.Download, contentDescription = null, tint = Muted, modifier = Modifier.size(30.dp))
-                            Spacer(Modifier.height(8.dp))
-                            Text("还没有已下载的音乐", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Text("下载完成的歌曲会保存在这里", color = Muted, fontSize = 12.sp)
-                        }
-                    }
-                }
-            } else {
-                itemsIndexed(DownloadManager.doneItems, key = { index, item -> index.toString() + "|" + item.uri }) { index, item ->
-                    val format = downloadFormatLabel(item.fileName)
-                    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                engine.playQueue(
-                                    DownloadManager.doneItems.map {
-                                        QueueItem(it.title, it.artist, localUri = Uri.parse(it.uri), coverUrl = it.coverUrl.ifBlank { "embedded:" + it.uri }, source = "local")
-                                    },
-                                    index
-                                )
-                            }.padding(horizontal = 16.dp, vertical = 15.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CoverImage(item.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
-                                Spacer(Modifier.width(13.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(item.artist, color = Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                DownloadCircleButton(Icons.Filled.PlayArrow, "播放", VinylOrange, filled = true) {
-                                    engine.playQueue(
-                                        listOf(QueueItem(item.title, item.artist, localUri = Uri.parse(item.uri), coverUrl = item.coverUrl.ifBlank { "embedded:" + item.uri }, source = "local")),
-                                        0
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(13.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    DownloadInfoChip(item.qualityLabel.ifBlank { inferredQualityLabel(format, 0, "") }, highlighted = true)
-                                    DownloadInfoChip(format)
-                                    DownloadInfoChip(formatDownloadBytes(item.sizeBytes))
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                DownloadCircleButton(Icons.Outlined.Info, "音频信息", VinylOrange) { infoItem = item }
-                                Spacer(Modifier.width(8.dp))
-                                DownloadCircleButton(Icons.Filled.Delete, "删除", Muted) {
-                                    DownloadManager.removeDone(context, item, deleteFile = true)
-                                    onToast("已删除下载文件")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    infoItem?.let { item ->
-        var audioInfo by remember(item.uri) { mutableStateOf<DownloadedAudioInfo?>(null) }
-        LaunchedEffect(item.uri) {
-            audioInfo = withContext(Dispatchers.IO) { readDownloadedAudioInfo(context, item.uri) }
-        }
-        val format = downloadFormatLabel(item.fileName)
-        val info = audioInfo
-        ZyDialog(onDismissRequest = { infoItem = null }) {
-            ZyDialogSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
-                Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 22.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CoverImage(item.coverUrl, Modifier.size(58.dp).clip(RoundedCornerShape(15.dp)))
-                        Spacer(Modifier.width(13.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(item.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(3.dp))
-                            Text(item.artist, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Icon(
-                            Icons.Filled.Close, contentDescription = "关闭", tint = Muted,
-                            modifier = Modifier.size(23.dp).clickable { infoItem = null }
-                        )
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        DownloadInfoChip(
-                            if (info == null) item.qualityLabel.ifBlank { "读取中" }
-                            else inferredQualityLabel(format, info.bitrateBps, item.qualityLabel),
-                            highlighted = true
-                        )
-                        DownloadInfoChip(format)
-                        DownloadInfoChip(formatDownloadBytes(item.sizeBytes))
-                        if (info != null && info.durationMs > 0) DownloadInfoChip(formatAudioDuration(info.durationMs))
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    if (info == null) {
-                        Text("正在读取音频信息…", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 14.dp))
-                    } else {
-                        DownloadInfoRow("音质", inferredQualityLabel(format, info.bitrateBps, item.qualityLabel))
-                        if (item.qualityLabel.isNotBlank()) DownloadInfoRow("下载音质", item.qualityLabel)
-                        DownloadInfoRow("格式", if (info.mime.isNotBlank()) "$format（${info.mime}）" else format)
-                        DownloadInfoRow("码率", if (info.bitrateBps > 0) "${info.bitrateBps / 1000} kbps" else "未知")
-                        DownloadInfoRow("采样率", if (info.sampleRate > 0) String.format("%.1f kHz", info.sampleRate / 1000f) else "未知")
-                        DownloadInfoRow(
-                            "声道",
-                            when (info.channels) {
-                                1 -> "单声道"
-                                2 -> "立体声"
-                                else -> if (info.channels > 0) "${info.channels} 声道" else "未知"
-                            }
-                        )
-                        DownloadInfoRow("时长", formatAudioDuration(info.durationMs))
-                        DownloadInfoRow("文件大小", formatDownloadBytes(item.sizeBytes))
-                        DownloadInfoRow("专辑", item.album.ifBlank { info.album })
-                        if (info.year.isNotBlank()) DownloadInfoRow("年份", info.year)
-                        if (info.genre.isNotBlank()) DownloadInfoRow("流派", info.genre)
-                        DownloadInfoRow("来源", downloadSourceLabel(item.source))
-                        DownloadInfoRow("下载时间", formatDownloadTime(item.timeMs))
-                        DownloadInfoRow("文件名", item.fileName)
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    ZyDialogButton("知道了", primary = true, modifier = Modifier.fillMaxWidth()) { infoItem = null }
-                }
-            }
-        }
-    }
-    infoTask?.let { task ->
-        ZyDialog(onDismissRequest = { infoTask = null }) {
-            ZyDialogSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
-                Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 22.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CoverImage(task.coverUrl, Modifier.size(58.dp).clip(RoundedCornerShape(15.dp)))
-                        Spacer(Modifier.width(13.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(task.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(3.dp))
-                            Text(task.artist, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Icon(
-                            Icons.Filled.Close, contentDescription = "关闭", tint = Muted,
-                            modifier = Modifier.size(23.dp).clickable { infoTask = null }
-                        )
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    DownloadInfoRow("状态", task.status)
-                    DownloadInfoRow("音质", task.qualityLabel.ifBlank { "获取地址后确定" })
-                    DownloadInfoRow("格式", task.formatLabel.ifBlank { "获取地址后确定" })
-                    DownloadInfoRow("专辑", task.album)
-                    DownloadInfoRow("来源", downloadSourceLabel(task.source))
-                    DownloadInfoRow(
-                        "进度",
-                        buildString {
-                            append(formatDownloadBytes(task.downloadedBytes))
-                            if (task.totalBytes > 0) append(" / " + formatDownloadBytes(task.totalBytes) + "（${(task.progress * 100).toInt()}%）")
-                        }
-                    )
-                    if (task.speedBps > 0) DownloadInfoRow("速度", formatDownloadBytes(task.speedBps) + "/s")
-                    Spacer(Modifier.height(16.dp))
-                    ZyDialogButton("知道了", primary = true, modifier = Modifier.fillMaxWidth()) { infoTask = null }
-                }
-            }
-        }
-    }
-}
-
-private data class RankItem(val userId: Int, val name: String, val avatar: String, val isPro: Boolean, val plays: Int, val seconds: Long)
-
-@Composable
-fun PlayRankScreen(engine: PlayerEngine, onBack: () -> Unit, onToast: (String) -> Unit = {}, onOpenStats: () -> Unit = {}) {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-    var period by remember { mutableStateOf("day") }
-    var metric by remember { mutableStateOf("seconds") }
-    var items by remember { mutableStateOf<List<RankItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var localFallback by remember { mutableStateOf(false) }
-    var updatedAt by remember { mutableStateOf("") }
-    var refreshTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(period, metric, refreshTick) {
-        while (true) {
-            loading = items.isEmpty()
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    zyApiJson("rank/list&period=" + period + "&metric=" + metric + "&limit=50")
-                }
-            }
-            val json = result.getOrNull()
-            if (json != null) {
-                val arr = json.optJSONArray("items")
-                val list = mutableListOf<RankItem>()
-                if (arr != null) for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    if (!o.has("user_id")) continue
-                    list += RankItem(o.optInt("user_id"), o.optString("name").ifBlank { "ZYMusic 用户" },
-                        o.optString("avatar"), o.optBoolean("is_pro"), o.optInt("plays"), o.optLong("seconds"))
-                }
-                items = list
-                localFallback = false
-                updatedAt = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
-            } else {
-                val summary = runCatching { PlayStats.summary(prefs) }.getOrNull()
-                val myName = prefs.getString("zy_name", "")?.ifBlank { "我" } ?: "我"
-                items = if (summary != null && (summary.totalPlays > 0 || summary.totalSeconds > 0)) listOf(
-                    RankItem(0, myName, prefs.getString("zy_avatar", "") ?: "", prefs.getBoolean("zy_pro", false), summary.totalPlays, summary.totalSeconds)
-                ) else emptyList()
-                localFallback = true
-            }
-            loading = false
-            kotlinx.coroutines.delay(180000)
-        }
-    }
-    val myName = prefs.getString("zy_name", "") ?: ""
-    val myIndex = items.indexOfFirst { myName.isNotBlank() && it.name == myName }
-    fun rankValue(item: RankItem): String =
-        if (metric == "seconds") {
-            val totalMinutes = item.seconds / 60
-            if (totalMinutes >= 60) "${totalMinutes / 60}时${totalMinutes % 60}分" else "${totalMinutes}分"
-        } else item.plays.toString() + " 次"
-    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
-            item {
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(color = CardBg, shape = CircleShape, modifier = Modifier.size(42.dp).clickable { onBack() }) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(26.dp))
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("听歌排行榜", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        Text(
-                            if (localFallback) "服务器暂未连接，显示本机数据"
-                            else "每 3 分钟自动刷新" + if (updatedAt.isNotBlank()) " · 更新于 " + updatedAt else "",
-                            color = Muted, fontSize = 11.sp
-                        )
-                    }
-                    Surface(color = CardBg, shape = CircleShape, modifier = Modifier.size(42.dp).clickable { refreshTick++ }) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "刷新排行", tint = Ink, modifier = Modifier.size(21.dp))
-                        }
-                    }
-                }
-                Spacer(Modifier.height(18.dp))
-                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.padding(4.dp)) {
-                        listOf("day" to "日榜", "week" to "周榜", "month" to "月榜", "all" to "总榜").forEach { (value, label) ->
-                            val selected = period == value
-                            Surface(
-                                color = if (selected) CardBg else Color.Transparent,
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1f).clickable { period = value }
-                            ) {
-                                Text(label, color = if (selected) Ink else Muted, fontSize = 14.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 9.dp))
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(18.dp))
-                if (loading) {
-                    Text("正在加载排行…", color = Muted, fontSize = 14.sp)
-                    Spacer(Modifier.height(16.dp))
-                } else if (items.isEmpty()) {
-                    EmptyText("这个榜单还没有数据，登录后听几首歌再来看看")
-                    Spacer(Modifier.height(16.dp))
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom, modifier = Modifier.fillMaxWidth()) {
-                        listOf(1, 0, 2).forEach { idx ->
-                            val item = items.getOrNull(idx)
-                            val first = idx == 0
-                            Surface(
-                                color = CardBg,
-                                shape = RoundedCornerShape(24.dp),
-                                border = if (first) BorderStroke(1.5.dp, VinylOrange) else BorderStroke(1.dp, Muted.copy(alpha = 0.12f)),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = if (first) 20.dp else 16.dp)
-                                ) {
-                                    Text("0" + (idx + 1), color = if (first) VinylOrange else Muted,
-                                        fontSize = if (first) 22.sp else 19.sp, fontWeight = FontWeight.Bold)
-                                    Spacer(Modifier.height(10.dp))
-                                    if (item != null && item.avatar.isNotBlank()) {
-                                        CoverImage(item.avatar, Modifier.size(if (first) 76.dp else 64.dp).clip(CircleShape), small = true)
-                                    } else {
-                                        Box(Modifier.size(if (first) 76.dp else 64.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Filled.Person, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(30.dp))
-                                        }
-                                    }
-                                    Spacer(Modifier.height(10.dp))
-                                    Text(item?.name ?: "虚位以待", color = if (item?.isPro == true) Color(0xFFC9821E) else Ink, fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(if (item != null) rankValue(item) else "—",
-                                        color = if (first) VinylOrange else Ink, fontWeight = FontWeight.Bold,
-                                        fontSize = if (first) 16.sp else 14.sp, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
-                            val myItem = items.getOrNull(myIndex)
-                            val myAvatar = myItem?.avatar?.ifBlank { prefs.getString("zy_avatar", "") ?: "" }
-                                ?: (prefs.getString("zy_avatar", "") ?: "")
-                            val myDisplayName = myItem?.name ?: myName.ifBlank { "我" }
-                            Surface(color = ChipBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (myAvatar.isNotBlank()) {
-                                        CoverImage(myAvatar, Modifier.size(58.dp).clip(CircleShape), small = true)
-                                    } else {
-                                        Box(Modifier.size(58.dp).clip(CircleShape).background(CardBg), contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Filled.Person, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(30.dp))
-                                        }
-                                    }
-                                    Spacer(Modifier.width(14.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(myDisplayName,
-                                            color = if (myItem?.isPro == true || prefs.getBoolean("zy_pro", false)) Color(0xFFC9821E) else Ink,
-                                            fontWeight = FontWeight.Bold, fontSize = 17.sp,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Spacer(Modifier.height(3.dp))
-                                        Text(if (myItem != null) rankValue(myItem) else "听歌后上榜",
-                                            color = Muted, fontSize = 13.sp, maxLines = 1)
-                                    }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(if (myIndex >= 0) "第 " + (myIndex + 1) + " 名" else "暂未上榜",
-                                            color = VinylOrange, fontWeight = FontWeight.Bold,
-                                            fontSize = if (myIndex >= 0) 22.sp else 17.sp, maxLines = 1)
-                                        Text("我的排名", color = Muted, fontSize = 11.sp)
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.weight(1f).clickable { onOpenStats() }) {
-                                    Row(modifier = Modifier.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center) {
-                                        Text("查看统计", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.weight(1f).clickable { metric = if (metric == "seconds") "plays" else "seconds" }) {
-                                    Row(modifier = Modifier.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center) {
-                                        Text(if (metric == "seconds") "时长榜" else "次数榜", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "切换榜单", tint = Muted, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                }
-            }
-            if (items.size > 3) {
-                item {
-                    Surface(color = CardBg, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), modifier = Modifier.fillMaxWidth()) {
-                        Spacer(Modifier.height(6.dp))
-                    }
-                }
-                items(items.size - 3) { i ->
-                    val index = i + 3
-                    val item = items[index]
-                    val last = index == items.lastIndex
-                    Surface(
-                        color = CardBg,
-                        shape = if (last) RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp) else RoundedCornerShape(0.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column {
-                            Row(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (index + 1 < 10) "0" + (index + 1) else (index + 1).toString(),
-                                    color = Muted, fontWeight = FontWeight.Bold, fontSize = 16.sp,
-                                    modifier = Modifier.width(36.dp))
-                                if (item.avatar.isNotBlank()) {
-                                    CoverImage(item.avatar, Modifier.size(52.dp).clip(CircleShape), small = true)
-                                } else {
-                                    Box(Modifier.size(52.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Filled.Person, contentDescription = null, tint = VinylOrange)
-                                    }
-                                }
-                                Spacer(Modifier.width(14.dp))
-                                Text(item.name, color = if (item.isPro) Color(0xFFC9821E) else Ink,
-                                    fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f))
-                                Text(rankValue(item), color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
-                            }
-                            if (!last) {
-                                Box(Modifier.fillMaxWidth().padding(start = 122.dp, end = 18.dp).height(1.dp).background(Muted.copy(alpha = 0.10f)))
-                            } else {
-                                Spacer(Modifier.height(6.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PlayStatsScreen(onBack: () -> Unit) {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-    val statsVersion = PlayStats.version
-    val summary = remember(statsVersion) { runCatching { PlayStats.summary(prefs) }.getOrElse { PlayStats.Summary(0, 0, 0, 0, 0, 0, emptyList(), emptyList(), emptyList()) } }
-    var selectedDay by remember { mutableStateOf<PlayStats.DayStat?>(null) }
-    var curveByPlays by remember { mutableStateOf(false) }
-    var artistAvatars by remember {
-        mutableStateOf(summary.artists.filter { it.avatar.isNotBlank() }.associate { it.name to it.avatar })
-    }
-    val avatarAttempted = remember { mutableSetOf<String>() }
-    LaunchedEffect(summary.artists.map { it.name }) {
-        val missing = summary.artists.filter { it.avatar.isBlank() && it.name !in avatarAttempted }
-        avatarAttempted.addAll(missing.map { it.name })
-        val known0 = summary.artists.filter { it.avatar.isNotBlank() }.associate { it.name to it.avatar }
-        if (known0.isNotEmpty()) artistAvatars = artistAvatars + known0
-        if (missing.isEmpty()) return@LaunchedEffect
-        val found = runCatching {
-            withContext(Dispatchers.IO) {
-            missing.mapNotNull { artist ->
-                val query = artist.name.split("/", "、", "&", ",").firstOrNull()?.trim().orEmpty()
-                if (query.isBlank()) return@mapNotNull null
-                val results = Netease.searchArtists(query, null)
-                val match = results.firstOrNull { it.name == query } ?: results.firstOrNull()
-                val avatar = match?.avatarUrl.orEmpty()
-                if (avatar.isBlank()) null else artist.name to avatar
-            }.toMap()
-            }
-        }.getOrDefault(emptyMap())
-        val known = summary.artists.filter { it.avatar.isNotBlank() }.associate { it.name to it.avatar }
-        if (known.isNotEmpty()) artistAvatars = artistAvatars + known
-        if (found.isNotEmpty()) {
-            found.forEach { (name, avatar) -> PlayStats.cacheArtistAvatar(prefs, name, avatar) }
-            artistAvatars = artistAvatars + found
-        }
-    }
-    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-            contentPadding = PaddingValues(bottom = 96.dp)
-        ) {
-            item {
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) {
-                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
-                    }
-                    Text("播放统计", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
-                }
-                Spacer(Modifier.height(12.dp))
-                if (summary.totalPlays == 0 && summary.totalSeconds == 0L) {
-                    EmptyText("还没有播放记录，听几首歌再来看看")
-                    Spacer(Modifier.height(20.dp))
-                }
-                Column {
-                    listOf(
-                        Triple(formatListenDuration(summary.totalSeconds), "总聆听", "${summary.totalPlays} 次播放"),
-                        Triple(formatListenDuration(summary.todaySeconds), "今日", "${summary.todayPlays} 次播放"),
-                        Triple(formatListenDuration(summary.weekSeconds), "近7天", "${summary.weekPlays} 次播放")
-                    ).forEach { (value, label, sub) ->
-                        Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(label, color = Muted, fontSize = 13.sp)
-                                    Text(sub, color = Muted, fontSize = 12.sp)
-                                }
-                                Text(value, fontWeight = FontWeight.Bold, color = Ink, fontSize = 24.sp, maxLines = 1)
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
-                SectionTitle("时光藏馆")
-                Text("近10周封面墙，点方格看当天记录", color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
-                Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        val weeks = summary.days.chunked(10)
-                        weeks.forEach { week ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                week.forEach { day ->
-                                    val cover = day.topCover.ifBlank { day.covers.lastOrNull().orEmpty() }.ifBlank { null }
-                                    Box(
-                                        modifier = Modifier.weight(1f).aspectRatio(1f)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(
-                                                if (day.seconds > 0 || day.plays > 0) ChipBg
-                                                else Muted.copy(alpha = 0.12f)
-                                            )
-                                            .clickable { selectedDay = day },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (cover != null) {
-                                            CoverImage(cover, Modifier.fillMaxSize())
-                                        } else if (day.plays > 0) {
-                                            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(6.dp))
-                        }
-                        val sel = selectedDay
-                        Text(
-                            if (sel == null) "点一个方格查看当天"
-                            else "${sel.date.monthValue}月${sel.date.dayOfMonth}日 · 聆听 ${formatListenDuration(sel.seconds)} · ${sel.plays} 次播放",
-                            color = Muted, fontSize = 12.sp
-                        )
-                    }
-                }
-                SectionTitle("聆听曲线")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(false to "分钟", true to "首数").forEach { (byPlays, label) ->
-                        Surface(
-                            color = if (curveByPlays == byPlays) VinylOrange else ChipBg,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.clickable { curveByPlays = byPlays }
-                        ) {
-                            Text(
-                                label,
-                                color = if (curveByPlays == byPlays) Color.White else Ink,
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                    val last14 = summary.days.filter { !it.date.isAfter(java.time.LocalDate.now()) }.takeLast(14)
-                    val values = last14.map { if (curveByPlays) it.plays.toFloat() else it.seconds / 60f }
-                    val maxValue = (values.maxOrNull() ?: 0f).coerceAtLeast(1f)
-                    val lineColor = VinylOrange
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxWidth().height(110.dp)) {
-                            val stepX = if (values.size > 1) size.width / (values.size - 1) else size.width
-                            val points = values.mapIndexed { i, v ->
-                                androidx.compose.ui.geometry.Offset(
-                                    i * stepX,
-                                    size.height - (v / maxValue) * (size.height - 16f) - 8f
-                                )
-                            }
-                            for (i in 0 until points.size - 1) {
-                                drawLine(lineColor, points[i], points[i + 1], strokeWidth = 5f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                            }
-                            points.forEach { drawCircle(lineColor, radius = 6f, center = it) }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Row {
-                            Text(
-                                "${last14.firstOrNull()?.date?.monthValue ?: 0}/${last14.firstOrNull()?.date?.dayOfMonth ?: 0}",
-                                color = Muted, fontSize = 11.sp
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Text("近14天 · 最高 ${if (curveByPlays) "${maxValue.toInt()} 首" else "${maxValue.toInt()} 分钟"}", color = Muted, fontSize = 11.sp)
-                            Spacer(Modifier.weight(1f))
-                            Text("今天", color = Muted, fontSize = 11.sp)
-                        }
-                    }
-                }
-                SectionTitle("常听歌曲")
-            }
-            if (summary.songs.isEmpty()) {
-                item { EmptyText("暂无数据") }
-            } else {
-                itemsIndexed(summary.songs, key = { index, s -> index.toString() + "|" + s.title + "|" + s.artist }) { index, song ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("${index + 1}", color = Muted, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.width(28.dp))
-                        CoverImage(song.cover, Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)))
-                        Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(song.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(song.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Text("${song.plays} 次 · ${formatListenDuration(song.seconds)}", color = Muted, fontSize = 12.sp)
-                    }
-                }
-            }
-            item { SectionTitle("常听歌手") }
-            if (summary.artists.isEmpty()) {
-                item { EmptyText("暂无数据") }
-            } else {
-                itemsIndexed(summary.artists, key = { index, a -> index.toString() + "|" + a.name }) { index, artist ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("${index + 1}", color = Muted, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.width(28.dp))
-                        val avatarUrl = artistAvatars[artist.name].orEmpty()
-                        if (avatarUrl.isNotBlank()) {
-                            CoverImage(avatarUrl, Modifier.size(40.dp).clip(CircleShape))
-                        } else {
-                            Box(
-                                Modifier.size(40.dp).clip(CircleShape).background(ChipBg),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(artist.name.take(1), color = VinylOrange, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            }
-                        }
-                        Text(
-                            artist.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
-                        )
-                        Text("${artist.plays} 次 · ${formatListenDuration(artist.seconds)}", color = Muted, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun SettingsScreen(
@@ -17942,7 +14658,7 @@ fun SettingsScreen(
 }
 
 
-private fun httpGetText(url: String, accept: String = "*/*"): Pair<String, String> {
+internal fun httpGetText(url: String, accept: String = "*/*"): Pair<String, String> {
     return try {
         val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
         conn.connectTimeout = 12000
@@ -17962,17 +14678,17 @@ private fun httpGetText(url: String, accept: String = "*/*"): Pair<String, Strin
 }
 
 
-private data class PresetPluginRepo(
+internal data class PresetPluginRepo(
     val id: String, val name: String, val owner: String, val description: String,
     val kind: String, val type: String
 )
 
-private data class RepoPluginItem(
+internal data class RepoPluginItem(
     val name: String, val description: String = "", val version: String = "",
     val urls: List<String> = emptyList(), val pdoneName: String = ""
 )
 
-private val presetPluginRepos = listOf(
+internal val presetPluginRepos = listOf(
     PresetPluginRepo("pdone", "LX 音源仓库", "pdone/lx-music-source", "洛雪音源合集，每日探测维护", "lx", "pdone"),
     PresetPluginRepo("liuyunss", "LX-source", "liuyunss/LX-source", "聚合 / Fish / 星尘等洛雪源，每日自动检测", "lx", "liuyunss"),
     PresetPluginRepo("dialen", "Dialen 音源", "dialen2/lx-music-source", "五平台洛雪源，每日自动更新", "lx", "dialen"),
@@ -17981,7 +14697,7 @@ private val presetPluginRepos = listOf(
     PresetPluginRepo("hebijunge", "MusicFree 插件站", "hebijunge/musicfree-plugins", "58 个 MusicFree 插件订阅站", "mf", "hebijunge")
 )
 
-private fun mirrorUrls(ownerRepo: String, branch: String, path: String): List<String> = listOf(
+internal fun mirrorUrls(ownerRepo: String, branch: String, path: String): List<String> = listOf(
     "https://cdn.jsdelivr.net/gh/$ownerRepo@$branch/$path",
     "https://gcore.jsdelivr.net/gh/$ownerRepo@$branch/$path",
     "https://fastly.jsdelivr.net/gh/$ownerRepo@$branch/$path",
@@ -17989,7 +14705,7 @@ private fun mirrorUrls(ownerRepo: String, branch: String, path: String): List<St
     "https://raw.githubusercontent.com/$ownerRepo/$branch/$path"
 )
 
-private fun fetchFirstText(urls: List<String>): Pair<String, String> {
+internal fun fetchFirstText(urls: List<String>): Pair<String, String> {
     val errors = mutableListOf<String>()
     for (url in urls) {
         val (text, error) = httpGetText(url)
@@ -17999,7 +14715,7 @@ private fun fetchFirstText(urls: List<String>): Pair<String, String> {
     return "" to errors.distinct().joinToString("；")
 }
 
-private fun fetchPresetRepoItems(repo: PresetPluginRepo): Pair<List<RepoPluginItem>, String> {
+internal fun fetchPresetRepoItems(repo: PresetPluginRepo): Pair<List<RepoPluginItem>, String> {
     return when (repo.type) {
         "pdone" -> {
             val (names, error) = fetchRepoNames()
@@ -18042,7 +14758,7 @@ private fun fetchPresetRepoItems(repo: PresetPluginRepo): Pair<List<RepoPluginIt
     }
 }
 
-private fun fetchRepoItemScript(item: RepoPluginItem): Pair<String, String> {
+internal fun fetchRepoItemScript(item: RepoPluginItem): Pair<String, String> {
     if (item.pdoneName.isNotBlank()) return fetchRepoScript(item.pdoneName)
     val urls = item.urls.flatMap { url ->
         val m = Regex("""https://[^/]*jsdelivr\.net/gh/([^@]+)@([^/]+)/(.+)""").find(url)
@@ -18052,7 +14768,7 @@ private fun fetchRepoItemScript(item: RepoPluginItem): Pair<String, String> {
     return if (text.length > 100) text to "" else "" to error
 }
 
-private fun fetchRepoNames(): Pair<List<String>, String> {
+internal fun fetchRepoNames(): Pair<List<String>, String> {
     val errors = mutableListOf<String>()
     val (jsText, jsError) = httpGetText(
         "https://data.jsdelivr.com/v1/packages/gh/pdone/lx-music-source@main",
@@ -18109,7 +14825,7 @@ private fun fetchRepoNames(): Pair<List<String>, String> {
     return emptyList<String>() to errors.joinToString("；")
 }
 
-private fun fetchRepoScript(name: String): Pair<String, String> {
+internal fun fetchRepoScript(name: String): Pair<String, String> {
     val channels = listOf(
         "jsDelivr" to "https://cdn.jsdelivr.net/gh/pdone/lx-music-source@main/$name/latest.js",
         "gh-proxy" to "https://gh-proxy.org/https://raw.githubusercontent.com/pdone/lx-music-source/main/$name/latest.js",
@@ -18126,7 +14842,7 @@ private fun fetchRepoScript(name: String): Pair<String, String> {
 }
 
 @Composable
-private fun AddSourceOption(
+internal fun AddSourceOption(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
@@ -18148,14 +14864,14 @@ private fun AddSourceOption(
     }
 }
 
-private fun speedLatencyColor(elapsedMs: Long): Color = when {
+internal fun speedLatencyColor(elapsedMs: Long): Color = when {
     elapsedMs < 0L -> Muted
     elapsedMs < 800L -> Color(0xFF1FA855)
     elapsedMs <= 2000L -> Color(0xFFE8A100)
     else -> Color(0xFFE5484D)
 }
 
-private fun parseSpeedResults(json: String): List<LxSpeedResult> {
+internal fun parseSpeedResults(json: String): List<LxSpeedResult> {
     if (json.isBlank()) return emptyList()
     return runCatching {
         val arr = org.json.JSONArray(json)
@@ -18173,3404 +14889,9 @@ private fun parseSpeedResults(json: String): List<LxSpeedResult> {
     }.getOrDefault(emptyList())
 }
 
-@Composable
-private fun PluginsSettingsContent(
-    onToast: (String) -> Unit,
-    addSignal: Int = 0,
-    repoOpen: Boolean = false,
-    onRepoOpenChange: (Boolean) -> Unit = {},
-    onPluginsEmptied: () -> Unit = {}
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var plugins by remember { mutableStateOf(LxPluginStore.list(context)) }
-    var link by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var showAddSheet by remember { mutableStateOf(false) }
-    LaunchedEffect(addSignal) { if (addSignal > 0) showAddSheet = true }
-    var selectedRepo by remember { mutableStateOf(presetPluginRepos.first()) }
-    var repoItems by remember { mutableStateOf<List<RepoPluginItem>>(emptyList()) }
-    var repoSearch by remember { mutableStateOf("") }
-    val repoCache = remember { mutableMapOf<String, List<RepoPluginItem>>() }
-    var repoLoading by remember { mutableStateOf(false) }
-    var repoError by remember { mutableStateOf("") }
-    var platformPlugin by remember { mutableStateOf<LxPluginInfo?>(null) }
-    var speedPlugin by remember { mutableStateOf<LxPluginInfo?>(null) }
-    val speedResults = remember { mutableStateListOf<LxSpeedResult>() }
-    var speedMessage by remember { mutableStateOf("") }
-    val expandedSpeedPlatforms = remember { mutableStateListOf<String>() }
-    var speedRunning by remember { mutableStateOf(false) }
-
-    fun refresh() {
-        plugins = LxPluginStore.list(context)
-    }
-
-    fun importScript(script: String) {
-        scope.launch {
-            busy = true
-            val info = withContext(Dispatchers.IO) {
-                runCatching { LxPluginStore.import(context, script) }
-            }
-            info.onSuccess { imported ->
-                refresh()
-                onToast("已导入插件：${imported.name}，正在初始化")
-                val status = if (imported.kind == "mf") MusicFreeEngine.checkPlugin(context, imported)
-                else LxPluginEngine.checkPlugin(context, imported)
-                refresh()
-                onToast("${imported.name} $status")
-            }.onFailure {
-                onToast("导入失败：${it.message ?: "脚本无效"}")
-            }
-            busy = false
-        }
-    }
-
-    fun downloadAndImport(url: String) {
-        scope.launch {
-            busy = true
-            val (script, error) = withContext(Dispatchers.IO) { httpGetText(url) }
-            busy = false
-            if (script.isBlank()) onToast("下载插件失败：$error") else importScript(script)
-        }
-    }
-
-    fun downloadRepoAndImport(item: RepoPluginItem) {
-        scope.launch {
-            busy = true
-            val (script, error) = withContext(Dispatchers.IO) { fetchRepoItemScript(item) }
-            busy = false
-            if (script.isBlank()) onToast("下载 ${item.name} 失败：$error") else importScript(script)
-        }
-    }
-
-    fun loadRepoList(repo: PresetPluginRepo = selectedRepo) {
-        repoCache[repo.id]?.let { repoItems = it; repoError = ""; return }
-        scope.launch {
-            repoLoading = true
-            repoError = ""
-            repoItems = emptyList()
-            val (items, error) = withContext(Dispatchers.IO) { fetchPresetRepoItems(repo) }
-            repoLoading = false
-            if (items.isEmpty()) {
-                repoError = "读取 ${repo.name} 失败：$error"
-            } else {
-                repoCache[repo.id] = items
-                if (selectedRepo.id == repo.id) repoItems = items
-            }
-        }
-    }
-
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val script = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.readText().orEmpty()
-                    }.getOrDefault("")
-                }
-                if (script.isBlank()) onToast("读取插件文件失败") else importScript(script)
-            }
-        }
-    }
-
-    AnimatedContent(
-        targetState = repoOpen,
-        transitionSpec = {
-            if (targetState) {
-                (slideInHorizontally(tween(300)) { it / 4 } + fadeIn(tween(220))) togetherWith
-                    (slideOutHorizontally(tween(260)) { -it / 4 } + fadeOut(tween(180)))
-            } else {
-                (slideInHorizontally(tween(300)) { -it / 4 } + fadeIn(tween(220))) togetherWith
-                    (slideOutHorizontally(tween(260)) { it / 4 } + fadeOut(tween(180)))
-            }
-        },
-        label = "plugin-repo"
-    ) { repo ->
-        if (repo) {
-            Column {
-                Spacer(Modifier.height(4.dp))
-                SectionTitle("预置仓库")
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .layout { measurable, constraints ->
-                            val extra = 36.dp.roundToPx()
-                            val placeable = measurable.measure(
-                                constraints.copy(maxWidth = constraints.maxWidth + extra)
-                            )
-                            layout(constraints.maxWidth, placeable.height) {
-                                placeable.place(-18.dp.roundToPx(), 0)
-                            }
-                        }
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    presetPluginRepos.forEach { preset ->
-                        val selected = preset.id == selectedRepo.id
-                        Surface(
-                            color = if (selected) VinylOrange else CardBg,
-                            shape = RoundedCornerShape(18.dp),
-                            modifier = Modifier.width(168.dp).clickable(enabled = !repoLoading) {
-                                selectedRepo = preset
-                                repoSearch = ""
-                                loadRepoList(preset)
-                            }
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        if (preset.kind == "mf") Icons.Outlined.Extension else Icons.Outlined.LibraryMusic,
-                                        contentDescription = null,
-                                        tint = if (selected) Color.White else VinylOrange,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(Modifier.width(7.dp))
-                                    Text(
-                                        if (preset.kind == "mf") "MusicFree" else "洛雪 LX",
-                                        color = if (selected) Color.White.copy(alpha = 0.85f) else Muted,
-                                        fontSize = 11.sp, fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                                Spacer(Modifier.height(7.dp))
-                                Text(
-                                    preset.name, color = if (selected) Color.White else Ink,
-                                    fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1
-                                )
-                                Text(
-                                    preset.owner, color = if (selected) Color.White.copy(alpha = 0.8f) else Muted,
-                                    fontSize = 11.sp, maxLines = 1
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    preset.description, color = if (selected) Color.White.copy(alpha = 0.9f) else Muted,
-                                    fontSize = 11.sp, maxLines = 2, lineHeight = 15.sp
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        selectedRepo.name, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (repoItems.isNotEmpty()) {
-                        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp)) {
-                            Text(
-                                "${repoItems.size} 个插件", color = Muted, fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                if (repoItems.size > 8) {
-                    OutlinedTextField(
-                        value = repoSearch,
-                        onValueChange = { repoSearch = it },
-                        placeholder = { Text("搜索插件", style = searchFieldTextStyle(14.sp)) },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = VinylOrange,
-                            unfocusedBorderColor = SoftBlue,
-                            focusedContainerColor = CardBg,
-                            unfocusedContainerColor = CardBg
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
-                when {
-                    repoLoading -> Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(vertical = 18.dp)
-                    ) {
-                        CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text("正在读取 ${selectedRepo.name}…", color = Muted, fontSize = 13.sp)
-                    }
-                    repoError.isNotBlank() -> Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(repoError, color = Ink, fontSize = 13.sp, lineHeight = 19.sp)
-                            Spacer(Modifier.height(12.dp))
-                            Surface(color = VinylOrange, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { loadRepoList() }) {
-                                Text("重试", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp))
-                            }
-                        }
-                    }
-                    else -> {
-                        val shownItems = repoItems.filter {
-                            repoSearch.isBlank() || it.name.contains(repoSearch.trim(), true) ||
-                                it.description.contains(repoSearch.trim(), true)
-                        }
-                        if (shownItems.isEmpty()) {
-                            Text("没有匹配的插件。", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
-                        }
-                        val avatarColors = listOf(
-                            Color(0xFFFF7A45), Color(0xFF4C8DFF), Color(0xFF1FA855), Color(0xFF9B6DFF),
-                            Color(0xFFFF4D8D), Color(0xFF00A8A8), Color(0xFFF5A623), Color(0xFF5B7FFF)
-                        )
-                        shownItems.forEach { item ->
-                            val installed = plugins.any { it.name == item.name }
-                            val avatarColor = avatarColors[(item.name.hashCode() and Int.MAX_VALUE) % avatarColors.size]
-                            Surface(
-                                color = CardBg, shape = RoundedCornerShape(20.dp),
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Surface(color = avatarColor.copy(alpha = 0.16f), shape = RoundedCornerShape(14.dp), modifier = Modifier.size(46.dp)) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                item.name.trim().take(1).uppercase(), color = avatarColor,
-                                                fontWeight = FontWeight.Bold, fontSize = 18.sp
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                item.name, color = Ink, fontWeight = FontWeight.SemiBold,
-                                                fontSize = 15.sp, maxLines = 1, modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            Spacer(Modifier.width(7.dp))
-                                            Surface(color = ChipBg, shape = RoundedCornerShape(999.dp)) {
-                                                Text(
-                                                    if (selectedRepo.kind == "mf") "MusicFree" else "洛雪",
-                                                    color = Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.height(3.dp))
-                                        Text(
-                                            item.description.ifBlank { selectedRepo.description },
-                                            color = Muted, fontSize = 12.sp, maxLines = 2, lineHeight = 16.sp
-                                        )
-                                        if (item.version.isNotBlank()) {
-                                            Text("版本 ${item.version}", color = Muted, fontSize = 11.sp)
-                                        }
-                                    }
-                                    Spacer(Modifier.width(10.dp))
-                                    Surface(
-                                        color = if (installed) ChipBg else VinylOrange,
-                                        shape = RoundedCornerShape(999.dp),
-                                        modifier = Modifier.clickable(enabled = !busy) {
-                                            onRepoOpenChange(false)
-                                            downloadRepoAndImport(item)
-                                        }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                if (installed) Icons.Filled.Refresh else Icons.Outlined.Download,
-                                                contentDescription = null,
-                                                tint = if (installed) Muted else Color.White,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                if (installed) "更新" else "下载",
-                                                color = if (installed) Muted else Color.White,
-                                                fontWeight = FontWeight.SemiBold, fontSize = 12.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if (busy) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("正在下载导入…", color = Muted, fontSize = 12.sp)
-                    }
-                }
-            }
-        } else {
-            Column {
-                Spacer(Modifier.height(4.dp))
-    SectionTitle("内置音源")
-    listOf(
-        Triple("内置音源（主）", "GD Studio 线路，播放兜底主力", "主"),
-        Triple("内置音源（白姬）", "暮光·白姬酷我线路", "白姬"),
-        Triple("内置音源（备）", "xfyun 线路，主线路失败时接替", "备")
-    ).forEach { (name, desc, badge) ->
-        Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(color = VinylOrange.copy(alpha = 0.14f), shape = RoundedCornerShape(14.dp), modifier = Modifier.size(46.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Extension, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(22.dp))
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        Spacer(Modifier.width(8.dp))
-                        Surface(color = VinylOrange.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp)) {
-                            Text("内置 · $badge", color = VinylOrange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
-                        }
-                    }
-                    Text(desc, color = Muted, fontSize = 12.sp, maxLines = 2)
-                }
-            }
-        }
-    }
-    SectionTitle("已导入音源")
-    if (plugins.isEmpty()) {
-        Text("还没有导入插件。点右上角 +，从文件导入或从仓库获取。", color = Muted, fontSize = 12.sp)
-    } else {
-        plugins.forEach { plugin ->
-            Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(plugin.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                Spacer(Modifier.width(8.dp))
-                                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp)) {
-                                    Text(if (plugin.kind == "mf") "MusicFree" else "洛雪", color = Muted, fontSize = 11.sp,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
-                                }
-                            }
-                            if (plugin.sourcesLabel.isNotBlank()) {
-                                Text(plugin.sourcesLabel, color = Muted, fontSize = 12.sp, maxLines = 1)
-                            }
-                            if (plugin.description.isNotBlank()) {
-                                Text(plugin.description, color = Muted, fontSize = 12.sp, maxLines = 2)
-                            }
-                        }
-                        IosSwitch(checked = plugin.enabled) { enabled ->
-                            LxPluginStore.setEnabled(context, plugin.id, enabled)
-                            refresh()
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable {
-                            speedPlugin = plugin
-                            speedResults.clear()
-                            expandedSpeedPlatforms.clear()
-                            speedMessage = ""
-                            speedRunning = true
-                            scope.launch {
-                                if (plugin.kind == "mf") {
-                                    val startedAt = System.currentTimeMillis()
-                                    val status = MusicFreeEngine.checkPlugin(context, plugin)
-                                    val tracks = runCatching { MusicFreeEngine.search(context, plugin, "海阔天空", 1) }
-                                        .getOrDefault(emptyList())
-                                    val elapsed = System.currentTimeMillis() - startedAt
-                                    speedResults.add(
-                                        LxSpeedResult(
-                                            "musicfree", plugin.name, "search",
-                                            if (tracks.isNotEmpty()) "ok" else "fail", elapsed,
-                                            if (tracks.isEmpty()) status + "；搜索无结果" else "搜索到 ${tracks.size} 首"
-                                        )
-                                    )
-                                    speedRunning = false
-                                    refresh()
-                                    return@launch
-                                }
-                                LxPluginEngine.testPluginDetailed(
-                                    context, plugin,
-                                    onMessage = { speedMessage = it }
-                                ) { result ->
-                                    val idx = speedResults.indexOfFirst {
-                                        it.platform == result.platform && it.quality == result.quality
-                                    }
-                                    if (idx >= 0) speedResults[idx] = result else speedResults.add(result)
-                                }
-                                speedRunning = false
-                                refresh()
-                            }
-                        }) {
-                            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Speed, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("测速", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                        Surface(color = Color(0xFFFDECEC), shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable {
-                            LxPluginStore.delete(context, plugin.id)
-                            refresh()
-                            if (LxPluginStore.list(context).isEmpty()) {
-                                context.getSharedPreferences("zymusic", Context.MODE_PRIVATE).edit()
-                                    .putString("play_source", "official")
-                                    .remove("playback_quality_label")
-                                    .apply()
-                                onPluginsEmptied()
-                            }
-                            onToast("已删除插件：${plugin.name}")
-                        }) {
-                            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Delete, contentDescription = null, tint = Color(0xFFE5484D), modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("删除", color = Color(0xFFE5484D), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-            }
-        }
-    }
-
-
-    platformPlugin?.let { shown ->
-        val plugin = plugins.firstOrNull { it.id == shown.id } ?: shown
-        val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
-        ZyDialog(onDismissRequest = { platformPlugin = null }) {
-            ZyDialogSurface(
-                modifier = Modifier.fillMaxWidth().heightIn(max = maxDialogHeight)
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("支持平台", color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
-                        Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(32.dp).clickable { platformPlugin = null }) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Ink, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(plugin.name, color = Muted, fontSize = 12.sp)
-                    Spacer(Modifier.height(14.dp))
-                    val names = mapOf("wy" to "网易云", "tx" to "QQ音乐", "kw" to "酷我", "kg" to "酷狗", "mg" to "咪咕", "local" to "本地")
-                    val speedByPlatform = parseSpeedResults(plugin.speedJson).groupBy { it.platform }
-                    val lines = mutableListOf<Pair<String, String>>()
-                    runCatching {
-                        val sources = org.json.JSONObject(plugin.sourcesJson)
-                        val keys = sources.keys()
-                        while (keys.hasNext()) {
-                            val key = keys.next()
-                            val qualitys = sources.optJSONObject(key)?.optJSONArray("qualitys")
-                            val qualityText = if (qualitys != null && qualitys.length() > 0) {
-                                (0 until qualitys.length()).joinToString(" / ") { qualitys.optString(it) }
-                            } else ""
-                            lines.add(key to ( (names[key] ?: key) + if (qualityText.isBlank()) "" else "（$qualityText）"))
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                        if (lines.isEmpty()) {
-                            Text("未获取到支持平台，重新导入或测速后查看。", color = Muted, fontSize = 13.sp)
-                        } else {
-                            lines.forEach { line ->
-                                val results = speedByPlatform[line.first].orEmpty()
-                                val okResults = results.filter { it.state == "ok" }
-                                val statusText: String
-                                val statusColor: Color
-                                when {
-                                    okResults.isNotEmpty() -> {
-                                        val best = okResults.minOf { it.elapsedMs }
-                                        statusText = "可用 · ${best}ms"
-                                        statusColor = speedLatencyColor(best)
-                                    }
-                                    results.any { it.state == "fail" } -> {
-                                        statusText = "不可用"
-                                        statusColor = Color(0xFFE5484D)
-                                    }
-                                    results.any { it.state == "skip" } -> {
-                                        statusText = "跳过"
-                                        statusColor = Muted
-                                    }
-                                    else -> {
-                                        statusText = "未测速"
-                                        statusColor = Muted
-                                    }
-                                }
-                                Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(line.second, color = Ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                                        Surface(color = statusColor.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp)) {
-                                            Text(
-                                                statusText, color = statusColor, fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    speedPlugin?.let { plugin ->
-        val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
-        ZyDialog(onDismissRequest = { speedPlugin = null }) {
-            ZyDialogSurface(
-                modifier = Modifier.fillMaxWidth().heightIn(max = maxDialogHeight)
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("测速", color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
-                        Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(32.dp).clickable { speedPlugin = null }) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Ink, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(plugin.name, color = Muted, fontSize = 12.sp)
-                    Spacer(Modifier.height(14.dp))
-                    Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                        if (speedMessage.isNotBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
-                                if (speedRunning) {
-                                    CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                }
-                                Text(speedMessage, color = Muted, fontSize = 13.sp)
-                            }
-                        }
-                        if (speedResults.isEmpty() && speedMessage.isBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(10.dp))
-                                Text("正在测速…", color = Muted, fontSize = 13.sp)
-                            }
-                        }
-                        val grouped = speedResults.groupBy { it.platform }
-                        grouped.forEach { (platformKey, results) ->
-                            val expanded = expandedSpeedPlatforms.contains(platformKey)
-                            val okResults = results.filter { it.state == "ok" }
-                            val summaryText: String
-                            val summaryColor: Color
-                            when {
-                                results.any { it.state == "testing" } && okResults.isEmpty() &&
-                                    results.none { it.state == "fail" } -> {
-                                    summaryText = "测速中…"
-                                    summaryColor = Muted
-                                }
-                                okResults.isNotEmpty() -> {
-                                    val best = okResults.minOf { it.elapsedMs }
-                                    summaryText = "可用 ${okResults.size}/${results.count { it.state != "skip" }} · 最快 ${best}ms"
-                                    summaryColor = speedLatencyColor(best)
-                                }
-                                results.all { it.state == "skip" } -> {
-                                    summaryText = "跳过"
-                                    summaryColor = Muted
-                                }
-                                results.any { it.state == "testing" } -> {
-                                    summaryText = "测速中…"
-                                    summaryColor = Muted
-                                }
-                                else -> {
-                                    summaryText = "不可用"
-                                    summaryColor = Color(0xFFE5484D)
-                                }
-                            }
-                            Surface(color = ChipBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                                Column {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().clickable {
-                                            if (expanded) expandedSpeedPlatforms.remove(platformKey)
-                                            else expandedSpeedPlatforms.add(platformKey)
-                                        }.padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            results.firstOrNull()?.platformName ?: platformKey,
-                                            color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(summaryText, color = summaryColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        Spacer(Modifier.width(4.dp))
-                                        Icon(
-                                            Icons.Filled.KeyboardArrowDown, contentDescription = if (expanded) "收起" else "展开",
-                                            tint = Muted, modifier = Modifier.size(20.dp)
-                                                .graphicsLayer(rotationZ = if (expanded) 180f else 0f)
-                                        )
-                                    }
-                                    AnimatedVisibility(visible = expanded) {
-                                        Column(modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)) {
-                                            results.forEach { result ->
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        result.quality.ifBlank { "—" }, color = Ink, fontSize = 13.sp,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                    when (result.state) {
-                                                        "testing" -> {
-                                                            CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                                                            Spacer(Modifier.width(6.dp))
-                                                            Text("测速中…", color = Muted, fontSize = 12.sp)
-                                                        }
-                                                        "ok" -> Text(
-                                                            "可用 · ${result.elapsedMs}ms",
-                                                            color = speedLatencyColor(result.elapsedMs),
-                                                            fontSize = 12.sp, fontWeight = FontWeight.SemiBold
-                                                        )
-                                                        "skip" -> Text("跳过", color = Muted, fontSize = 12.sp)
-                                                        else -> Text(
-                                                            "不可用 · ${result.elapsedMs}ms",
-                                                            color = Color(0xFFE5484D),
-                                                            fontSize = 12.sp, fontWeight = FontWeight.SemiBold
-                                                        )
-                                                    }
-                                                }
-                                                if (result.state == "fail" && result.error.isNotBlank()) {
-                                                    Text(
-                                                        result.error, color = Muted, fontSize = 11.sp,
-                                                        modifier = Modifier.padding(bottom = 4.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (speedRunning && speedResults.isNotEmpty()) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                                CircularProgressIndicator(color = VinylOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("继续测速中…", color = Muted, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showAddSheet) {
-        ZyDialog(onDismissRequest = { showAddSheet = false }) {
-            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("添加音源", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                        Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(32.dp).clickable { showAddSheet = false }) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Ink, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text("选择一种方式导入洛雪插件脚本", color = Muted, fontSize = 12.sp)
-                    Spacer(Modifier.height(16.dp))
-                    AddSourceOption(Icons.Filled.Folder, "选择文件", "从本地文件导入插件脚本") {
-                        showAddSheet = false
-                        filePicker.launch("*/*")
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    AddSourceOption(Icons.Outlined.LibraryMusic, "仓库获取", "预置洛雪与 MusicFree 仓库，选择插件下载") {
-                        showAddSheet = false
-                        onRepoOpenChange(true)
-                        if (repoItems.isEmpty() && !repoLoading) loadRepoList()
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedTextField(
-                        value = link,
-                        onValueChange = { link = it },
-                        label = { Text("或粘贴插件链接") },
-                        placeholder = { Text("https://…/latest.js", style = searchFieldTextStyle(16.sp)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = VinylOrange,
-                            unfocusedBorderColor = SoftBlue,
-                            focusedLabelColor = VinylOrange
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                        Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { showAddSheet = false }) {
-                            Text("取消", color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Surface(
-                            color = VinylOrange, shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.clickable {
-                                val url = link.trim()
-                                if (url.startsWith("http://") || url.startsWith("https://")) {
-                                    showAddSheet = false
-                                    downloadAndImport(url)
-                                } else {
-                                    onToast("请输入 http 或 https 开头的插件链接")
-                                }
-                            }
-                        ) {
-                            Text("链接导入", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
-private fun QualityPlatformCard(
-    platform: String,
-    current: String,
-    options: List<Triple<String, String, String>>,
-    selected: String,
-    onSelect: (String) -> Unit,
-    embedded: Boolean = false,
-    auto: Boolean = false
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    Surface(color = if (embedded) Color.Transparent else CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Box {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable { menuOpen = true }
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(12.dp))
-                Text(platform, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                Text(current, color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.width(4.dp))
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
-            }
-            Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    if (auto) {
-                        ZyDropdownMenuItem(
-                            text = { Text("自动取最高可用，拿不到自动降档", color = Muted, fontSize = 12.sp) },
-                            onClick = { menuOpen = false }
-                        )
-                    }
-                    options.forEach { (value, label, description) ->
-                        ZyDropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp)
-                                    if (description.isNotBlank()) {
-                                        Text(description, color = Muted, fontSize = 11.sp)
-                                    }
-                                }
-                            },
-                            leadingIcon = { Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
-                            trailingIcon = if (!auto && selected == value) {
-                                { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            onClick = { menuOpen = false; if (!auto) onSelect(value) }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-
-private fun dynamicCoverUri(value: String): Uri =
-    if (value.startsWith("http://") || value.startsWith("https://")) Uri.parse(value)
-    else Uri.fromFile(java.io.File(value))
-
-@Composable
-private fun EqDropdownRow(
-    title: String,
-    currentLabel: String,
-    options: List<Triple<String, String, String>>,
-    selected: String,
-    onSelect: (String) -> Unit,
-    embedded: Boolean = false
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    Surface(color = if (embedded) Color.Transparent else CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Box {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable { menuOpen = true }
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(title, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                Text(currentLabel, color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.width(4.dp))
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
-            }
-            Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    options.forEach { (value, label, _) ->
-                        ZyDropdownMenuItem(
-                            text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
-                            trailingIcon = if (selected == value) {
-                                { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            onClick = { menuOpen = false; onSelect(value) }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EqualizerSettingsContent(
-    eqMode: String = "system",
-    onEqModeChange: (String) -> Unit = {},
-    effect: String = "original",
-    onEffectChange: (String) -> Unit = {},
-    eqGains: List<Int>,
-    onEqChange: (List<Int>) -> Unit,
-    dspGains: List<Int> = List(10) { 0 },
-    onDspEqChange: (List<Int>) -> Unit = {},
-    eqExtras: List<Int> = listOf(100, 0, 0, 0, 0, 0),
-    onEqExtrasChange: (List<Int>) -> Unit = {},
-    onToast: (String) -> Unit = {}
-) {
-    val clipboard = LocalClipboardManager.current
-    val dsp = eqMode == "dsp"
-    val frequencies = if (dsp) DspEqState.frequencyLabels else listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
-    val range = if (dsp) 12 else 15
-    val presetGains: List<Int> = if (dsp) {
-        if (effect == "custom") dspGains
-        else DspEqState.presets.firstOrNull { it.first == effect }?.third ?: List(10) { 0 }
-    } else when (effect) {
-        "custom" -> eqGains
-        "pop" -> listOf(2, 4, 6, 4, 2)
-        "rock" -> listOf(6, 3, -1, 3, 6)
-        "classical" -> listOf(4, 3, 1, 3, 5)
-        "vocal" -> listOf(-2, 2, 6, 5, 1)
-        "bass" -> listOf(8, 6, 2, 0, -1)
-        "original" -> listOf(0, 0, 0, 0, 0)
-        else -> DspEqState.presets.firstOrNull { it.first == effect }?.third
-            ?.let { g -> listOf(g[1], g[3], g[5], g[7], g[9]) } ?: listOf(0, 0, 0, 0, 0)
-    }
-    val gains = List(frequencies.size) { presetGains.getOrElse(it) { 0 } }
-    val presetName = DspEqState.presets.firstOrNull { it.first == effect }?.second ?: "原声"
-    val presetSummaries = mapOf(
-        "original" to "原始声音，不做修饰", "pop" to "人声靠前，流行耐听", "rock" to "乐器厚度，冲击更足",
-        "classical" to "保留动态，层次分明", "vocal" to "突出人声，清晰靠前", "bass" to "低频下潜，重低音感",
-        "jazz" to "温暖中频，氛围微醺", "blues" to "厚实中低，略带粗粝", "electronic" to "低频饱满，声场开阔",
-        "dance" to "节奏强劲，舞池感", "hiphop" to "低频律动，人声有力", "acoustic" to "原木质感，弦乐细节",
-        "piano" to "琴键触感，泛音保留", "treble" to "高频清亮，空气感足", "custom" to "手动调节，专属你的声音"
-    )
-    val presetOptions = if (dsp) DspEqState.presets.map { Triple(it.first, it.second, presetSummaries[it.first] ?: "自研 DSP 预设") }
-        else listOf(
-            Triple("original", "原声", presetSummaries["original"] ?: ""), Triple("pop", "流行", presetSummaries["pop"] ?: ""),
-            Triple("rock", "摇滚", presetSummaries["rock"] ?: ""), Triple("classical", "古典", presetSummaries["classical"] ?: ""),
-            Triple("vocal", "人声", presetSummaries["vocal"] ?: ""), Triple("bass", "重低音", presetSummaries["bass"] ?: ""),
-            Triple("custom", "自定义", presetSummaries["custom"] ?: "")
-        )
-    Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-        Column {
-            EqDropdownRow(
-                title = "播放音效",
-                currentLabel = presetOptions.firstOrNull { it.first == effect }?.second ?: presetName,
-                options = presetOptions,
-                selected = effect,
-                onSelect = onEffectChange,
-                embedded = true
-            )
-            Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp).background(Muted.copy(alpha = 0.14f)))
-            EqDropdownRow(
-                title = "均衡器引擎",
-                currentLabel = if (eqMode == "dsp") "自研 DSP" else "系统均衡器",
-                options = listOf(
-                    Triple("system", "系统均衡器", "安卓系统 5 频段"),
-                    Triple("dsp", "自研 DSP", "10 频段 · 15 预设")
-                ),
-                selected = eqMode,
-                onSelect = onEqModeChange,
-                embedded = true
-            )
-            Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp).background(Muted.copy(alpha = 0.14f)))
-            EqDropdownRow(
-                title = "音效预设",
-                currentLabel = presetOptions.firstOrNull { it.first == effect }?.second ?: presetName,
-                options = presetOptions,
-                selected = effect,
-                onSelect = onEffectChange,
-                embedded = true
-            )
-            Text(presetSummaries[effect] ?: "自研 DSP 预设", color = Muted, fontSize = 12.sp,
-                modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 14.dp))
-        }
-    }
-    Spacer(Modifier.height(18.dp))
-    SectionTitle(if (dsp) "自研 DSP 均衡器" else "系统均衡器")
-    Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(presetName, color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text(if (dsp) "10 频段 · ±12dB" else "5 频段 · ±15dB", color = Muted, fontSize = 12.sp)
-                }
-                TextButton(onClick = {
-                    if (dsp) onDspEqChange(List(10) { 0 }) else onEqChange(listOf(0, 0, 0, 0, 0))
-                }) { Text("重置为平直", color = VinylOrange) }
-            }
-            Spacer(Modifier.height(8.dp))
-            Canvas(modifier = Modifier.fillMaxWidth().height(110.dp)) {
-                val w = size.width
-                val h = size.height
-                val midY = h / 2f
-                for (i in -2..2) {
-                    val y = midY + i * h / 6f
-                    drawLine(
-                        color = if (i == 0) VinylOrange.copy(alpha = 0.45f) else Muted.copy(alpha = 0.16f),
-                        start = Offset(0f, y), end = Offset(w, y), strokeWidth = 1.5f
-                    )
-                }
-                val points = gains.mapIndexed { index, gain ->
-                    Offset(
-                        x = if (gains.size == 1) w / 2f else w * index / (gains.size - 1),
-                        y = midY - gain.toFloat() / range * (h / 2f - 10f)
-                    )
-                }
-                val path = androidx.compose.ui.graphics.Path()
-                points.forEachIndexed { index, point ->
-                    if (index == 0) path.moveTo(point.x, point.y)
-                    else {
-                        val prev = points[index - 1]
-                        val cx = (prev.x + point.x) / 2f
-                        path.cubicTo(cx, prev.y, cx, point.y, point.x, point.y)
-                    }
-                }
-                val fillPath = androidx.compose.ui.graphics.Path().apply {
-                    addPath(path)
-                    lineTo(w, h)
-                    lineTo(0f, h)
-                    close()
-                }
-                drawPath(fillPath, color = VinylOrange.copy(alpha = 0.13f))
-                drawPath(path, color = VinylOrange, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4f))
-                points.forEach { point ->
-                    drawCircle(color = VinylOrange, radius = 7f, center = point)
-                    drawCircle(color = Color.White, radius = 3.5f, center = point)
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth()) {
-                frequencies.forEach { label ->
-                    Text(label, color = Muted, fontSize = 10.sp, textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f))
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Text("自定义调节 · 上下拖动频段推杆", color = Muted, fontSize = 12.sp)
-            Spacer(Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                frequencies.forEachIndexed { index, label ->
-                    val value = gains.getOrElse(index) { 0 }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text((if (value > 0) "+" else "") + value, color = if (value == 0) Muted else VinylOrange,
-                            fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        val gainsState = rememberUpdatedState(gains)
-                        val valueState = rememberUpdatedState(value)
-                        BoxWithConstraints(
-                            modifier = Modifier.width(26.dp).height(168.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(Muted.copy(alpha = 0.07f))
-                                .border(1.dp, Muted.copy(alpha = 0.16f), RoundedCornerShape(13.dp))
-                                .pointerInput(index, range, dsp) {
-                                    detectTapGestures { offset ->
-                                        val frac = 1f - (offset.y / size.height).coerceIn(0f, 1f)
-                                        val next = gainsState.value.toMutableList()
-                                        next[index] = ((frac * 2f - 1f) * range).toInt().coerceIn(-range, range)
-                                        if (dsp) onDspEqChange(next) else onEqChange(next)
-                                    }
-                                }
-                                .pointerInput(index, range, dsp) {
-                                    var startValue = 0
-                                    var totalDrag = 0f
-                                    detectVerticalDragGestures(
-                                        onDragStart = { startValue = valueState.value; totalDrag = 0f },
-                                        onVerticalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            totalDrag += dragAmount
-                                            val delta = (-totalDrag / size.height * range * 2f).toInt()
-                                            val next = gainsState.value.toMutableList()
-                                            next[index] = (startValue + delta).coerceIn(-range, range)
-                                            if (dsp) onDspEqChange(next) else onEqChange(next)
-                                        }
-                                    )
-                                },
-                            contentAlignment = Alignment.TopCenter
-                        ) {
-                            val frac = (value.toFloat() / range + 1f) / 2f
-                            Box(
-                                Modifier.width(6.dp).fillMaxHeight().clip(RoundedCornerShape(3.dp))
-                                    .background(Muted.copy(alpha = 0.18f)).align(Alignment.Center)
-                            )
-                            Box(
-                                Modifier.width(6.dp).height(maxHeight * frac).clip(RoundedCornerShape(3.dp))
-                                    .background(VinylOrange.copy(alpha = 0.55f)).align(Alignment.BottomCenter)
-                            )
-                            Box(
-                                Modifier.size(22.dp).offset(y = maxHeight * (1f - frac) - 11.dp)
-                                    .clip(CircleShape).background(VinylOrange)
-                                    .border(2.dp, Color.White, CircleShape)
-                                    .align(Alignment.TopCenter)
-                            )
-                            Box(
-                                Modifier.fillMaxWidth().height(1.dp).background(Muted.copy(alpha = 0.35f))
-                                    .align(Alignment.Center)
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(label, color = Muted, fontSize = 9.sp, textAlign = TextAlign.Center, maxLines = 1)
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f).clickable {
-                    if (dsp) onDspEqChange(List(10) { 0 }) else onEqChange(listOf(0, 0, 0, 0, 0))
-                    onToast("已重置为平直")
-                }) {
-                    Text("重置平直", color = Ink, fontSize = 13.sp, textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 10.dp))
-                }
-                Surface(color = ChipBg, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f).clickable {
-                    val json = JSONObject().put("preset", effect).put("gains", JSONArray(gains)).put("extras", JSONArray(eqExtras)).toString()
-                    clipboard.setText(AnnotatedString(json))
-                    onToast("均衡器预设已复制")
-                }) {
-                    Text("复制预设", color = Ink, fontSize = 13.sp, textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 10.dp))
-                }
-                Surface(color = VinylOrange, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f).clickable {
-                    val text = clipboard.getText()?.text.orEmpty()
-                    val ok = runCatching {
-                        val obj = JSONObject(text)
-                        val arr = obj.optJSONArray("gains") ?: throw IllegalStateException("no gains")
-                        val imported = List(frequencies.size) { i -> arr.optInt(i, 0).coerceIn(-range, range) }
-                        if (dsp) onDspEqChange(imported) else onEqChange(imported)
-                        val extras = obj.optJSONArray("extras")
-                        if (dsp && extras != null) {
-                            onEqExtrasChange(List(6) { i -> extras.optInt(i, listOf(100, 0, 0, 0, 0, 0)[i]) })
-                        }
-                    }.isSuccess
-                    onToast(if (ok) "预设已导入" else "剪贴板里没有可导入的预设")
-                }) {
-                    Text("导入预设", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 10.dp))
-                }
-            }
-        }
-    }
-    if (dsp) {
-        Spacer(Modifier.height(16.dp))
-        SectionTitle("音场与动态")
-        Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
-                val extraRows = listOf(
-                    Triple(0, "立体声宽度", 0..200),
-                    Triple(1, "低域交叉馈送", 0..100),
-                    Triple(2, "谐波染色", 0..100),
-                    Triple(3, "动态压缩", 0..100),
-                    Triple(4, "左右平衡", -100..100),
-                    Triple(5, "前级增益", -12..12)
-                )
-                extraRows.forEach { (index, label, valueRange) ->
-                    val defaults = listOf(100, 0, 0, 0, 0, 0)
-                    val value = eqExtras.getOrElse(index) { defaults[index] }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.width(92.dp)) {
-                            Text(label, color = Ink, fontSize = 13.sp)
-                            Text(when (index) {
-                                0 -> "声场宽窄"; 1 -> "耳机更自然"; 2 -> "模拟暖感"
-                                3 -> "压住大动态"; 4 -> "左右声道"; else -> "整体电平"
-                            }, color = Muted, fontSize = 10.sp)
-                        }
-                        Slider(
-                            value = value.toFloat(),
-                            onValueChange = { v ->
-                                val next = List(6) { eqExtras.getOrElse(it) { defaults[it] } }.toMutableList()
-                                next[index] = v.toInt().coerceIn(valueRange.first, valueRange.last)
-                                onEqExtrasChange(next)
-                            },
-                            valueRange = valueRange.first.toFloat()..valueRange.last.toFloat(),
-                            colors = SliderDefaults.colors(thumbColor = VinylOrange, activeTrackColor = VinylOrange),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            when (index) {
-                                0 -> value.toString() + "%"
-                                4 -> if (value == 0) "居中" else if (value < 0) "左" + (-value) else "右" + value
-                                5 -> (if (value > 0) "+" else "") + value + "dB"
-                                else -> value.toString() + "%"
-                            },
-                            color = Muted, fontSize = 12.sp, modifier = Modifier.width(48.dp),
-                            textAlign = TextAlign.End
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TextButton(onClick = { onEqExtrasChange(listOf(100, 0, 0, 0, 0, 0)) }) {
-                        Text("重置音场", color = VinylOrange)
-                    }
-                    TextButton(onClick = {
-                        val json = JSONObject()
-                            .put("preset", effect)
-                            .put("gains", JSONArray(gains))
-                            .put("extras", JSONArray(eqExtras))
-                            .toString()
-                        clipboard.setText(AnnotatedString(json))
-                        onToast("均衡器预设已复制")
-                    }) { Text("复制预设 JSON", color = VinylOrange) }
-                }
-            }
-        }
-    } else {
-        Spacer(Modifier.height(12.dp))
-        Text("立体声宽度、低域交叉馈送、谐波染色和动态压缩在自研 DSP 引擎里可用。",
-            color = Muted, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun IosSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    val thumbOffset by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (checked) 22.dp else 2.dp,
-        animationSpec = tween(220),
-        label = "ios-switch-thumb"
-    )
-    val trackColor by animateColorAsState(
-        targetValue = if (checked) VinylOrange else SoftBlue,
-        animationSpec = tween(220),
-        label = "ios-switch-track"
-    )
-    Box(
-        modifier = Modifier.width(48.dp).height(28.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(trackColor)
-            .clickable { onCheckedChange(!checked) }
-    ) {
-        Surface(
-            color = Color.White, shape = CircleShape, shadowElevation = 2.dp,
-            modifier = Modifier.size(24.dp).offset(x = thumbOffset, y = 2.dp)
-        ) {}
-    }
-}
-
-@Composable
-private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(title, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                IosSwitch(checked = checked, onCheckedChange = onCheckedChange)
-            }
-        }
-        if (subtitle.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Text(subtitle, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp))
-        }
-        Spacer(Modifier.height(16.dp))
-    }
-}
-
-@Composable
-private fun SettingsSwitchLine(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(title, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        IosSwitch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun LiquidStrengthRow(strength: Int, onChange: (Int) -> Unit) {
-    var menuOpen by remember { mutableStateOf(false) }
-    val labels = listOf("关闭", "弱", "中", "强")
-    Box {
-        Row(
-            modifier = Modifier.fillMaxWidth().clickable { menuOpen = true }
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("底部栏液态玻璃", color = Ink, fontSize = 15.sp)
-                Text("仅悬浮底部栏生效，拖动指示器折射背景", color = Muted, fontSize = 12.sp)
-            }
-            Text(labels[strength.coerceIn(0, 3)], color = Muted, fontSize = 13.sp)
-            Spacer(Modifier.width(4.dp))
-            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
-        }
-        Box(modifier = Modifier.align(Alignment.TopEnd)) {
-            ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                labels.forEachIndexed { value, label ->
-                    ZyDropdownMenuItem(
-                        text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Outlined.WaterDrop, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
-                        trailingIcon = if (strength == value) {
-                            { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
-                        } else null,
-                        onClick = { menuOpen = false; onChange(value) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlaybackSettingsContent(
-    resumeAfterInterrupt: Boolean,
-    keepAlive: Boolean,
-    simultaneousPlay: Boolean,
-    autoplayOnOpen: Boolean,
-    pauseOnHeadsetDisconnect: Boolean = true,
-    dataReminder: Boolean = true,
-    dataSaver: Boolean = false,
-    fadeSec: Int = 0,
-    onFadeChange: (Int) -> Unit = {},
-    transitionMode: Int = 0,
-    onTransitionModeChange: (Int) -> Unit = {},
-    zyPro: Boolean = false,
-    dynamicCoverEnabled: Boolean = false,
-    onDynamicCoverChange: (Boolean) -> Unit = {},
-    onChange: (String, Boolean) -> Unit,
-    onToast: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val notificationLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { }
-    var batteryWhitelisted by remember {
-        mutableStateOf(
-            runCatching {
-                (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
-                    .isIgnoringBatteryOptimizations(context.packageName)
-            }.getOrDefault(false)
-        )
-    }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                batteryWhitelisted = runCatching {
-                    (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
-                        .isIgnoringBatteryOptimizations(context.packageName)
-                }.getOrDefault(false)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    SectionTitle("播放设置")
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column {
-            SettingsSwitchLine("被打断后自动恢复", resumeAfterInterrupt) { onChange("resume", it) }
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
-            SettingsSwitchLine("后台保活", keepAlive) { value ->
-                onChange("keepAlive", value)
-                if (value) {
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                    if (!batteryWhitelisted) {
-                        runCatching {
-                            context.startActivity(
-                                Intent(
-                                    AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                    Uri.parse("package:" + context.packageName)
-                                )
-                            )
-                        }.onFailure {
-                            runCatching {
-                                context.startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                            }
-                        }
-                    }
-                }
-            }
-            if (keepAlive) {
-                Text(
-                    if (batteryWhitelisted) "保活已生效：前台播放服务、唤醒锁与电池白名单已联动"
-                    else "保活需电池白名单，点下方卡片或重新开关保活申请",
-                    color = Muted, fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
-                )
-            }
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
-            SettingsSwitchLine("允许与其他应用同时播放", simultaneousPlay) { onChange("simultaneous", it) }
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
-            SettingsSwitchLine("打开应用自动播放", autoplayOnOpen) { onChange("autoplay", it) }
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
-            SettingsSwitchLine("耳机断连暂停音乐", pauseOnHeadsetDisconnect) { onChange("headset", it) }
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
-            SettingsSwitchLine("数据播放提醒", dataReminder) { onChange("dataReminder", it) }
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
-            SettingsSwitchLine("数据播放自动省流", dataSaver) { onChange("dataSaver", it) }
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
-            val keepScreenPrefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-            var playerKeepScreenOn by remember {
-                mutableStateOf(keepScreenPrefs.getBoolean("player_keep_screen_on", false))
-            }
-            SettingsSwitchLine("播放页常亮", playerKeepScreenOn) { value ->
-                playerKeepScreenOn = value
-                keepScreenPrefs.edit().putBoolean("player_keep_screen_on", value).apply()
-            }
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
-            var transitionMenuOpen by remember { mutableStateOf(false) }
-            val transitionLabels = listOf("关闭", if (zyPro) "智能过渡" else "智能过渡 · Pro", "淡入淡出")
-            Box {
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { transitionMenuOpen = true }
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("歌曲衔接", color = Ink, fontSize = 15.sp)
-                        Text("智能过渡为 Pro 专属，分析两首歌能量自动衔接，投屏与网页源自动降级", color = Muted, fontSize = 12.sp)
-                    }
-                    Text(transitionLabels[transitionMode.coerceIn(0, 2)], color = Muted, fontSize = 13.sp)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
-                }
-                Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                    ZyDropdownMenu(expanded = transitionMenuOpen, onDismissRequest = { transitionMenuOpen = false }) {
-                        transitionLabels.forEachIndexed { value, label ->
-                            ZyDropdownMenuItem(
-                                text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
-                                leadingIcon = { Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
-                                trailingIcon = if (transitionMode == value) {
-                                    { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
-                                } else null,
-                                onClick = {
-                                    transitionMenuOpen = false
-                                    if (value == 1 && !zyPro) onToast("智能过渡是 Pro 权益，开通 Pro 后可用")
-                                    else onTransitionModeChange(value)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-            if (transitionMode == 2) {
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
-            var fadeMenuOpen by remember { mutableStateOf(false) }
-            Box {
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { fadeMenuOpen = true }
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("切歌淡入淡出", color = Ink, fontSize = 15.sp)
-                    }
-                    Text(if (fadeSec <= 0) "关闭" else fadeSec.toString() + " 秒", color = Muted, fontSize = 13.sp)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
-                }
-                Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                    ZyDropdownMenu(expanded = fadeMenuOpen, onDismissRequest = { fadeMenuOpen = false }) {
-                        listOf(0, 1, 2, 3, 4, 6).forEach { sec ->
-                            ZyDropdownMenuItem(
-                                text = { Text(if (sec <= 0) "关闭" else sec.toString() + " 秒", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
-                                leadingIcon = { Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
-                                trailingIcon = if (fadeSec == sec) {
-                                    { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
-                                } else null,
-                                onClick = { fadeMenuOpen = false; onFadeChange(sec) }
-                            )
-                        }
-                    }
-                }
-            }
-            }
-        }
-    }
-    Spacer(Modifier.height(16.dp))
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        SettingsSwitchLine("动态封面", dynamicCoverEnabled) { onDynamicCoverChange(it) }
-    }
-    Spacer(Modifier.height(16.dp))
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Text("电池优化白名单", color = Ink, fontSize = 16.sp)
-            Spacer(Modifier.height(4.dp))
-            Text("把 ZYMusic 加入白名单并在系统设置里完全允许后台行为，后台播放更稳定。", color = Muted, fontSize = 12.sp)
-            if (batteryWhitelisted) {
-                Spacer(Modifier.height(8.dp))
-                Text("已加入白名单", color = VinylOrange, fontSize = 13.sp)
-            } else {
-            Spacer(Modifier.height(12.dp))
-            Button(
-                onClick = {
-                    runCatching {
-                        val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-                        if (powerManager.isIgnoringBatteryOptimizations(context.packageName)) {
-                            batteryWhitelisted = true
-                        } else {
-                            context.startActivity(
-                                Intent(
-                                    AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                    Uri.parse("package:" + context.packageName)
-                                )
-                            )
-                        }
-                    }.onFailure {
-                        runCatching {
-                            context.startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                        }.onFailure { onToast("无法打开电池优化设置，请到系统设置里手动允许") }
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
-                shape = RoundedCornerShape(24.dp)
-            ) { Text("申请加入白名单") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CoverCropDialog(
-    bitmap: Bitmap,
-    onDismiss: () -> Unit,
-    onConfirm: (Bitmap) -> Unit
-) {
-    var scale by remember { mutableStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    var boxSizePx by remember { mutableStateOf(0f) }
-    ZyDialog(onDismissRequest = onDismiss) {
-        ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("裁剪封面", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Ink)
-                Spacer(Modifier.height(6.dp))
-                Text("拖动移动、双指缩放，框内为封面范围", color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(14.dp))
-                Box(
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp))
-                        .background(Paper)
-                        .onSizeChanged { boxSizePx = it.width.toFloat() }
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 5f)
-                                offset += pan
-                            }
-                        }
-                ) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().graphicsLayer(
-                            scaleX = scale, scaleY = scale,
-                            translationX = offset.x, translationY = offset.y
-                        )
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ZyDialogButton("取消", primary = false, modifier = Modifier.weight(1f)) { onDismiss() }
-                    ZyDialogButton("确认使用", primary = true, modifier = Modifier.weight(1f)) {
-                            val box = if (boxSizePx > 0f) boxSizePx else 1f
-                            val baseScale = maxOf(box / bitmap.width, box / bitmap.height)
-                            val effective = baseScale * scale
-                            val left = (box - bitmap.width * effective) / 2f + offset.x
-                            val top = (box - bitmap.height * effective) / 2f + offset.y
-                            val sizeInBitmap = (box / effective).toInt().coerceIn(1, minOf(bitmap.width, bitmap.height))
-                            val x = (-left / effective).toInt().coerceIn(0, bitmap.width - sizeInBitmap)
-                            val y = (-top / effective).toInt().coerceIn(0, bitmap.height - sizeInBitmap)
-                            val cropped = Bitmap.createBitmap(bitmap, x, y, sizeInBitmap, sizeInBitmap)
-                            onConfirm(Bitmap.createScaledBitmap(cropped, 800, 800, true))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ImageAdjustDialog(
-    title: String,
-    bitmap: Bitmap,
-    onDismiss: () -> Unit,
-    onConfirm: (Float, Float, Float) -> Unit
-) {
-    var scale by remember { mutableStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    ZyDialog(onDismissRequest = onDismiss) {
-        ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Ink)
-                Spacer(Modifier.height(6.dp))
-                Text("双指缩放、拖动调整位置", color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(14.dp))
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(18.dp))
-                        .background(Paper)
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(0.5f, 4f)
-                                offset += pan
-                            }
-                        }
-                ) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().graphicsLayer(
-                            scaleX = scale, scaleY = scale,
-                            translationX = offset.x, translationY = offset.y
-                        )
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ZyDialogButton("取消", primary = false, modifier = Modifier.weight(1f)) { onDismiss() }
-                    ZyDialogButton("确认使用", primary = true, modifier = Modifier.weight(1f)) { onConfirm(scale, offset.x, offset.y) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BeautySettingsContent(
-    themeMode: String = "system",
-    onThemeModeChange: (String) -> Unit = {},
-    floatingBottomBar: Boolean = false,
-    onFloatingBottomBarChange: (Boolean) -> Unit = {},
-    liquidStrength: Int = 2,
-    onLiquidStrengthChange: (Int) -> Unit = {},
-    themeColorName: String,
-    monetEnabled: Boolean = false,
-    onMonetChange: (Boolean) -> Unit = {},
-    onThemeColorChange: (String) -> Unit,
-    flowBackground: Boolean = true,
-    onFlowBackgroundChange: (Boolean) -> Unit = {},
-    flowTone: String = "dark",
-    onFlowToneChange: (String) -> Unit = {},
-    capsuleTint: Boolean = false,
-    onCapsuleTintChange: (Boolean) -> Unit = {},
-    onToast: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-    var splashEnabled by remember { mutableStateOf(prefs.getBoolean("splash_custom_enabled", false)) }
-    var pendingBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var pendingBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var pendingKind by remember { mutableStateOf("") }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            runCatching {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                val bitmap = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-                if (bytes == null || bitmap == null) onToast("这张图片读不出来，换一张试试")
-                else {
-                    pendingBytes = bytes
-                    pendingBitmap = bitmap
-                }
-            }.onFailure { onToast("读取图片失败：${it.message}") }
-        }
-    }
-    pendingBitmap?.let { bitmap ->
-        ImageAdjustDialog(
-            title = "预览开屏图片",
-            bitmap = bitmap,
-            onDismiss = { pendingBitmap = null; pendingBytes = null },
-            onConfirm = { scale, offsetX, offsetY ->
-                runCatching {
-                    pendingBytes?.let { File(context.filesDir, "splash_custom.jpg").writeBytes(it) }
-                    prefs.edit().putBoolean("splash_custom_enabled", true)
-                        .putFloat("splash_scale", scale)
-                        .putFloat("splash_offset_x", offsetX)
-                        .putFloat("splash_offset_y", offsetY).apply()
-                    splashEnabled = true
-                    onToast("开屏图片已生效，下次打开应用时显示")
-                }.onFailure { onToast("保存失败：${it.message}") }
-                pendingBitmap = null
-                pendingBytes = null
-            }
-        )
-    }
-    SectionTitle("美观")
-    var themeMenuOpen by remember { mutableStateOf(false) }
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column {
-            Box {
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { themeMenuOpen = true }
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("明暗切换", color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    Text(
-                        when (themeMode) { "dark" -> "暗色"; "light" -> "亮色"; else -> "跟随系统" },
-                        color = Muted, fontSize = 13.sp
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        Icons.Filled.KeyboardArrowDown,
-                        contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp)
-                    )
-                }
-                Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                ZyDropdownMenu(expanded = themeMenuOpen, onDismissRequest = { themeMenuOpen = false }) {
-                    listOf(
-                        Triple("system", "跟随系统", Icons.Filled.PhoneAndroid),
-                        Triple("light", "亮色", Icons.Filled.LightMode),
-                        Triple("dark", "暗色", Icons.Filled.DarkMode)
-                    ).forEach { (value, label, icon) ->
-                        ZyDropdownMenuItem(
-                            text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
-                            leadingIcon = { Icon(icon, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
-                            trailingIcon = if (themeMode == value) {
-                                { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            onClick = {
-                                themeMenuOpen = false
-                                onThemeModeChange(value)
-                            }
-                        )
-                    }
-                }
-                }
-            }
-            var flowToneMenuOpen by remember { mutableStateOf(false) }
-            Box {
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { flowToneMenuOpen = true }
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("流光背景颜色", color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    Text(if (flowTone == "dark") "偏暗" else "偏白", color = Muted, fontSize = 13.sp)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
-                }
-                Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                    ZyDropdownMenu(expanded = flowToneMenuOpen, onDismissRequest = { flowToneMenuOpen = false }) {
-                        listOf(Triple("light", "偏白", Icons.Filled.LightMode), Triple("dark", "偏暗", Icons.Filled.DarkMode)).forEach { (value, label, icon) ->
-                            ZyDropdownMenuItem(
-                                text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
-                                leadingIcon = { Icon(icon, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
-                                trailingIcon = if (flowTone == value) {
-                                    { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
-                                } else null,
-                                onClick = { flowToneMenuOpen = false; onFlowToneChange(value) }
-                            )
-                        }
-                    }
-                }
-            }
-            var playlistStyleMenuOpen by remember { mutableStateOf(false) }
-            var playlistPageStyle by remember {
-                mutableStateOf(prefs.getString("playlist_page_style", "default") ?: "default")
-            }
-            Box {
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { playlistStyleMenuOpen = true }
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("歌单页样式", color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    Text(if (playlistPageStyle == "coverflow") "3D Coverflow" else "默认", color = Muted, fontSize = 13.sp)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
-                }
-                Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                    ZyDropdownMenu(expanded = playlistStyleMenuOpen, onDismissRequest = { playlistStyleMenuOpen = false }) {
-                        listOf(
-                            Triple("default", "默认", Icons.Filled.LibraryMusic),
-                            Triple("coverflow", "3D Coverflow · Pro", Icons.Filled.Album)
-                        ).forEach { (value, label, icon) ->
-                            ZyDropdownMenuItem(
-                                text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
-                                leadingIcon = { Icon(icon, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
-                                trailingIcon = if (playlistPageStyle == value) {
-                                    { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
-                                } else null,
-                                onClick = {
-                                    playlistStyleMenuOpen = false
-                                    if (value == "coverflow" && !prefs.getBoolean("zy_pro", false)) {
-                                        onToast("3D Coverflow 是 Pro 权益，开通 Pro 后可用")
-                                    } else {
-                                        playlistPageStyle = value
-                                        prefs.edit().putString("playlist_page_style", value).apply()
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-            SettingsSwitchLine("悬浮底部栏", floatingBottomBar) { onFloatingBottomBarChange(it) }
-            if (floatingBottomBar) LiquidStrengthRow(liquidStrength, onLiquidStrengthChange)
-            SettingsSwitchLine("播放界面背景流光", flowBackground) { onFlowBackgroundChange(it) }
-            var ipodWheelSound by remember { mutableStateOf(prefs.getBoolean("ipod_wheel_sound", false)) }
-            SettingsSwitchLine("iPod 转盘音效", ipodWheelSound) {
-                ipodWheelSound = it
-                prefs.edit().putBoolean("ipod_wheel_sound", it).apply()
-            }
-            var ipodWheelVibrate by remember { mutableStateOf(prefs.getBoolean("ipod_wheel_vibrate", false)) }
-            SettingsSwitchLine("iPod 转盘震动", ipodWheelVibrate) {
-                ipodWheelVibrate = it
-                prefs.edit().putBoolean("ipod_wheel_vibrate", it).apply()
-            }
-            SettingsSwitchLine("音乐胶囊背景取色", capsuleTint) { onCapsuleTintChange(it) }
-            SettingsSwitchLine("莫奈取色", monetEnabled) { enabled ->
-                onMonetChange(enabled)
-                if (enabled && android.os.Build.VERSION.SDK_INT < 31) {
-                    onToast("莫奈取色需安卓 12 以上，当前系统回退所选主题色")
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-    Text("开启后，悬浮音乐胶囊的背景会取当前专辑图的颜色，柔和显示。", color = Muted, fontSize = 12.sp)
-    Spacer(Modifier.height(16.dp))
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column {
-            SettingsEntryRow(Icons.Outlined.Image, "自定义开屏图片", if (splashEnabled) "已启用" else "未启用") {
-                pendingKind = "splash"
-                picker.launch("image/*")
-            }
-            if (splashEnabled) {
-                SettingsEntryRow(Icons.Outlined.Close, "恢复默认开屏", "") {
-                    prefs.edit().putBoolean("splash_custom_enabled", false).apply()
-                    splashEnabled = false
-                    onToast("已恢复默认开屏")
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-    Text("自定义开屏后，打开应用只显示你的图片，不再显示默认图标和文字。", color = Muted, fontSize = 12.sp)
-    SectionTitle("主题色")
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(18.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            listOf(
-                "blue" to "淡蓝", "mint" to "薄荷", "peach" to "蜜桃",
-                "lavender" to "薰衣草", "rose" to "玫瑰", "sky" to "天青"
-            ).forEach { (name, label) ->
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Surface(
-                        color = themeColorValue(name),
-                        shape = CircleShape,
-                        modifier = Modifier.size(38.dp).clickable {
-                            onThemeColorChange(name)
-                        }
-                    ) {
-                        if (themeColorName == name) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = Color.White, modifier = Modifier.size(22.dp))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(label, color = if (themeColorName == name) Ink else Muted, fontSize = 12.sp)
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-    Text("开启莫奈取色后主题色跟随系统壁纸动态色（需安卓 12 以上），不开启则使用上方所选主题色。", color = Muted, fontSize = 12.sp)
-}
-
-
-
-
-@Composable
-private fun DebugSettingsContent() {
-    var debugPage by remember { mutableStateOf("main") }
-    val debugContext = LocalContext.current
-    val debugScope = rememberCoroutineScope()
-    var debugRunning by remember { mutableStateOf(false) }
-    var debugResults by remember { mutableStateOf<List<String>>(emptyList()) }
-    fun debugLog(line: String) { debugResults = debugResults + line }
-    fun debugPrefs() = debugContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
-    fun debugApplyLogins() {
-        val p = debugPrefs()
-        Platforms.kugouCookie = p.getString("kugou_cookie", "") ?: ""
-        Platforms.kugouConceptCookie = p.getString("kugou_concept_cookie", "") ?: ""
-        Platforms.sodaCookie = p.getString("soda_cookie", "") ?: ""
-        Platforms.kuwoCookie = p.getString("kuwo_cookie", "") ?: ""
-        Bodian.session = p.getString("bodian_session", "") ?: ""
-        Huawei.token = p.getString("huawei_session", "") ?: ""
-        Huawei.snsUserId = p.getString("huawei_sns", "") ?: ""
-        Huawei.loginAtMs = p.getLong("huawei_login_at", 0L)
-        Bilibili.loginCookie = p.getString("bilibili_cookie", "") ?: ""
-        Migu.token = p.getString("migu_token", "") ?: ""
-        Qianqian.token = p.getString("qianqian_token", "") ?: ""
-    }
-    fun debugLoggedPlatforms(): List<Pair<String, String>> {
-        debugApplyLogins()
-        val p = debugPrefs()
-        val all = listOf(
-            "netease" to "网易云", "qq" to "QQ音乐", "kugou" to "酷狗", "kugou_concept" to "酷狗概念版",
-            "kuwo" to "酷我", "soda" to "汽水", "bodian" to "波点", "migu" to "咪咕",
-            "qianqian" to "千千", "huawei" to "华为", "bilibili" to "哔哩哔哩"
-        )
-        return all.filter { (key, _) ->
-            when (key) {
-                "netease" -> (p.getString("netease_cookie", "") ?: "").isNotBlank()
-                "qq" -> (p.getString("qq_cookie", "") ?: "").isNotBlank()
-                "kugou" -> Platforms.kugouCookie.isNotBlank()
-                "kugou_concept" -> Platforms.kugouConceptCookie.isNotBlank()
-                "kuwo" -> Platforms.kuwoCookie.isNotBlank()
-                "soda" -> Platforms.sodaCookie.isNotBlank()
-                "bodian" -> Bodian.session.isNotBlank()
-                "migu" -> Migu.token.isNotBlank()
-                "qianqian" -> Qianqian.token.isNotBlank()
-                "huawei" -> Huawei.token.isNotBlank()
-                "bilibili" -> Bilibili.loginCookie.isNotBlank()
-                else -> false
-            }
-        }
-    }
-    fun debugSearchTrack(platform: String): NeteaseTrack? {
-        val p = debugPrefs()
-        val keyword = "晴天 周杰伦"
-        return runCatching {
-            when (platform) {
-                "netease" -> Netease.searchSongs(keyword, p.getString("netease_cookie", ""))
-                "qq" -> QqMusic.searchSongs(keyword, p.getString("qq_cookie", ""))
-                "kugou" -> Platforms.kugouSearch(keyword)
-                "kugou_concept" -> Platforms.kugouSearch(keyword, true)
-                "kuwo" -> Platforms.kuwoSearch(keyword)
-                "soda" -> Platforms.sodaSearch(keyword)
-                "bodian" -> Bodian.search(keyword)
-                "migu" -> Migu.search(keyword)
-                "qianqian" -> Qianqian.search(keyword)
-                "huawei" -> Huawei.search(keyword)
-                "bilibili" -> Bilibili.searchVideos(keyword)
-                else -> emptyList()
-            }.firstOrNull()
-        }.getOrNull()
-    }
-    fun debugSpeedOf(url: String): String {
-        return runCatching {
-            val start = System.currentTimeMillis()
-            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
-            conn.setRequestProperty("Range", "bytes=0-524287")
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-            val code = conn.responseCode
-            var read = 0L
-            conn.inputStream.use { input ->
-                val buf = ByteArray(32768)
-                while (read < 524288L) {
-                    val n = input.read(buf)
-                    if (n <= 0) break
-                    read += n
-                }
-            }
-            conn.disconnect()
-            val ms = (System.currentTimeMillis() - start).coerceAtLeast(1)
-            val mbps = read / 1048576.0 * 1000.0 / ms
-            "HTTP $code · ${read / 1024}KB/${ms}ms · %.2fMB/s".format(mbps)
-        }.getOrElse { "测速失败 ${it.message ?: it.javaClass.simpleName}" }
-    }
-    fun debugRunSpeed() {
-        if (debugRunning) return
-        debugRunning = true
-        debugResults = emptyList()
-        debugScope.launch {
-            withContext(Dispatchers.IO) {
-                val platforms = debugLoggedPlatforms()
-                if (platforms.isEmpty()) debugLog("没有已登录平台")
-                for ((key, label) in platforms) {
-                    val track = debugSearchTrack(key)
-                    if (track == null) {
-                        debugLog("$label：搜索无结果，跳过")
-                        continue
-                    }
-                    debugLog("$label：${track.name} - ${track.artists}")
-                    val qualities: List<Pair<String, String>> = when (key) {
-                        "netease" -> Netease.qualityLevels
-                        "qq" -> listOf(
-                            "qqmaster" to "臻品母带", "qqhires" to "Hi-Res", "qqflac" to "无损",
-                            "qq320" to "极高320", "qq128" to "高品128", "qq96" to "标准96"
-                        )
-                        else -> listOf("auto" to "自动最高")
-                    }
-                    for ((quality, qualityLabel) in qualities) {
-                        val start = System.currentTimeMillis()
-                        val result = runCatching {
-                            val p = debugPrefs()
-                            when (key) {
-                                "netease" -> Netease.fetchSongUrl(track.id, p.getString("netease_cookie", ""), quality)
-                                    ?.let { it.first to (Netease.qualityLevels.firstOrNull { q -> q.first == it.second }?.second ?: it.second) }
-                                    ?: ("" to "无直链")
-                                "qq" -> QqMusic.fetchSongUrl(track.qqMid, track.qqMediaMid, p.getString("qq_cookie", ""), quality)
-                                    .let { (it.url ?: "") to it.qualityLabel.ifBlank { it.error } }
-                                "kugou" -> Platforms.kugouPlayUrl(track.extraId).let { (it.first ?: "") to it.second }
-                                "kugou_concept" -> Platforms.kugouPlayUrl(track.extraId, true).let { (it.first ?: "") to it.second }
-                                "kuwo" -> Platforms.kuwoPlayUrl(track.extraId).let { (it.first ?: "") to it.second }
-                                "soda" -> Platforms.sodaPlayUrl(track.extraId).let { (it.first ?: "") to it.second }
-                                "bodian" -> Bodian.playUrl(track.extraId).let { (it.first ?: "") to it.second }
-                                "migu" -> Migu.playUrl(track.extraId).let { (it.first ?: "") to it.second }
-                                "qianqian" -> Qianqian.playUrl(track.extraId).let { (it.first ?: "") to it.second }
-                                "huawei" -> Huawei.playUrl(track.extraId).let { (it.first ?: "") to it.second }
-                                "bilibili" -> Bilibili.playUrl(track.extraId).let { (it.first ?: "") to it.second }
-                                else -> "" to "不支持"
-                            }
-                        }.getOrElse { "" to (it.message ?: it.javaClass.simpleName) }
-                        val resolveMs = System.currentTimeMillis() - start
-                        if (result.first.isBlank()) {
-                            debugLog("  $qualityLabel：无直链（${result.second}）取链${resolveMs}ms")
-                        } else {
-                            debugLog("  $qualityLabel→${result.second}：取链${resolveMs}ms · ${debugSpeedOf(result.first)}")
-                        }
-                    }
-                }
-                debugLog("直连测速完成")
-            }
-            debugRunning = false
-        }
-    }
-    fun debugUserPlaylists(key: String): List<NeteasePlaylist> {
-        val p = debugPrefs()
-        return when (key) {
-            "netease" -> {
-                val cookie = p.getString("netease_cookie", "") ?: ""
-                val profile = Netease.fetchProfile(cookie) ?: return emptyList()
-                Netease.fetchUserPlaylists(profile.userId, cookie)
-            }
-            "qq" -> QqMusic.fetchUserPlaylists(p.getString("qq_cookie", "") ?: "")
-            "kugou" -> Platforms.kugouUserPlaylists()
-            "kugou_concept" -> Platforms.kugouUserPlaylists(true)
-            "kuwo" -> Platforms.kuwoUserPlaylists()
-            "bodian" -> Bodian.userPlaylists()
-            "huawei" -> Huawei.userPlaylists()
-            "bilibili" -> Bilibili.fetchFavFolders()
-            else -> emptyList()
-        }
-    }
-    fun debugRunPlaylistFetch() {
-        if (debugRunning) return
-        debugRunning = true
-        debugResults = emptyList()
-        debugScope.launch {
-            withContext(Dispatchers.IO) {
-                val platforms = debugLoggedPlatforms()
-                if (platforms.isEmpty()) debugLog("没有已登录平台")
-                for ((key, label) in platforms) {
-                    val start = System.currentTimeMillis()
-                    val list = runCatching { debugUserPlaylists(key) }
-                    val ms = System.currentTimeMillis() - start
-                    list.onSuccess {
-                        debugLog("$label：${it.size} 个歌单 · ${ms}ms" + if (it.isNotEmpty()) " · 首个「${it.first().name}」" else "")
-                    }.onFailure {
-                        debugLog("$label：失败 ${it.message ?: it.javaClass.simpleName} · ${ms}ms")
-                    }
-                }
-                debugLog("歌单获取完成")
-            }
-            debugRunning = false
-        }
-    }
-    fun debugPlaylistTracks(playlist: NeteasePlaylist): List<NeteaseTrack> {
-        val p = debugPrefs()
-        return when (playlist.source) {
-            "qq" -> QqMusic.fetchPlaylistTracks(playlist.id, p.getString("qq_cookie", ""))
-            "kugou", "kugou_concept" -> Platforms.kugouPlaylistTracks(playlist.id, playlist.source == "kugou_concept")
-            "bodian" -> Bodian.playlistTracks(playlist.id, playlist.extraId)
-            "migu" -> Migu.playlistTracks(playlist.id)
-            "qianqian" -> Qianqian.playlistTracks(playlist.id)
-            "huawei" -> Huawei.playlistTracks(playlist.extraId)
-            "kuwo" -> Platforms.kuwoPlaylistTracks(playlist.id)
-            "bilibili" -> Bilibili.fetchFavTracks(playlist.id)
-            "soda" -> Platforms.sodaPlaylistTracks(playlist.extraId)
-            else -> Netease.fetchPlaylistTracks(playlist.id, p.getString("netease_cookie", "") ?: "")
-        }
-    }
-    fun debugRunPlaylistLoad() {
-        if (debugRunning) return
-        debugRunning = true
-        debugResults = emptyList()
-        debugScope.launch {
-            withContext(Dispatchers.IO) {
-                debugApplyLogins()
-                val p = debugPrefs()
-                val keyword = "周杰伦"
-                val searches: List<Pair<String, () -> List<NeteasePlaylist>>> = listOf(
-                    "网易云" to { Netease.searchPlaylists(keyword, p.getString("netease_cookie", "")) },
-                    "QQ音乐" to { QqMusic.searchPlaylists(keyword, p.getString("qq_cookie", "")) },
-                    "酷狗" to { Platforms.kugouSearchPlaylists(keyword) },
-                    "酷狗概念版" to { Platforms.kugouSearchPlaylists(keyword, true) },
-                    "酷我" to { Platforms.kuwoSearchPlaylists(keyword) },
-                    "汽水" to { Platforms.sodaSearchPlaylists(keyword) },
-                    "波点" to { Bodian.searchPlaylists(keyword) },
-                    "华为" to { Huawei.searchPlaylists(keyword) }
-                )
-                for ((label, search) in searches) {
-                    val start = System.currentTimeMillis()
-                    val playlist = runCatching { search().firstOrNull() }.getOrNull()
-                    if (playlist == null) {
-                        debugLog("$label：没搜到歌单")
-                        continue
-                    }
-                    val tracks = runCatching { debugPlaylistTracks(playlist) }
-                    val ms = System.currentTimeMillis() - start
-                    tracks.onSuccess {
-                        debugLog("$label：「${playlist.name}」${it.size} 首 · ${ms}ms")
-                    }.onFailure {
-                        debugLog("$label：「${playlist.name}」加载失败 ${it.message ?: it.javaClass.simpleName} · ${ms}ms")
-                    }
-                }
-                debugLog("歌单加载完成")
-            }
-            debugRunning = false
-        }
-    }
-    if (debugPage == "main") {
-        SectionTitle("调试")
-        Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-            Column {
-                SettingsEntryRow(Icons.Outlined.Extension, "组件调试", "弹窗") { debugPage = "component" }
-                SettingsEntryRow(Icons.Outlined.GraphicEq, "直连测速", "已登录平台全部音质") { debugPage = "speed" }
-                SettingsEntryRow(Icons.Outlined.LibraryMusic, "歌单获取", "已登录平台") { debugPage = "playlistFetch" }
-                SettingsEntryRow(Icons.Outlined.PlaylistAdd, "歌单加载", "全部平台") { debugPage = "playlistLoad" }
-            }
-        }
-        return
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Surface(color = ChipBg, shape = CircleShape, modifier = Modifier.size(40.dp).clickable { debugPage = "main" }) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回调试", tint = Ink, modifier = Modifier.size(26.dp))
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(
-            when (debugPage) {
-                "component" -> "组件调试"
-                "speed" -> "直连测速"
-                "playlistFetch" -> "歌单获取"
-                else -> "歌单加载"
-            },
-            color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold
-        )
-    }
-    Spacer(Modifier.height(14.dp))
-    if (debugPage != "component") {
-        ZyDialogButton(
-            if (debugRunning) "测试中…" else "开始测试",
-            primary = true, modifier = Modifier.fillMaxWidth()
-        ) {
-            when (debugPage) {
-                "speed" -> debugRunSpeed()
-                "playlistFetch" -> debugRunPlaylistFetch()
-                else -> debugRunPlaylistLoad()
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        if (debugResults.isNotEmpty()) {
-            Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    debugResults.forEach { line ->
-                        Text(line, color = Ink, fontSize = 13.sp, lineHeight = 19.sp)
-                    }
-                }
-            }
-        }
-        return
-    }
-    var dialogKind by remember { mutableStateOf<String?>(null) }
-    var inputText by remember { mutableStateOf("") }
-    var menuOpen by remember { mutableStateOf(false) }
-    SectionTitle("弹窗测试")
-    Text("点击按钮显示不同弹窗，用于测试新弹窗样式。", color = Muted, fontSize = 12.sp)
-    Spacer(Modifier.height(14.dp))
-    Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ZyDialogButton("单按钮提示弹窗", primary = true, modifier = Modifier.fillMaxWidth()) { dialogKind = "single" }
-            ZyDialogButton("双按钮确认弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "double" }
-            ZyDialogButton("危险操作弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "danger" }
-            ZyDialogButton("输入弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "input" }
-            ZyDialogButton("列表选择弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "list" }
-            ZyDialogButton("加载弹窗", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = "loading" }
-            Box {
-                ZyDialogButton("下拉菜单", primary = false, modifier = Modifier.fillMaxWidth()) { menuOpen = true }
-                ZyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    ZyDropdownMenuItem(
-                        text = { Text("刷新歌单", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
-                        onClick = { menuOpen = false }
-                    )
-                    ZyDropdownMenuItem(
-                        text = { Text("导入音乐", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
-                        trailingIcon = { Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp)) },
-                        onClick = { menuOpen = false }
-                    )
-                    ZyDropdownMenuItem(
-                        text = { Text("删除歌单", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
-                        onClick = { menuOpen = false }
-                    )
-                }
-            }
-        }
-    }
-    when (dialogKind) {
-        "single" -> ZyAlertDialog(
-            icon = Icons.Outlined.Info,
-            title = "单按钮提示",
-            confirmText = "知道了",
-            onConfirm = { dialogKind = null },
-            onDismissRequest = { dialogKind = null }
-        ) {
-            ZyDialogBodyText("这是单按钮弹窗，图标圆底、标题和正文分层，按钮为实心胶囊。")
-        }
-        "double" -> ZyAlertDialog(
-            icon = Icons.Outlined.LibraryMusic,
-            title = "双按钮确认",
-            confirmText = "确定",
-            dismissText = "取消",
-            onConfirm = { dialogKind = null },
-            onDismissRequest = { dialogKind = null }
-        ) {
-            ZyDialogBodyText("这是双按钮弹窗，左边淡色按钮，右边实心按钮。")
-        }
-        "danger" -> ZyAlertDialog(
-            icon = Icons.Outlined.Delete,
-            title = "危险操作",
-            confirmText = "确认删除",
-            dismissText = "取消",
-            danger = true,
-            iconTint = Color(0xFFE5484D),
-            onConfirm = { dialogKind = null },
-            onDismissRequest = { dialogKind = null }
-        ) {
-            ZyDialogBodyText("这是危险操作弹窗，确认按钮为红色。")
-        }
-        "input" -> ZyAlertDialog(
-            icon = Icons.Outlined.Search,
-            title = "输入测试",
-            confirmText = "确定",
-            dismissText = "取消",
-            onConfirm = { dialogKind = null },
-            onDismissRequest = { dialogKind = null }
-        ) {
-            OutlinedTextField(
-                value = inputText,
-                onValueChange = { inputText = it },
-                placeholder = { Text("输入内容", style = searchFieldTextStyle(16.sp)) },
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        "list" -> ZyDialog(onDismissRequest = { dialogKind = null }) {
-            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 26.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ZyDialogIcon(Icons.Outlined.GraphicEq)
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("列表选择", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(3.dp))
-                            Text("点任意一项关闭", color = Muted, fontSize = 13.sp)
-                        }
-                    }
-                    Spacer(Modifier.height(18.dp))
-                    listOf("无损音质", "极高音质", "标准音质").forEachIndexed { index, label ->
-                        Surface(
-                            color = if (index == 0) ChipBg else Color.Transparent,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.fillMaxWidth().clickable { dialogKind = null }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 15.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(label, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                                if (index == 0) Icon(Icons.Filled.Check, contentDescription = null, tint = VinylOrange, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                        if (index < 2) Spacer(Modifier.height(6.dp))
-                    }
-                    Spacer(Modifier.height(18.dp))
-                    ZyDialogButton("取消", primary = false, modifier = Modifier.fillMaxWidth()) { dialogKind = null }
-                }
-            }
-        }
-        "loading" -> ZyDialog(onDismissRequest = { dialogKind = null }) {
-            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 30.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    CircularProgressIndicator(color = VinylOrange, strokeWidth = 3.dp, modifier = Modifier.size(42.dp))
-                    Spacer(Modifier.height(18.dp))
-                    Text("正在加载", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp))
-                    ZyDialogBodyText("这是加载弹窗，点弹窗外或返回关闭。")
-                    Spacer(Modifier.height(22.dp))
-                    ZyDialogButton("关闭", primary = true, modifier = Modifier.fillMaxWidth()) { dialogKind = null }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: () -> Unit = {}, onFeedback: () -> Unit = {}) {
-    var iconTapCount by remember { mutableIntStateOf(0) }
-    var lastIconTapAt by remember { mutableLongStateOf(0L) }
-    val aboutInfoContext = LocalContext.current
-    val packageInfo = remember {
-        runCatching {
-            aboutInfoContext.packageManager.getPackageInfo(aboutInfoContext.packageName, 0)
-        }.getOrNull()
-    }
-    val versionName = packageInfo?.versionName ?: "1.2.0"
-    val versionCode = packageInfo?.let {
-        if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else @Suppress("DEPRECATION") it.versionCode.toLong()
-    } ?: 0L
-    Surface(
-        color = CardBg, shape = RoundedCornerShape(28.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
-    ) {
-        Box(
-            modifier = Modifier.background(
-                Brush.verticalGradient(
-                    listOf(VinylOrange.copy(alpha = 0.16f), Color.Transparent)
-                )
-            )
-        ) {
-            Icon(
-                Icons.Filled.Album, contentDescription = null,
-                tint = VinylOrange.copy(alpha = 0.10f),
-                modifier = Modifier.size(190.dp).align(Alignment.TopEnd).offset(x = 46.dp, y = (-46).dp)
-            )
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 30.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.app_icon),
-                    contentDescription = "ZYMusic 图标",
-                    modifier = Modifier.size(104.dp).clip(RoundedCornerShape(28.dp)).clickable {
-                        val now = System.currentTimeMillis()
-                        iconTapCount = if (now - lastIconTapAt > 2000L) 1 else iconTapCount + 1
-                        lastIconTapAt = now
-                        if (iconTapCount >= 10) {
-                            iconTapCount = 0
-                            onDebugUnlocked()
-                        }
-                    }
-                )
-                Spacer(Modifier.height(18.dp))
-                Text("ZYMusic", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Text("用心听歌", color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.height(16.dp))
-                Surface(color = VinylOrange.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp)) {
-                    Text(
-                        "版本 $versionName" + if (versionCode > 0) " · $versionCode" else "",
-                        color = VinylOrange, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                    )
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(14.dp))
-    Text(
-        "一款简洁好看的音乐播放器，聚合多平台账号、本地音乐、逐字歌词与流光播放界面。",
-        color = Muted, fontSize = 13.sp, lineHeight = 20.sp,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)
-    )
-    Spacer(Modifier.height(22.dp))
-    val aboutContext = LocalContext.current
-    listOf(
-        Triple(Icons.Outlined.Language, "官网", "https://zymusic.cv")
-    ).forEachIndexed { index, (icon, title, url) ->
-        if (index > 0) Spacer(Modifier.height(12.dp))
-        Surface(
-            color = CardBg, shape = RoundedCornerShape(24.dp),
-            modifier = Modifier.fillMaxWidth().clickable {
-                runCatching { aboutContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-            }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(icon, contentDescription = title, tint = VinylOrange, modifier = Modifier.size(23.dp))
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
-                    Spacer(Modifier.height(3.dp))
-                    Text(url.removePrefix("https://"), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
-            }
-        }
-    }
-    Spacer(Modifier.height(12.dp))
-    Surface(
-        color = CardBg, shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.fillMaxWidth().clickable { onFeedback() }
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Filled.Feedback, contentDescription = "问题反馈", tint = VinylOrange, modifier = Modifier.size(23.dp))
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text("问题反馈", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
-                Spacer(Modifier.height(3.dp))
-                Text("遇到问题告诉我们，回复会通知你", color = Muted, fontSize = 13.sp)
-            }
-            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
-        }
-    }
-    Spacer(Modifier.height(12.dp))
-    Surface(
-        color = CardBg, shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.fillMaxWidth().clickable { onSpecialThanks() }
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Filled.Favorite, contentDescription = "特别鸣谢", tint = VinylOrange, modifier = Modifier.size(23.dp))
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text("特别鸣谢", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
-                Spacer(Modifier.height(3.dp))
-                Text("感谢为 ZYMusic 付出的人", color = Muted, fontSize = 13.sp)
-            }
-            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
-        }
-    }
-    var thanksOpen by remember { mutableStateOf(false) }
-    val thanksContext = LocalContext.current
-    Spacer(Modifier.height(12.dp))
-    Surface(
-        color = CardBg, shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.fillMaxWidth().clickable { thanksOpen = true }
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier.size(42.dp).clip(CircleShape).background(ChipBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Outlined.LibraryMusic, contentDescription = "致谢", tint = VinylOrange, modifier = Modifier.size(23.dp))
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text("开源项目致谢", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
-                Spacer(Modifier.height(3.dp))
-                Text("感谢参考与使用的开源项目", color = Muted, fontSize = 13.sp)
-            }
-            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
-        }
-    }
-    if (thanksOpen) {
-        ZyDialog(onDismissRequest = { thanksOpen = false }) {
-            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 22.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("致谢", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp).clickable { thanksOpen = false })
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Column(modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
-                        listOf(
-                            Triple("松果 SONG", "GPL-3.0", "https://github.com/SongTuT666/Songguo-SONG"),
-                            Triple("AuraPlayer", "AGPL-3.0", "https://coldp.github.io/Aura.Player/#motion"),
-                            Triple("LyricKt", "AGPL-3.0", "https://github.com/Zennmn/LyricKt"),
-                            Triple("Bili_Play_Android", "未声明", "https://github.com/soda-rx/Bili_Play_Android"),
-                            Triple("otter-music", "未声明", "https://github.com/DJChanahCJD/otter-music"),
-                            Triple("yieyu-music-app", "未声明", "https://github.com/Yieyuqwqs/yieyu-music-app"),
-                            Triple("CurrentMusicX", "GPL-3.0", "https://github.com/bileizhen/CurrentMusicX"),
-                            Triple("暮光音乐", "", "")
-                        ).forEach { (name, license, url) ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().then(
-                                    if (url.isBlank()) Modifier else Modifier.clickable {
-                                        runCatching { thanksContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                                    }
-                                ).padding(vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                Spacer(Modifier.width(12.dp))
-                                Text(license, color = Muted, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Text("音乐内容与账号权益归各音乐平台所有，请遵守各平台服务条款。", color = Muted, fontSize = 12.sp)
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(24.dp))
-    Text(
-        "ZYMusic · 用心听歌",
-        color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth()
-    )
-}
-
-private data class ThanksPerson(
-    val name: String,
-    val github: String?,
-    val roleLabel: String,
-    val role: String,
-    val avatarUrl: String,
-    val x: Float,
-    val y: Float
-)
-
-@Composable
-private fun SpecialThanksContent() {
-    val people = remember {
-        listOf(
-            ThanksPerson(
-                name = "轻语优芸",
-                github = "Xiao-youyu",
-                roleLabel = "负责",
-                role = "APP 设计/开发/运维",
-                avatarUrl = "https://q1.qlogo.cn/g?b=qq&nk=3782426036&s=640",
-                x = 130f, y = 150f
-            ),
-            ThanksPerson(
-                name = "Karuha",
-                github = null,
-                roleLabel = "贡献",
-                role = "提交 APP 漏洞",
-                avatarUrl = "https://q1.qlogo.cn/g?b=qq&nk=3973245992&s=640",
-                x = 235f, y = 255f
-            ),
-            ThanksPerson(
-                name = "不会取名的屑星",
-                github = null,
-                roleLabel = "贡献",
-                role = "软件功能测试",
-                avatarUrl = "https://q1.qlogo.cn/g?b=qq&nk=2283851332&s=640",
-                x = 105f, y = 410f
-            ),
-            ThanksPerson(
-                name = "是风风呀",
-                github = null,
-                roleLabel = "贡献",
-                role = "APP 宣传/推广",
-                avatarUrl = "https://q1.qlogo.cn/g?b=qq&nk=2311764723&s=640",
-                x = 285f, y = 500f
-            )
-        )
-    }
-    var panX by remember { mutableFloatStateOf(0f) }
-    var panY by remember { mutableFloatStateOf(0f) }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var selected by remember { mutableStateOf<ThanksPerson?>(null) }
-    val density = androidx.compose.ui.platform.LocalDensity.current.density
-    Spacer(Modifier.height(14.dp))
-    Box(
-        modifier = Modifier.fillMaxWidth().height(620.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(CardBg.copy(alpha = 0.55f))
-            .pointerInput(Unit) {
-                detectTransformGestures { centroid, pan, zoom, _ ->
-                    val oldScale = scale
-                    val newScale = (scale * zoom).coerceIn(0.55f, 2.4f)
-                    val cx = centroid.x / density
-                    val cy = centroid.y / density
-                    panX += cx / newScale - cx / oldScale + pan.x / density / newScale
-                    panY += cy / newScale - cy / oldScale + pan.y / density / newScale
-                    scale = newScale
-                }
-            }
-            .pointerInput(Unit) {
-                detectTapGestures { tap ->
-                    val vx = tap.x / density / scale - panX
-                    val vy = tap.y / density / scale - panY
-                    selected = people.firstOrNull { person ->
-                        val dx = vx - person.x
-                        val dy = vy - person.y
-                        dx * dx + dy * dy <= 52f * 52f
-                    }
-                }
-            }
-    ) {
-        listOf(180f to 260f, 60f to 430f, 300f to 90f, 430f to 540f, 150f to 580f).forEach { (dx, dy) ->
-            Box(
-                Modifier
-                    .offset(x = ((dx + panX) * scale).dp, y = ((dy + panY) * scale).dp)
-                    .size((10f * scale).dp)
-                    .clip(CircleShape)
-                    .background(VinylOrange.copy(alpha = 0.28f))
-            )
-        }
-        people.forEach { person ->
-            val size = 88f * scale
-            val centerX = (person.x + panX) * scale
-            val centerY = (person.y + panY) * scale
-            Box(
-                Modifier
-                    .offset(x = (centerX - size / 2).dp, y = (centerY - size / 2).dp)
-                    .size(size.dp)
-                    .clip(CircleShape)
-                    .background(ChipBg)
-                    .border(3.dp, CardBg, CircleShape)
-            ) {
-                CoverImage(person.avatarUrl, Modifier.fillMaxSize(), noCache = true)
-            }
-        }
-        Surface(
-            color = ChipBg.copy(alpha = 0.9f), shape = RoundedCornerShape(999.dp),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
-        ) {
-            Text(
-                "拖动探索 · 双指缩放 · 点击头像查看",
-                color = Muted, fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-            )
-        }
-    }
-    selected?.let { person ->
-        ZyDialog(onDismissRequest = { selected = null }) {
-            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        Modifier.size(92.dp).clip(CircleShape).background(ChipBg)
-                            .border(3.dp, ChipBg, CircleShape)
-                    ) {
-                        CoverImage(person.avatarUrl, Modifier.fillMaxSize(), noCache = true)
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Text(person.name, color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    if (!person.github.isNullOrBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(person.github, color = Muted, fontSize = 14.sp)
-                    }
-                    Spacer(Modifier.height(20.dp))
-                    Surface(color = ChipBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(person.roleLabel, color = VinylOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(5.dp))
-                            Text(
-                                person.role, color = Ink, fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(22.dp))
-                    ZyDialogButton("关闭", primary = true, modifier = Modifier.fillMaxWidth()) { selected = null }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatusLyricsSettingsContent(
-    enabled: Boolean,
-    colorArgb: Int,
-    xDp: Float,
-    yDp: Float,
-    widthDp: Float,
-    textSizeSp: Float = 13f,
-    onChange: (Boolean, Int, Float, Float, Float, Float) -> Unit,
-    onPreview: (Boolean) -> Unit,
-    onToast: (String) -> Unit
-) {
-    val context = LocalContext.current
-    var hasPermission by remember { mutableStateOf(AndroidSettings.canDrawOverlays(context)) }
-    LaunchedEffect(Unit) {
-        hasPermission = AndroidSettings.canDrawOverlays(context)
-        onPreview(true)
-    }
-    DisposableEffect(Unit) {
-        onDispose { onPreview(false) }
-    }
-    fun requestPermission() {
-        runCatching {
-            context.startActivity(
-                Intent(
-                    AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + context.packageName)
-                )
-            )
-        }.onFailure { onToast("打不开系统授权页，请在系统设置里给 ZYMusic 开启悬浮窗权限") }
-    }
-    SectionTitle("状态栏歌词")
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column {
-            SettingsSwitchLine("显示状态栏歌词", enabled && hasPermission) { want ->
-                hasPermission = AndroidSettings.canDrawOverlays(context)
-                if (want && !hasPermission) {
-                    onToast("需要悬浮窗权限，授权后回来再打开开关")
-                    requestPermission()
-                } else {
-                    onChange(want, colorArgb, xDp, yDp, widthDp, textSizeSp)
-                }
-            }
-            if (!hasPermission) {
-                SettingsEntryRow(Icons.Outlined.Info, "悬浮窗权限", "未授权，点击去授权") { requestPermission() }
-            }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-    Text("开启后播放时会在状态栏区域悬浮显示当前歌词行，触摸不拦截、不影响状态栏图标点击；暂停或无歌词时自动隐藏。", color = Muted, fontSize = 12.sp)
-    SectionTitle("位置与宽度")
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
-            val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat().coerceAtLeast(1f)
-            val previewXDp = if (screenWidthDp > screenHeightDp) ((screenWidthDp - widthDp) / 2f).coerceAtLeast(0f) else xDp
-            BoxWithConstraints(
-                modifier = Modifier.fillMaxWidth().height(58.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF20242E))
-            ) {
-                val previewScale = maxWidth.value / screenWidthDp
-                Box(
-                    modifier = Modifier
-                        .offset(x = (previewXDp * previewScale).dp, y = 9.dp)
-                        .width((widthDp * previewScale).dp)
-                        .height(28.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .border(1.5.dp, VinylOrange, RoundedCornerShape(6.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "状态栏歌词预览",
-                        color = Color(colorArgb),
-                        fontSize = (textSizeSp * 0.9f).sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
-                }
-                Text(
-                    "最长宽度 ${widthDp.toInt()}dp",
-                    color = Color.White.copy(alpha = 0.75f), fontSize = 10.sp,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 4.dp)
-                )
-                Text(
-                    "屏幕 ${screenWidthDp.toInt()}dp",
-                    color = Color.White.copy(alpha = 0.55f), fontSize = 10.sp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 4.dp)
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                listOf(0, 100, 200, 300).forEach { tick ->
-                    Text(tick.toString(), color = Muted, fontSize = 10.sp)
-                }
-                Text(screenWidthDp.toInt().toString(), color = Muted, fontSize = 10.sp)
-            }
-            Text("橙框就是歌词在状态栏的显示范围，拖动下面滑杆实时看位置和宽度；歌词超过最长宽度会自动向左滚动。", color = Muted, fontSize = 12.sp)
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("左右", color = Ink, fontSize = 13.sp, modifier = Modifier.width(40.dp))
-                Slider(
-                    value = xDp, onValueChange = { onChange(enabled, colorArgb, it, yDp, widthDp, textSizeSp) },
-                    valueRange = 0f..260f, modifier = Modifier.weight(1f)
-                )
-                Text(xDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("上下", color = Ink, fontSize = 13.sp, modifier = Modifier.width(40.dp))
-                Slider(
-                    value = yDp, onValueChange = { onChange(enabled, colorArgb, xDp, it, widthDp, textSizeSp) },
-                    valueRange = 0f..80f, modifier = Modifier.weight(1f)
-                )
-                Text(yDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("最长宽度", color = Ink, fontSize = 13.sp, modifier = Modifier.width(64.dp))
-                Slider(
-                    value = widthDp, onValueChange = { onChange(enabled, colorArgb, xDp, yDp, it, textSizeSp) },
-                    valueRange = 100f..360f, modifier = Modifier.weight(1f)
-                )
-                Text(widthDp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("字号", color = Ink, fontSize = 13.sp, modifier = Modifier.width(64.dp))
-                Slider(
-                    value = textSizeSp, onValueChange = { onChange(enabled, colorArgb, xDp, yDp, widthDp, it) },
-                    valueRange = 10f..20f, modifier = Modifier.weight(1f)
-                )
-                Text(textSizeSp.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
-            }
-            Text("宽度是歌词最长显示宽度，歌词超过这个宽度会自动向左滚动显示后面的部分。在本页开启开关后顶部会显示预览，拖动滑杆实时调整，避开状态栏图标。", color = Muted, fontSize = 12.sp)
-        }
-    }
-    SectionTitle("颜色")
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                listOf(
-                    android.graphics.Color.WHITE,
-                    android.graphics.Color.BLACK,
-                    android.graphics.Color.rgb(91, 141, 239),
-                    android.graphics.Color.rgb(255, 143, 163),
-                    android.graphics.Color.rgb(255, 183, 77),
-                    android.graphics.Color.rgb(102, 204, 153),
-                    android.graphics.Color.rgb(186, 140, 255)
-                ).forEach { color ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Surface(
-                            color = Color(color), shape = CircleShape,
-                            border = BorderStroke(1.dp, Muted.copy(alpha = 0.35f)),
-                            modifier = Modifier.size(38.dp).clickable {
-                                onChange(enabled, color, xDp, yDp, widthDp, textSizeSp)
-                            }
-                        ) {
-                            if (colorArgb == color) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Filled.CheckCircle, contentDescription = "已选择",
-                                        tint = if (color == android.graphics.Color.WHITE) VinylOrange else Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            val red = android.graphics.Color.red(colorArgb).toFloat()
-            val green = android.graphics.Color.green(colorArgb).toFloat()
-            val blue = android.graphics.Color.blue(colorArgb).toFloat()
-            listOf(
-                Triple("红", red) { v: Float ->
-                    onChange(enabled, android.graphics.Color.rgb(v.toInt(), green.toInt(), blue.toInt()), xDp, yDp, widthDp, textSizeSp)
-                },
-                Triple("绿", green) { v: Float ->
-                    onChange(enabled, android.graphics.Color.rgb(red.toInt(), v.toInt(), blue.toInt()), xDp, yDp, widthDp, textSizeSp)
-                },
-                Triple("蓝", blue) { v: Float ->
-                    onChange(enabled, android.graphics.Color.rgb(red.toInt(), green.toInt(), v.toInt()), xDp, yDp, widthDp, textSizeSp)
-                }
-            ).forEach { (label, value, onValue) ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, color = Ink, fontSize = 13.sp, modifier = Modifier.width(24.dp))
-                    Slider(
-                        value = value, onValueChange = onValue, valueRange = 0f..255f,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(value.toInt().toString(), color = Muted, fontSize = 12.sp, modifier = Modifier.width(36.dp))
-                }
-            }
-            Text("上方色板快速选色，也可以用红绿蓝滑杆自定义颜色，调整实时生效。", color = Muted, fontSize = 12.sp)
-        }
-    }
-
-}
-
-@Composable
-private fun SourceSettingsContent(
-    musicSource: String,
-    onMusicSourceChange: (String) -> Unit,
-    playSource: String = "official",
-    onPlaySourceChange: (String) -> Unit = {},
-    neteaseLoggedIn: Boolean,
-    qqLoggedIn: Boolean,
-    qqNickname: String,
-    onQqLoginSuccess: (QqSession) -> Unit,
-    onQqLogout: () -> Unit,
-    kugouLoggedIn: Boolean = false,
-    sodaLoggedIn: Boolean = false,
-    kuwoLoggedIn: Boolean = false,
-    onKugouLoginSuccess: (String) -> Unit = {},
-    onKugouLogout: () -> Unit = {},
-    kugouConceptLoggedIn: Boolean = false,
-    onKugouConceptLoginSuccess: (String) -> Unit = {},
-    onKugouConceptLogout: () -> Unit = {},
-    bodianLoggedIn: Boolean = false,
-    onBodianLoginSuccess: (String) -> Unit = {},
-    onBodianLogout: () -> Unit = {},
-    huaweiLoggedIn: Boolean = false,
-    onHuaweiLoginSuccess: (String, String) -> Unit = { _, _ -> },
-    onHuaweiLogout: () -> Unit = {},
-    onKuwoLoginSuccess: (String) -> Unit = {},
-    onKuwoLogout: () -> Unit = {},
-    onSodaLoginSuccess: (String) -> Unit = {},
-    onSodaLogout: () -> Unit = {},
-    biliLoggedIn: Boolean = false,
-    biliNickname: String = "",
-    onBiliLoginSuccess: (String) -> Unit = {},
-    onBiliLogout: () -> Unit = {},
-    onNeteaseLoginSuccess: (String) -> Unit,
-    onNeteaseLogout: () -> Unit = {},
-    onToast: (String) -> Unit
-) {
-    var showNeteaseQr by remember { mutableStateOf(false) }
-    var showQqQr by remember { mutableStateOf(false) }
-    var showKugouQr by remember { mutableStateOf(false) }
-    var showKugouConceptQr by remember { mutableStateOf(false) }
-    var showBodianQr by remember { mutableStateOf(false) }
-    var showMiguQr by remember { mutableStateOf(false) }
-    var showMiguWeb by remember { mutableStateOf(false) }
-    var showQianqianWeb by remember { mutableStateOf(false) }
-    var loginChoiceTarget by remember { mutableStateOf<String?>(null) }
-    var showSodaWeb by remember { mutableStateOf(false) }
-    var showKuwoWeb by remember { mutableStateOf(false) }
-    var showBiliQr by remember { mutableStateOf(false) }
-    var showAppleWeb by remember { mutableStateOf(false) }
-    var showYoutubeWeb by remember { mutableStateOf(false) }
-    var showSpotifyRisk by remember { mutableStateOf(false) }
-    var showHuaweiRisk by remember { mutableStateOf(false) }
-    var showHuaweiWeb by remember { mutableStateOf(false) }
-    var showSpotifyGuide by remember { mutableStateOf(false) }
-    val sourceContext = LocalContext.current
-    var appleLoggedIn by remember { mutableStateOf(AppleMusic.loggedIn()) }
-    var youtubeLoggedIn by remember { mutableStateOf(YouTubeMusic.loggedIn(sourceContext)) }
-    var spotifyLoggedIn by remember { mutableStateOf(Spotify.loggedIn(sourceContext)) }
-    var spotifyName by remember { mutableStateOf(Spotify.profileName(sourceContext)) }
-    val sourcePrefs = remember { sourceContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
-    var miguToken by remember { mutableStateOf(sourcePrefs.getString("migu_token", "") ?: "") }
-    var qianqianToken by remember { mutableStateOf(sourcePrefs.getString("qianqian_token", "") ?: "") }
-    var tokenTarget by remember { mutableStateOf<String?>(null) }
-    Migu.token = miguToken
-    Qianqian.token = qianqianToken
-    tokenTarget?.let { platform ->
-        var input by remember(platform) { mutableStateOf("") }
-        ZyAlertDialog(
-            icon = Icons.Outlined.Person,
-            title = if (platform == "migu") "咪咕音乐登录" else "千千音乐登录",
-            confirmText = "保存",
-            dismissText = "取消",
-            onDismissRequest = { tokenTarget = null },
-            onConfirm = {
-                val raw = input.trim()
-                val value = when (platform) {
-                    "migu" -> Regex("pacmtoken=([^;\\s]+)").find(raw)?.groupValues?.get(1) ?: raw
-                    else -> {
-                        val type = Regex("token_type=([^;\\s]+)").find(raw)?.groupValues?.get(1) ?: "Bearer"
-                        val access = Regex("access_token=([^;\\s]+)").find(raw)?.groupValues?.get(1)
-                        if (access != null) "$type $access" else raw
-                    }
-                }
-                if (value.isBlank()) {
-                    onToast("请先粘贴登录信息")
-                } else if (platform == "migu") {
-                    miguToken = value; Migu.token = value
-                    sourcePrefs.edit().putString("migu_token", value).apply()
-                    tokenTarget = null; onToast("咪咕音乐登录信息已保存")
-                } else {
-                    qianqianToken = value; Qianqian.token = value
-                    sourcePrefs.edit().putString("qianqian_token", value).apply()
-                    tokenTarget = null; onToast("千千音乐登录信息已保存")
-                }
-            }
-        ) {
-            ZyDialogBodyText(
-                if (platform == "migu") "在浏览器登录咪咕音乐后，粘贴含 pacmtoken 的 Cookie，或直接粘贴 pacmtoken 值。"
-                else "在浏览器登录千千音乐后，粘贴含 access_token 的 Cookie，或直接粘贴 token。"
-            )
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = input, onValueChange = { input = it },
-                modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4
-            )
-        }
-    }
-    var logoutTarget by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
-    logoutTarget?.let { (platformName, action) ->
-        ZyAlertDialog(
-            icon = Icons.Outlined.Person,
-            title = "退出登录",
-            confirmText = "确认退出",
-            dismissText = "取消",
-            danger = true,
-            iconTint = Color(0xFFE5484D),
-            onDismissRequest = { logoutTarget = null },
-            onConfirm = { logoutTarget = null; action() }
-        ) {
-            ZyDialogBodyText("确定要退出${platformName}账号吗？")
-        }
-    }
-    loginChoiceTarget?.let { platform ->
-        ZyDialog(onDismissRequest = { loginChoiceTarget = null }) {
-            ZyDialogSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(24.dp)) {
-                    Text(
-                        if (platform == "migu") "咪咕音乐登录" else "千千音乐登录",
-                        fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    if (platform == "migu") {
-                        ZyDialogButton("扫码登录", primary = true, modifier = Modifier.fillMaxWidth()) {
-                            loginChoiceTarget = null; showMiguQr = true
-                        }
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    ZyDialogButton("网页登录", primary = platform != "migu", modifier = Modifier.fillMaxWidth()) {
-                        loginChoiceTarget = null
-                        if (platform == "migu") showMiguWeb = true else showQianqianWeb = true
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    ZyDialogButton("手动粘贴 token", primary = false, modifier = Modifier.fillMaxWidth()) {
-                        loginChoiceTarget = null; tokenTarget = platform
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    ZyDialogButton("取消", primary = false, modifier = Modifier.fillMaxWidth()) {
-                        loginChoiceTarget = null
-                    }
-                }
-            }
-        }
-    }
-    if (showMiguQr) {
-        MiguQrLoginDialog(
-            onDismiss = { showMiguQr = false },
-            onSuccess = { value ->
-                showMiguQr = false
-                miguToken = value; Migu.token = value
-                sourcePrefs.edit().putString("migu_token", value).apply()
-                onToast("咪咕音乐登录成功")
-            },
-            onToast = onToast
-        )
-    }
-    if (showMiguWeb) {
-        TokenWebLoginDialog(
-            title = "咪咕音乐登录",
-            startUrl = "https://passport.migu.cn/login?sourceid=204040&apptype=2&forceAuthn=true&isPassive=false&display=wap&relayState=&logintype=3",
-            cookieUrls = listOf(
-                "https://music.migu.cn", "https://passport.migu.cn",
-                "https://c.musicapp.migu.cn", "https://migu.cn"
-            ),
-            autoClickLogin = false,
-            resolve = { cookies, url ->
-                val direct = cookies["pacmtoken"]?.takeIf { it.isNotBlank() }
-                if (direct != null) direct
-                else {
-                    val loginToken = Migu.loginTokenFromUrl(url)
-                    if (loginToken.isBlank()) null
-                    else Migu.exchangeLoginToken(loginToken).takeIf { it.isNotBlank() }
-                }
-            },
-            onDismiss = { showMiguWeb = false },
-            onSuccess = { value ->
-                showMiguWeb = false
-                miguToken = value; Migu.token = value
-                sourcePrefs.edit().putString("migu_token", value).apply()
-                onToast("咪咕音乐登录成功")
-            },
-            onToast = onToast
-        )
-    }
-    if (showQianqianWeb) {
-        TokenWebLoginDialog(
-            title = "千千音乐登录",
-            startUrl = "https://music.91q.com/",
-            cookieUrls = listOf(
-                "https://music.91q.com", "https://91q.com", "https://music.taihe.com"
-            ),
-            autoClickLogin = true,
-            resolve = { cookies, _ ->
-                val access = cookies["access_token"]?.takeIf { it.isNotBlank() }
-                if (access == null) null
-                else (cookies["token_type"]?.takeIf { it.isNotBlank() } ?: "Bearer") + " " + access
-            },
-            onDismiss = { showQianqianWeb = false },
-            onSuccess = { value ->
-                showQianqianWeb = false
-                qianqianToken = value; Qianqian.token = value
-                sourcePrefs.edit().putString("qianqian_token", value).apply()
-                onToast("千千音乐登录成功")
-            },
-            onToast = onToast
-        )
-    }
-    if (showKugouQr) {
-        KugouQrLoginDialog(
-            concept = false,
-            onDismiss = { showKugouQr = false },
-            onSuccess = { cookie ->
-                showKugouQr = false
-                onKugouLoginSuccess(cookie)
-            },
-            onToast = onToast
-        )
-    }
-    if (showKugouConceptQr) {
-        KugouQrLoginDialog(
-            concept = true,
-            onDismiss = { showKugouConceptQr = false },
-            onSuccess = { cookie ->
-                showKugouConceptQr = false
-                onKugouConceptLoginSuccess(cookie)
-            },
-            onToast = onToast
-        )
-    }
-    if (showBodianQr) {
-        BodianQrLoginDialog(
-            onDismiss = { showBodianQr = false },
-            onSuccess = { session ->
-                showBodianQr = false
-                onBodianLoginSuccess(session)
-            },
-            onToast = onToast
-        )
-    }
-    if (showKuwoWeb) {
-        KuwoWebLoginDialog(
-            onDismiss = { showKuwoWeb = false },
-            onSuccess = { cookie ->
-                showKuwoWeb = false
-                onKuwoLoginSuccess(cookie)
-            },
-            onToast = onToast
-        )
-    }
-    if (showSodaWeb) {
-        SodaWebLoginDialog(
-            onDismiss = { showSodaWeb = false },
-            onSuccess = { cookie ->
-                showSodaWeb = false
-                onSodaLoginSuccess(cookie)
-            },
-            onToast = onToast
-        )
-    }
-    if (showBiliQr) {
-        BiliQrLoginDialog(
-            onDismiss = { showBiliQr = false },
-            onSuccess = { cookie ->
-                showBiliQr = false
-                onBiliLoginSuccess(cookie)
-            },
-            onToast = onToast
-        )
-    }
-    if (showAppleWeb) {
-        WebPlatformLoginDialog(
-            title = "Apple Music 登录",
-            startUrl = "https://music.apple.com/cn/browse",
-            cookieUrl = "https://music.apple.com",
-            cookieNames = listOf("media-user-token"),
-            userAgent = AppleMusic.UA,
-            onDismiss = { showAppleWeb = false },
-            onSuccess = {
-                showAppleWeb = false
-                appleLoggedIn = true
-                onToast("Apple Music 登录成功")
-            }
-        )
-    }
-    if (showYoutubeWeb) {
-        WebPlatformLoginDialog(
-            title = "YouTube Music 登录",
-            startUrl = "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com",
-            cookieUrl = "https://music.youtube.com",
-            cookieNames = listOf("SAPISID", "__Secure-3PAPISID"),
-            userAgent = YouTubeMusic.UA,
-            googleLogin = true,
-            onDismiss = { showYoutubeWeb = false },
-            onSuccess = {
-                showYoutubeWeb = false
-                YouTubeMusic.confirmLogin(sourceContext)
-                youtubeLoggedIn = true
-                onToast("YouTube Music 登录成功")
-            }
-        )
-    }
-    if (showNeteaseQr) {
-        QrLoginDialog(
-            onDismiss = { showNeteaseQr = false },
-            onSuccess = { cookie ->
-                showNeteaseQr = false
-                onNeteaseLoginSuccess(cookie)
-                onToast("网易云登录成功")
-            },
-            onToast = onToast
-        )
-    }
-    if (showQqQr) {
-        QqQrLoginDialog(
-            onDismiss = { showQqQr = false },
-            onSuccess = { session ->
-                showQqQr = false
-                onQqLoginSuccess(session)
-            },
-            onToast = onToast
-        )
-    }
-    if (showSpotifyRisk) {
-        ZyAlertDialog(
-            icon = Icons.Outlined.LibraryMusic,
-            title = "Spotify 登录风险提示",
-            confirmText = "确定",
-            dismissText = "取消",
-            onDismissRequest = { showSpotifyRisk = false },
-            onConfirm = {
-                showSpotifyRisk = false
-                showSpotifyGuide = true
-            }
-        ) {
-            ZyDialogBodyText(
-                "Spotify 官方政策限制与其他音乐服务及歌词整合，个人 Client ID 不代表获得整合或分发授权。" +
-                    "继续即表示你自行承担账号与应用被限制的风险。播放需要 Premium 账号，" +
-                    "请勿在 Client ID 输入框填写 Client Secret、令牌或密码。"
-            )
-        }
-    }
-    if (showSpotifyGuide) {
-        SpotifyGuideDialog(
-            onDismiss = { showSpotifyGuide = false },
-            onSuccess = {
-                showSpotifyGuide = false
-                spotifyLoggedIn = true
-                spotifyName = Spotify.profileName(sourceContext)
-                onToast("Spotify 登录成功")
-            },
-            onToast = onToast
-        )
-    }
-    if (showHuaweiRisk) {
-        ZyAlertDialog(
-            icon = Icons.Outlined.LibraryMusic,
-            title = "华为音乐登录风险提示",
-            confirmText = "确定",
-            dismissText = "取消",
-            onDismissRequest = { showHuaweiRisk = false },
-            onConfirm = {
-                showHuaweiRisk = false
-                showHuaweiWeb = true
-            }
-        ) {
-            ZyDialogBodyText(
-                "华为音乐登录使用的是华为音乐官方应用的 client_id，不是为本软件注册的第三方应用，" +
-                    "随时可能被华为限制或封禁，登录也可能因此失效。继续即表示你自行承担账号被限制、" +
-                    "会员权益受影响等风险。完整播放会员歌曲需要华为账号本身有相应会员权益，" +
-                    "会话过期后需要重新登录。请勿在任何输入框填写华为账号密码、令牌或验证码给他人。"
-            )
-        }
-    }
-    if (showHuaweiWeb) {
-        HuaweiWebLoginDialog(
-            onDismiss = { showHuaweiWeb = false },
-            onSuccess = { session, sns ->
-                showHuaweiWeb = false
-                onHuaweiLoginSuccess(session, sns)
-            },
-            onToast = onToast
-        )
-    }
-    SectionTitle("账号登录")
-    val accountRows = listOf(
-        Triple("网易云音乐", if (neteaseLoggedIn) "已登录" else "未登录", neteaseLoggedIn),
-        Triple("QQ音乐", if (qqLoggedIn) qqNickname.ifBlank { "已登录" } else "未登录", qqLoggedIn),
-        Triple("酷狗音乐", if (kugouLoggedIn) "已登录" else "未登录", kugouLoggedIn),
-        Triple("酷狗概念版", if (kugouConceptLoggedIn) "已登录" else "未登录", kugouConceptLoggedIn),
-        Triple("波点音乐", if (bodianLoggedIn) Bodian.nickname().ifBlank { "已登录" } else "未登录", bodianLoggedIn),
-        Triple("咪咕音乐", if (miguToken.isNotBlank()) "已登录" else "未登录", miguToken.isNotBlank()),
-        Triple("千千音乐", if (qianqianToken.isNotBlank()) "已登录" else "未登录", qianqianToken.isNotBlank()),
-        Triple("华为音乐", if (huaweiLoggedIn) "已登录" else "未登录", huaweiLoggedIn),
-        Triple("酷我音乐", if (kuwoLoggedIn) "已登录" else "未登录", kuwoLoggedIn),
-        Triple("汽水音乐", if (sodaLoggedIn) "已登录" else "未登录", sodaLoggedIn),
-        Triple("哔哩哔哩", if (biliLoggedIn) biliNickname.ifBlank { "已登录" } else "未登录", biliLoggedIn),
-        Triple("Apple Music", if (appleLoggedIn) "已登录" else "未登录", appleLoggedIn),
-        Triple("YouTube Music", if (youtubeLoggedIn) "已登录" else "未登录", youtubeLoggedIn),
-        Triple("Spotify", if (spotifyLoggedIn) spotifyName.ifBlank { "已登录" } else "未登录", spotifyLoggedIn)
-    )
-    accountRows.chunked(2).forEach { row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            row.forEach { (name, state, loggedIn) ->
-                Surface(
-                    color = CardBg, shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.weight(1f).clickable {
-                        when (name) {
-                            "网易云音乐" -> if (!neteaseLoggedIn) showNeteaseQr = true else logoutTarget = name to onNeteaseLogout
-                            "QQ音乐" -> if (!qqLoggedIn) showQqQr = true else logoutTarget = name to onQqLogout
-                            "酷狗音乐" -> if (!kugouLoggedIn) showKugouQr = true else logoutTarget = name to onKugouLogout
-                            "酷狗概念版" -> if (!kugouConceptLoggedIn) showKugouConceptQr = true else logoutTarget = name to onKugouConceptLogout
-                            "波点音乐" -> if (!bodianLoggedIn) showBodianQr = true else logoutTarget = name to onBodianLogout
-                            "咪咕音乐" -> if (miguToken.isBlank()) loginChoiceTarget = "migu" else logoutTarget = name to {
-                                miguToken = ""; Migu.token = ""
-                                sourcePrefs.edit().remove("migu_token").apply()
-                            }
-                            "千千音乐" -> if (qianqianToken.isBlank()) loginChoiceTarget = "qianqian" else logoutTarget = name to {
-                                qianqianToken = ""; Qianqian.token = ""
-                                sourcePrefs.edit().remove("qianqian_token").apply()
-                            }
-                            "华为音乐" -> if (!huaweiLoggedIn) showHuaweiRisk = true else logoutTarget = name to onHuaweiLogout
-                            "酷我音乐" -> if (!kuwoLoggedIn) showKuwoWeb = true else logoutTarget = name to onKuwoLogout
-                            "汽水音乐" -> if (!sodaLoggedIn) showSodaWeb = true else logoutTarget = name to onSodaLogout
-                            "哔哩哔哩" -> if (!biliLoggedIn) showBiliQr = true else logoutTarget = name to onBiliLogout
-                            "Apple Music" -> if (!appleLoggedIn) showAppleWeb = true else logoutTarget = name to {
-                                AppleMusic.logout(); appleLoggedIn = false
-                            }
-                            "YouTube Music" -> if (!youtubeLoggedIn) showYoutubeWeb = true else logoutTarget = name to {
-                                YouTubeMusic.logout(sourceContext); youtubeLoggedIn = false
-                            }
-                            else -> if (!spotifyLoggedIn) showSpotifyRisk = true else logoutTarget = name to {
-                                Spotify.logout(sourceContext); spotifyLoggedIn = false; spotifyName = ""
-                            }
-                        }
-                    }
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                        Text(name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(3.dp))
-                        Text(state, color = if (loggedIn) VinylOrange else Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-    Spacer(Modifier.height(8.dp))
-    Text("点已登录的平台可退出登录。", color = Muted, fontSize = 12.sp)
-    SectionTitle("结果返回")
-    Text("决定搜索、推荐歌单等结果从哪些平台返回，可多选组合。", color = Muted, fontSize = 12.sp)
-    Spacer(Modifier.height(10.dp))
-    val resultOptions = listOf(
-        "netease" to "网易云", "qq" to "QQ音乐", "kugou" to "酷狗", "kugou_concept" to "酷狗概念版", "bodian" to "波点音乐",
-        "kuwo" to "酷我", "soda" to "汽水音乐", "migu" to "咪咕音乐", "qianqian" to "千千音乐", "huawei" to "华为音乐", "bilibili" to "哔哩哔哩",
-        "apple" to "Apple Music", "youtube" to "YouTube", "spotify" to "Spotify", "musicfree" to "MusicFree",
-        "both" to "综合"
-    )
-    resultOptions.chunked(2).forEach { row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            row.forEach { (value, label) ->
-                val selected = if (value == "both") musicSource == "both" else value in resultSources(musicSource)
-                Surface(
-                    color = CardBg, shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.weight(1f).clickable {
-                        if (value == "both") {
-                            onMusicSourceChange("both")
-                        } else {
-                            val current = resultSources(musicSource).toMutableList()
-                            if (value in current) {
-                                if (current.size == 1) onToast("至少保留一个结果返回平台")
-                                else {
-                                    current.remove(value)
-                                    onMusicSourceChange(encodeResultSources(current))
-                                }
-                            } else {
-                                current.add(value)
-                                onMusicSourceChange(encodeResultSources(current))
-                            }
-                        }
-                    }
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                            Text(label, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(3.dp))
-                            Text(if (selected) "已选择" else "未选择", color = if (selected) VinylOrange else Muted, fontSize = 12.sp, maxLines = 1)
-                        }
-                        if (selected) {
-                            Icon(
-                                Icons.Filled.CheckCircle,
-                                contentDescription = "已选择",
-                                tint = VinylOrange,
-                                modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-            repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-    Text("综合 = 网易云+QQ+酷狗+酷我+汽水合并返回。", color = Muted, fontSize = 12.sp)
-    SectionTitle("当前音源")
-    Text("决定播放地址从哪里获取，和上面的结果返回互不影响。", color = Muted, fontSize = 12.sp)
-    Spacer(Modifier.height(8.dp))
-    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column {
-            listOf(
-                Triple("official", "官方", "用你登录的账号获取播放地址，拿不到时依次用内置、插件兜底"),
-                Triple("plugin", "插件", "优先用你安装的洛雪 / MusicFree 插件获取播放地址，拿不到时依次用官方、内置兜底"),
-                Triple("builtin", "内置音源", "优先内置音源（主），拿不到时用内置音源（备），再依次用官方、插件兜底")
-            ).forEach { (value, label, description) ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onPlaySourceChange(value) }
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(label, color = Ink, fontSize = 16.sp)
-                        Text(description, color = Muted, fontSize = 12.sp)
-                    }
-                    Icon(
-                        if (playSource == value) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                        contentDescription = if (playSource == value) "已选择" else null,
-                        tint = if (playSource == value) VinylOrange else Muted
-                    )
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-    Text("实际播放来源会在播放页音质处如实标注。", color = Muted, fontSize = 12.sp)
-}
-
-@Composable
-private fun BiliQrLoginDialog(
+internal fun BiliQrLoginDialog(
     onDismiss: () -> Unit,
     onSuccess: (String) -> Unit,
     onToast: (String) -> Unit
@@ -21638,7 +14959,7 @@ private fun BiliQrLoginDialog(
 }
 
 @Composable
-private fun QqQrLoginDialog(
+internal fun QqQrLoginDialog(
     onDismiss: () -> Unit,
     onSuccess: (QqSession) -> Unit,
     onToast: (String) -> Unit
@@ -21715,7 +15036,7 @@ private fun QqQrLoginDialog(
 
 
 @Composable
-private fun MiguQrLoginDialog(
+internal fun MiguQrLoginDialog(
     onDismiss: () -> Unit,
     onSuccess: (String) -> Unit,
     onToast: (String) -> Unit
@@ -21782,7 +15103,7 @@ private fun MiguQrLoginDialog(
 }
 
 @Composable
-private fun TokenWebLoginDialog(
+internal fun TokenWebLoginDialog(
     title: String,
     startUrl: String,
     cookieUrls: List<String>,
@@ -21925,7 +15246,7 @@ private fun TokenWebLoginDialog(
 }
 
 @Composable
-private fun BodianQrLoginDialog(
+internal fun BodianQrLoginDialog(
     onDismiss: () -> Unit,
     onSuccess: (String) -> Unit,
     onToast: (String) -> Unit
@@ -21996,7 +15317,7 @@ private fun BodianQrLoginDialog(
 }
 
 @Composable
-private fun KugouQrLoginDialog(
+internal fun KugouQrLoginDialog(
     concept: Boolean = false,
     onDismiss: () -> Unit,
     onSuccess: (String) -> Unit,
@@ -22066,7 +15387,7 @@ private fun KugouQrLoginDialog(
 
 
 @Composable
-private fun SpotifyGuideDialog(
+internal fun SpotifyGuideDialog(
     onDismiss: () -> Unit,
     onSuccess: () -> Unit,
     onToast: (String) -> Unit
@@ -22250,7 +15571,7 @@ private fun SpotifyGuideDialog(
 }
 
 @Composable
-private fun SpotifyOAuthDialog(
+internal fun SpotifyOAuthDialog(
     startUrl: String,
     onDismiss: () -> Unit,
     onRedirect: (String) -> Unit
@@ -22316,7 +15637,7 @@ private fun SpotifyOAuthDialog(
 
 
 @Composable
-private fun HuaweiWebLoginDialog(
+internal fun HuaweiWebLoginDialog(
     onDismiss: () -> Unit,
     onSuccess: (String, String) -> Unit,
     onToast: (String) -> Unit
@@ -22442,7 +15763,7 @@ private fun HuaweiWebLoginDialog(
     }
 }
 
-private fun applyGoogleLoginWebView(view: android.webkit.WebView) {
+internal fun applyGoogleLoginWebView(view: android.webkit.WebView) {
     val defaultUa = android.webkit.WebSettings.getDefaultUserAgent(view.context)
     view.settings.userAgentString = defaultUa
         .replace("; wv", "")
@@ -22460,7 +15781,7 @@ private fun applyGoogleLoginWebView(view: android.webkit.WebView) {
 }
 
 @Composable
-private fun WebPlatformLoginDialog(
+internal fun WebPlatformLoginDialog(
     title: String,
     startUrl: String,
     cookieUrl: String,
@@ -22584,7 +15905,7 @@ private fun WebPlatformLoginDialog(
 }
 
 @Composable
-private fun SodaWebLoginDialog(
+internal fun SodaWebLoginDialog(
     onDismiss: () -> Unit,
     onSuccess: (String) -> Unit,
     onToast: (String) -> Unit
@@ -22714,7 +16035,7 @@ private fun SodaWebLoginDialog(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KuwoWebLoginDialog(
+internal fun KuwoWebLoginDialog(
     onDismiss: () -> Unit,
     onSuccess: (String) -> Unit,
     onToast: (String) -> Unit
@@ -22822,7 +16143,7 @@ private fun KuwoWebLoginDialog(
 }
 
 @Composable
-private fun SettingsEntryRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String, onClick: () -> Unit) {
+internal fun SettingsEntryRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 18.dp, vertical = 17.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -22836,7 +16157,7 @@ private fun SettingsEntryRow(icon: androidx.compose.ui.graphics.vector.ImageVect
 }
 
 @Composable
-private fun SettingsActionRow(title: String, subtitle: String, onClick: () -> Unit) {
+internal fun SettingsActionRow(title: String, subtitle: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -22851,7 +16172,7 @@ private fun SettingsActionRow(title: String, subtitle: String, onClick: () -> Un
     }
 }
 
-private fun formatBytes(bytes: Long): String = when {
+internal fun formatBytes(bytes: Long): String = when {
     bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / 1024.0 / 1024.0)
     bytes >= 1024 -> "%.1f KB".format(bytes / 1024.0)
     else -> "$bytes B"
@@ -23716,7 +17037,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     }
 }
 
-private data class LandscapeGeom(
+internal data class LandscapeGeom(
     val leftPaneX: androidx.compose.ui.unit.Dp,
     val leftPaneWidth: androidx.compose.ui.unit.Dp,
     val rightPaneX: androidx.compose.ui.unit.Dp,
@@ -23735,7 +17056,7 @@ private data class LandscapeGeom(
     val controlsScale: Float
 )
 
-private fun landscapeGeom(
+internal fun landscapeGeom(
     width: androidx.compose.ui.unit.Dp,
     height: androidx.compose.ui.unit.Dp,
     leftInset: androidx.compose.ui.unit.Dp,
@@ -24120,7 +17441,7 @@ fun TileCoverWall(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LyricShareSheet(
+internal fun LyricShareSheet(
     file: File,
     title: String,
     artist: String,
@@ -24205,7 +17526,7 @@ private fun LyricShareSheet(
     }
 }
 
-private fun buildLyricShareImage(
+internal fun buildLyricShareImage(
     context: Context,
     lines: List<String>,
     title: String,
@@ -28780,7 +22101,7 @@ fun NowPlayingScreen(
 }
 
 @Composable
-private fun AppleMusicProgress(
+internal fun AppleMusicProgress(
     flow: Boolean = false,
     progress: Float,
     dragging: Boolean,
@@ -28851,7 +22172,7 @@ private fun AppleMusicProgress(
     }
 }
 
-private fun formatClock(ms: Long): String {
+internal fun formatClock(ms: Long): String {
     if (ms <= 0) return "00:00"
     val totalSec = ms / 1000
     return "%02d:%02d".format(totalSec / 60, totalSec % 60)
