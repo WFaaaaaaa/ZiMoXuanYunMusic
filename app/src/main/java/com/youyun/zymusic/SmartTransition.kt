@@ -78,7 +78,7 @@ internal class EnergyProbeAudioProcessor(
             inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) inputAudioFormat
         else AudioProcessor.AudioFormat.NOT_SET
 
-    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+    override fun onFlush() {
         count = 0; square = 0.0; bassSquare = 0.0; low = 0.0
         val rate = inputAudioFormat.sampleRate.coerceAtLeast(1)
         coefficient = 1.0 - exp(-2.0 * PI * 180.0 / rate)
