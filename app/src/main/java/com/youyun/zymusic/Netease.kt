@@ -481,7 +481,8 @@ object Netease {
         val text: String,
         val translation: String = "",
         val syllables: List<LyricSyllable> = emptyList(),
-        val pronunciation: String = ""
+        val pronunciation: String = "",
+        val durationMs: Long = 0
     )
 
     fun parseLrcLines(lrc: String): List<LyricLine> {
@@ -525,7 +526,7 @@ object Netease {
             }
             val text = syllables.joinToString("") { it.text }.trim()
             if (text.isEmpty() || syllables.isEmpty()) return@forEach
-            lines.add(LyricLine(start, text, syllables = syllables))
+            lines.add(LyricLine(start, text, syllables = syllables, durationMs = duration))
             if (duration <= 0) return@forEach
         }
         return lines.sortedBy { it.timeMs }

@@ -12,19 +12,45 @@ data class MusicMv(
 
 object MusicMvResolver {
     fun search(keyword: String, sources: List<String>, neteaseCookie: String?, qqCookie: String?): List<MusicMv> {
-        val result = mutableListOf<MusicMv>()
+        val perSource = mutableListOf<Pair<String, List<MusicMv>>>()
         if ("netease" in sources) {
-            result += runCatching { Netease.searchMvs(keyword, neteaseCookie) }.getOrDefault(emptyList())
+            perSource += "netease" to
+                runCatching { Netease.searchMvs(keyword, neteaseCookie) }.getOrDefault(emptyList())
         }
         if ("qq" in sources) {
-            result += runCatching { QqMusic.searchMvs(keyword, qqCookie) }.getOrDefault(emptyList())
+            perSource += "qq" to
+                runCatching { QqMusic.searchMvs(keyword, qqCookie) }.getOrDefault(emptyList())
         }
-        return result.distinctBy { it.source + ":" + it.id }
+        if ("kugou" in sources) {
+            perSource += "kugou" to
+                runCatching { Platforms.kugouSearchMvs(keyword) }.getOrDefault(emptyList())
+        }
+        if ("kugou_concept" in sources) {
+            perSource += "kugou_concept" to
+                runCatching { Platforms.kugouSearchMvs(keyword, true) }.getOrDefault(emptyList())
+        }
+        AppLog.event(
+            AppLog.PLAY, "mv_search",
+            "keyword" to keyword,
+            "counts" to perSource.joinToString(",") { "${it.first}=${it.second.size}" }
+        )
+        val result = mutableListOf<MusicMv>()
+        val seen = mutableSetOf<String>()
+        var index = 0
+        while (perSource.any { index < it.second.size }) {
+            for ((_, list) in perSource) {
+                val mv = list.getOrNull(index) ?: continue
+                if (seen.add(mv.source + ":" + mv.id)) result.add(mv)
+            }
+            index++
+        }
+        return result
     }
 
     fun playUrl(mv: MusicMv, neteaseCookie: String?, qqCookie: String?): String =
         when (mv.source) {
             "qq" -> QqMusic.fetchMvUrl(mv.id, qqCookie)
+            "kugou", "kugou_concept" -> Platforms.kugouMvUrl(mv.id)
             else -> Netease.fetchMvUrl(mv.id.toLongOrNull() ?: 0L, neteaseCookie)
         }
 

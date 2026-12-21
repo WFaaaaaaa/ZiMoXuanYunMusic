@@ -14,6 +14,15 @@ object LinkImport {
     ): List<NeteaseTrack> {
         val raw = rawText.trim()
         if (raw.isBlank()) return emptyList()
+        val shortHosts = listOf(
+            "t1.kugou.com", "t3.kugou.com", "t4.kugou.com", "163cn.tv", "b23.tv",
+            "bili2233.cn", "c.migu.cn", "qishui.douyin.com", "spotify.link",
+            "spotify.app.link", "youtu.be", "apple.co", "c.y.qq.com"
+        )
+        if (shortHosts.any { raw.contains(it) }) {
+            val expanded = Netease.expandShareLink(raw)
+            if (expanded != raw) matchKnown(expanded, context)?.let { return it }
+        }
         matchKnown(raw, context)?.let { return it }
         val text = Netease.expandShareLink(raw)
         if (text != raw) matchKnown(text, context)?.let { return it }
@@ -54,15 +63,29 @@ object LinkImport {
             Regex(pattern).find(text)?.groupValues?.get(1)
         return when {
             text.contains("kugou.com") -> {
+                val concept = text.contains("h5.kugou.com/v2/") ||
+                    text.contains("appid=3116") || text.contains("concept")
                 val gcid = find("""kugou\.com/songlist/(gcid_[A-Za-z0-9]+)""")
                 val specialId = find("""(?:kugou\.com/yy/special/single/|kugou\.com/plist/list/|specialid=)(\d+)""")
                     ?.toLongOrNull()
                     ?: gcid?.let { Platforms.kugouGcidSpecialId(it) }
+                val hash = find("""[?&#]hash=([0-9A-Fa-f]{32})""")
+                val albumId = find("""[?&#]album_id=(\d+)""").orEmpty()
+                val albumAudioId = find("""[?&#]album_audio_id=(\d+)""")?.toLongOrNull() ?: 0L
                 when {
-                    specialId != null && specialId > 0 -> Platforms.kugouPlaylistTracks(specialId)
+                    specialId != null && specialId > 0 ->
+                        Platforms.kugouPlaylistTracks(specialId, concept)
+                    hash != null -> listOfNotNull(
+                        Platforms.kugouSongByHash(hash, albumId, albumAudioId, concept)
+                            ?: Platforms.kugouSongFromSharePage(
+                                Regex("""https?://[^\s，。；、）)】"']+""").find(text)?.value ?: text,
+                                concept
+                            )
+                    )
                     else -> listOfNotNull(
                         Platforms.kugouSongFromSharePage(
-                            Regex("""https?://[^\s，。；、）)】"']+""").find(text)?.value ?: text
+                            Regex("""https?://[^\s，。；、）)】"']+""").find(text)?.value ?: text,
+                            concept
                         )
                     )
                 }

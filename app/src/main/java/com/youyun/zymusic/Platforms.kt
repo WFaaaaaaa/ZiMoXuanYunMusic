@@ -620,9 +620,15 @@ object Platforms {
     }.getOrDefault("")
 
     fun kugouPlaylistTracks(id: Long, concept: Boolean = false): List<NeteaseTrack> = runCatching {
-        val body = get("http://mobilecdn.kugou.com/api/v3/special/song?format=json&specialid=$id&page=1&pagesize=500&area_code=1&version=9108&with_res_tag=1")
-        val info = JSONObject(body).optJSONObject("data")?.optJSONArray("info") ?: return emptyList()
-        (0 until info.length()).mapNotNull { i ->
+        val all = mutableListOf<NeteaseTrack>()
+        var page = 1
+        while (page <= 20) {
+            val body = get("http://mobilecdn.kugou.com/api/v3/special/song?format=json&specialid=$id&page=$page&pagesize=500&area_code=1&version=9108&with_res_tag=1")
+            val data = JSONObject(body).optJSONObject("data") ?: break
+            val info = data.optJSONArray("info") ?: break
+            if (info.length() == 0) break
+            val total = data.optInt("total", data.optInt("songcount"))
+            all += (0 until info.length()).mapNotNull { i ->
             val o = info.optJSONObject(i) ?: return@mapNotNull null
             val hash = o.optString("hash"); if (hash.isBlank()) return@mapNotNull null
             val filename = o.optString("filename")
@@ -636,8 +642,75 @@ object Platforms {
                 durationMs = o.optLong("duration") * 1000,
                 source = kugouSource(concept), extraId = hash + "|" + o.optString("album_id")
             )
+            }
+            if (info.length() < 500) break
+            if (total > 0 && all.size >= total) break
+            page++
+        }
+        all
+    }.getOrDefault(emptyList())
+
+    fun kugouSongByHash(
+        hash: String, albumId: String = "", albumAudioId: Long = 0L, concept: Boolean = false
+    ): NeteaseTrack? = runCatching {
+        val body = get("http://mobilecdn.kugou.com/api/v3/song/info?format=json&hash=${hash.lowercase()}")
+        val data = JSONObject(body).optJSONObject("data") ?: return@runCatching null
+        val filename = data.optString("filename")
+        val name = data.optString("songname").ifBlank { filename.substringAfter(" - ", filename) }
+        if (name.isBlank()) return@runCatching null
+        val resolvedAlbumId = albumId.ifBlank { data.optString("album_id") }
+        NeteaseTrack(
+            id = albumAudioId.takeIf { it > 0 }
+                ?: data.optJSONArray("album")?.optJSONObject(0)?.optLong("album_audio_id") ?: 0L,
+            name = name,
+            artists = data.optString("singername").ifBlank { filename.substringBefore(" - ", "") },
+            album = data.optString("album_name"),
+            coverUrl = data.optString("imgurl").replace("{size}", "400")
+                .replace("http://", "https://"),
+            durationMs = data.optLong("duration") * 1000,
+            source = kugouSource(concept),
+            extraId = hash.lowercase() + "|" + resolvedAlbumId
+        )
+    }.getOrNull()
+
+    fun kugouSearchMvs(keyword: String, concept: Boolean = false): List<MusicMv> = runCatching {
+        val body = get(
+            "http://mobilecdn.kugou.com/api/v3/search/mv?format=json&keyword=${enc(keyword)}&page=1&pagesize=30"
+        )
+        val info = JSONObject(body).optJSONObject("data")?.optJSONArray("info")
+            ?: return@runCatching emptyList()
+        (0 until info.length()).mapNotNull { i ->
+            val o = info.optJSONObject(i) ?: return@mapNotNull null
+            val hash = o.optString("hash")
+            if (hash.isBlank()) return@mapNotNull null
+            MusicMv(
+                id = hash, source = kugouSource(concept),
+                title = o.optString("filename"),
+                artist = o.optString("singername"),
+                coverUrl = o.optString("imgurl").replace("{size}", "400")
+                    .replace("http://", "https://"),
+                durationMs = o.optLong("duration") * 1000,
+                playCount = o.optLong("historyheat")
+            )
         }
     }.getOrDefault(emptyList())
+
+    fun kugouMvUrl(hash: String): String = runCatching {
+        if (hash.isBlank()) return@runCatching ""
+        val body = get("https://m.kugou.com/app/i/mv.php?cmd=100&hash=$hash&ismp3=1&ext=mp4")
+        val mvdata = JSONObject(body).optJSONObject("mvdata") ?: return@runCatching ""
+        val candidates = mutableListOf<Pair<Long, String>>()
+        val keys = mvdata.keys()
+        while (keys.hasNext()) {
+            val item = mvdata.optJSONObject(keys.next()) ?: continue
+            val url = item.optString("downurl")
+                .ifBlank { item.optJSONArray("backupdownurl")?.optString(0).orEmpty() }
+            if (url.startsWith("http")) candidates.add(item.optLong("bitrate") to url)
+        }
+        val picked = candidates.filter { it.first in 1..2_600_000L }.maxByOrNull { it.first }
+            ?: candidates.minByOrNull { it.first }
+        picked?.second.orEmpty().replace("http://", "https://")
+    }.getOrDefault("")
 
     fun kugouPlayUrl(extraId: String, concept: Boolean = false): Pair<String?, String> {
         val hash = extraId.substringBefore("|")
@@ -816,12 +889,18 @@ object Platforms {
     }.getOrDefault(emptyList())
 
     fun kuwoPlaylistTracks(id: Long): List<NeteaseTrack> = runCatching {
-        val body = get(
-            "https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=$id&pn=0&rn=500&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1",
-            if (kuwoCookie.isNotBlank()) mapOf("Cookie" to kuwoCookie) else emptyMap()
-        )
-        val arr = JSONObject(body).optJSONArray("musiclist") ?: return emptyList()
-        (0 until arr.length()).mapNotNull { i ->
+        val all = mutableListOf<NeteaseTrack>()
+        var pn = 0
+        while (pn < 40) {
+            val body = get(
+                "https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=$id&pn=$pn&rn=500&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1",
+                if (kuwoCookie.isNotBlank()) mapOf("Cookie" to kuwoCookie) else emptyMap()
+            )
+            val root = JSONObject(body)
+            val arr = root.optJSONArray("musiclist") ?: break
+            if (arr.length() == 0) break
+            val total = root.optString("total").toIntOrNull() ?: root.optInt("total")
+            all += (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val rid = o.optString("id").ifBlank { o.optString("musicrid").substringAfter("_") }
             val name = o.optString("name")
@@ -831,7 +910,12 @@ object Platforms {
                 o.optString("albumpic").replace("http://", "https://"),
                 (o.optString("duration").toLongOrNull() ?: 0L) * 1000,
                 source = "kuwo", extraId = rid)
+            }
+            if (arr.length() < 500) break
+            if (total > 0 && all.size >= total) break
+            pn++
         }
+        all
     }.getOrDefault(emptyList())
 
     fun kuwoAlbumTracks(albumName: String, artist: String): List<NeteaseTrack> {

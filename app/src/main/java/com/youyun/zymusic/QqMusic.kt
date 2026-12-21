@@ -505,9 +505,11 @@ object QqMusic {
         return comm
     }
 
-    private fun musicu(cookie: String?, module: String, method: String, param: JSONObject): JSONObject {
+    private fun musicu(
+        cookie: String?, module: String, method: String, param: JSONObject, ct: Int = 24
+    ): JSONObject {
         val payload = JSONObject()
-            .put("comm", JSONObject().put("ct", 24).put("cv", 0).put("platform", "yqq"))
+            .put("comm", JSONObject().put("ct", ct).put("cv", 0).put("platform", "yqq"))
             .put("req", JSONObject().put("module", module).put("method", method).put("param", param))
             .toString()
         val headers = mutableMapOf(
@@ -1339,6 +1341,51 @@ object QqMusic {
     }.getOrDefault(emptyList())
 
     fun searchMvs(keyword: String, cookie: String?): List<MusicMv> {
+        fun stripTags(value: String): String =
+            value.replace(Regex("<[^>]+>"), "").trim()
+        fun parseItem(item: JSONObject): MusicMv? {
+            val vid = item.optString("vid").ifBlank { item.optString("v_id") }
+                .ifBlank { item.optString("mv_vid") }
+                .ifBlank { item.optJSONObject("mv")?.optString("vid").orEmpty() }
+            if (vid.isBlank()) return null
+            val singers = item.optJSONArray("singers") ?: item.optJSONArray("singer")
+            val names = mutableListOf<String>()
+            if (singers != null) for (j in 0 until singers.length()) {
+                singers.optJSONObject(j)?.optString("name")?.takeIf { it.isNotBlank() }
+                    ?.let { names.add(stripTags(it)) }
+            }
+            val duration = item.optLong("duration")
+            return MusicMv(
+                id = vid, source = "qq",
+                title = stripTags(
+                    item.optString("mvname").ifBlank { item.optString("title") }
+                        .ifBlank { item.optString("name") }
+                ),
+                artist = names.joinToString(" / ")
+                    .ifBlank { stripTags(item.optString("singername")) }
+                    .ifBlank { stripTags(item.optString("singer_name")) },
+                coverUrl = item.optString("pic").ifBlank { item.optString("picurl") }
+                    .ifBlank { item.optString("cover") }.ifBlank { item.optString("mv_pic_url") }
+                    .replace("http://", "https://"),
+                durationMs = if (duration > 10000) duration else duration * 1000,
+                playCount = item.optLong("play_count", item.optLong("playcnt", item.optLong("play_num")))
+            )
+        }
+        val mobile = runCatching {
+            musicu(
+                cookie, "music.search.SearchCgiService", "DoSearchForQQMusicMobile",
+                JSONObject().put("num_per_page", 30).put("page_num", 1)
+                    .put("query", keyword).put("search_type", 4),
+                ct = 11
+            )
+        }.getOrNull()
+        val itemMv = mobile?.optJSONObject("req")?.optJSONObject("data")
+            ?.optJSONObject("body")?.optJSONArray("item_mv")
+        if (itemMv != null && itemMv.length() > 0) {
+            return (0 until itemMv.length()).mapNotNull { i ->
+                itemMv.optJSONObject(i)?.let { parseItem(it) }
+            }
+        }
         val root = runCatching {
             musicu(
                 cookie, "music.search.SearchCgiService", "DoSearchForQQMusicDesktop",
@@ -1349,29 +1396,7 @@ object QqMusic {
         val list = root.optJSONObject("req")?.optJSONObject("data")
             ?.optJSONObject("body")?.optJSONObject("mv")?.optJSONArray("list") ?: return emptyList()
         return (0 until list.length()).mapNotNull { i ->
-            val item = list.optJSONObject(i) ?: return@mapNotNull null
-            val vid = item.optString("vid").ifBlank { item.optString("mv_vid") }
-                .ifBlank { item.optJSONObject("mv")?.optString("vid").orEmpty() }
-            if (vid.isBlank()) return@mapNotNull null
-            val singers = item.optJSONArray("singers") ?: item.optJSONArray("singer")
-            val names = mutableListOf<String>()
-            if (singers != null) for (j in 0 until singers.length()) {
-                singers.optJSONObject(j)?.optString("name")?.takeIf { it.isNotBlank() }?.let { names.add(it) }
-            }
-            val duration = item.optLong("duration")
-            MusicMv(
-                id = vid, source = "qq",
-                title = item.optString("title").ifBlank { item.optString("name") }
-                    .ifBlank { item.optString("mvname") },
-                artist = names.joinToString(" / ")
-                    .ifBlank { item.optString("singer_name") }
-                    .ifBlank { item.optString("singername") },
-                coverUrl = item.optString("picurl").ifBlank { item.optString("pic") }
-                    .ifBlank { item.optString("cover") }.ifBlank { item.optString("mv_pic_url") }
-                    .replace("http://", "https://"),
-                durationMs = if (duration > 10000) duration else duration * 1000,
-                playCount = item.optLong("playcnt", item.optLong("play_num"))
-            )
+            list.optJSONObject(i)?.let { parseItem(it) }
         }
     }
 
@@ -1417,6 +1442,13 @@ object QqMusic {
                     }
                     item.optString("m3u8").takeIf { it.isNotBlank() }?.let { urls.add(it) }
                     item.optString("validUrl").takeIf { it.isNotBlank() }?.let { urls.add(it) }
+                    for (key in listOf("freeflow_url", "comm_url")) {
+                        val extra = item.optJSONArray(key)
+                        if (extra != null) for (j in 0 until extra.length()) {
+                            extra.optString(j).takeIf { it.isNotBlank() }?.let { urls.add(it) }
+                        }
+                        item.optString(key).takeIf { it.startsWith("http") }?.let { urls.add(it) }
+                    }
                     val first = urls.firstOrNull() ?: continue
                     val score = item.optInt("filetype", item.optInt("newFileType")) +
                         if (kind == "mp4") 1000 else 0

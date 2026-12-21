@@ -313,6 +313,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -647,6 +648,56 @@ private fun ZyDropdownMenuItem(
     )
 }
 
+
+@Composable
+private fun PlaylistPickerSheetContent(
+    title: String,
+    subtitle: String,
+    names: List<String>,
+    prefs: android.content.SharedPreferences,
+    dark: Boolean = false,
+    modifier: Modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+    onCreate: () -> Unit,
+    onPick: (String) -> Unit
+) {
+    val titleColor = if (dark) Color.White else Ink
+    val subColor = if (dark) Color.White.copy(alpha = 0.62f) else Muted
+    Column(modifier = modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = titleColor, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("创建歌单", color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onCreate() }.padding(vertical = 6.dp))
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(subtitle, color = subColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(14.dp))
+        if (names.isEmpty()) {
+            Text("还没有本地歌单，点右上角创建歌单", color = subColor, fontSize = 14.sp)
+            Spacer(Modifier.height(10.dp))
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+                items(names, key = { it }) { name ->
+                    val playlistTracks = loadCustomPlaylistTracks(prefs, name)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onPick(name) }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverImage(
+                            customPlaylistCoverPath(prefs, name).ifBlank { playlistTracks.firstOrNull()?.coverUrl.orEmpty() },
+                            Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(name, color = titleColor, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(3.dp))
+                            Text("本地歌单 · ${playlistTracks.size} 首", color = subColor, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
 
 data class LocalSong(
     val id: Long,
@@ -1762,6 +1813,11 @@ object ImageCache {
 object StatusLyricsStore {
     @Volatile var lines: List<Netease.LyricLine> = emptyList()
     @Volatile var key: String = ""
+
+    fun keyOf(source: String, extraId: String, neteaseId: Long?, qqMid: String,
+              title: String, artist: String): String = listOf(
+        source, extraId, neteaseId?.toString().orEmpty(), qqMid, title, artist
+    ).joinToString("|")
 }
 
 object StatusBarLyricsOverlay {
@@ -1821,8 +1877,8 @@ object StatusBarLyricsOverlay {
         textView?.scrollTo(0, 0)
     }
 
-    fun show(context: Context, text: String, colorArgb: Int, xDp: Float, yDp: Float, widthDp: Float, textSizeSp: Float = 13f) {
-        if (!AndroidSettings.canDrawOverlays(context)) return
+    fun show(context: Context, text: String, colorArgb: Int, xDp: Float, yDp: Float, widthDp: Float, textSizeSp: Float = 13f): Boolean {
+        if (!AndroidSettings.canDrawOverlays(context)) return false
         val density = context.resources.displayMetrics.density
         val widthPx = (widthDp * density).toInt().coerceAtLeast(1)
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
@@ -1834,7 +1890,7 @@ object StatusBarLyricsOverlay {
         if (existing != null && existing.parent != null && text == currentText && widthPx == currentWidthPx &&
             textSizeSp == currentTextSizeSp && colorArgb == currentColorArgb && xDp == currentXDp && yDp == currentYDp &&
             screenWidthPx == currentScreenWidthPx
-        ) return
+        ) return true
         val view = existing ?: android.widget.TextView(context.applicationContext).apply {
             textSize = 13f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -1891,9 +1947,10 @@ object StatusBarLyricsOverlay {
         currentXDp = xDp
         currentYDp = yDp
         currentScreenWidthPx = screenWidthPx
-        runCatching {
+        val shown = runCatching {
             if (view.parent == null) wm.addView(view, lp) else wm.updateViewLayout(view, lp)
-        }
+        }.isSuccess
+        if (!shown) return false
         if (textChanged || widthChanged || sizeChanged) {
             currentWidthPx = widthPx
             stopScroll()
@@ -1905,6 +1962,7 @@ object StatusBarLyricsOverlay {
                 postScrollCallback()
             }
         }
+        return true
     }
 
     fun hide(context: Context) {
@@ -1954,6 +2012,9 @@ class PlayerEngine {
             else -> index
         }
         queueVersion++
+        rebuildShuffleBag(clearHistory = true)
+        invalidatePreparedNext()
+        if (currentTitle.isNotBlank() && index in queue.indices) schedulePrepareNext(index)
     }
 
     fun removeQueue(i: Int) {
@@ -1970,13 +2031,40 @@ class PlayerEngine {
                 webSource = ""
                 runCatching { player?.pause() }
                 playing = false
+                wantPlaying = false
+                attemptWantPlaying = false
+                loading = false
+                pendingTx = null
+                shuffleBag.clear()
+                shuffleHistory.clear()
+                shuffleLastConsumed = -1
+                invalidatePreparedNext()
                 currentTitle = ""
                 currentArtist = ""
                 currentCover = ""
+                currentAlbum = ""
+                currentNeteaseId = null
+                currentQqMid = ""
+                currentSource = ""
+                currentExtraId = ""
+                positionMs = 0L
+                durationMs = 0L
+                qualityLabel = ""
+                currentPlayUrl = ""
                 updateMediaService()
             }
-            i < index -> index--
+            i < index -> {
+                index--
+                rebuildShuffleBag(clearHistory = true)
+                invalidatePreparedNext()
+                if (currentTitle.isNotBlank()) schedulePrepareNext(index)
+            }
             wasCurrent -> playAt(i.coerceAtMost(queue.lastIndex))
+            else -> {
+                rebuildShuffleBag(clearHistory = true)
+                invalidatePreparedNext()
+                if (currentTitle.isNotBlank() && index in queue.indices) schedulePrepareNext(index)
+            }
         }
     }
     var playing by mutableStateOf(false)
@@ -1995,6 +2083,9 @@ class PlayerEngine {
     var currentAlbum by mutableStateOf("")
     var currentNeteaseId by mutableStateOf<Long?>(null)
     var currentQqMid by mutableStateOf("")
+    var currentSource by mutableStateOf("")
+    var currentExtraId by mutableStateOf("")
+    var loading by mutableStateOf(false)
     var qualityLabel by mutableStateOf("")
     var currentPlayUrl by mutableStateOf("")
     var dlnaActive by mutableStateOf(false)
@@ -2038,8 +2129,38 @@ class PlayerEngine {
             updateMediaService()
         }
     }
-    var shuffle by mutableStateOf(false)
-    var repeatOne by mutableStateOf(false)
+    private var shuffleState by mutableStateOf(false)
+    var shuffle: Boolean
+        get() = shuffleState
+        set(value) {
+            if (shuffleState == value) return
+            shuffleState = value
+            if (value) {
+                rebuildShuffleBag(clearHistory = true)
+            } else {
+                shuffleBag.clear()
+                shuffleHistory.clear()
+                shuffleLastConsumed = -1
+            }
+            invalidatePreparedNext()
+            if (currentTitle.isNotBlank() && index in queue.indices &&
+                (started || playing || player != null || webSource.isNotBlank() || dlnaActive)
+            ) schedulePrepareNext(index)
+        }
+    private var repeatOneState by mutableStateOf(false)
+    var repeatOne: Boolean
+        get() = repeatOneState
+        set(value) {
+            if (repeatOneState == value) return
+            repeatOneState = value
+            invalidatePreparedNext()
+            if (!value && currentTitle.isNotBlank() && index in queue.indices &&
+                (started || playing || player != null || webSource.isNotBlank() || dlnaActive)
+            ) schedulePrepareNext(index)
+        }
+    private val shuffleBag = mutableListOf<Int>()
+    private val shuffleHistory = mutableListOf<Int>()
+    private var shuffleLastConsumed: Int = -1
     private var started = false
     private var pendingSoda: SodaStream? = null
     var webSource: String = ""
@@ -2066,6 +2187,39 @@ class PlayerEngine {
     private var playJob: kotlinx.coroutines.Job? = null
     private var fallbackJob: kotlinx.coroutines.Job? = null
     private var attemptPlayKey: String = ""
+    private var attemptQualityLabel: String = ""
+
+    private data class PlaybackSnapshot(
+        val queue: List<QueueItem>, val index: Int,
+        val title: String, val artist: String, val cover: String, val album: String,
+        val neteaseId: Long?, val qqMid: String, val source: String, val extraId: String,
+        val positionMs: Long, val durationMs: Long,
+        val qualityLabel: String, val currentPlayUrl: String,
+        val playing: Boolean, val wantPlaying: Boolean, val attemptWantPlaying: Boolean,
+        val started: Boolean, val startedAttempt: Int, val attemptId: Int,
+        val attemptItem: QueueItem?, val attemptPlayKey: String,
+        val lastPlayKey: String, val lastPlayAtMs: Long,
+        val webSource: String, val dlnaActive: Boolean, val dlnaDeviceName: String,
+        val dlnaPlaying: Boolean, val dlnaPositionBaseMs: Long,
+        val dlnaClockStartedAtMs: Long, val dlnaLocalStale: Boolean,
+        val player: ExoPlayer?,
+        val shuffleBag: List<Int>, val shuffleHistory: List<Int>, val shuffleLastConsumed: Int,
+        val preparedNextIndex: Int, val preparedNextKey: String, val preparedNextUrl: String?,
+        val preparedNextLabel: String, val preparedNextAtMs: Long,
+        val pendingSoda: SodaStream?, val pendingBiliUrl: String?,
+        val dlnaDevice: Dlna.Device?,
+        val attemptBuiltin: BuiltinPlayResult?, val attemptOfficialUrl: String?,
+        val attemptPreviewChecked: Boolean, val attemptTried: Set<String>,
+        val attemptResumeMs: Long
+    )
+
+    private class PlaybackTx(val snapshot: PlaybackSnapshot, val attempt: Int,
+                             val targetIndex: Int, val sameQueue: Boolean) {
+        var committed: Boolean = false
+        var finalized: Boolean = false
+    }
+
+    private var pendingTx: PlaybackTx? = null
     private val failureCounts = mutableMapOf<String, Int>()
     private val failureLastAtMs = mutableMapOf<String, Long>()
     private var lastFailureToastKey: String = ""
@@ -2298,25 +2452,32 @@ class PlayerEngine {
     fun attach(scope: kotlinx.coroutines.CoroutineScope) {
         this.scope = scope
         WebPlayer.onState = { paused, pos, dur ->
-            if (webSource.isNotBlank()) {
+            val tx = pendingTx
+            if (webSource.isNotBlank() && (tx == null || tx.committed)) {
                 positionMs = pos.coerceAtLeast(0)
                 if (dur > 0) durationMs = dur
                 playing = !paused
                 if (!paused) {
                     started = true
                     pendingError = null
+                    if (tx != null) finalizeTx(tx.attempt, "web_playing")
                 }
             }
         }
         WebPlayer.onError = { message ->
             if (webSource.isNotBlank()) {
-                playing = false
-                onError?.invoke(message)
-                updateMediaService()
+                val tx = pendingTx
+                if (tx != null && tx.committed && !started) {
+                    failAttempt(tx.attempt, attemptPlayKey, message, "web_error")
+                } else {
+                    playing = false
+                    onError?.invoke(message)
+                    updateMediaService()
+                }
             }
         }
         WebPlayer.onEnded = {
-            if (webSource.isNotBlank()) {
+            if (webSource.isNotBlank() && pendingTx?.committed != false) {
                 if (repeatOne) playAt(index, forcePlay = true) else next(autoAdvance = true)
             }
         }
@@ -2356,7 +2517,7 @@ class PlayerEngine {
         }
         scope.launch {
             while (true) {
-                if (dlnaActive) {
+                if (dlnaActive && pendingTx?.committed != false) {
                     val pos = dlnaPositionNow()
                     positionMs = if (durationMs > 0) pos.coerceAtMost(durationMs) else pos
                     playing = dlnaPlaying
@@ -2543,7 +2704,8 @@ class PlayerEngine {
             startPlayer(url, attempt, resumePositionMs)
             return
         }
-        val wasPlaying = dlnaPlaying
+        val wasPlaying = attemptWantPlaying
+        dlnaPlaying = wasPlaying
         currentPlayUrl = url
         if (item.durationMs > 0) durationMs = item.durationMs
         positionMs = resumePositionMs.coerceAtLeast(0L)
@@ -2569,13 +2731,18 @@ class PlayerEngine {
                     dlnaPositionBaseMs = resumePositionMs.coerceAtLeast(0L)
                     dlnaClockStartedAtMs = System.currentTimeMillis()
                     AppLog.event(AppLog.PLAY, "dlna_follow_cast",
-                        "device" to device.name, "title" to item.title)
+                        "device" to device.name, "title" to item.title,
+                        "dlnaActive" to dlnaActive, "webSource" to webSource)
+                    finalizeTx(attempt, "dlna_cast_ok")
                 } else {
                     dlnaActive = false
                     dlnaDeviceName = ""
                     dlnaPlaying = false
                     dlnaLocalStale = false
                     Dlna.disconnect()
+                    AppLog.event(AppLog.PLAY, "dlna_follow_cast_failed",
+                        "device" to device.name, "title" to item.title,
+                        "dlnaActive" to dlnaActive, "webSource" to webSource)
                     onError?.invoke("投屏下一首失败，已切回手机播放")
                     startPausedOnce = !wasPlaying
                     startPlayer(url, attempt, resumePositionMs)
@@ -2586,8 +2753,8 @@ class PlayerEngine {
     }
 
     fun playQueue(items: List<QueueItem>, startIndex: Int) {
-        queue = items
-        playAt(startIndex)
+        if (startIndex !in items.indices) return
+        playAtInternal(startIndex, 0L, false, items, 0)
     }
 
     fun enqueueNext(items: List<QueueItem>) {
@@ -2596,12 +2763,17 @@ class PlayerEngine {
             queue = items
             index = 0
             queueVersion++
+            rebuildShuffleBag(clearHistory = true)
+            invalidatePreparedNext()
             return
         }
         val list = queue.toMutableList()
         list.addAll(index + 1, items)
         queue = list
         queueVersion++
+        rebuildShuffleBag(clearHistory = true)
+        invalidatePreparedNext()
+        if (currentTitle.isNotBlank()) schedulePrepareNext(index)
     }
 
     fun enqueueEnd(items: List<QueueItem>) {
@@ -2613,6 +2785,9 @@ class PlayerEngine {
             queue = queue + items
         }
         queueVersion++
+        rebuildShuffleBag(clearHistory = true)
+        invalidatePreparedNext()
+        if (currentTitle.isNotBlank() && index in queue.indices) schedulePrepareNext(index)
     }
 
     fun restore(
@@ -2634,25 +2809,433 @@ class PlayerEngine {
         currentAlbum = item.album
         currentNeteaseId = item.neteaseId
         currentQqMid = item.qqMid
+        currentSource = item.source
+        currentExtraId = item.extraId
         positionMs = position.coerceAtLeast(0)
         durationMs = duration.coerceAtLeast(0)
         qualityLabel = quality
         shuffle = shuffleMode
         repeatOne = repeatMode
+        rebuildShuffleBag(clearHistory = true)
+        invalidatePreparedNext()
         playing = false
         started = false
+        loading = false
     }
 
-    private fun clearOldPlayer() {
-        val old = player
-        player = null
-        startedAttempt = -1
-        currentPlayUrl = ""
-        qualityLabel = ""
-        runCatching { old?.stop() }
-        runCatching { old?.clearMediaItems() }
-        runCatching { old?.release() }
+    private fun invalidatePreparedNext() {
+        prepareJob?.cancel()
+        preparedNextIndex = -1
+        preparedNextKey = ""
+        preparedNextUrl = null
+        preparedNextLabel = ""
+        preparedNextAtMs = 0L
     }
+
+    private fun rebuildShuffleBag(clearHistory: Boolean) {
+        shuffleBag.clear()
+        if (clearHistory) {
+            shuffleHistory.clear()
+            shuffleLastConsumed = -1
+        }
+        if (!shuffle || queue.size <= 1) return
+        shuffleBag.addAll(queue.indices.filter { it != index }.shuffled())
+        if (shuffleBag.size > 1 && shuffleBag.first() == shuffleLastConsumed) {
+            val swapWith = (1 until shuffleBag.size).random()
+            val head = shuffleBag[0]
+            shuffleBag[0] = shuffleBag[swapWith]
+            shuffleBag[swapWith] = head
+        }
+    }
+
+    private fun peekShuffleNext(): Int? {
+        if (queue.size <= 1) return null
+        val valid = shuffleBag.all { it in queue.indices && it != index } &&
+            shuffleBag.distinct().size == shuffleBag.size
+        if (!valid) rebuildShuffleBag(clearHistory = false)
+        if (shuffleBag.isEmpty()) rebuildShuffleBag(clearHistory = false)
+        return shuffleBag.firstOrNull()
+    }
+
+    private fun applyShuffleTransition(target: Int, nav: Int, fromIndex: Int) {
+        if (!shuffle || queue.size <= 1 || target == fromIndex) return
+        when (nav) {
+            2 -> {
+                if (shuffleHistory.lastOrNull() == target) {
+                    shuffleHistory.removeAt(shuffleHistory.lastIndex)
+                } else {
+                    shuffleHistory.remove(target)
+                }
+                shuffleBag.remove(target)
+                shuffleBag.remove(fromIndex)
+                if (fromIndex in queue.indices) shuffleBag.add(0, fromIndex)
+            }
+            else -> {
+                shuffleBag.remove(target)
+                if (fromIndex in queue.indices && shuffleHistory.lastOrNull() != fromIndex) {
+                    shuffleHistory.add(fromIndex)
+                    while (shuffleHistory.size > 200) shuffleHistory.removeAt(0)
+                }
+            }
+        }
+        shuffleLastConsumed = target
+    }
+
+    private fun captureSnapshot(): PlaybackSnapshot {
+        val livePosition = when {
+            dlnaActive -> dlnaPositionNow()
+            webSource.isNotBlank() -> positionMs
+            else -> runCatching { player?.currentPosition ?: positionMs }.getOrDefault(positionMs)
+        }.coerceAtLeast(0L)
+        val liveDuration = if (dlnaActive || webSource.isNotBlank()) durationMs
+            else runCatching { player?.duration?.takeIf { it > 0 } }.getOrNull() ?: durationMs
+        val livePlaying = when {
+            dlnaActive -> dlnaPlaying
+            webSource.isNotBlank() -> playing
+            else -> playing || runCatching { player?.isPlaying == true }.getOrDefault(false)
+        }
+        return PlaybackSnapshot(
+            queue = queue, index = index,
+            title = currentTitle, artist = currentArtist, cover = currentCover,
+            album = currentAlbum, neteaseId = currentNeteaseId, qqMid = currentQqMid,
+            source = currentSource, extraId = currentExtraId,
+            positionMs = livePosition, durationMs = liveDuration.coerceAtLeast(0L),
+            qualityLabel = qualityLabel, currentPlayUrl = currentPlayUrl,
+            playing = livePlaying, wantPlaying = wantPlaying,
+            attemptWantPlaying = attemptWantPlaying,
+            started = started, startedAttempt = startedAttempt, attemptId = attemptId,
+            attemptItem = attemptItem, attemptPlayKey = attemptPlayKey,
+            lastPlayKey = lastPlayKey, lastPlayAtMs = lastPlayAtMs,
+            webSource = webSource, dlnaActive = dlnaActive,
+            dlnaDeviceName = dlnaDeviceName, dlnaPlaying = dlnaPlaying,
+            dlnaPositionBaseMs = dlnaPositionBaseMs,
+            dlnaClockStartedAtMs = dlnaClockStartedAtMs, dlnaLocalStale = dlnaLocalStale,
+            player = player,
+            shuffleBag = shuffleBag.toList(), shuffleHistory = shuffleHistory.toList(),
+            shuffleLastConsumed = shuffleLastConsumed,
+            preparedNextIndex = preparedNextIndex, preparedNextKey = preparedNextKey,
+            preparedNextUrl = preparedNextUrl, preparedNextLabel = preparedNextLabel,
+            preparedNextAtMs = preparedNextAtMs,
+            pendingSoda = pendingSoda, pendingBiliUrl = pendingBiliUrl,
+            dlnaDevice = Dlna.connected,
+            attemptBuiltin = attemptBuiltin, attemptOfficialUrl = attemptOfficialUrl,
+            attemptPreviewChecked = attemptPreviewChecked,
+            attemptTried = attemptTried.toSet(), attemptResumeMs = attemptResumeMs
+        )
+    }
+
+    private fun pauseOldSource(snapshot: PlaybackSnapshot) {
+        fadeJob?.cancel()
+        if (snapshot.dlnaActive) {
+            dlnaPositionBaseMs = snapshot.positionMs
+            dlnaClockStartedAtMs = System.currentTimeMillis()
+            dlnaPlaying = false
+            scope?.launch {
+                dlnaMutex.withLock {
+                    withContext(Dispatchers.IO) { runCatching { Dlna.control("Pause") } }
+                }
+            }
+            runCatching { player?.pause() }
+        } else if (snapshot.webSource.isNotBlank()) {
+            WebPlayer.pause()
+            runCatching { player?.pause() }
+        } else {
+            runCatching { player?.pause() }
+        }
+    }
+
+    private fun setAttemptQuality(label: String) {
+        attemptQualityLabel = label
+        if (pendingTx?.committed == true) qualityLabel = label
+    }
+
+    private fun commitAttempt(item: QueueItem, i: Int, pendingQueue: List<QueueItem>?,
+                              resumePositionMs: Long) {
+        val tx = pendingTx
+        if (pendingQueue != null) {
+            queue = pendingQueue
+            queueVersion++
+        }
+        index = i
+        if (pendingQueue != null) rebuildShuffleBag(clearHistory = true)
+        currentTitle = item.title
+        currentArtist = item.artist
+        currentCover = item.coverUrl
+        currentAlbum = item.album
+        currentNeteaseId = item.neteaseId
+        currentQqMid = item.qqMid
+        currentSource = item.source
+        currentExtraId = item.extraId
+        positionMs = resumePositionMs.coerceAtLeast(0L)
+        durationMs = item.durationMs.coerceAtLeast(0L)
+        qualityLabel = attemptQualityLabel
+        currentPlayUrl = ""
+        lastPublishedKey = ""
+        tx?.committed = true
+        updateMediaService(buffering = true)
+    }
+
+    private fun finalizeTx(attempt: Int, reason: String) {
+        val tx = pendingTx ?: return
+        if (tx.attempt != attempt || tx.finalized) return
+        tx.finalized = true
+        pendingTx = null
+        loading = false
+        val retained = tx.snapshot.player
+        if (retained != null && retained !== player) {
+            runCatching { retained.stop() }
+            runCatching { retained.clearMediaItems() }
+            runCatching { retained.release() }
+        }
+        AppLog.event(AppLog.PLAY, "play_attempt_committed", "title" to currentTitle,
+            "attempt" to attempt, "reason" to reason,
+            "dlnaActive" to dlnaActive, "webSource" to webSource)
+        attemptItem?.let { onTrackStarted?.invoke(it) }
+    }
+
+    private fun hardStopBypass() {
+        if (webSource.isNotBlank() || WebPlayer.activeSource.isNotBlank()) {
+            WebPlayer.stop()
+        }
+        webSource = ""
+        if (dlnaActive) {
+            dlnaActive = false
+            dlnaDeviceName = ""
+            dlnaPlaying = false
+            dlnaLocalStale = false
+            scope?.launch {
+                dlnaMutex.withLock {
+                    withContext(Dispatchers.IO) { runCatching { Dlna.control("Stop") } }
+                }
+            }
+        }
+    }
+
+    private fun failAttempt(attempt: Int, key: String, message: String, reason: String) {
+        if (attempt != attemptId || failureReported) return
+        val tx = pendingTx?.takeIf { it.attempt == attempt }
+        AppLog.event(AppLog.PLAY, "play_attempt_failed", "title" to (attemptItem?.title ?: currentTitle),
+            "attempt" to attempt, "reason" to reason,
+            "committed" to (tx?.committed ?: false),
+            "dlnaActive" to dlnaActive, "webSource" to webSource,
+            "snapshotTitle" to (tx?.snapshot?.title ?: ""),
+            "snapshotDlnaActive" to (tx?.snapshot?.dlnaActive ?: false),
+            "snapshotWebSource" to (tx?.snapshot?.webSource ?: ""))
+        reportPlayFailure(attempt, key, message)
+        if (tx == null) {
+            hardStopBypass()
+            runCatching { player?.pause() }
+            wantPlaying = false
+            attemptWantPlaying = false
+            playing = false
+            loading = false
+            updateMediaService()
+            return
+        }
+        restoreSnapshot(tx)
+    }
+
+    private fun restoreSnapshot(tx: PlaybackTx) {
+        val snap = tx.snapshot
+        val wasCommitted = tx.committed
+        pendingTx = null
+        loading = false
+        playJob?.cancel()
+        fallbackJob?.cancel()
+        fallbackInProgress = false
+        prepareJob?.cancel()
+        if (inFlightAttempt == tx.attempt) {
+            inFlightPlayKey = ""
+            inFlightAttempt = -1
+        }
+        val failedPlayer = player
+        if (failedPlayer != null && failedPlayer !== snap.player) {
+            runCatching { failedPlayer.stop() }
+            runCatching { failedPlayer.clearMediaItems() }
+            runCatching { failedPlayer.release() }
+        }
+        player = snap.player
+        val resumePosition = if (snap.durationMs > 3000L &&
+            snap.positionMs >= snap.durationMs - 1500L
+        ) 0L else snap.positionMs
+        if (wasCommitted) {
+            if (webSource.isNotBlank() || WebPlayer.activeSource.isNotBlank()) WebPlayer.stop()
+            webSource = ""
+            if (dlnaActive) {
+                dlnaActive = false
+                dlnaDeviceName = ""
+                dlnaPlaying = false
+                dlnaLocalStale = false
+            }
+        }
+        queue = snap.queue
+        index = snap.index
+        currentTitle = snap.title
+        currentArtist = snap.artist
+        currentCover = snap.cover
+        currentAlbum = snap.album
+        currentNeteaseId = snap.neteaseId
+        currentQqMid = snap.qqMid
+        currentSource = snap.source
+        currentExtraId = snap.extraId
+        positionMs = resumePosition
+        durationMs = snap.durationMs
+        qualityLabel = snap.qualityLabel
+        attemptQualityLabel = snap.qualityLabel
+        currentPlayUrl = snap.currentPlayUrl
+        shuffleBag.clear()
+        shuffleBag.addAll(snap.shuffleBag)
+        if (tx.sameQueue && tx.targetIndex != snap.index) shuffleBag.remove(tx.targetIndex)
+        shuffleHistory.clear()
+        shuffleHistory.addAll(snap.shuffleHistory)
+        shuffleLastConsumed = snap.shuffleLastConsumed
+        preparedNextIndex = snap.preparedNextIndex
+        preparedNextKey = snap.preparedNextKey
+        preparedNextUrl = snap.preparedNextUrl
+        preparedNextLabel = snap.preparedNextLabel
+        preparedNextAtMs = snap.preparedNextAtMs
+        pendingSoda = snap.pendingSoda
+        pendingBiliUrl = snap.pendingBiliUrl
+        attemptBuiltin = snap.attemptBuiltin
+        attemptOfficialUrl = snap.attemptOfficialUrl
+        attemptPreviewChecked = snap.attemptPreviewChecked
+        attemptTried.clear()
+        attemptTried.addAll(snap.attemptTried)
+        attemptResumeMs = snap.attemptResumeMs
+        attemptItem = snap.attemptItem
+        attemptPlayKey = snap.attemptPlayKey
+        lastPlayKey = snap.lastPlayKey
+        lastPlayAtMs = snap.lastPlayAtMs
+        startedAttempt = snap.startedAttempt
+        started = snap.started
+        failureReported = false
+        pendingError = null
+        startPausedOnce = false
+        val hasSnapshotSong = snap.title.isNotBlank() && snap.index in snap.queue.indices
+        if (!hasSnapshotSong) {
+            if (wasCommitted && Dlna.connected != null) {
+                scope?.launch {
+                    dlnaMutex.withLock {
+                        withContext(Dispatchers.IO) { runCatching { Dlna.control("Stop") } }
+                    }
+                }
+            }
+            attemptId++
+            wantPlaying = false
+            attemptWantPlaying = false
+            playing = false
+            started = false
+            webSource = ""
+            dlnaActive = false
+            dlnaDeviceName = ""
+            dlnaPlaying = false
+            dlnaLocalStale = false
+            updateMediaService()
+            AppLog.event(AppLog.PLAY, "play_attempt_rollback_empty",
+                "attempt" to tx.attempt, "dlnaActive" to dlnaActive, "webSource" to webSource)
+            return
+        }
+        attemptId = snap.attemptId
+        wantPlaying = snap.wantPlaying
+        attemptWantPlaying = snap.attemptWantPlaying
+        val shouldResume = snap.playing || (snap.wantPlaying && snap.started)
+        playing = shouldResume
+        val snapItem = snap.queue[snap.index]
+        when {
+            snap.dlnaActive -> {
+                webSource = ""
+                dlnaActive = true
+                dlnaDeviceName = snap.dlnaDeviceName
+                dlnaLocalStale = snap.dlnaLocalStale
+                dlnaPositionBaseMs = resumePosition
+                dlnaClockStartedAtMs = System.currentTimeMillis()
+                dlnaPlaying = shouldResume
+                val device = snap.dlnaDevice ?: Dlna.connected
+                val url = snap.currentPlayUrl
+                scope?.launch {
+                    dlnaMutex.withLock {
+                        withContext(Dispatchers.IO) {
+                            if (wasCommitted) {
+                                runCatching { Dlna.control("Stop") }
+                                if (device != null && url.isNotBlank()) {
+                                    runCatching {
+                                        Dlna.cast(device, url, snap.title, snap.artist,
+                                            snap.album, snap.cover, resumePosition, !shouldResume)
+                                    }
+                                }
+                            } else if (shouldResume) {
+                                runCatching { Dlna.control("Play") }
+                            }
+                        }
+                    }
+                }
+            }
+            snap.webSource.isNotBlank() -> {
+                dlnaActive = false
+                dlnaDeviceName = ""
+                dlnaPlaying = false
+                dlnaLocalStale = false
+                if (wasCommitted && Dlna.connected != null) {
+                    scope?.launch {
+                        dlnaMutex.withLock {
+                            withContext(Dispatchers.IO) { runCatching { Dlna.control("Stop") } }
+                        }
+                    }
+                }
+                webSource = snap.webSource
+                if (shouldResume) {
+                    requestFocus()
+                    if (wasCommitted) {
+                        WebPlayer.play(AppContextHolder.context, snap.webSource,
+                            snapItem.extraId, resumePosition)
+                    } else {
+                        WebPlayer.resume(AppContextHolder.context, snap.webSource,
+                            snapItem.extraId, resumePosition)
+                    }
+                    started = true
+                } else {
+                    WebPlayer.pause()
+                }
+            }
+            else -> {
+                webSource = ""
+                dlnaActive = false
+                dlnaDeviceName = ""
+                dlnaPlaying = false
+                dlnaLocalStale = false
+                if (wasCommitted && Dlna.connected != null) {
+                    scope?.launch {
+                        dlnaMutex.withLock {
+                            withContext(Dispatchers.IO) { runCatching { Dlna.control("Stop") } }
+                        }
+                    }
+                }
+                runCatching {
+                    val retained = snap.player
+                    if (retained != null) {
+                        applyEffect()
+                        retained.volume = if (ducked) 0.2f else 1f
+                        retained.seekTo(resumePosition)
+                        if (shouldResume) {
+                            requestFocus()
+                            retained.play()
+                            started = true
+                        } else {
+                            retained.pause()
+                        }
+                    }
+                }
+            }
+        }
+        lastPublishedKey = ""
+        updateMediaService()
+        AppLog.event(AppLog.PLAY, "play_attempt_rollback", "title" to snap.title,
+            "attempt" to tx.attempt, "restoredAttempt" to attemptId,
+            "positionMs" to resumePosition, "resumed" to shouldResume,
+            "dlnaActive" to dlnaActive, "webSource" to webSource)
+        if (index in queue.indices && !repeatOne) schedulePrepareNext(index)
+    }
+
 
     private fun beginAttempt(item: QueueItem? = null, resumePositionMs: Long = 0L,
                              wantPlayingAttempt: Boolean = wantPlaying): Int {
@@ -2671,8 +3254,7 @@ class PlayerEngine {
         pendingError = null
         failureReported = false
         started = false
-        qualityLabel = ""
-        currentPlayUrl = ""
+        attemptQualityLabel = ""
         return attempt
     }
 
@@ -2683,12 +3265,15 @@ class PlayerEngine {
             if (attempt == attemptId && !started && !failureReported) {
                 val actuallyPlaying = runCatching {
                     val p = player
-                    startedAttempt == attempt && p != null && (p.isPlaying || (wantPlaying && p.playWhenReady &&
+                    pendingTx?.committed != false && p != null &&
+                        p !== pendingTx?.snapshot?.player &&
+                        (p.isPlaying || (wantPlaying && p.playWhenReady &&
                         p.playbackState == Player.STATE_READY))
                 }.getOrDefault(false)
                 val readyButPaused = runCatching {
                     val p = player
-                    p != null && attemptWantPlaying && wantPlaying &&
+                    p != null && p !== pendingTx?.snapshot?.player &&
+                        attemptWantPlaying && wantPlaying &&
                         p.playbackState == Player.STATE_READY && !p.isPlaying
                 }.getOrDefault(false)
                 if (actuallyPlaying) {
@@ -2708,6 +3293,7 @@ class PlayerEngine {
                 } else {
                     AppLog.event(AppLog.PLAY, "playback_timeout", "title" to currentTitle,
                         "qualityLabel" to qualityLabel, "timeoutMs" to 5000,
+                        "dlnaActive" to dlnaActive, "webSource" to webSource,
                         "totalElapsedMs" to (System.currentTimeMillis() - attemptRequestedAt))
                     handlePlaybackFailure(attempt)
                 }
@@ -2772,17 +3358,28 @@ class PlayerEngine {
         onError?.invoke(message)
     }
 
+    private fun isPreviewSuspect(duration: Long): Boolean =
+        !attemptPreviewChecked && attemptOfficialUrl != null && attemptBuiltin == null &&
+            duration in 5000..32000 && (attemptItem?.durationMs ?: 0L) > 45000L &&
+            duration < (attemptItem?.durationMs ?: Long.MAX_VALUE) * 3 / 5 &&
+            "builtin" !in attemptTried && attemptItem?.localUri == null
+
     private fun handlePlaybackFailure(attempt: Int) {
         if (attempt != attemptId || started || failureReported || fallbackInProgress) return
         val livePlayer = player
-        if (startedAttempt == attempt && livePlayer != null && (livePlayer.isPlaying ||
+        val previewPending = attemptPreviewChecked && attemptOfficialUrl != null &&
+            attemptBuiltin == null && "builtin" !in attemptTried &&
+            attemptItem?.localUri == null
+        if (!previewPending && livePlayer != null && livePlayer !== pendingTx?.snapshot?.player &&
+            (livePlayer.isPlaying ||
                 (wantPlaying && livePlayer.playWhenReady && livePlayer.playbackState == Player.STATE_READY))
         ) {
             started = true
             playing = true
             return
         }
-        if (livePlayer != null && attemptWantPlaying && wantPlaying &&
+        if (!previewPending && livePlayer != null && livePlayer !== pendingTx?.snapshot?.player &&
+            attemptWantPlaying && wantPlaying &&
             livePlayer.playbackState == Player.STATE_READY && !livePlayer.isPlaying) {
             AppLog.event(AppLog.PLAY, "playback_resume_nudge", "title" to currentTitle,
                 "attempt" to attempt, "reason" to "failure_ready_paused",
@@ -2798,16 +3395,15 @@ class PlayerEngine {
         val item = attemptItem
         if (item == null || item.localUri != null) {
             logPauseSource("failure_local_or_no_item")
-            wantPlaying = false
-            attemptWantPlaying = false
-            playing = false
-            reportPlayFailure(attempt, attemptPlayKey,
-                pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
+            failAttempt(attempt, attemptPlayKey,
+                pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试",
+                "local_or_no_item")
             return
         }
         if (fallbackJob?.isActive == true) return
         fallbackInProgress = true
         fallbackJob = scope?.launch {
+          try {
             val (platform, songId) = platformAndId(item)
             var next: BuiltinPlayResult? = null
             val current = attemptBuiltin
@@ -2836,7 +3432,7 @@ class PlayerEngine {
             if (attempt != attemptId) return@launch
             if (next != null) {
                 attemptBuiltin = next
-                qualityLabel = next.qualityLabel
+                setAttemptQuality(next.qualityLabel)
                 fallbackInProgress = false
                 started = false
                 withContext(Dispatchers.Main) {
@@ -2861,61 +3457,120 @@ class PlayerEngine {
                 }
             } else {
                 logPauseSource("failure_fallback_exhausted")
-                runCatching { player?.pause() }
-                wantPlaying = false
-            attemptWantPlaying = false
-                playing = false
-                reportPlayFailure(attempt, attemptPlayKey,
-                    failureMessage ?: pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
+                failAttempt(attempt, attemptPlayKey,
+                    failureMessage ?: pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试",
+                    "fallback_exhausted")
             }
+          } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            if (attempt == attemptId) {
+                fallbackInProgress = false
+                AppLog.error(AppLog.PLAY, "playback_fallback_exception", e,
+                    "title" to item.title, "attempt" to attempt,
+                    "dlnaActive" to dlnaActive, "webSource" to webSource)
+                failAttempt(attempt, attemptPlayKey,
+                    pendingError ?: "播放失败，5 秒内没有开始播放，请换一首或降低音质试试",
+                    "fallback_exception")
+            }
+          }
         }
     }
 
     private fun recordPendingError(attempt: Int, message: String) {
         if (attempt != attemptId || started) return
         pendingError = message
-        if (attemptStartedAt > 0) handlePlaybackFailure(attempt)
+        handlePlaybackFailure(attempt)
     }
 
     fun playAt(i: Int, resumePositionMs: Long = 0L, forcePlay: Boolean = false) {
-        if (i !in queue.indices) return
-        val item = queue[i]
-        val playKey = listOf(item.source, item.neteaseId?.toString().orEmpty(), item.qqMid,
-            item.extraId, item.localUri?.toString().orEmpty(), item.title, item.artist).joinToString("|")
+        playAtInternal(i, resumePositionMs, forcePlay, null, 0)
+    }
+
+    private fun playAtInternal(i: Int, resumePositionMs: Long, forcePlay: Boolean,
+                               pendingQueue: List<QueueItem>?, shuffleNav: Int) {
+        val effectiveQueue = pendingQueue ?: queue
+        if (i !in effectiveQueue.indices) return
+        val item = effectiveQueue[i]
+        val playKey = queueKeyOf(item)
         val nowMs = System.currentTimeMillis()
         val livePlayer = player
-        val currentReady = i == index && playKey == lastPlayKey && startedAttempt == attemptId &&
+        val currentReady = pendingQueue == null && i == index && playKey == lastPlayKey &&
+            startedAttempt == attemptId &&
             attemptItem?.let { queueKeyOf(it) == playKey } == true && livePlayer != null &&
             (livePlayer.playbackState == Player.STATE_READY || livePlayer.playbackState == Player.STATE_BUFFERING) &&
             (livePlayer.isPlaying || livePlayer.playWhenReady || wantPlaying || started)
         if (resumePositionMs <= 0L && currentReady) {
             wantPlaying = true
+            attemptWantPlaying = true
             runCatching { livePlayer?.play() }
             playing = true
             AppLog.event(AppLog.PLAY, "play_request_deduped", "title" to item.title,
                 "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs), "reason" to "already_ready")
             return
         }
-        if (playKey == inFlightPlayKey && inFlightAttempt == attemptId && !failureReported &&
-            playJob?.isActive == true) {
+        if (pendingQueue == null && playKey == inFlightPlayKey && inFlightAttempt == attemptId &&
+            !failureReported && playJob?.isActive == true) {
             AppLog.event(AppLog.PLAY, "play_request_deduped", "title" to item.title,
                 "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs), "reason" to "in_flight")
             return
         }
         val cooldownMs = failureCooldownMs(playKey)
-        if (cooldownMs > 0L && !started) {
+        if (cooldownMs > 0L && !started && pendingTx == null) {
             AppLog.event(AppLog.PLAY, "play_request_deduped", "title" to item.title,
                 "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs),
                 "reason" to "failure_cooldown", "cooldownMs" to cooldownMs,
                 "failureCount" to (failureCounts[playKey] ?: 0))
             return
         }
-        if (!forcePlay && playKey == lastPlayKey && nowMs - lastPlayAtMs < 3000L &&
-            !(failureReported && !started)
+        if (pendingQueue == null && !forcePlay && playKey == lastPlayKey &&
+            nowMs - lastPlayAtMs < 3000L && !(failureReported && !started)
         ) {
             AppLog.event(AppLog.PLAY, "play_request_deduped", "title" to item.title,
                 "queueIndex" to i, "sinceLastMs" to (nowMs - lastPlayAtMs), "reason" to "recent")
             return
+        }
+        if (pendingQueue != null && pendingTx == null && resumePositionMs <= 0L &&
+            playKey == attemptPlayKey && currentTitle == item.title &&
+            (started || playing) && (dlnaActive || webSource.isNotBlank() ||
+                livePlayer?.playbackState == Player.STATE_READY ||
+                livePlayer?.playbackState == Player.STATE_BUFFERING)
+        ) {
+            queue = pendingQueue
+            index = i
+            queueVersion++
+            currentSource = item.source
+            currentExtraId = item.extraId
+            rebuildShuffleBag(clearHistory = true)
+            invalidatePreparedNext()
+            wantPlaying = true
+            attemptWantPlaying = true
+            if (!dlnaActive && webSource.isBlank()) runCatching { livePlayer?.play() }
+            playing = true
+            schedulePrepareNext(i)
+            updateMediaService()
+            return
+        }
+        val previousTx = pendingTx
+        val snapshot = when {
+            previousTx != null && !previousTx.committed -> previousTx.snapshot
+            previousTx != null -> {
+                finalizeTx(previousTx.attempt, "superseded_committed")
+                captureSnapshot()
+            }
+            else -> captureSnapshot()
+        }
+        if (previousTx != null && !previousTx.committed) {
+            shuffleBag.clear()
+            shuffleBag.addAll(snapshot.shuffleBag)
+            shuffleHistory.clear()
+            shuffleHistory.addAll(snapshot.shuffleHistory)
+            shuffleLastConsumed = snapshot.shuffleLastConsumed
+            preparedNextIndex = snapshot.preparedNextIndex
+            preparedNextKey = snapshot.preparedNextKey
+            preparedNextUrl = snapshot.preparedNextUrl
+            preparedNextLabel = snapshot.preparedNextLabel
+            preparedNextAtMs = snapshot.preparedNextAtMs
         }
         lastPlayKey = playKey
         lastPlayAtMs = nowMs
@@ -2926,7 +3581,8 @@ class PlayerEngine {
                 "artist" to item.artist, "source" to item.source, "playSource" to playSource,
                 "neteaseId" to item.neteaseId, "qqMid" to item.qqMid,
                 "extraId" to item.extraId, "local" to (item.localUri != null),
-                "queueIndex" to i, "queueSize" to queue.size)
+                "queueIndex" to i, "queueSize" to effectiveQueue.size,
+                "dlnaActive" to dlnaActive, "webSource" to webSource)
         }
         runCatching {
             val ctx = AppContextHolder.context
@@ -2941,65 +3597,52 @@ class PlayerEngine {
         playJob?.cancel()
         fallbackJob?.cancel()
         fallbackInProgress = false
-        clearOldPlayer()
+        prepareJob?.cancel()
         val attempt = beginAttempt(item, resumePositionMs, wantPlaying)
         attemptPlayKey = playKey
         inFlightPlayKey = playKey
         inFlightAttempt = attempt
-        if (wantPlaying) {
-            runCatching { player?.pause() }
-            if (webSource.isNotBlank() && item.source !in listOf("apple", "youtube", "spotify")) {
-                WebPlayer.stop()
-                webSource = ""
-            }
-            playing = false
-            started = false
-            index = i
-            currentTitle = item.title
-            currentArtist = item.artist
-            currentCover = item.coverUrl
-            currentAlbum = item.album
-            currentNeteaseId = item.neteaseId
-            currentQqMid = item.qqMid
-            positionMs = resumePositionMs.coerceAtLeast(0)
-            durationMs = item.durationMs.coerceAtLeast(0)
-            lastPublishedKey = ""
-            updateMediaService(buffering = true)
-        }
+        pendingTx = PlaybackTx(snapshot, attempt, i, pendingQueue == null)
+        loading = true
+        playing = false
+        pauseOldSource(snapshot)
+        if (pendingQueue == null) applyShuffleTransition(i, shuffleNav, snapshot.index)
         if (item.source == "apple" || item.source == "youtube" || item.source == "spotify") {
             if (item.extraId.isBlank()) {
-                reportPlayFailure(attempt, playKey, "播放失败，这首歌没有可用的播放来源")
+                failAttempt(attempt, playKey, "播放失败，这首歌没有可用的播放来源", "web_no_extra_id")
                 return
             }
-            stopDlnaForLocalPlayback()
+            setAttemptQuality(platformLabel(item.source))
+            commitAttempt(item, i, pendingQueue, resumePositionMs)
+            if (dlnaActive) stopDlnaForLocalPlayback()
             runCatching { player?.pause() }
-            index = i
-            currentTitle = item.title
-            currentArtist = item.artist
-            currentCover = item.coverUrl
-            currentAlbum = item.album
-            currentNeteaseId = item.neteaseId
-            currentQqMid = item.qqMid
-            qualityLabel = platformLabel(item.source)
             webSource = item.source
-            positionMs = resumePositionMs.coerceAtLeast(0)
-            if (resumePositionMs <= 0) durationMs = 0
             playing = true
             started = false
-            onTrackStarted?.invoke(item)
             requestFocus()
-            WebPlayer.play(AppContextHolder.context, item.source, item.extraId, resumePositionMs)
+            try {
+                WebPlayer.play(AppContextHolder.context, item.source, item.extraId, resumePositionMs)
+            } catch (e: Exception) {
+                AppLog.error(AppLog.PLAY, "web_play_exception", e,
+                    "title" to item.title, "attempt" to attempt,
+                    "dlnaActive" to dlnaActive, "webSource" to webSource)
+                failAttempt(attempt, playKey, "播放失败，拿不到播放地址", "web_exception")
+                return
+            }
             updateMediaService()
+            schedulePrepareNext(i)
             return
         }
         playJob = scope?.launch {
+          try {
             var failureMessage: String? = null
-            val preparedUrl = if (preparedNextIndex == i && preparedNextKey == playKey &&
+            val preparedUrl = if (pendingQueue == null && preparedNextIndex == i &&
+                preparedNextKey == playKey &&
                 System.currentTimeMillis() - preparedNextAtMs < 600_000L) preparedNextUrl else null
             val source: Any? = when {
                 item.localUri != null -> item.localUri
                 !preparedUrl.isNullOrBlank() -> {
-                    if (attempt == attemptId) qualityLabel = preparedNextLabel
+                    if (attempt == attemptId) setAttemptQuality(preparedNextLabel)
                     preparedUrl
                 }
                 item.qqMid.isNotBlank() || item.neteaseId != null || item.extraId.isNotBlank() ->
@@ -3013,26 +3656,12 @@ class PlayerEngine {
             if (inFlightAttempt == attempt) { inFlightPlayKey = ""; inFlightAttempt = -1 }
             if (source == null) {
                 logPauseSource("failure_no_url")
-                runCatching { player?.pause() }
-                started = false
-                wantPlaying = false
-            attemptWantPlaying = false
-                playing = false
-                reportPlayFailure(attempt, playKey, failureMessage ?: "播放失败，拿不到播放地址")
+                failAttempt(attempt, playKey, failureMessage ?: "播放失败，拿不到播放地址", "no_url")
                 return@launch
             }
             withContext(Dispatchers.Main) {
                 if (attempt != attemptId) return@withContext
-                index = i
-                currentTitle = item.title
-                currentArtist = item.artist
-                currentCover = item.coverUrl
-                currentAlbum = item.album
-                currentNeteaseId = item.neteaseId
-                currentQqMid = item.qqMid
-                onTrackStarted?.invoke(item)
-                positionMs = resumePositionMs.coerceAtLeast(0)
-                if (resumePositionMs <= 0) durationMs = 0
+                commitAttempt(item, i, pendingQueue, resumePositionMs)
                 val sourceUrl = source.toString()
                 if (dlnaActive && item.localUri == null &&
                     (sourceUrl.startsWith("http://") || sourceUrl.startsWith("https://"))
@@ -3045,6 +3674,20 @@ class PlayerEngine {
                 }
             }
             if (attempt == attemptId) schedulePrepareNext(i)
+          } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            if (attempt == attemptId) {
+                if (inFlightAttempt == attempt) { inFlightPlayKey = ""; inFlightAttempt = -1 }
+                AppLog.error(AppLog.PLAY, "play_attempt_exception", e,
+                    "title" to item.title, "attempt" to attempt,
+                    "dlnaActive" to dlnaActive, "webSource" to webSource)
+                failAttempt(attempt, playKey, "播放失败，拿不到播放地址", "resolve_exception")
+            }
+          }
+        }
+        if (scope == null) {
+            failAttempt(attempt, playKey, "播放失败，拿不到播放地址", "no_scope")
         }
     }
 
@@ -3053,15 +3696,18 @@ class PlayerEngine {
 
     private fun schedulePrepareNext(currentIndex: Int) {
         prepareJob?.cancel()
-        if (queue.size <= 1 || repeatOne) { preparedNextIndex = -1; preparedNextUrl = null; return }
+        if (queue.size <= 1 || repeatOne) { invalidatePreparedNext(); return }
         val target = if (shuffle) {
-            var pick = currentIndex
-            while (pick == currentIndex) pick = queue.indices.random()
-            pick
+            peekShuffleNext() ?: return
         } else (currentIndex + 1) % queue.size
         val item = queue.getOrNull(target) ?: return
+        val targetKey = queueKeyOf(item)
+        val keepPrepared = preparedNextIndex == target && preparedNextKey == targetKey &&
+            !preparedNextUrl.isNullOrBlank() &&
+            System.currentTimeMillis() - preparedNextAtMs < 600_000L
         preparedNextIndex = target
-        preparedNextKey = queueKeyOf(item)
+        preparedNextKey = targetKey
+        if (keepPrepared) return
         preparedNextUrl = null
         preparedNextLabel = ""
         if (item.localUri != null || item.source in listOf("apple", "youtube", "spotify", "musicfree", "soda", "bilibili")) return
@@ -3170,7 +3816,7 @@ class PlayerEngine {
             val result = kotlinx.coroutines.withTimeoutOrNull(8000) { onNeedMusicFreeUrl?.invoke(item) }
             val mfUrl = result?.url
             if (!mfUrl.isNullOrBlank() && probePluginUrl(mfUrl)) {
-                if (attempt == attemptId) qualityLabel = result.qualityLabel.ifBlank { "MusicFree" }
+                if (attempt == attemptId) setAttemptQuality(result.qualityLabel.ifBlank { "MusicFree" })
                 return mfUrl
             }
             onFailure("播放失败：" + (result?.error?.ifBlank { null }
@@ -3197,7 +3843,7 @@ class PlayerEngine {
                 val result = withContext(Dispatchers.IO) { Douyin.playUrl(item.extraId) }
                 if (result.first.isNullOrBlank()) { officialError = result.second; return null }
                 if (attempt == attemptId) {
-                    qualityLabel = result.second
+                    setAttemptQuality(result.second)
                     attemptOfficialUrl = result.first
                 }
                 return result.first
@@ -3206,7 +3852,7 @@ class PlayerEngine {
                 val result = withContext(Dispatchers.IO) { Bilibili.playUrl(item.extraId) }
                 if (result.first.isNullOrBlank()) { officialError = result.second; return null }
                 if (attempt == attemptId) {
-                    qualityLabel = result.second
+                    setAttemptQuality(result.second)
                     pendingBiliUrl = result.first
                 }
                 return result.first
@@ -3223,7 +3869,7 @@ class PlayerEngine {
                         return null
                     }
                     if (attempt == attemptId) {
-                        qualityLabel = result.second
+                        setAttemptQuality(result.second)
                         pendingSoda = stream
                         attemptOfficialUrl = stream.url
                     }
@@ -3241,7 +3887,7 @@ class PlayerEngine {
                 }
                 if (result.first.isNullOrBlank()) { officialError = result.second; return null }
                 if (attempt == attemptId) {
-                    qualityLabel = result.second
+                    setAttemptQuality(result.second)
                     attemptOfficialUrl = result.first
                 }
                 return result.first
@@ -3256,7 +3902,7 @@ class PlayerEngine {
                     return null
                 }
                 if (attempt == attemptId) {
-                    qualityLabel = result.qualityLabel
+                    setAttemptQuality(result.qualityLabel)
                     attemptOfficialUrl = url
                 }
                 return url
@@ -3270,7 +3916,7 @@ class PlayerEngine {
                 return null
             }
             if (attempt == attemptId) {
-                qualityLabel = Netease.qualityLevels.firstOrNull { it.first == resolved.second }?.second.orEmpty()
+                setAttemptQuality(Netease.qualityLevels.firstOrNull { it.first == resolved.second }?.second.orEmpty())
                 attemptOfficialUrl = url
             }
             return url
@@ -3288,7 +3934,7 @@ class PlayerEngine {
                 return null
             }
             if (attempt == attemptId) {
-                qualityLabel = result.qualityLabel
+                setAttemptQuality(result.qualityLabel)
                 attemptBuiltin = result
                 if (result.kind == "backup") attemptTried.add("backup")
             }
@@ -3310,7 +3956,7 @@ class PlayerEngine {
                     "attempt" to attempt)
                 return null
             }
-            if (attempt == attemptId) qualityLabel = result.qualityLabel.ifBlank { "插件" }
+            if (attempt == attemptId) setAttemptQuality(result.qualityLabel.ifBlank { "插件" })
             return pluginUrl
         }
         val url = when (playSource) {
@@ -3319,7 +3965,7 @@ class PlayerEngine {
             else -> official() ?: builtin() ?: plugin()
         }
         if (url == null && !trialUrl.isNullOrBlank() && attempt == attemptId) {
-            qualityLabel = "试听"
+            setAttemptQuality("试听")
             attemptOfficialUrl = trialUrl
             attemptPreviewChecked = true
             return trialUrl
@@ -3339,6 +3985,7 @@ class PlayerEngine {
             "success" to (url != null), "officialError" to officialError,
             "builtinError" to builtinError, "pluginError" to pluginError,
             "attempt" to attempt,
+            "dlnaActive" to dlnaActive, "webSource" to webSource,
             "elapsedMs" to (System.currentTimeMillis() - resolveStartedAt))
         return url
     }
@@ -3355,7 +4002,12 @@ class PlayerEngine {
         }
         runCatching {
             val oldPlayer = player
-            runCatching { oldPlayer?.release() }
+            val retainedPlayer = pendingTx?.snapshot?.player
+            if (oldPlayer != null && oldPlayer !== retainedPlayer) {
+                runCatching { oldPlayer.stop() }
+                runCatching { oldPlayer.clearMediaItems() }
+                runCatching { oldPlayer.release() }
+            }
             val ctx = AppContextHolder.context
             val sodaStream = pendingSoda?.takeIf { it.encrypted && it.url == source.toString() }
             val renderersFactory = object : DefaultRenderersFactory(ctx) {
@@ -3469,9 +4121,11 @@ class PlayerEngine {
                             "playbackState" to mp.playbackState,
                             "wantPlaying" to wantPlaying,
                             "attemptWantPlaying" to attemptWantPlaying,
+                            "dlnaActive" to dlnaActive, "webSource" to webSource,
                             "prepareElapsedMs" to (System.currentTimeMillis() - attemptStartedAt),
                             "totalElapsedMs" to (System.currentTimeMillis() - attemptRequestedAt))
                         updateMediaService()
+                        if (!isPreviewSuspect(durationMs)) finalizeTx(attempt, "player_ready")
                     } else if (state == Player.STATE_ENDED) {
                         AppLog.event(AppLog.PLAY, "playback_ended", "title" to currentTitle,
                             "attempt" to attempt, "isPlaying" to mp.isPlaying,
@@ -3500,6 +4154,7 @@ class PlayerEngine {
                         "title" to currentTitle, "qualityLabel" to qualityLabel,
                         "errorCode" to error.errorCode, "errorCodeName" to error.errorCodeName,
                         "started" to started,
+                        "dlnaActive" to dlnaActive, "webSource" to webSource,
                         "elapsedMs" to (System.currentTimeMillis() - attemptRequestedAt))
                     if (started || mp.isPlaying) {
                         started = true
@@ -3533,6 +4188,7 @@ class PlayerEngine {
         }.onFailure { error ->
             AppLog.error(AppLog.PLAY, "player_start_failed", error,
                 "title" to currentTitle,
+                "dlnaActive" to dlnaActive, "webSource" to webSource,
                 "elapsedMs" to (System.currentTimeMillis() - attemptRequestedAt))
             recordPendingError(attempt, "播放失败，5 秒内没有开始播放，请换一首或降低音质试试")
         }
@@ -3717,10 +4373,14 @@ class PlayerEngine {
             startPausedOnce = false
         }
         if (shuffle && queue.size > 1) {
-            var target = if (preparedNextIndex in queue.indices && preparedNextIndex != index &&
-                preparedNextKey == queueKeyOf(queue[preparedNextIndex])) preparedNextIndex else index
-            while (target == index) target = queue.indices.random()
-            playAt(target, forcePlay = true)
+            val peeked = peekShuffleNext()
+            val target = when {
+                peeked != null && preparedNextIndex == peeked &&
+                    preparedNextKey == queueKeyOf(queue[peeked]) -> peeked
+                peeked != null -> peeked
+                else -> (index + 1) % queue.size
+            }
+            playAtInternal(target, 0L, true, null, 1)
         } else {
             playAt((index + 1) % queue.size, forcePlay = true)
         }
@@ -3728,6 +4388,13 @@ class PlayerEngine {
 
     fun previous() {
         if (queue.isEmpty()) return
+        if (shuffle && queue.size > 1) {
+            val target = shuffleHistory.lastOrNull { it in queue.indices && it != index }
+            if (target != null) {
+                playAtInternal(target, 0L, true, null, 2)
+                return
+            }
+        }
         playAt((index - 1 + queue.size) % queue.size, forcePlay = true)
     }
 
@@ -3766,6 +4433,10 @@ class PlayerEngine {
         bassBoost = null
         WebPlayer.stop()
         webSource = ""
+        val retained = pendingTx?.snapshot?.player
+        if (retained != null && retained !== player) runCatching { retained.release() }
+        pendingTx = null
+        loading = false
         player?.release()
         player = null
     }
@@ -4385,8 +5056,15 @@ fun ZYMusicApp() {
         }
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var toast by remember { mutableStateOf("") }
-    LaunchedEffect(toast) {
+    val toastState = remember { mutableStateOf("") }
+    var toastSeq by remember { mutableLongStateOf(0L) }
+    var toast: String
+        get() = toastState.value
+        set(value) {
+            toastState.value = value
+            if (value.isNotBlank()) toastSeq++
+        }
+    LaunchedEffect(toast, toastSeq) {
         if (toast.contains("登录")) AppLog.event(AppLog.LOGIN, "login_result",
             "success" to toast.contains("成功"), "message" to toast)
         else if (toast.contains("播放失败") || toast.contains("拿不到"))
@@ -5263,48 +5941,93 @@ fun ZYMusicApp() {
             lastTickMs = nowMs
         }
     }
-    LaunchedEffect(engine.currentTitle, engine.currentArtist, engine.currentNeteaseId, engine.currentQqMid, statusLyricsEnabled) {
-        val curItem0 = engine.queue.getOrNull(engine.index)
-        val key = listOf(
-            curItem0?.source.orEmpty(), curItem0?.extraId.orEmpty(),
-            engine.currentNeteaseId?.toString().orEmpty(), engine.currentQqMid,
-            engine.currentTitle, engine.currentArtist
-        ).joinToString("|")
-        if (engine.currentTitle.isBlank()) {
+    LaunchedEffect(engine.currentSource, engine.currentExtraId, engine.currentTitle,
+        engine.currentArtist, engine.currentNeteaseId, engine.currentQqMid, statusLyricsEnabled) {
+        val source = engine.currentSource
+        val extraId = engine.currentExtraId
+        val title = engine.currentTitle
+        val artist = engine.currentArtist
+        val neteaseId = engine.currentNeteaseId
+        val qqMid = engine.currentQqMid
+        val duration = engine.durationMs
+        val key = StatusLyricsStore.keyOf(source, extraId, neteaseId, qqMid, title, artist)
+        if (title.isBlank()) {
             StatusLyricsStore.key = ""
             StatusLyricsStore.lines = emptyList()
+            StatusBarLyricsOverlay.hide(context.applicationContext)
             return@LaunchedEffect
         }
-        if (!statusLyricsEnabled) return@LaunchedEffect
-        if (StatusLyricsStore.key == key) return@LaunchedEffect
+        if (!statusLyricsEnabled) {
+            StatusBarLyricsOverlay.hide(context.applicationContext)
+            return@LaunchedEffect
+        }
+        if (StatusLyricsStore.key == key && StatusLyricsStore.lines.isNotEmpty()) {
+            return@LaunchedEffect
+        }
         StatusLyricsStore.key = key
         StatusLyricsStore.lines = emptyList()
-        val list = withContext(Dispatchers.IO) {
-            val curItem = engine.queue.getOrNull(engine.index)
-            when {
-                curItem?.source == "musicfree" -> Platforms.parseLrc(MusicFreeEngine.lyric(context, curItem.extraId))
-                curItem?.source == "bilibili" -> Bilibili.lyrics(curItem.extraId)
-                curItem?.source == "kugou" || curItem?.source == "kugou_concept" -> Platforms.kugouLyrics(engine.currentTitle, engine.currentArtist, curItem.extraId, engine.durationMs)
-                curItem?.source == "kuwo" -> Platforms.kuwoLyrics(curItem.extraId, engine.currentTitle, engine.currentArtist)
-                curItem?.source == "bodian" -> Bodian.lyrics(curItem.extraId).ifEmpty { BuiltinSource.fetchLyrics(engine.currentTitle, engine.currentArtist) }
-                curItem?.source == "migu" -> Migu.lyrics(curItem.extraId)
-                curItem?.source == "qianqian" -> Qianqian.lyrics(curItem.extraId)
-                curItem?.source == "huawei" -> Huawei.lyrics(curItem.extraId)
-                curItem?.localUri != null || curItem?.source == "local" -> {
-                    val cachedLines = LocalLyrics.cached(context, engine.currentTitle, engine.currentArtist, engine.durationMs)
+        val curItem = engine.queue.getOrNull(engine.index)?.takeIf {
+            it.source == source && it.extraId == extraId && it.title == title
+        }
+        var list: List<Netease.LyricLine> = emptyList()
+        for (retry in 0..2) {
+            if (retry > 0) delay(if (retry == 1) 800L else 1600L)
+            if (StatusLyricsStore.key != key) return@LaunchedEffect
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
                     when {
-                        cachedLines.isNotEmpty() -> cachedLines
-                        curItem?.lyricsText?.isNotBlank() == true -> Platforms.parseLrc(curItem.lyricsText)
-                        else -> LocalLyrics.match(context, engine.currentTitle, engine.currentArtist, engine.durationMs, cookie, qqCookie)
+                        source == "musicfree" -> Platforms.parseLrc(MusicFreeEngine.lyric(context, extraId))
+                        source == "bilibili" -> Bilibili.lyrics(extraId)
+                        source == "kugou" || source == "kugou_concept" ->
+                            Platforms.kugouLyrics(title, artist, extraId, duration)
+                        source == "kuwo" -> Platforms.kuwoLyrics(extraId, title, artist)
+                        source == "bodian" -> Bodian.lyrics(extraId)
+                            .ifEmpty { BuiltinSource.fetchLyrics(title, artist) }
+                        source == "migu" -> Migu.lyrics(extraId)
+                        source == "qianqian" -> Qianqian.lyrics(extraId)
+                        source == "huawei" -> Huawei.lyrics(extraId)
+                        curItem?.localUri != null || source == "local" -> {
+                            val cachedLines = LocalLyrics.cached(context, title, artist, duration)
+                            when {
+                                cachedLines.isNotEmpty() -> cachedLines
+                                curItem?.lyricsText?.isNotBlank() == true ->
+                                    Platforms.parseLrc(curItem.lyricsText)
+                                else -> LocalLyrics.match(context, title, artist, duration, cookie, qqCookie)
+                            }
+                        }
+                        curItem?.lyricsText?.isNotBlank() == true ->
+                            Platforms.parseLrc(curItem.lyricsText)
+                        source == "apple" || source == "youtube" || source == "spotify" ||
+                            source == "douyin" -> BuiltinSource.fetchLyrics(title, artist)
+                        source == "soda" -> Platforms.sodaLyrics(extraId)
+                        qqMid.isNotBlank() -> QqMusic.fetchLyrics(qqMid, qqCookie.ifBlank { null })
+                        neteaseId != null -> Netease.fetchLyrics(neteaseId, cookie.ifBlank { null })
+                        else -> BuiltinSource.fetchLyrics(title, artist)
                     }
                 }
-                curItem?.lyricsText?.isNotBlank() == true -> Platforms.parseLrc(curItem.lyricsText)
-                curItem?.source == "soda" -> Platforms.sodaLyrics(curItem.extraId)
-                engine.currentQqMid.isNotBlank() -> QqMusic.fetchLyrics(engine.currentQqMid, qqCookie.ifBlank { null })
-                else -> engine.currentNeteaseId?.let { Netease.fetchLyrics(it, cookie.ifBlank { null }) } ?: emptyList()
+            }
+            result.onFailure { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                AppLog.error(AppLog.PLAY, "status_lyrics_fetch_failed", error,
+                    "source" to source, "extraId" to extraId, "title" to title,
+                    "retry" to retry)
+            }
+            list = result.getOrDefault(emptyList())
+            if (list.isNotEmpty()) break
+            if (retry < 2) {
+                AppLog.event(AppLog.PLAY, "status_lyrics_empty_retry",
+                    "source" to source, "extraId" to extraId, "title" to title,
+                    "retry" to retry)
             }
         }
+        if (list.isEmpty()) {
+            AppLog.event(AppLog.PLAY, "status_lyrics_empty",
+                "source" to source, "extraId" to extraId, "title" to title)
+        }
         if (StatusLyricsStore.key == key) StatusLyricsStore.lines = list
+    }
+    DisposableEffect(Unit) {
+        onDispose { StatusBarLyricsOverlay.hide(context.applicationContext) }
     }
     LaunchedEffect(statusLyricsEnabled, statusLyricsColor, statusLyricsX, statusLyricsY, statusLyricsWidth, statusLyricsSize, statusLyricsPreview) {
         val appContext = context.applicationContext
@@ -5312,20 +6035,40 @@ fun ZYMusicApp() {
             StatusBarLyricsOverlay.hide(appContext)
             return@LaunchedEffect
         }
+        var lastLoggedShowFailure = ""
         while (true) {
-            val curItem1 = engine.queue.getOrNull(engine.index)
-            val curKey = listOf(
-                curItem1?.source.orEmpty(), curItem1?.extraId.orEmpty(),
-                engine.currentNeteaseId?.toString().orEmpty(), engine.currentQqMid,
+            val curKey = StatusLyricsStore.keyOf(
+                engine.currentSource, engine.currentExtraId,
+                engine.currentNeteaseId, engine.currentQqMid,
                 engine.currentTitle, engine.currentArtist
-            ).joinToString("|")
+            )
             val line = if (engine.playing && StatusLyricsStore.key == curKey) {
                 StatusLyricsStore.lines.lastOrNull { it.timeMs <= engine.positionMs + 80 }?.text.orEmpty()
             } else ""
-            when {
-                line.isNotBlank() -> StatusBarLyricsOverlay.show(
-                    appContext, line, statusLyricsColor, statusLyricsX, statusLyricsY, statusLyricsWidth, statusLyricsSize
-                )
+            if (!AndroidSettings.canDrawOverlays(appContext)) {
+                StatusBarLyricsOverlay.hide(appContext)
+                val logKey = "no_permission|" + curKey
+                if (line.isNotBlank() && lastLoggedShowFailure != logKey) {
+                    lastLoggedShowFailure = logKey
+                    AppLog.event(AppLog.PLAY, "status_lyrics_no_permission",
+                        "source" to engine.currentSource, "title" to engine.currentTitle)
+                }
+            } else when {
+                line.isNotBlank() -> {
+                    val shown = StatusBarLyricsOverlay.show(
+                        appContext, line, statusLyricsColor, statusLyricsX, statusLyricsY,
+                        statusLyricsWidth, statusLyricsSize
+                    )
+                    if (!shown) {
+                        val logKey = "show_failed|" + curKey + "|" + line
+                        if (lastLoggedShowFailure != logKey) {
+                            lastLoggedShowFailure = logKey
+                            AppLog.event(AppLog.PLAY, "status_lyrics_show_failed",
+                                "source" to engine.currentSource, "title" to engine.currentTitle)
+                        }
+                        StatusBarLyricsOverlay.hide(appContext)
+                    }
+                }
                 statusLyricsPreview -> StatusBarLyricsOverlay.show(
                     appContext, "状态栏歌词预览", statusLyricsColor, statusLyricsX, statusLyricsY, statusLyricsWidth, statusLyricsSize
                 )
@@ -5387,7 +6130,7 @@ fun ZYMusicApp() {
             engine.release()
         }
     }
-    LaunchedEffect(toast) {
+    LaunchedEffect(toast, toastSeq) {
         if (toast.isNotBlank()) {
             delay(3000)
             toast = ""
@@ -5925,7 +6668,10 @@ fun ZYMusicApp() {
                             engine = engine,
                             zyPro = zyPro,
                             initialTracks = route.initialTracks,
-                            onBack = { popRoute() }
+                            favoriteTracks = favoriteTracks,
+                            onToggleFavoriteTrack = { track -> toggleFavoriteTrack(track) },
+                            onBack = { popRoute() },
+                            onToast = { toast = it }
                         )
                         is AppRoute.MoreCharts -> MoreChartsScreen(
                             charts = route.charts,
@@ -6573,6 +7319,7 @@ fun ZYMusicApp() {
             enter = slideInVertically(tween(240)) { it } + fadeIn(tween(200)),
             exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.BottomCenter)
+                .zIndex(30f)
                 .padding(bottom = if (floatingBottomBar) 82.dp else if (routeStack.isEmpty() && engine.currentTitle.isNotBlank()) 172.dp else 84.dp)
         ) {
             Surface(color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(18.dp), shadowElevation = 8.dp) {
@@ -6860,15 +7607,22 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left",
     val lines = body.mapIndexed { index, line ->
         val startMs = line.timeMs
         val nextStartMs = body.getOrNull(index + 1)?.timeMs
-        val endMs = if (line.syllables.size >= 2) {
-            val rawEnd = line.syllables.maxOf { it.endMs }
-            val capped = if (nextStartMs != null) minOf(rawEnd, nextStartMs) else rawEnd
-            (if (nextStartMs != null) minOf(capped, nextStartMs) else capped).coerceAtLeast(startMs + 1)
+        val realEndMs = when {
+            line.syllables.size >= 2 -> maxOf(
+                line.syllables.maxOf { it.endMs },
+                if (line.durationMs > 0) startMs + line.durationMs else 0L
+            )
+            line.durationMs > 0 -> startMs + line.durationMs
+            else -> 0L
+        }
+        val endMs = if (realEndMs > startMs) {
+            val capped = if (nextStartMs != null) minOf(realEndMs, nextStartMs) else realEndMs
+            capped.coerceAtLeast(startMs + 1)
         } else {
             val chars = line.text.count { !it.isWhitespace() }.coerceAtLeast(1)
-            val estimated = startMs + (chars * 260).coerceIn(1500, 4500)
+            val estimated = startMs + (chars * 550L).coerceIn(2000L, 15000L)
             val capped = if (nextStartMs != null) minOf(estimated, nextStartMs) else estimated
-            (if (nextStartMs != null) minOf(capped, nextStartMs) else capped).coerceAtLeast(startMs + 1)
+            capped.coerceAtLeast(startMs + 1)
         }
         val tokens = if (mainMode == "original" && line.syllables.size >= 2) {
             hasTokens = true
@@ -8845,63 +9599,69 @@ fun PlaylistsScreen(
                 Spacer(Modifier.height(14.dp))
                 HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
                 Spacer(Modifier.height(6.dp))
-                if (hiddenPlaylists.isEmpty() && hiddenCustom.isEmpty()) {
-                    Text("没有已隐藏的歌单", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
-                }
-                hiddenCustom.forEach { name ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CoverImage(customPlaylistCoverPath(prefs, name), Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("本地歌单", color = Muted, fontSize = 12.sp)
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
+                    if (hiddenPlaylists.isEmpty() && hiddenCustom.isEmpty()) {
+                        item(key = "hidden-empty") {
+                            Text("没有已隐藏的歌单", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
                         }
-                        Text("恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                hiddenKeys = hiddenKeys - "custom:$name"
-                                savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
-                                onToast("已恢复「$name」")
-                            }.padding(8.dp))
                     }
-                }
-                hiddenPlaylists.forEach { playlist ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CoverImage(playlist.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(nameOverrides[playlist.source + ":" + playlist.id] ?: playlist.name,
-                                color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${platformLabel(playlist.source)} · ${playlist.trackCount} 首", color = Muted, fontSize = 12.sp)
+                    items(hiddenCustom, key = { "custom:" + it }) { name ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CoverImage(customPlaylistCoverPath(prefs, name), Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("本地歌单", color = Muted, fontSize = 12.sp)
+                            }
+                            Text("恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable {
+                                    hiddenKeys = hiddenKeys - "custom:$name"
+                                    savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                                    onToast("已恢复「$name」")
+                                }.padding(8.dp))
                         }
-                        Text("恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                hiddenKeys = hiddenKeys - (playlist.source + ":" + playlist.id)
-                                savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
-                                onToast("已恢复「${playlist.name}」")
-                            }.padding(8.dp))
                     }
-                }
-                val unknownHidden = hiddenKeys.filter { key ->
-                    !key.startsWith("custom:") && hiddenPlaylists.none { it.source + ":" + it.id == key }
-                }
-                if (unknownHidden.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            hiddenKeys = hiddenKeys - unknownHidden.toSet()
-                            savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
-                            onToast("已清理 ${unknownHidden.size} 条失效隐藏记录")
-                        }.padding(vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.Delete, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(18.dp))
-                        Text("清理失效隐藏记录（${unknownHidden.size} 条）", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    items(hiddenPlaylists, key = { it.source + ":" + it.id }) { playlist ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CoverImage(playlist.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(nameOverrides[playlist.source + ":" + playlist.id] ?: playlist.name,
+                                    color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${platformLabel(playlist.source)} · ${playlist.trackCount} 首", color = Muted, fontSize = 12.sp)
+                            }
+                            Text("恢复", color = VinylOrange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable {
+                                    hiddenKeys = hiddenKeys - (playlist.source + ":" + playlist.id)
+                                    savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                                    onToast("已恢复「${playlist.name}」")
+                                }.padding(8.dp))
+                        }
+                    }
+                    val unknownHidden = hiddenKeys.filter { key ->
+                        !key.startsWith("custom:") && hiddenPlaylists.none { it.source + ":" + it.id == key }
+                    }
+                    if (unknownHidden.isNotEmpty()) {
+                        item(key = "hidden-unknown") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    hiddenKeys = hiddenKeys - unknownHidden.toSet()
+                                    savePrefStringSet(prefs, "hidden_playlists", hiddenKeys)
+                                    onToast("已清理 ${unknownHidden.size} 条失效隐藏记录")
+                                }.padding(vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Outlined.Delete, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                                Spacer(Modifier.width(18.dp))
+                                Text("清理失效隐藏记录（${unknownHidden.size} 条）", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(18.dp))
@@ -9840,7 +10600,10 @@ fun GuessYouLikeScreen(
     engine: PlayerEngine,
     zyPro: Boolean,
     initialTracks: List<NeteaseTrack>,
-    onBack: () -> Unit
+    favoriteTracks: List<SavedTrack> = emptyList(),
+    onToggleFavoriteTrack: (NeteaseTrack) -> Unit = {},
+    onBack: () -> Unit,
+    onToast: (String) -> Unit = {}
 ) {
     val cap = if (zyPro) 100 else 20
     val context = LocalContext.current
@@ -9849,6 +10612,9 @@ fun GuessYouLikeScreen(
     var tracks by remember { mutableStateOf(initialTracks.take(cap)) }
     var loadedCap by remember { mutableIntStateOf(if (initialTracks.isNotEmpty()) cap else 0) }
     var loading by remember { mutableStateOf(false) }
+    var batchVersion by remember { mutableIntStateOf(0) }
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var saveName by remember { mutableStateOf("猜你喜欢") }
     fun reload(shuffle: Boolean) {
         if (loading) return
         loading = true
@@ -9857,6 +10623,7 @@ fun GuessYouLikeScreen(
                 runCatching { loadGuessYouLike(prefs, cap, shuffle) }.getOrDefault(emptyList())
             }
             loadedCap = cap
+            batchVersion++
             loading = false
         }
     }
@@ -9864,185 +10631,73 @@ fun GuessYouLikeScreen(
         if (cap > loadedCap) reload(false)
         else tracks = tracks.take(cap)
     }
-    val headerCovers = tracks.map { it.coverUrl }.filter { it.isNotBlank() }.distinct().take(4)
-    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
-            item(key = "guess-header") {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(264.dp)
-                        .background(Brush.linearGradient(listOf(Color(0xFF191B24), Color(0xFF3A2438), Color(0xFF102A33))))
-                ) {
-                    if (headerCovers.isNotEmpty()) {
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            repeat(4) { index ->
-                                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                    CoverImage(
-                                        headerCovers[index % headerCovers.size],
-                                        Modifier.fillMaxSize()
-                                    )
-                                }
-                            }
-                        }
+    key(batchVersion) {
+        PlaylistDetailScreen(
+            playlist = NeteasePlaylist(
+                -4L, "猜你喜欢",
+                tracks.firstOrNull()?.coverUrl.orEmpty(),
+                tracks.size, 0L, source = "local"
+            ),
+            engine = engine,
+            tracksLoader = { tracks },
+            coverKind = "guess",
+            subtitlePrefix = if (zyPro) "Pro 最多一次展示100首" else "普通用户最多展示20首",
+            collectable = false,
+            hideCollectButton = true,
+            showRefreshMenuItem = false,
+            showImportMenuItem = false,
+            extraMenuItems = { closeMenu ->
+                ZyDropdownMenuItem(
+                    text = { Text(if (loading) "挑歌中…" else "换一批", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
+                    onClick = {
+                        closeMenu()
+                        reload(true)
                     }
-                    Box(
-                        modifier = Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.18f), Color.Transparent, Color.Black.copy(alpha = 0.78f))
-                            )
-                        )
+                )
+                ZyDropdownMenuItem(
+                    text = { Text("保存为歌单", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
+                    onClick = {
+                        closeMenu()
+                        if (tracks.isEmpty()) onToast("还没有歌曲可保存") else showSaveDialog = true
+                    }
+                )
+            },
+            favoriteTracks = favoriteTracks,
+            onToggleFavoriteTrack = onToggleFavoriteTrack,
+            cookie = "",
+            onBack = onBack,
+            onToast = onToast
+        )
+    }
+    if (showSaveDialog) {
+        ZyAlertDialog(
+            icon = Icons.Outlined.LibraryMusic,
+            title = "保存为歌单", hero = true,
+            confirmText = "保存",
+            dismissText = "取消",
+            onDismissRequest = { showSaveDialog = false },
+            onConfirm = {
+                val trimmed = saveName.trim()
+                if (trimmed.isBlank()) {
+                    onToast("先输入歌单名称")
+                } else {
+                    val added = addTracksToCustomPlaylist(
+                        prefs, trimmed,
+                        tracks.map { it.toQueueItem().toSavedTrack() }
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.size(40.dp).clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.88f)).clickable { onBack() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Filled.KeyboardArrowLeft,
-                                contentDescription = "返回",
-                                tint = Color(0xFF1B2340),
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Box(
-                            modifier = Modifier.size(40.dp).clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.88f))
-                                .clickable(enabled = !loading) { reload(true) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Filled.Refresh,
-                                contentDescription = "换一批",
-                                tint = Color(0xFF1B2340),
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 18.dp)) {
-                        Text("猜你喜欢", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(5.dp))
-                        Text(
-                            "共 " + tracks.size + " 首 · " +
-                                if (zyPro) "Pro 最多一次展示100首" else "普通用户最多展示20首",
-                            color = Color.White.copy(alpha = 0.86f),
-                            fontSize = 13.5.sp
-                        )
-                    }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp)
-                ) {
-                    Button(
-                        onClick = { if (tracks.isNotEmpty()) engine.playQueue(tracks.map { it.toQueueItem() }, 0) },
-                        enabled = tracks.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(containerColor = VinylOrange),
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text("播放全部", fontWeight = FontWeight.Bold)
-                    }
-                    Button(
-                        onClick = { reload(true) },
-                        enabled = !loading,
-                        colors = ButtonDefaults.buttonColors(containerColor = ChipBg, contentColor = Ink),
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (loading) "挑歌中…" else "换一批", fontWeight = FontWeight.Bold)
-                    }
+                    UiState.playlistVersion++
+                    showSaveDialog = false
+                    onToast(if (added > 0) "已保存 $added 首到「$trimmed」" else "这些歌已经在「$trimmed」里了")
                 }
             }
-            when {
-                loading && tracks.isEmpty() -> item(key = "guess-loading") {
-                    Box(modifier = Modifier.padding(horizontal = 18.dp)) { LoadingBox() }
-                }
-                tracks.isEmpty() -> item(key = "guess-empty") {
-                    Box(modifier = Modifier.padding(horizontal = 18.dp)) {
-                        EmptyText("还没有推歌，收藏或多听几首歌后再来看看")
-                    }
-                }
-                else -> item(key = "guess-list") {
-                    Surface(
-                        color = CardBg,
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()
-                            .border(1.dp, OutlineSoft.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
-                    ) {
-                        Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                            tracks.forEachIndexed { index, track ->
-                                val isCurrent = engine.currentTitle == track.name &&
-                                    engine.currentArtist == track.artists
-                                if (index > 0) {
-                                    Box(
-                                        modifier = Modifier.padding(start = 112.dp, end = 16.dp).fillMaxWidth()
-                                            .height(1.dp).background(OutlineSoft.copy(alpha = 0.45f))
-                                    )
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                        .background(if (isCurrent) VinylOrange.copy(alpha = 0.10f) else Color.Transparent)
-                                        .clickable { engine.playQueue(tracks.map { it.toQueueItem() }, index) }
-                                        .padding(horizontal = 14.dp, vertical = 9.dp)
-                                ) {
-                                    Text(
-                                        (index + 1).toString(),
-                                        color = if (isCurrent || index < 3) VinylOrange else Muted,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.width(34.dp)
-                                    )
-                                    CoverImage(
-                                        track.coverUrl,
-                                        Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
-                                        small = true
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            track.name,
-                                            color = if (isCurrent) VinylOrange else Ink,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            track.artists + " · " + platformLabel(track.source),
-                                            color = Muted,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (isCurrent) {
-                                        Icon(
-                                            if (engine.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                            contentDescription = "正在播放",
-                                            tint = VinylOrange,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                    }
-                                    if (track.durationMs > 0) {
-                                        Text(formatMs(track.durationMs), color = Muted, fontSize = 12.sp)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        ) {
+            OutlinedTextField(
+                value = saveName, onValueChange = { saveName = it },
+                placeholder = { Text("歌单名称", style = searchFieldTextStyle(16.sp)) }, singleLine = true,
+                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -10234,7 +10889,11 @@ fun PlaylistDetailScreen(
     customName: String? = null,
     cookie: String,
     onBack: () -> Unit,
-    onToast: (String) -> Unit
+    onToast: (String) -> Unit,
+    hideCollectButton: Boolean = false,
+    showRefreshMenuItem: Boolean = true,
+    showImportMenuItem: Boolean = true,
+    extraMenuItems: @Composable (closeMenu: () -> Unit) -> Unit = {}
 ) {
     val tracks = remember { mutableStateListOf<NeteaseTrack>() }
     var loading by remember { mutableStateOf(true) }
@@ -10558,7 +11217,7 @@ fun PlaylistDetailScreen(
                                     Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = accentIcon, modifier = Modifier.size(21.dp))
                                 }
                             }
-                            Surface(
+                            if (!hideCollectButton) Surface(
                                 color = accentSoft, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp,
                                 modifier = Modifier.size(46.dp).clickable {
                                     if (collectable) onToggleCollect() else onToast("该功能正在开发中")
@@ -10752,7 +11411,7 @@ fun PlaylistDetailScreen(
                         )
                     }
                     ZyDropdownMenu(expanded = showDetailMenu, onDismissRequest = { showDetailMenu = false }) {
-                        ZyDropdownMenuItem(
+                        if (showRefreshMenuItem) ZyDropdownMenuItem(
                             text = { Text("刷新歌单", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
                             leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
                             onClick = {
@@ -10760,6 +11419,7 @@ fun PlaylistDetailScreen(
                                 refreshSeed++
                             }
                         )
+                        extraMenuItems { showDetailMenu = false }
                         if (customName != null) {
                             ZyDropdownMenuItem(
                                 text = { Text("自定义封面", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
@@ -10770,7 +11430,7 @@ fun PlaylistDetailScreen(
                                 }
                             )
                         }
-                        ZyDropdownMenuItem(
+                        if (showImportMenuItem) ZyDropdownMenuItem(
                             text = { Text("导入音乐", color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
                             leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
                             onClick = {
@@ -11104,49 +11764,25 @@ fun PlaylistDetailScreen(
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
                 tonalElevation = 0.dp
             ) {
-                Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("添加到歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Text("创建歌单", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { showCreateDialog = true }.padding(vertical = 6.dp))
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text("已选 ${addToTracks.size} 首", color = Muted, fontSize = 13.sp)
-                    Spacer(Modifier.height(14.dp))
-                    if (names.isEmpty()) {
-                        Text("还没有本地歌单，点右上角创建歌单", color = Muted, fontSize = 14.sp)
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    names.forEach { name ->
-                        val playlistTracks = loadCustomPlaylistTracks(detailPrefs, name)
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                val added = addTracksToCustomPlaylist(
-                                    detailPrefs, name,
-                                    addToTracks.map { it.toQueueItem().toSavedTrack() }
-                                )
-                                onToast(if (added > 0) "已添加 $added 首到「$name」" else "这些歌已经在「$name」里了")
-                                showAddToSheet = false
-                                if (multiSelect) {
-                                    multiSelect = false
-                                    selectedIndices.clear()
-                                }
-                            }.padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CoverImage(
-                                customPlaylistCoverPath(detailPrefs, name).ifBlank { playlistTracks.firstOrNull()?.coverUrl.orEmpty() },
-                                Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
-                            )
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(3.dp))
-                                Text("本地歌单 · ${playlistTracks.size} 首", color = Muted, fontSize = 13.sp)
-                            }
+                PlaylistPickerSheetContent(
+                    title = "添加到歌单",
+                    subtitle = "已选 ${addToTracks.size} 首",
+                    names = names,
+                    prefs = detailPrefs,
+                    onCreate = { showCreateDialog = true },
+                    onPick = { name ->
+                        val added = addTracksToCustomPlaylist(
+                            detailPrefs, name,
+                            addToTracks.map { it.toQueueItem().toSavedTrack() }
+                        )
+                        onToast(if (added > 0) "已添加 $added 首到「$name」" else "这些歌已经在「$name」里了")
+                        showAddToSheet = false
+                        if (multiSelect) {
+                            multiSelect = false
+                            selectedIndices.clear()
                         }
                     }
-                    Spacer(Modifier.height(24.dp))
-                }
+                )
             }
                 if (showCreateDialog) {
                     ZyAlertDialog(
@@ -17625,31 +18261,6 @@ private fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: (
         }
     }
     Spacer(Modifier.height(14.dp))
-    Surface(color = CardBg, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-            listOf(
-                "应用名称" to "ZYMusic",
-                "版本号" to versionName,
-                "构建号" to if (versionCode > 0) versionCode.toString() else "—",
-                "包名" to aboutInfoContext.packageName,
-                "系统" to "Android ${Build.VERSION.RELEASE}",
-                "设备" to listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }.joinToString(" ")
-            ).forEachIndexed { index, (label, value) ->
-                if (index > 0) HorizontalDivider(color = Paper)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 13.dp)
-                ) {
-                    Text(label, color = Muted, fontSize = 13.5.sp, modifier = Modifier.width(84.dp))
-                    Text(
-                        value, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(14.dp))
     Text(
         "一款简洁好看的音乐播放器，聚合多平台账号、本地音乐、逐字歌词与流光播放界面。",
         color = Muted, fontSize = 13.sp, lineHeight = 20.sp,
@@ -20444,48 +21055,24 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
             tonalElevation = 0.dp
         ) {
-            Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("移入歌单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("创建歌单", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { showCreateDialog = true }.padding(vertical = 6.dp))
-                }
-                Spacer(Modifier.height(6.dp))
-                Text("已选 ${selectedSongs.size} 首", color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.height(14.dp))
-                if (names.isEmpty()) {
-                    Text("还没有本地歌单，点右上角创建歌单", color = Muted, fontSize = 14.sp)
-                    Spacer(Modifier.height(10.dp))
-                }
-                names.forEach { name ->
-                    val playlistTracks = loadCustomPlaylistTracks(localPrefs, name)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            val added = addTracksToCustomPlaylist(
-                                localPrefs, name,
-                                selectedSongs.map {
-                                    SavedTrack(it.title, it.artist, localUri = it.uri.toString(), coverUrl = it.coverUrl, album = it.album, source = "local")
-                                }
-                            )
-                            onToast(if (added > 0) "已移入 $added 首到「$name」" else "这些歌已经在「$name」里了")
-                            showMoveSheet = false
-                            exitMulti()
-                        }.padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CoverImage(
-                            customPlaylistCoverPath(localPrefs, name).ifBlank { playlistTracks.firstOrNull()?.coverUrl.orEmpty() },
-                            Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(3.dp))
-                            Text("本地歌单 · ${playlistTracks.size} 首", color = Muted, fontSize = 13.sp)
+            PlaylistPickerSheetContent(
+                title = "移入歌单",
+                subtitle = "已选 ${selectedSongs.size} 首",
+                names = names,
+                prefs = localPrefs,
+                onCreate = { showCreateDialog = true },
+                onPick = { name ->
+                    val added = addTracksToCustomPlaylist(
+                        localPrefs, name,
+                        selectedSongs.map {
+                            SavedTrack(it.title, it.artist, localUri = it.uri.toString(), coverUrl = it.coverUrl, album = it.album, source = "local")
                         }
-                    }
+                    )
+                    onToast(if (added > 0) "已移入 $added 首到「$name」" else "这些歌已经在「$name」里了")
+                    showMoveSheet = false
+                    exitMulti()
                 }
-                Spacer(Modifier.height(24.dp))
-            }
+            )
         }
             if (showCreateDialog) {
                 ZyAlertDialog(
@@ -24472,47 +25059,25 @@ fun NowPlayingScreen(
                         var showCreateDialog by remember { mutableStateOf(false) }
                         var names by remember { mutableStateOf(loadCustomPlaylistNames(playerPrefs)) }
 
-                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("添加到歌单", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                    Text("创建歌单", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { showCreateDialog = true }.padding(vertical = 6.dp))
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                Text(engine.currentTitle, color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(14.dp))
-                                if (names.isEmpty()) {
-                                    Text("还没有本地歌单，点右上角创建歌单", color = Color.White.copy(alpha = 0.62f), fontSize = 14.sp)
-                                    Spacer(Modifier.height(10.dp))
-                                }
-                                names.forEach { name ->
-                                    val playlistTracks = loadCustomPlaylistTracks(playerPrefs, name)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().clickable {
-                                            if (item == null) {
-                                                onToast("当前没有歌曲")
-                                            } else {
-                                                val added = addTracksToCustomPlaylist(playerPrefs, name, listOf(item.toSavedTrack()))
-                                                UiState.playlistVersion++
-                                                onToast(if (added > 0) "已添加到「$name」" else "这首歌已经在「$name」里了")
-                                            }
-                                            showAddToSheet = false; showMoreSheet = false
-                                        }.padding(vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        CoverImage(
-                                            customPlaylistCoverPath(playerPrefs, name).ifBlank { playlistTracks.firstOrNull()?.coverUrl.orEmpty() },
-                                            Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
-                                        )
-                                        Spacer(Modifier.width(14.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Spacer(Modifier.height(3.dp))
-                                            Text("本地歌单 · ${playlistTracks.size} 首", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
-                                        }
+                            PlaylistPickerSheetContent(
+                                title = "添加到歌单",
+                                subtitle = engine.currentTitle,
+                                names = names,
+                                prefs = playerPrefs,
+                                dark = true,
+                                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 10.dp),
+                                onCreate = { showCreateDialog = true },
+                                onPick = { name ->
+                                    if (item == null) {
+                                        onToast("当前没有歌曲")
+                                    } else {
+                                        val added = addTracksToCustomPlaylist(playerPrefs, name, listOf(item.toSavedTrack()))
+                                        UiState.playlistVersion++
+                                        onToast(if (added > 0) "已添加到「$name」" else "这首歌已经在「$name」里了")
                                     }
+                                    showAddToSheet = false; showMoreSheet = false
                                 }
-                                Spacer(Modifier.height(24.dp))
-                            }
+                            )
 
                         if (showCreateDialog) {
                             ZyAlertDialog(
