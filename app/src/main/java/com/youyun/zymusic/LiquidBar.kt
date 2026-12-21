@@ -415,7 +415,7 @@ fun FloatingBottomNav(
     val lensAnim = remember { Animatable(-1f) }
     val scope = rememberCoroutineScope()
     val liquidShader = remember {
-        if (Build.VERSION.SDK_INT >= 33) android.graphics.RuntimeShader(LIQUID_GLASS_AGSL) else null
+        if (Build.VERSION.SDK_INT >= 33) runCatching { android.graphics.RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull() else null
     }
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth().height(56.dp)
@@ -453,15 +453,16 @@ fun FloatingBottomNav(
         val glassModifier = if (Build.VERSION.SDK_INT >= 33 && strength > 0 && liquidShader != null) {
             Modifier.graphicsLayer {
                 val shader = liquidShader
-                shader.setFloatUniform("size", barWidthPx, barHeightPx)
-                shader.setFloatUniform("lens", lensX + blurInsetPx, barHeightPx / 2f + blurInsetPx)
-                shader.setFloatUniform("lensHalf", slotPx * 0.46f * lensScale, barHeightPx * 0.40f * lensScale)
-                shader.setFloatUniform("amount", refractionPx * (0.35f + 0.65f * pressProgress))
-                shader.setFloatUniform("chroma", chromaPx * pressProgress)
-                shader.setFloatUniform("highlight", when (strength) { 1 -> 0.10f; 2 -> 0.16f; else -> 0.24f })
-                renderEffect = android.graphics.RenderEffect
-                    .createRuntimeShaderEffect(shader, "content")
-                    .asComposeRenderEffect()
+                runCatching {
+                    shader.setFloatUniform("lens", lensX + blurInsetPx, barHeightPx / 2f + blurInsetPx)
+                    shader.setFloatUniform("lensHalf", slotPx * 0.46f * lensScale, barHeightPx * 0.40f * lensScale)
+                    shader.setFloatUniform("amount", refractionPx * (0.35f + 0.65f * pressProgress))
+                    shader.setFloatUniform("chroma", chromaPx * pressProgress)
+                    shader.setFloatUniform("highlight", when (strength) { 1 -> 0.10f; 2 -> 0.16f; else -> 0.24f })
+                    renderEffect = android.graphics.RenderEffect
+                        .createRuntimeShaderEffect(shader, "content")
+                        .asComposeRenderEffect()
+                }
             }
         } else Modifier
         if (Build.VERSION.SDK_INT >= 31) {
@@ -692,7 +693,6 @@ fun FloatingBottomNav(
 
 internal const val LIQUID_GLASS_AGSL = """
 uniform shader content;
-uniform float2 size;
 uniform float2 lens;
 uniform float2 lensHalf;
 uniform float amount;
@@ -711,14 +711,14 @@ half4 main(float2 coord) {
     }
     float2 dir = d / max(length(d), 1.0);
     float2 sampleCoord = coord - dir * bend;
-    float edge = smoothstep(height, 0.0, depth);
+    float edge = 1.0 - smoothstep(0.0, height, depth);
     half4 col;
     col.r = content.eval(sampleCoord + dir * chroma * edge).r;
     col.g = content.eval(sampleCoord).g;
     col.b = content.eval(sampleCoord - dir * chroma * edge).b;
     col.a = content.eval(sampleCoord).a;
-    float ring = smoothstep(3.0, 0.0, abs(sdf)) * highlight;
-    float topLight = smoothstep(0.0, -lensHalf.y, d.y) * edge * highlight * 0.6;
+    float ring = (1.0 - smoothstep(0.0, 3.0, abs(sdf))) * highlight;
+    float topLight = (1.0 - smoothstep(-lensHalf.y, 0.0, d.y)) * edge * highlight * 0.6;
     col.rgb += ring + topLight;
     return col;
 }
