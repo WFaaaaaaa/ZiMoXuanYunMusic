@@ -13987,16 +13987,9 @@ private fun formatAnnouncementTime(raw: String): String =
 private fun UnreadBadge(count: Int) {
     if (count <= 0) return
     Box(
-        modifier = Modifier.clip(CircleShape)
+        modifier = Modifier.size(9.dp).clip(CircleShape)
             .background(Color(0xFFE5484D))
-            .padding(horizontal = 7.dp, vertical = 2.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            if (count > 99) "99+" else count.toString(),
-            color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1
-        )
-    }
+    )
 }
 
 @Composable
