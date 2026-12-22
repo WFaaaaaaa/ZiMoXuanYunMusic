@@ -2335,15 +2335,22 @@ class PlayerEngine {
     private var focusRequest: AudioFocusRequest? = null
     private var focusRequestDuck: Boolean? = null
     private var pausedByInterrupt = false
+    private var lastExternalPauseAtMs = 0L
+    private var lastExternalPauseAttempt = -1
     private var ducked = false
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS -> {
                 focusHeld = false
-                if (player?.isPlaying == true || player?.playWhenReady == true || (webSource.isNotBlank() && playing)) {
-                    if (resumeAfterInterrupt && change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                val recentExternalPause = lastExternalPauseAttempt == attemptId &&
+                    System.currentTimeMillis() - lastExternalPauseAtMs in 0..3000L
+                if (player?.isPlaying == true || player?.playWhenReady == true || (webSource.isNotBlank() && playing) ||
+                    (recentExternalPause && resumeAfterInterrupt)) {
+                    if (resumeAfterInterrupt) {
                         pausedByInterrupt = true
                         focusPausedAttempt = attemptId
+                        wantPlaying = true
+                        attemptWantPlaying = true
                     }
                     logPauseSource("audio_focus_loss")
                     AppLog.event(AppLog.PLAY, "audio_focus_loss", "change" to change,
@@ -2563,8 +2570,19 @@ class PlayerEngine {
             scope.launch(Dispatchers.Main) {
                 when (action) {
                     PlaybackService.ACTION_PLAY -> if (!playing) toggle("action_play")
-                    PlaybackService.ACTION_PAUSE -> { logPauseSource("action_pause"); if (playing) toggle("action_pause") }
-                    PlaybackService.ACTION_SESSION_PAUSE -> { logPauseSource("media_session_on_pause"); if (playing) toggle("media_session_on_pause") }
+                    PlaybackService.ACTION_PAUSE, PlaybackService.ACTION_SESSION_PAUSE -> {
+                        val pauseSource = if (action == PlaybackService.ACTION_PAUSE) "action_pause" else "media_session_on_pause"
+                        logPauseSource(pauseSource)
+                        if (pausedByInterrupt) {
+                            if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
+                            playing = false
+                            updateMediaService()
+                        } else if (playing || wantPlaying) {
+                            lastExternalPauseAtMs = System.currentTimeMillis()
+                            lastExternalPauseAttempt = attemptId
+                            if (playing) toggle(pauseSource)
+                        }
+                    }
                     PlaybackService.ACTION_SESSION_STOP -> { logPauseSource("media_session_on_stop"); if (playing) toggle("media_session_on_stop") }
                     PlaybackService.ACTION_TOGGLE -> toggle("action_toggle")
                     PlaybackService.ACTION_NOTIFICATION_TOGGLE -> toggle("notification_toggle")
