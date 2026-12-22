@@ -1,5 +1,6 @@
 package com.youyun.zymusic
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -17,7 +18,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -53,6 +58,10 @@ internal fun PlatformIcon(
     size: Dp = 18.dp,
     modifier: Modifier = Modifier
 ) {
+    if (source == "all") {
+        AllPlatformIcon(size, modifier)
+        return
+    }
     val res = platformIconRes(source)
     if (res != null) {
         Image(
@@ -102,8 +111,6 @@ internal fun PlatformLabelChip(source: String, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp)
         ) {
-            PlatformIcon(source, size = 13.dp)
-            Spacer(Modifier.width(4.dp))
             Text(
                 platformLabel(source),
                 color = Color(0xFF1B2340),
@@ -112,5 +119,30 @@ internal fun PlatformLabelChip(source: String, modifier: Modifier = Modifier) {
                 maxLines = 1
             )
         }
+    }
+}
+
+
+@Composable
+internal fun AllPlatformIcon(size: Dp = 18.dp, modifier: Modifier = Modifier) {
+    val tint = Muted
+    Canvas(modifier = modifier.size(size)) {
+        val unit = this.size.minDimension / 24f
+        val center = Offset(this.size.width / 2f, this.size.height / 2f)
+        drawArc(
+            color = tint,
+            startAngle = -78f,
+            sweepAngle = 336f,
+            useCenter = false,
+            topLeft = Offset(center.x - 9f * unit, center.y - 9f * unit),
+            size = Size(18f * unit, 18f * unit),
+            style = Stroke(width = 2f * unit, cap = StrokeCap.Butt)
+        )
+        drawCircle(color = tint, radius = 3f * unit, center = center)
+        drawRect(
+            color = tint,
+            topLeft = Offset(center.x + 1f * unit, center.y - 9.6f * unit),
+            size = Size(2f * unit, 9.6f * unit)
+        )
     }
 }

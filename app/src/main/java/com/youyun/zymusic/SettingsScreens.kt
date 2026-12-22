@@ -2844,6 +2844,7 @@ internal fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: 
                             Triple("otter-music", "未声明", "https://github.com/DJChanahCJD/otter-music"),
                             Triple("yieyu-music-app", "未声明", "https://github.com/Yieyuqwqs/yieyu-music-app"),
                             Triple("CurrentMusicX", "GPL-3.0", "https://github.com/bileizhen/CurrentMusicX"),
+                            Triple("QsMusic", "MIT", "https://github.com/Qiersee/QsMusic"),
                             Triple("暮光音乐", "", "")
                         ).forEach { (name, license, url) ->
                             Row(

@@ -193,10 +193,7 @@ private fun ChartCoverCard(
                             listOf(Color.Transparent, Color.Black.copy(alpha = 0.42f))
                         )
                     )
-            )
-            PlatformIconBadge(
-                playlist.source,
-                Modifier.align(Alignment.TopStart).padding(7.dp),
+            ).padding(7.dp),
                 iconSize = 15.dp
             )
             Surface(

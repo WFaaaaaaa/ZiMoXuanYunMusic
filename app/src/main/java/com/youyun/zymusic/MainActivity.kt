@@ -5712,11 +5712,6 @@ fun PlaylistGridCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
     Column(modifier = Modifier.pressScaleClickable { onClick() }) {
         Box {
             CoverImage(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp)), small = true)
-            PlatformIconBadge(
-                playlist.source,
-                Modifier.align(Alignment.TopStart).padding(7.dp),
-                iconSize = 15.dp
-            )
             Row(
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -5740,14 +5735,14 @@ internal fun formatCount(count: Long): String = when {
 }
 
 @Composable
-fun TrackRow(track: NeteaseTrack, isCurrent: Boolean, onClick: () -> Unit) {
+fun TrackRow(track: NeteaseTrack, isCurrent: Boolean, showPlatformIcon: Boolean = false, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().pressScaleClickable { onClick() }.padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box {
             CoverImage(track.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
-            PlatformIconBadge(
+            if (showPlatformIcon) PlatformIconBadge(
                 track.source,
                 Modifier.align(Alignment.BottomEnd).padding(2.dp),
                 iconSize = 12.dp
@@ -8423,10 +8418,10 @@ fun LyricKtLyricsView(
                 setTypography(
                     LyricTypography(
                         mainTextSizeSp = mainTextSizeSp * fontScale,
-                        translationTextSizeSp = 17f,
-                        lineSpacingOffsetDp = 0f,
-                        leftContentInsetDp = if (effectiveAlign == "center") 16f else 24f,
-                        rightContentInsetDp = 16f,
+                        translationTextSizeSp = 18f,
+                        lineSpacingOffsetDp = -9f,
+                        leftContentInsetDp = 4f,
+                        rightContentInsetDp = 4f,
                         centerAligned = effectiveAlign == "center"
                     )
                 )
@@ -8449,10 +8444,10 @@ fun LyricKtLyricsView(
             view.setTypography(
                 LyricTypography(
                     mainTextSizeSp = mainTextSizeSp * fontScale,
-                    translationTextSizeSp = 17f,
-                        lineSpacingOffsetDp = 0f,
-                    leftContentInsetDp = if (effectiveAlign == "center") 16f else 24f,
-                    rightContentInsetDp = 16f,
+                    translationTextSizeSp = 18f,
+                        lineSpacingOffsetDp = -9f,
+                    leftContentInsetDp = 4f,
+                    rightContentInsetDp = 4f,
                     centerAligned = effectiveAlign == "center"
                 )
             )
@@ -12822,7 +12817,7 @@ fun SearchScreen(
                                     item { Text("没有找到相关歌曲", color = Muted, modifier = Modifier.padding(vertical = 12.dp)) }
                                 }
                                 itemsIndexed(if (tab == 0) songs.take(5) else songs, key = { index, t -> index.toString() + "|" + t.source + t.id + t.qqMid + t.extraId }) { _, track ->
-                                    TrackRow(track, engine.currentNeteaseId == track.id && engine.playing) {
+                                    TrackRow(track, engine.currentNeteaseId == track.id && engine.playing, showPlatformIcon = true) {
                                         engine.playQueue(
                                             songs.map { it.toQueueItem() },
                                             songs.indexOf(track)
@@ -12865,7 +12860,6 @@ fun SearchScreen(
                                     ) {
                                         Box {
                                             CoverImage(artist.avatarUrl, Modifier.size(52.dp).clip(CircleShape))
-                                            PlatformIconBadge(artist.source, Modifier.align(Alignment.BottomEnd), iconSize = 13.dp)
                                         }
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
@@ -17784,7 +17778,7 @@ fun NowPlayingScreen(
 
     LaunchedEffect(showLyrics, lyricsControlsVisible, lyricsControlsTick) {
         if (showLyrics && lyricsControlsVisible) {
-            delay(3000)
+            delay(5000)
             lyricsControlsVisible = false
         }
     }
@@ -17966,7 +17960,7 @@ fun NowPlayingScreen(
                                 songKey = lyricSongKey,
                                 positionMs = engine.positionMs + 80,
                                 playing = engine.playing,
-                                mainTextSizeSp = 28f,
+                                mainTextSizeSp = 29f,
                                 focusCenterPx = null,
                                 onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                                 lyricAlign = lyricAlign,
@@ -19706,29 +19700,29 @@ fun NowPlayingScreen(
                     val largeCoverSize = minOf(maxWidth, (maxHeight - 312.dp).coerceAtLeast(180.dp))
                     val coverTop = (maxHeight - 334.dp - largeCoverSize).coerceAtLeast(8.dp)
                     val density = androidx.compose.ui.platform.LocalDensity.current
-                    val morphScale = (56f / largeCoverSize.value) * morph + (1f - morph)
+                    val morphScale = (62f / largeCoverSize.value) * morph + (1f - morph)
                     val pauseFactor = 1f - (1f - pauseScale) * (1f - morph)
                     val coverScale = morphScale * pauseFactor
                     val pauseCenterOffset = with(density) {
                         (largeCoverSize.toPx() * morphScale * (1f - pauseFactor) / 2f)
                     }
-                    val coverTranslationX = pauseCenterOffset
+                    val coverTranslationX = pauseCenterOffset + with(density) { (4.dp * morph).toPx() }
                     val coverTranslationY = with(density) {
-                        (coverTop * (1f - morph) + 6.dp * morph).toPx()
+                        (coverTop * (1f - morph) + 54.dp * morph).toPx()
                     } + pauseCenterOffset
 
                     if (morph > 0.01f) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
-                                .padding(start = 68.dp)
-                                .offset(y = 8.dp)
+                                .padding(start = 80.dp)
+                                .offset(y = 14.dp)
                                 .alpha(morph),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     engine.currentTitle.ifBlank { "未在播放" },
-                                    color = playerTitleColor, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                                    color = playerTitleColor, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.combinedClickable(
                                         onClick = {},
@@ -19737,7 +19731,7 @@ fun NowPlayingScreen(
                                 )
                                 Text(
                                     engine.currentArtist,
-                                    color = playerSubColor, fontSize = 13.sp,
+                                    color = playerSubColor, fontSize = 16.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -19752,7 +19746,7 @@ fun NowPlayingScreen(
 
                         if (morph > 0.01f) Box(
                             modifier = Modifier.fillMaxSize()
-                                .padding(top = 82.dp, bottom = lyricsBottomPadding)
+                                .padding(top = 96.dp, bottom = lyricsBottomPadding)
                                 .offset(y = (26 * (1f - morph)).dp)
                                 .alpha(if (showQueue || queueBlend > 0.001f) 0f else morph)
                                 .pointerInput(showLyrics, showQueue) {
@@ -19795,7 +19789,7 @@ fun NowPlayingScreen(
                                         songKey = lyricSongKey,
                                         positionMs = engine.positionMs + 80,
                                         playing = engine.playing,
-                                        mainTextSizeSp = 28f,
+                                        mainTextSizeSp = 29f,
                                         focusCenterPx = null,
                                         onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else if (showLyrics) engine.seekTo(it) },
                                         lyricAlign = lyricAlign,

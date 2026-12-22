@@ -63,17 +63,7 @@ internal fun SearchCapsuleBar(
                     .clickable { menuOpen = true }
                     .padding(horizontal = 8.dp, vertical = 8.dp)
             ) {
-                if (platform == "all") {
-                    Box(
-                        modifier = Modifier.size(18.dp).clip(RoundedCornerShape(9.dp))
-                            .background(VinylOrange),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("全", color = androidx.compose.ui.graphics.Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                } else {
-                    PlatformIcon(platform, size = 18.dp)
-                }
+                PlatformIcon(platform, size = 18.dp)
                 Icon(
                     Icons.Filled.KeyboardArrowDown,
                     contentDescription = "切换搜索平台",
@@ -97,17 +87,7 @@ internal fun SearchCapsuleBar(
                             )
                         },
                         leadingIcon = {
-                            if (option == "all") {
-                                Box(
-                                    modifier = Modifier.size(18.dp).clip(RoundedCornerShape(9.dp))
-                                        .background(VinylOrange),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("全", color = androidx.compose.ui.graphics.Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-                            } else {
-                                PlatformIcon(option, size = 18.dp)
-                            }
+                            PlatformIcon(option, size = 18.dp)
                         },
                         trailingIcon = {
                             if (option == platform) {

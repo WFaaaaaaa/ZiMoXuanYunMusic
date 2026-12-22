@@ -38,6 +38,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -175,6 +178,7 @@ internal fun Modifier.iosOverscroll(): Modifier = composed {
         .graphicsLayer { translationY = translation() }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ZySpringSheet(
     onDismissRequest: () -> Unit,
@@ -183,76 +187,15 @@ internal fun ZySpringSheet(
     dragHandle: (@Composable () -> Unit)? = { ZySheetHandle() },
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val progress = remember { Animatable(0f) }
-    var sheetHeight by remember { mutableIntStateOf(0) }
-    var dragPx by remember { mutableFloatStateOf(0f) }
-    var closing by remember { mutableStateOf(false) }
-    fun close() {
-        if (closing) return
-        closing = true
-        scope.launch {
-            progress.animateTo(0f, spring(dampingRatio = GuaziSpringDamping, stiffness = GuaziSpringStiffness))
-            onDismissRequest()
-        }
-    }
-    LaunchedEffect(Unit) {
-        progress.animateTo(1f, spring(dampingRatio = GuaziSpringDamping, stiffness = GuaziSpringStiffness))
-    }
-    Dialog(
-        onDismissRequest = { close() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = containerColor,
+        shape = shape,
+        dragHandle = dragHandle
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier.fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.42f * progress.value.coerceIn(0f, 1f)))
-                    .clickable { close() }
-            )
-            Surface(
-                color = containerColor,
-                shape = shape,
-                shadowElevation = 0.dp,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .onSizeChanged { sheetHeight = it.height }
-                    .offset {
-                        val hidden = if (sheetHeight > 0) sheetHeight.toFloat() else with(density) { 600.dp.toPx() }
-                        IntOffset(0, ((1f - progress.value) * hidden + dragPx).roundToInt())
-                    }
-            ) {
-                Column(modifier = Modifier.navigationBarsPadding()) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth()
-                            .pointerInput(Unit) {
-                                detectVerticalDragGestures(
-                                    onDragEnd = {
-                                        if (dragPx > with(density) { 110.dp.toPx() }) {
-                                            close()
-                                        } else {
-                                            scope.launch {
-                                                val start = dragPx
-                                                Animatable(start).animateTo(
-                                                    0f,
-                                                    spring(dampingRatio = 1f, stiffness = 200f)
-                                                ) { dragPx = value }
-                                            }
-                                        }
-                                    },
-                                    onDragCancel = { dragPx = 0f }
-                                ) { _, amount ->
-                                    dragPx = (dragPx + amount).coerceAtLeast(0f)
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (dragHandle != null) dragHandle() else Spacer(Modifier.height(10.dp))
-                    }
-                    content()
-                }
-            }
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            content()
         }
     }
 }
@@ -299,42 +242,47 @@ internal fun ZyDropdownMenu(
     offset: DpOffset = DpOffset(0.dp, 4.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    if (!expanded) return
     val density = LocalDensity.current
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { visible = true }
+    var rendered by remember { mutableStateOf(false) }
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            rendered = true
+            progress.animateTo(1f, tween(200, easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)))
+        } else if (rendered) {
+            progress.animateTo(0f, tween(150, easing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)))
+            rendered = false
+        }
+    }
+    if (!rendered) return
     Popup(
         popupPositionProvider = remember(offset, density) { AnchoredMenuPositionProvider(offset, density) },
         onDismissRequest = onDismissRequest,
         properties = PopupProperties(focusable = true)
     ) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = scaleIn(
-                animationSpec = spring(dampingRatio = GuaziSpringDamping, stiffness = GuaziSpringStiffness),
-                initialScale = 0.82f,
-                transformOrigin = TransformOrigin(0.5f, 0f)
-            ) + fadeIn(tween(140)),
-            exit = scaleOut(tween(130), targetScale = 0.9f) + fadeOut(tween(110))
-        ) {
-            val menuShape = RoundedCornerShape(16.dp)
-            Surface(
-                color = if (IsDarkTheme) Color(0xFF1E2A44) else Color.White,
-                shape = menuShape,
-                shadowElevation = 3.dp,
-                modifier = Modifier
-                    .padding(8.dp)
-                    .widthIn(min = 118.dp, max = 220.dp)
-                    .border(1.dp, OutlineSoft.copy(alpha = 0.45f), menuShape)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 4.dp)
-                ) {
-                    content()
+        val menuShape = RoundedCornerShape(16.dp)
+        Surface(
+            color = if (IsDarkTheme) Color(0xFF2C2C2E) else Color.White,
+            shape = menuShape,
+            shadowElevation = 12.dp,
+            modifier = Modifier
+                .padding(8.dp)
+                .widthIn(min = 118.dp, max = 220.dp)
+                .graphicsLayer {
+                    alpha = progress.value
+                    val scale = 0.88f + 0.12f * progress.value
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(0.5f, 0f)
                 }
+        ) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 4.dp)
+            ) {
+                content()
             }
         }
     }
@@ -352,7 +300,7 @@ internal fun ZyDropdownMenuItem(
         onClick = onClick,
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
-        modifier = Modifier.padding(horizontal = 2.dp, vertical = 0.dp).heightIn(min = 34.dp),
+        modifier = Modifier.padding(horizontal = 2.dp, vertical = 0.dp).heightIn(min = 44.dp),
         colors = MenuDefaults.itemColors(
             textColor = if (IsDarkTheme) Ink else Color.Black,
             leadingIconColor = if (IsDarkTheme) Ink else Color.Black,

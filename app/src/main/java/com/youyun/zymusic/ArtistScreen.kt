@@ -240,8 +240,6 @@ internal fun ArtistScreen(
                                 .fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                PlatformIcon(artist.source, size = 18.dp)
-                                Spacer(Modifier.width(7.dp))
                                 Text(
                                     platformLabel(artist.source) + " · 歌手",
                                     color = Color.White.copy(alpha = 0.88f),
@@ -327,10 +325,7 @@ internal fun ArtistScreen(
                                 modifier = Modifier.width(28.dp)
                             )
                             Box {
-                                CoverImage(track.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
-                                PlatformIconBadge(
-                                    track.source,
-                                    Modifier.align(Alignment.BottomEnd).padding(2.dp),
+                                CoverImage(track.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))).padding(2.dp),
                                     iconSize = 12.dp
                                 )
                             }
@@ -369,10 +364,7 @@ internal fun ArtistScreen(
                                 .padding(14.dp)
                         ) {
                             Box {
-                                CoverImage(latest.coverUrl, Modifier.size(76.dp).clip(RoundedCornerShape(14.dp)))
-                                PlatformIconBadge(
-                                    latest.source,
-                                    Modifier.align(Alignment.BottomEnd).padding(3.dp),
+                                CoverImage(latest.coverUrl, Modifier.size(76.dp).clip(RoundedCornerShape(14.dp))).padding(3.dp),
                                     iconSize = 13.dp
                                 )
                             }
@@ -487,10 +479,7 @@ private fun ArtistAlbumRow(
                     CoverImage(
                         album.coverUrl,
                         Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
-                    )
-                    PlatformIconBadge(
-                        album.source,
-                        Modifier.align(Alignment.TopStart).padding(6.dp),
+                    ).padding(6.dp),
                         iconSize = 14.dp
                     )
                 }
