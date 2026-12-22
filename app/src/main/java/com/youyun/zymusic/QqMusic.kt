@@ -784,6 +784,51 @@ object QqMusic {
         }
     }
 
+    fun fetchArtistAlbums(singerMid: String, singerName: String): List<Netease.SearchAlbum> {
+        if (singerMid.isBlank()) return emptyList()
+        val url = "https://c.y.qq.com/v8/fcg-bin/fcg_v8_singer_album.fcg?singermid=" + singerMid +
+            "&order=time&begin=0&num=60&exstatus=1&format=json&g_tk=5381&platform=yqq.json&needNewCode=0"
+        val resp = runCatching { request(url, headers = mapOf("Referer" to "https://y.qq.com/")) }.getOrNull()
+            ?: return emptyList()
+        val data = runCatching { JSONObject(resp.body) }.getOrNull()?.optJSONObject("data") ?: return emptyList()
+        val list = data.optJSONArray("list") ?: return emptyList()
+        return (0 until list.length()).mapNotNull { i ->
+            val item = list.optJSONObject(i) ?: return@mapNotNull null
+            val mid = item.optString("albumMID").ifBlank { item.optString("albumMid") }
+                .ifBlank { item.optString("albummid") }.ifBlank { item.optString("mid") }
+            val name = item.optString("albumName").ifBlank { item.optString("albumname") }
+                .ifBlank { item.optString("name") }
+            if (name.isBlank()) return@mapNotNull null
+            val pubTime = item.optString("pubTime").ifBlank { item.optString("publishTime") }
+                .ifBlank { item.optString("public_time") }
+            val publishMs = runCatching {
+                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA).parse(pubTime)?.time ?: 0L
+            }.getOrDefault(0L)
+            Netease.SearchAlbum(
+                id = item.optLong("albumID", mid.hashCode().toLong()),
+                name = name,
+                artist = singerName,
+                coverUrl = coverFromAlbumMid(mid),
+                source = "qq",
+                extraId = mid,
+                publishTime = publishMs,
+                trackCount = item.optInt("total", item.optInt("songNum", item.optInt("trackCount")))
+            )
+        }.sortedByDescending { it.publishTime }
+    }
+
+    fun fetchArtistDesc(singerMid: String): String {
+        if (singerMid.isBlank()) return ""
+        val url = "https://c.y.qq.com/v8/fcg-bin/fcg_v8_singer_info_cp.fcg?singermid=" + singerMid +
+            "&format=json&g_tk=5381&platform=yqq.json&needNewCode=0"
+        val resp = runCatching { request(url, headers = mapOf("Referer" to "https://y.qq.com/")) }.getOrNull()
+            ?: return ""
+        val data = runCatching { JSONObject(resp.body) }.getOrNull()?.optJSONObject("data") ?: return ""
+        val desc = data.optString("SingerDesc").ifBlank { data.optString("desc") }
+            .ifBlank { data.optString("singerDesc") }.ifBlank { data.optString("introduction") }
+        return desc.replace(Regex("<[^>]+>"), "").trim()
+    }
+
     fun fetchAlbumTracks(albumMid: String, albumName: String, cookie: String?): List<NeteaseTrack> {
         if (albumMid.isNotBlank()) {
             val url = "https://c.y.qq.com/v8/fcg-bin/fcg_v8_album_info_cp.fcg?albummid=$albumMid&format=json&g_tk=5381&platform=yqq.json&needNewCode=0"

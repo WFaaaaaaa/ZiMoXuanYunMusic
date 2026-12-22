@@ -18,7 +18,7 @@ android {
         applicationId 'com.youyun.zymusic'
         minSdk 29
         targetSdk 36
-        versionCode 265
+        versionCode 266
         versionName '1.2.0'
     }
 
@@ -96,8 +96,24 @@ tasks.register('generateAppIcon') {
     }
 }
 
+tasks.register('generatePlatformIcons') {
+    def inputDir = layout.projectDirectory.dir('src/main/assets/platform')
+    def outputDir = layout.buildDirectory.dir('generated/res/appIcon/drawable-nodpi')
+    inputs.dir(inputDir)
+    outputs.dir(outputDir)
+    doLast {
+        def targetDir = outputDir.get().asFile
+        targetDir.mkdirs()
+        inputDir.asFile.listFiles().findAll { it.name.endsWith('.png.b64') }.each { file ->
+            def name = file.name.replace('.png.b64', '')
+            new File(targetDir, "platform_${name}.png").bytes =
+                java.util.Base64.decoder.decode(file.text.replaceAll('\\s', ''))
+        }
+    }
+}
+
 tasks.named('preBuild').configure {
-    dependsOn('generateAppIcon')
+    dependsOn('generateAppIcon', 'generatePlatformIcons')
 }
 
 def embedTvApkEnabled = providers.gradleProperty('embedTvApk').map { it.toBoolean() }.getOrElse(false)

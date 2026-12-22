@@ -824,6 +824,13 @@ internal fun DrawerMenuRow(
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, contentDescription = title, tint = VinylOrange, modifier = Modifier.size(22.dp))
+            if (badge > 0) {
+                Box(
+                    modifier = Modifier.align(Alignment.TopEnd)
+                        .size(9.dp).clip(CircleShape)
+                        .background(Color(0xFFE5484D))
+                )
+            }
         }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -831,8 +838,6 @@ internal fun DrawerMenuRow(
             Spacer(Modifier.height(2.dp))
             Text(subtitle, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        UnreadBadge(badge)
-        if (badge > 0) Spacer(Modifier.width(6.dp))
         Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
     }
 }
@@ -924,8 +929,8 @@ internal fun SideDrawer(
         }
         AnimatedVisibility(
             visible = open,
-            enter = slideInHorizontally(animationSpec = tween(300)) { -it } + fadeIn(tween(220)),
-            exit = slideOutHorizontally(animationSpec = tween(260)) { -it } + fadeOut(tween(180)),
+            enter = slideInHorizontally(animationSpec = spring(dampingRatio = GuaziSpringDamping, stiffness = GuaziSpringStiffness)) { -it } + fadeIn(tween(220)),
+            exit = slideOutHorizontally(animationSpec = spring(dampingRatio = 0.9f, stiffness = 300f)) { -it } + fadeOut(tween(180)),
             modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight()
         ) {
             Column(
@@ -936,7 +941,7 @@ internal fun SideDrawer(
                     .clickable { }
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
+                    .iosOverscroll().verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp, vertical = 18.dp)
             ) {
                 Surface(
@@ -987,7 +992,7 @@ internal fun SideDrawer(
                         DrawerMenuRow(
                             icon = Icons.Filled.Notifications,
                             title = "通知中心",
-                            subtitle = if (unreadCount > 0) unreadCount.toString() + " 条未读" else "公告与定向通知",
+                            subtitle = if (unreadCount > 0) "有未读通知" else "公告与定向通知",
                             badge = unreadCount,
                             onClick = onNotifications
                         )
@@ -1763,7 +1768,7 @@ fun ProScreen(
             giftedToRaw.toString() != "{}" && giftedToRaw.toString() != "[]")
     val giftPendingUrl = proGift?.optString("pending_url").orEmpty()
         .takeIf { it.startsWith("http") }.orEmpty()
-    LazyColumn(modifier = Modifier.fillMaxSize().background(Paper).padding(horizontal = 20.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().iosOverscroll().background(Paper).padding(horizontal = 20.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
         item {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2458,7 +2463,7 @@ fun UserCenterScreen(
             }
         }
     }
-    LazyColumn(modifier = Modifier.fillMaxSize().graphicsLayer { translationX = size.width * slideX; alpha = 1f - slideX * 0.25f }.background(Paper).padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().iosOverscroll().graphicsLayer { translationX = size.width * slideX; alpha = 1f - slideX * 0.25f }.background(Paper).padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
         item {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

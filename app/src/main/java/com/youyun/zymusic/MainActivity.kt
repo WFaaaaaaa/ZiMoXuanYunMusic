@@ -608,52 +608,6 @@ internal fun ZyDialogBodyText(text: String) {
 }
 
 @Composable
-internal fun ZyDropdownMenu(
-    expanded: Boolean,
-    onDismissRequest: () -> Unit,
-    offset: androidx.compose.ui.unit.DpOffset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
-    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
-) {
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismissRequest,
-        offset = offset,
-        shape = RoundedCornerShape(16.dp),
-        containerColor = if (IsDarkTheme) Color(0xFF1E2A44) else Color.White,
-        tonalElevation = 0.dp,
-        shadowElevation = 3.dp,
-        modifier = Modifier.padding(8.dp).widthIn(min = 118.dp, max = 184.dp)
-    ) {
-        Spacer(Modifier.height(2.dp))
-        content()
-        Spacer(Modifier.height(2.dp))
-    }
-}
-
-@Composable
-internal fun ZyDropdownMenuItem(
-    text: @Composable () -> Unit,
-    onClick: () -> Unit,
-    leadingIcon: (@Composable () -> Unit)? = null,
-    trailingIcon: (@Composable () -> Unit)? = null
-) {
-    DropdownMenuItem(
-        text = text,
-        onClick = onClick,
-        leadingIcon = leadingIcon,
-        trailingIcon = trailingIcon,
-        modifier = Modifier.padding(horizontal = 2.dp, vertical = 0.dp).heightIn(min = 34.dp),
-        colors = MenuDefaults.itemColors(
-            textColor = if (IsDarkTheme) Ink else Color.Black,
-            leadingIconColor = if (IsDarkTheme) Ink else Color.Black,
-            trailingIconColor = VinylOrange
-        ),
-        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp)
-    )
-}
-
-
-@Composable
 internal fun PlaylistPickerSheetContent(
     title: String,
     subtitle: String,
@@ -5755,9 +5709,14 @@ fun SectionTitle(title: String, action: String = "", onAction: (() -> Unit)? = n
 
 @Composable
 fun PlaylistGridCard(playlist: NeteasePlaylist, onClick: () -> Unit) {
-    Column(modifier = Modifier.clickable { onClick() }) {
+    Column(modifier = Modifier.pressScaleClickable { onClick() }) {
         Box {
             CoverImage(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp)), small = true)
+            PlatformIconBadge(
+                playlist.source,
+                Modifier.align(Alignment.TopStart).padding(7.dp),
+                iconSize = 15.dp
+            )
             Row(
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -5783,10 +5742,17 @@ internal fun formatCount(count: Long): String = when {
 @Composable
 fun TrackRow(track: NeteaseTrack, isCurrent: Boolean, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().pressScaleClickable { onClick() }.padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CoverImage(track.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
+        Box {
+            CoverImage(track.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
+            PlatformIconBadge(
+                track.source,
+                Modifier.align(Alignment.BottomEnd).padding(2.dp),
+                iconSize = 12.dp
+            )
+        }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(track.name, color = if (isCurrent) VinylOrange else Ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -5821,6 +5787,7 @@ internal sealed class AppRoute(val key: String) {
     object Beta : AppRoute("beta")
     object Pro : AppRoute("pro")
     object Notifications : AppRoute("notifications")
+    data class Artist(val artist: Netease.SearchArtist) : AppRoute("artist-${artist.source}-${artist.id}-${artist.extraId}")
     object Recognize : AppRoute("recognize")
     object Feedback : AppRoute("feedback")
 }
@@ -7518,6 +7485,24 @@ fun ZYMusicApp() {
                             onBack = { popRoute() },
                             onPlaylist = { push(AppRoute.Playlist(it)) }
                         )
+                        is AppRoute.Artist -> ArtistScreen(
+                            artist = route.artist,
+                            engine = engine,
+                            cookie = cookie,
+                            qqCookie = qqCookie,
+                            onBack = { popRoute() },
+                            onAlbum = { album ->
+                                push(
+                                    AppRoute.Playlist(
+                                        playlist = NeteasePlaylist(album.id, album.name, album.coverUrl, album.trackCount, 0, source = album.source, extraId = album.extraId),
+                                        kind = "album",
+                                        subtitle = platformLabel(album.source) + " · 专辑 · " + album.artist,
+                                        collectable = false
+                                    )
+                                )
+                            },
+                            onToast = { showToast(it) }
+                        )
                         is AppRoute.Saved -> SavedTracksScreen(
                             title = route.title,
                             tracks = if (route.title == "我喜欢") favoriteTracks else recentTracks,
@@ -8012,17 +7997,7 @@ fun ZYMusicApp() {
                                     )
                                 )
                             },
-                            onArtist = { artist ->
-                                push(
-                                    AppRoute.Playlist(
-                                        playlist = NeteasePlaylist(artist.id, artist.name, artist.avatarUrl, artist.musicCount, 0, source = artist.source, extraId = artist.extraId),
-                                        kind = "artist",
-                                        subtitle = platformLabel(artist.source) + " · 歌手" + if (artist.albumCount > 0) " · " + artist.albumCount + " 张专辑" else "",
-                                        playLabel = "播放热门",
-                                        collectable = false
-                                    )
-                                )
-                            },
+                            onArtist = { artist -> push(AppRoute.Artist(artist)) },
                             onToast = { showToast(it) }
                         )
                         AppRoute.Recognize -> RecognizeScreen(
@@ -8686,7 +8661,6 @@ fun CapsulePlayer(
         color = Color.Transparent,
         shape = RoundedCornerShape(24.dp),
         shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
             .background(
                 Brush.horizontalGradient(listOf(capsuleTintColor, capsuleTintSoft, capsuleTintSoft)),
@@ -8874,14 +8848,14 @@ internal fun PlaylistCoverTile(
     showName: Boolean = false,
     onClick: () -> Unit
 ) {
-    Column(modifier = Modifier.clickable { onClick() }) {
+    Column(modifier = Modifier.pressScaleClickable { onClick() }) {
         Box {
             CoverImage(
                 playlist.coverUrl,
                 Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)),
                 small = true
             )
-            PlatformBadge(
+            PlatformLabelChip(
                 playlist.source,
                 Modifier.align(Alignment.TopStart).padding(7.dp)
             )
@@ -9556,7 +9530,7 @@ fun HomeScreen(
         }
     }
 
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 104.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().iosOverscroll(), contentPadding = PaddingValues(bottom = 104.dp)) {
         item(key = "home-top") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -9565,6 +9539,14 @@ fun HomeScreen(
                 Box {
                     IconButton(onClick = onOpenDrawer, modifier = Modifier.size(44.dp)) {
                         SoftMenuIcon()
+                    }
+                    if (announcementUnread > 0) {
+                        Box(
+                            modifier = Modifier.align(Alignment.TopEnd)
+                                .padding(top = 7.dp, end = 7.dp)
+                                .size(9.dp).clip(CircleShape)
+                                .background(Color(0xFFE5484D))
+                        )
                     }
                 }
                 Spacer(Modifier.width(4.dp))
@@ -9978,12 +9960,10 @@ fun PlaylistsScreen(
     }
 
     if (opsKind.isNotBlank()) {
-        ModalBottomSheet(
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ZySpringSheet(
             onDismissRequest = { opsKind = "" },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-            tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -10335,12 +10315,10 @@ fun PlaylistsScreen(
     if (showHiddenSheet) {
         val hiddenPlaylists = allPlaylists.filter { (it.source + ":" + it.id) in hiddenKeys }
         val hiddenCustom = customNames.filter { "custom:$it" in hiddenKeys }
-        ModalBottomSheet(
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ZySpringSheet(
             onDismissRequest = { showHiddenSheet = false },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-            tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -10435,7 +10413,7 @@ fun PlaylistsScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        modifier = Modifier.fillMaxSize().iosOverscroll().padding(horizontal = 18.dp),
         contentPadding = PaddingValues(bottom = 96.dp)
     ) {
         item {
@@ -11129,12 +11107,10 @@ fun PlaylistsScreen(
             }
         }
         if (showMultiOps) {
-            ModalBottomSheet(
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ZySpringSheet(
                 onDismissRequest = { showMultiOps = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                tonalElevation = 0.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -11232,7 +11208,7 @@ internal fun PlaylistGrid(playlists: List<NeteasePlaylist>, bottomPadding: andro
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         contentPadding = PaddingValues(bottom = bottomPadding),
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier.fillMaxSize().iosOverscroll()
     ) {
         gridItemsIndexed(playlists, key = { _, p -> p.source + p.id }) { _, playlist ->
             PlaylistGridCard(playlist) { onPlaylist(playlist) }
@@ -11345,7 +11321,7 @@ fun MorePlaylistsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     contentPadding = PaddingValues(bottom = 72.dp),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().iosOverscroll()
                 ) {
                     gridItemsIndexed(
                         filtered,
@@ -11467,74 +11443,6 @@ fun GuessYouLikeScreen(
 }
 
 @Composable
-fun MoreChartsScreen(
-    charts: List<NeteasePlaylist>,
-    onBack: () -> Unit,
-    onPlaylist: (NeteasePlaylist) -> Unit
-) {
-    val groups = remember(charts) {
-        val grouped = charts.groupBy { it.source }
-        val orderedSources = resultSourceOrder.filter { it in grouped } +
-            grouped.keys.filter { it !in resultSourceOrder }
-        orderedSources.map { source -> source to grouped[source].orEmpty() }
-    }
-    Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Spacer(Modifier.height(10.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 18.dp)
-            ) {
-                IconButton(onClick = onBack, modifier = Modifier.offset(x = (-7).dp)) {
-                    Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Ink, modifier = Modifier.size(30.dp))
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("热门榜单", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
-                    Text(
-                        "共 " + charts.size + " 个榜单 · 按平台分组",
-                        color = Muted,
-                        fontSize = 13.sp
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            if (charts.isEmpty()) {
-                Box(modifier = Modifier.padding(horizontal = 18.dp)) { EmptyText("暂时没有榜单") }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 72.dp)
-                ) {
-                    groups.forEach { (source, list) ->
-                        item(key = "chart-group-" + source) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                                    .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp)
-                            ) {
-                                Text(
-                                    platformLabel(source),
-                                    color = Ink,
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(list.size.toString() + " 个榜单", color = Muted, fontSize = 12.5.sp)
-                            }
-                            PlaylistCoverRows(
-                                playlists = list,
-                                showName = true,
-                                onPlaylist = onPlaylist
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun SavedTracksScreen(
     title: String,
     tracks: List<SavedTrack>,
@@ -11578,7 +11486,7 @@ fun SavedTracksScreen(
             if (tracks.isEmpty()) {
                 EmptyText(if (title == "我喜欢") "还没有收藏的歌曲，在播放页点爱心添加" else "还没有播放记录")
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
+                LazyColumn(modifier = Modifier.fillMaxSize().iosOverscroll(), contentPadding = PaddingValues(bottom = 72.dp)) {
                     itemsIndexed(tracks, key = { index, track -> index.toString() + "|" + track.key() }) { index, track ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(modifier = Modifier.weight(1f)) {
@@ -11929,7 +11837,7 @@ fun PlaylistDetailScreen(
         )
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().iosOverscroll(),
             contentPadding = PaddingValues(bottom = 84.dp)
         ) {
             item(key = "header") {
@@ -12310,12 +12218,10 @@ fun PlaylistDetailScreen(
             }
         }
         if (showSortSheet) {
-            ModalBottomSheet(
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ZySpringSheet(
                 onDismissRequest = { showSortSheet = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                tonalElevation = 0.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -12354,12 +12260,10 @@ fun PlaylistDetailScreen(
             }
         }
         if (showOpsSheet && opsTracks.isNotEmpty()) {
-            ModalBottomSheet(
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ZySpringSheet(
                 onDismissRequest = { showOpsSheet = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                tonalElevation = 0.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -12521,12 +12425,10 @@ fun PlaylistDetailScreen(
             var newName by remember { mutableStateOf("") }
         var showCreateDialog by remember { mutableStateOf(false) }
             var names by remember { mutableStateOf(loadCustomPlaylistNames(detailPrefs)) }
-            ModalBottomSheet(
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ZySpringSheet(
                 onDismissRequest = { showAddToSheet = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                tonalElevation = 0.dp
             ) {
                 PlaylistPickerSheetContent(
                     title = "添加到歌单",
@@ -12605,6 +12507,12 @@ fun SearchScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    var searchPlatform by rememberSaveable {
+        mutableStateOf(
+            prefs.getString("search_platform", "netease")
+                ?.takeIf { it in searchPlatformOptions } ?: "netease"
+        )
+    }
     var query by rememberSaveable { mutableStateOf(initialQuery) }
     var tab by rememberSaveable { mutableIntStateOf(initialTab.coerceIn(0, 5)) }
     var loading by remember { mutableStateOf(false) }
@@ -12643,7 +12551,7 @@ fun SearchScreen(
         searchJob = scope.launch {
             runCatching {
                 coroutineScope {
-                    val selectedSources = resultSources(musicSource)
+                    val selectedSources = if (searchPlatform == "all") combinedResultSources else listOf(searchPlatform)
                     val songsDeferred = async(Dispatchers.IO) {
                         val perSource = selectedSources.map { source ->
                             runCatching {
@@ -12752,7 +12660,7 @@ fun SearchScreen(
                     val artistList = artistsDeferred.await()
                     val playlistList = playlistsDeferred.await()
                     val mvList = mvsDeferred.await()
-                    if (resultSources(musicSource) != listOf("netease") && songList.isEmpty()) {
+                    if (searchPlatform != "netease" && songList.isEmpty()) {
                         onToast("所选平台搜索没有返回结果，可能需要登录或接口受限")
                     }
                     songs.clear(); songs.addAll(songList)
@@ -12804,31 +12712,21 @@ fun SearchScreen(
                             modifier = Modifier.size(30.dp)
                         )
                     }
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text("搜索歌曲、歌手、专辑...", color = Muted, style = searchFieldTextStyle(14.sp)) },
-                        textStyle = searchFieldTextStyle(14.sp).copy(color = Ink),
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (query.isNotEmpty()) {
-                                IconButton(onClick = { query = "" }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "清除")
-                                }
-                            }
+                    SearchCapsuleBar(
+                        query = query,
+                        onQueryChange = { query = it },
+                        platform = searchPlatform,
+                        onPlatformChange = { platform ->
+                            searchPlatform = platform
+                            prefs.edit().putString("search_platform", platform).apply()
+                            if (searched && query.isNotBlank()) doSearch(query)
                         },
-                        singleLine = true,
-                        shape = RoundedCornerShape(24.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = { doSearch(query) },
-                            onDone = { doSearch(query) }
-                        ),
-                        modifier = Modifier.weight(1f).heightIn(min = 52.dp)
+                        onSearch = { doSearch(query) },
+                        modifier = Modifier.weight(1f)
                     )
                 }
                 if (!searched) {
-                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
+                    LazyColumn(modifier = Modifier.fillMaxSize().iosOverscroll(), contentPadding = PaddingValues(bottom = 72.dp)) {
                         if (hot.isNotEmpty()) {
                             item {
                                 SectionTitle("热门搜索", "换一换") {
@@ -12917,7 +12815,7 @@ fun SearchScreen(
                             }
                         }
                     } else {
-                        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 72.dp)) {
+                        LazyColumn(modifier = Modifier.fillMaxSize().iosOverscroll(), contentPadding = PaddingValues(bottom = 72.dp)) {
                             if (tab == 0 || tab == 1) {
                                 item { SectionTitle("歌曲", if (tab == 0 && songs.size > 5) "更多" else "") { tab = 1 } }
                                 if (songs.isEmpty()) {
@@ -12941,8 +12839,11 @@ fun SearchScreen(
                                 itemsIndexed(albumRows) { _, row ->
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 14.dp)) {
                                         row.forEach { album ->
-                                            Column(modifier = Modifier.weight(1f).clickable { onAlbum(album) }) {
-                                                CoverImage(album.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
+                                            Column(modifier = Modifier.weight(1f).pressScaleClickable { onAlbum(album) }) {
+                                                Box {
+                                                    CoverImage(album.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
+                                                    PlatformIconBadge(album.source, Modifier.align(Alignment.TopStart).padding(6.dp), iconSize = 14.dp)
+                                                }
                                                 Spacer(Modifier.height(6.dp))
                                                 Text(album.name, fontSize = 13.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(album.artist, fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -12962,7 +12863,10 @@ fun SearchScreen(
                                         modifier = Modifier.fillMaxWidth().clickable { onArtist(artist) }.padding(vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        CoverImage(artist.avatarUrl, Modifier.size(52.dp).clip(CircleShape))
+                                        Box {
+                                            CoverImage(artist.avatarUrl, Modifier.size(52.dp).clip(CircleShape))
+                                            PlatformIconBadge(artist.source, Modifier.align(Alignment.BottomEnd), iconSize = 13.dp)
+                                        }
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(artist.name, color = Ink, fontWeight = FontWeight.SemiBold)
@@ -13021,6 +12925,7 @@ fun SearchScreen(
                                                             tint = Color.White, modifier = Modifier.size(26.dp)
                                                         )
                                                     }
+                                                    PlatformIconBadge(mv.source, Modifier.align(Alignment.TopStart).padding(7.dp), iconSize = 15.dp)
                                                     if (mv.durationMs > 0) {
                                                         Text(
                                                             formatMs(mv.durationMs), color = Color.White, fontSize = 11.sp,
@@ -13106,7 +13011,7 @@ fun MineScreen(
     val mineContext = LocalContext.current
     val statsVersion = PlayStats.version
     val totalListenSeconds = remember(statsVersion) { PlayStats.summary(mineContext.getSharedPreferences("zymusic", Context.MODE_PRIVATE)).totalSeconds }
-    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().iosOverscroll().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -13885,7 +13790,7 @@ fun SettingsScreen(
             },
             label = "settings-page"
         ) { page ->
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
+        LazyColumn(modifier = Modifier.fillMaxSize().iosOverscroll().padding(horizontal = 18.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
             item {
                 Spacer(Modifier.height(10.dp))
                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -16518,12 +16423,10 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     }
     val selectedSongs = songs.filter { it.id in selectedIds }
     if (showLocalOps && selectedSongs.isNotEmpty()) {
-        ModalBottomSheet(
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ZySpringSheet(
             onDismissRequest = { showLocalOps = false; if (!multiSelect) selectedIds.clear() },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-            tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -16677,12 +16580,10 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
         var newName by remember { mutableStateOf("") }
         var showCreateDialog by remember { mutableStateOf(false) }
         var names by remember { mutableStateOf(loadCustomPlaylistNames(localPrefs)) }
-        ModalBottomSheet(
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ZySpringSheet(
             onDismissRequest = { showMoveSheet = false; if (!multiSelect) selectedIds.clear() },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-            tonalElevation = 0.dp
         ) {
             PlaylistPickerSheetContent(
                 title = "移入歌单",
@@ -16740,7 +16641,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
 
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        modifier = Modifier.fillMaxSize().iosOverscroll().padding(horizontal = 18.dp),
         contentPadding = PaddingValues(bottom = 96.dp)
     ) {
         item {
@@ -17494,12 +17395,10 @@ internal fun LyricShareSheet(
     val bitmap = remember(file.absolutePath) {
         runCatching { android.graphics.BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
     }
-    ModalBottomSheet(
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ZySpringSheet(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF1B1B1D),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        tonalElevation = 0.dp,
         dragHandle = null
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp)) {
@@ -20173,15 +20072,13 @@ fun NowPlayingScreen(
                     showCommentSheet -> "comment"
                     else -> "more"
                 }
-                ModalBottomSheet(
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                ZySpringSheet(
                     onDismissRequest = {
                         showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
                         showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false; showCommentSheet = false; showPlaybackSheet = false
                     },
                     containerColor = Color(0xFF1B1B1D),
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    tonalElevation = 0.dp,
                     dragHandle = null
                 ) {
                     BackHandler {
@@ -21440,7 +21337,7 @@ fun NowPlayingScreen(
                                     )
                                     else -> Box(modifier = Modifier.weight(1f)) {
                                     CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
-                                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                    LazyColumn(modifier = Modifier.fillMaxSize().iosOverscroll()) {
                                         items(commentList) { c ->
                                             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                                                 CoverImage(c.avatar, Modifier.size(42.dp).clip(CircleShape))
@@ -21669,12 +21566,10 @@ fun NowPlayingScreen(
             }
 
             if (showSpeedSheet) {
-                ModalBottomSheet(
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                ZySpringSheet(
                     onDismissRequest = { showSpeedSheet = false },
                     containerColor = CardBg,
                     shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                    tonalElevation = 0.dp
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -21903,12 +21798,10 @@ fun NowPlayingScreen(
             }
 
             if (showQueueSheet) {
-                ModalBottomSheet(
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                ZySpringSheet(
                     onDismissRequest = { showQueueSheet = false },
                     containerColor = CardBg,
                     shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                    tonalElevation = 0.dp
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
