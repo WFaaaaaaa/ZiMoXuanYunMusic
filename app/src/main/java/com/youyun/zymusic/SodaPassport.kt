@@ -39,7 +39,7 @@ object SodaPassport {
     private const val BDMS_URL =
         "https://lf-headquarters-speed.yhgfb-cn-static.com/obj/rc-client-security/web/stable/1.0.0.41/bdms.js"
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-        "(KHTML, like Gecko) SodaMusic/3.2.1 Chrome/136.0.7103.59 " +
+        "(KHTML, like Gecko) SodaMusic/3.5.2 Chrome/136.0.7103.59 " +
         "Electron/36.4.0-rs.22.release.main.1 TTElectron/36.4.0-rs.22.release.main.1 Safari/537.36"
     private val cookieOrigins = listOf(
         API_BASE, "https://qishui.com", "https://www.qishui.com",
@@ -92,6 +92,8 @@ object SodaPassport {
         val seedCookies: Map<String, String> = emptyMap()
     ) {
         var confirmMisses: Int = 0
+        var verifyTicket: String = ""
+        var verifyUrl: String = ""
     }
 
     sealed class QrState {
@@ -101,6 +103,7 @@ object SodaPassport {
         data class Success(val cookie: String) : QrState()
         data class Failed(val message: String) : QrState()
         data class Retrying(val message: String) : QrState()
+        data class VerifyRequired(val url: String, val message: String) : QrState()
     }
 
     private fun loadIdentity(context: Context): Identity {
@@ -552,38 +555,6 @@ window.__zySecurityReady = function () {
         manager.flush()
     }
 
-    private fun passportQuery(context: Context, extra: Map<String, String>): String {
-        if (!::identity.isInitialized) identity = loadIdentity(context.applicationContext)
-        val now = System.currentTimeMillis()
-        val params = linkedMapOf(
-            "passport_jssdk_version" to "2.4.13",
-            "passport_jssdk_type" to "normal",
-            "is_from_ttaccountsdk" to "1",
-            "aid" to "386088",
-            "language" to "zh",
-            "account_sdk_source" to "web",
-            "account_sdk_source_info" to "",
-            "p_js_v" to "2.4.13",
-            "p_js_t" to "pro",
-            "p_zt" to "3.3.5",
-            "p_ver" to "1.0.29",
-            "request_host" to "app://resources",
-            "p_bd" to "1.0.0.41",
-            "biz_trace_id" to (now + secureRandom.nextInt(1000)).toString(),
-            "is_new_login" to "1",
-            "is_from_iesaccountsaas" to "1",
-            "device_id" to identity.deviceId,
-            "install_id" to identity.installId,
-            "did" to identity.deviceId,
-            "iid" to identity.installId,
-            "device_platform" to "PC",
-            "version_code" to "3.3.0"
-        )
-        params.putAll(extra)
-        return params.entries.joinToString("&") { "${it.key}=${enc(it.value)}" }
-    }
-
-
     private fun douyinScanUrl(indexUrl: String, token: String): String {
         if (token.isBlank()) return indexUrl
         val base = indexUrl.ifBlank {
@@ -599,79 +570,10 @@ window.__zySecurityReady = function () {
         return fixed + sep + "qr_source_aid=386088&token=" + enc(token) + "&uc_sdk=scan-auth"
     }
 
-    private fun createQrNative(context: Context, trace: String): QrTicket? = runCatching {
-        if (!::identity.isInitialized) identity = loadIdentity(context.applicationContext)
-        val query = passportQuery(
-            context,
-            linkedMapOf(
-                "device_id" to identity.deviceId,
-                "install_id" to identity.installId,
-                "did" to identity.deviceId,
-                "iid" to identity.installId,
-                "next" to API_BASE,
-                "need_logo" to "false",
-                "need_short_url" to "false",
-                "is_frontier" to "false"
-            )
-        )
-        val conn = URL("$API_BASE/passport/web/get_qrcode/?$query")
-            .openConnection() as HttpURLConnection
-        conn.connectTimeout = 12000
-        conn.readTimeout = 12000
-        conn.setRequestProperty("User-Agent", UA)
-        conn.setRequestProperty("Accept", "application/json, text/javascript")
-        val code = conn.responseCode
-        val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        val cookies = linkedMapOf<String, String>()
-        conn.headerFields["Set-Cookie"].orEmpty().forEach { header ->
-            val pair = header.substringBefore(';').trim()
-            val i = pair.indexOf('=')
-            if (i > 0) cookies[pair.substring(0, i).trim()] = pair.substring(i + 1).trim()
-        }
-        conn.disconnect()
-        val root = JSONObject(body)
-        val data = root.optJSONObject("data") ?: root
-        val token = data.optString("token").takeIf { it.isNotBlank() } ?: return@runCatching null
-        val passportUrl = data.optString("qrcode_index_url").ifBlank { data.optString("web_url") }
-        val urlToken = Regex("""[?&]token=([^&]+)""").find(passportUrl)?.groupValues?.get(1)
-            ?.let { java.net.URLDecoder.decode(it, "UTF-8") }?.takeIf { it.isNotBlank() } ?: token
-        val qishuiUrl = "https://bff-pc.qishui.com/light/invoke/scan_login?token=${enc(urlToken)}" +
-            "&os=Windows&computer_name=ZYMusic"
-        QrTicket(
-            token = urlToken,
-            scanUrl = qishuiUrl,
-            frontier = false,
-            trace = trace,
-            douyinScanUrl = douyinScanUrl(passportUrl, urlToken),
-            seedCookies = cookies
-        )
-    }.getOrNull()
-
     suspend fun createQr(context: Context, onStage: (String) -> Unit = {}): QrTicket {
         onStage("正在准备汽水登录…")
         val trace = UUID.randomUUID().toString().take(8)
         onStage("正在生成二维码…")
-        val native = withContext(Dispatchers.IO) { createQrNative(context, trace) }
-        if (native != null) {
-            clearSessionCookies()
-            withContext(Dispatchers.Main.immediate) {
-                val manager = CookieManager.getInstance()
-                manager.setAcceptCookie(true)
-                native.seedCookies.forEach { (name, value) ->
-                    if (!name.startsWith("sessionid")) {
-                        val pair = "$name=$value; Path=/; Domain=.qishui.com"
-                        manager.setCookie(API_BASE, pair)
-                        manager.setCookie("https://bff-pc.qishui.com", pair)
-                    }
-                }
-                manager.setCookie(
-                    API_BASE, "biz_trace_id=$trace; Path=/; Domain=qishui.com; Secure; SameSite=Lax"
-                )
-                manager.flush()
-            }
-            return native
-        }
         ensureReady(context, onStage)
         clearSessionCookies()
         withContext(Dispatchers.Main.immediate) {
@@ -690,7 +592,11 @@ window.__zySecurityReady = function () {
         val root = JSONObject(response.body)
         val data = root.optJSONObject("data") ?: root
         val errorCode = data.optInt("error_code", root.optInt("error_code", 0))
-        if (errorCode == 2046) throw IllegalStateException("汽水登录触发安全验证，请稍后重试")
+        if (errorCode == 2046) {
+            val parsed = parseVerifyInfo(root, data)
+            AppLog.event(AppLog.LOGIN, "soda_qr_create_2046", "keys" to parsed.third, "hasTicket" to parsed.first.isNotBlank(), "hasUrl" to parsed.second.isNotBlank())
+            throw IllegalStateException("汽水登录触发安全验证，请稍后重试")
+        }
         check(errorCode == 0) { "汽水二维码创建失败（$errorCode）" }
         val token = data.optString("token")
         check(token.isNotBlank()) { "汽水二维码缺少确认凭据" }
@@ -764,8 +670,75 @@ window.__zySecurityReady = function () {
         pickSessionCookie(jar.entries.joinToString("; ") { "${it.key}=${it.value}" })
     }.getOrNull()
 
+
+    private fun parseVerifyInfo(root: JSONObject, data: JSONObject): Triple<String, String, String> {
+        var ticket = ""
+        var url = ""
+        val keys = linkedSetOf<String>()
+        fun walk(obj: Any?, depth: Int) {
+            if (depth > 6 || obj == null) return
+            when (obj) {
+                is JSONObject -> {
+                    val it = obj.keys()
+                    while (it.hasNext()) {
+                        val key = it.next()
+                        keys.add(key)
+                        val value = obj.opt(key)
+                        if (value is String && value.isNotBlank()) {
+                            val lower = key.lowercase()
+                            if (ticket.isBlank() && lower in listOf(
+                                    "verify_auth_ticket", "auth_ticket", "verify_ticket", "verifyauth_ticket"
+                                )) ticket = value
+                            if (url.isBlank() && value.startsWith("http") &&
+                                (lower.contains("verify") || lower.contains("auth") || lower.contains("h5")) &&
+                                (lower.contains("url") || lower.contains("link"))) url = value
+                            if (value.trimStart().startsWith("{")) {
+                                runCatching { walk(JSONObject(value), depth + 1) }
+                            }
+                        } else walk(value, depth + 1)
+                    }
+                }
+                is org.json.JSONArray -> for (i in 0 until obj.length()) walk(obj.opt(i), depth + 1)
+            }
+        }
+        walk(root, 0); walk(data, 0)
+        return Triple(ticket, url, keys.joinToString(",").take(500))
+    }
+
+    private suspend fun pollVerifyAuthTicket(context: Context, ticket: QrTicket): Boolean {
+        if (ticket.verifyTicket.isBlank()) return false
+        val response = request(
+            context, "GET", "/passport/safe/verify_auth_ticket/", ticket.trace,
+            params = linkedMapOf(
+                "verify_auth_ticket" to ticket.verifyTicket,
+                "auth_ticket" to ticket.verifyTicket,
+                "verify_ticket" to ticket.verifyTicket,
+                "token" to ticket.token,
+                "is_new_login" to "1",
+                "next" to API_BASE
+            )
+        )
+        val root = JSONObject(response.body)
+        val data = root.optJSONObject("data") ?: root
+        val errorCode = data.optInt("error_code", root.optInt("error_code", -1))
+        val status = data.optString("status").lowercase()
+        val passed = errorCode == 0 && (status in listOf("", "1", "3", "success", "confirmed", "passed", "verified") ||
+            data.optString("verified").lowercase() in listOf("true", "1") ||
+            data.optString("passed").lowercase() in listOf("true", "1"))
+        AppLog.event(AppLog.LOGIN, "soda_verify_auth_ticket", "errorCode" to errorCode, "status" to status, "passed" to passed)
+        return passed
+    }
+
     suspend fun checkQr(context: Context, ticket: QrTicket): QrState = runCatching {
         if (requestMutex.isLocked) return@runCatching QrState.Waiting
+        if (ticket.verifyTicket.isNotBlank()) {
+            val passed = runCatching { pollVerifyAuthTicket(context, ticket) }.getOrDefault(false)
+            if (!passed) return@runCatching QrState.VerifyRequired(
+                ticket.verifyUrl, "请在官方页面完成身份验证（刷脸/短信/密码）"
+            )
+            ticket.verifyTicket = ""
+            ticket.verifyUrl = ""
+        }
         val csrf = ticket.seedCookies["passport_csrf_token"].orEmpty()
         val response = request(
             context, "POST", "/passport/web/check_qrconnect/", ticket.trace,
@@ -793,7 +766,13 @@ window.__zySecurityReady = function () {
         val confirmed = data.optString("logged_in").lowercase() in listOf("true", "1") ||
             status in listOf("3", "confirmed", "success")
         when {
-            errorCode == 2046 -> QrState.Failed("汽水登录触发安全验证，请刷新二维码重试")
+            errorCode == 2046 -> {
+                val parsed = parseVerifyInfo(root, data)
+                if (parsed.first.isNotBlank()) ticket.verifyTicket = parsed.first
+                if (parsed.second.isNotBlank()) ticket.verifyUrl = parsed.second
+                AppLog.event(AppLog.LOGIN, "soda_qr_check_2046", "keys" to parsed.third, "hasTicket" to ticket.verifyTicket.isNotBlank(), "hasUrl" to ticket.verifyUrl.isNotBlank())
+                QrState.VerifyRequired(ticket.verifyUrl, "请在官方页面完成身份验证（刷脸/短信/密码）")
+            }
             errorCode == 2 || status in listOf("expired", "timeout", "2", "5") -> QrState.Expired
             errorCode == 7 && !confirmed -> QrState.Waiting
             confirmed -> {

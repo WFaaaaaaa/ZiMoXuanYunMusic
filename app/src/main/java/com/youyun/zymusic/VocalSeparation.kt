@@ -93,6 +93,7 @@ object VocalSeparation {
         appliedModelId = prefs.getString("vocal_model", "") ?: ""
         runtimeInstalled = isRuntimeInstalled(context)
         npuRuntimeInstalled = isNpuRuntimeInstalled(context)
+        VocalEngine.installNativeLoaderDelegate(context.applicationContext)
     }
 
     private fun prefs(context: Context) =
@@ -588,6 +589,68 @@ object VocalEngine {
     @Volatile private var codec: SpectrumCodec? = null
     @Volatile private var loadedPath = ""
     private val lock = Any()
+    @Volatile private var delegateInstalled = false
+
+    fun installNativeLoaderDelegate(context: Context) {
+        if (delegateInstalled) return
+        synchronized(lock) {
+            if (delegateInstalled) return
+            val appContext = context.applicationContext
+            runCatching {
+                val nativeLoader = Class.forName("com.facebook.soloader.nativeloader.NativeLoader")
+                val initialized = nativeLoader.getMethod("isInitialized").invoke(null) as Boolean
+                if (!initialized) {
+                    val delegateClass = Class.forName("com.facebook.soloader.nativeloader.NativeLoaderDelegate")
+                    val loaded = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+                    val delegate = java.lang.reflect.Proxy.newProxyInstance(
+                        delegateClass.classLoader, arrayOf(delegateClass)
+                    ) { _, method, args ->
+                        when (method.name) {
+                            "loadLibrary" -> {
+                                val shortName = args?.firstOrNull() as? String ?: ""
+                                val file = File(VocalSeparation.runtimeDir(appContext), "lib" + shortName + ".so")
+                                when {
+                                    shortName in loaded -> true
+                                    file.isFile -> runCatching {
+                                        if (shortName == "executorch") {
+                                            listOf("libc++_shared.so", "libfbjni.so").forEach { dep ->
+                                                val depFile = File(VocalSeparation.runtimeDir(appContext), dep)
+                                                if (depFile.isFile && dep !in loaded) {
+                                                    System.load(depFile.absolutePath); loaded.add(dep)
+                                                }
+                                            }
+                                        }
+                                        System.load(file.absolutePath); loaded.add(shortName); true
+                                    }.getOrDefault(false)
+                                    else -> runCatching { System.loadLibrary(shortName); true }.getOrDefault(false)
+                                }
+                            }
+                            "getSoFilePath" -> {
+                                val soName = args?.firstOrNull() as? String ?: ""
+                                val file = File(VocalSeparation.runtimeDir(appContext), soName)
+                                if (file.isFile) file.absolutePath else null
+                            }
+                            "toString" -> "ZYMusicExternalRuntimeDelegate"
+                            "hashCode" -> System.identityHashCode(appContext)
+                            "equals" -> false
+                            else -> null
+                        }
+                    }
+                    nativeLoader.getMethod("init", delegateClass).invoke(null, delegate)
+                }
+                delegateInstalled = true
+            }
+        }
+    }
+
+    private fun ensureRuntimeLoaded(context: Context) {
+        if (runtimeLoaded) return
+        installNativeLoaderDelegate(context)
+        System.load(VocalSeparation.runtimeLib(context, "libc++_shared.so").absolutePath)
+        System.load(VocalSeparation.runtimeLib(context, "libfbjni.so").absolutePath)
+        System.load(VocalSeparation.runtimeFile(context).absolutePath)
+        runtimeLoaded = true
+    }
 
     fun resetModel() {
         synchronized(lock) {
@@ -604,12 +667,7 @@ object VocalEngine {
             if (loadedPath != file.absolutePath || module == null) {
                 if (!VocalSeparation.isRuntimeInstalled(context))
                     throw IllegalStateException("运行库未安装，请到设置-模型安装运行库")
-                if (!runtimeLoaded) {
-                    System.load(VocalSeparation.runtimeLib(context, "libc++_shared.so").absolutePath)
-                    System.load(VocalSeparation.runtimeLib(context, "libfbjni.so").absolutePath)
-                    System.load(VocalSeparation.runtimeFile(context).absolutePath)
-                    runtimeLoaded = true
-                }
+                ensureRuntimeLoaded(context)
                 runCatching { module?.destroy() }
                 val threads = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4)
                 val loaded = Module.load(file.absolutePath, Module.LOAD_MODE_MMAP, threads)
@@ -861,7 +919,8 @@ class VocalAudioProcessor : AudioProcessor {
                     }
                 } catch (e: Throwable) {
                     failed = true
-                    VocalSeparation.status = "人声分离失败，已播放原声：${e.message ?: e.javaClass.simpleName}"
+                    VocalSeparation.status = "人声分离失败，已播放原声：${e.javaClass.name}: ${e.message ?: ""}" +
+                        (e.cause?.let { "（cause: ${it.javaClass.name}: ${it.message ?: ""}）" } ?: "")
                     synchronized(lock) { finalized = inTotal; lock.notifyAll() }
                     return@Thread
                 }

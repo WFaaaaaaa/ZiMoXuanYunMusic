@@ -15855,10 +15855,12 @@ internal fun SodaWebLoginDialog(
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showManualCookie by remember { mutableStateOf(false) }
     var manualCookie by remember { mutableStateOf("") }
+    var verifyUrl by remember { mutableStateOf("") }
     val sodaScope = rememberCoroutineScope()
     var round by remember { mutableIntStateOf(0) }
     LaunchedEffect(round) {
         qrBitmap = null
+        verifyUrl = ""
         status = "正在生成汽水音乐登录二维码…"
         val ticket = runCatching {
             withContext(Dispatchers.IO) { SodaPassport.createQr(context) { stage -> status = stage } }
@@ -15881,6 +15883,10 @@ internal fun SodaWebLoginDialog(
                 }
                 SodaPassport.QrState.Scanned -> status = "已扫码，请在汽水音乐 App 里确认登录"
                 is SodaPassport.QrState.Retrying -> status = state.message
+                is SodaPassport.QrState.VerifyRequired -> {
+                    status = state.message
+                    if (state.url.isNotBlank() && state.url != verifyUrl) verifyUrl = state.url
+                }
                 SodaPassport.QrState.Waiting -> Unit
                 SodaPassport.QrState.Expired -> {
                     status = "二维码已过期，请刷新"
@@ -15927,6 +15933,49 @@ internal fun SodaWebLoginDialog(
                     fontSize = 13.sp,
                     modifier = Modifier.clickable { showManualCookie = true }.padding(6.dp)
                 )
+            }
+        }
+    }
+    if (verifyUrl.isNotBlank()) {
+        ZyDialog(
+            onDismissRequest = { verifyUrl = "" },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            ZyDialogSurface(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f).padding(horizontal = 12.dp)) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("汽水官方身份验证", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Ink, modifier = Modifier.weight(1f))
+                        ZyDialogButton("关闭", primary = false) { verifyUrl = "" }
+                    }
+                    Text(
+                        "请在官方页面完成刷脸/短信/密码验证，完成后会自动继续登录",
+                        color = Muted, fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color.White)) {
+                        androidx.compose.ui.viewinterop.AndroidView(
+                            factory = { ctx ->
+                                android.webkit.WebView(ctx).apply {
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.javaScriptCanOpenWindowsAutomatically = true
+                                    settings.setSupportMultipleWindows(true)
+                                    settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) SodaMusic/3.5.2 Chrome/136.0.7103.59 Electron/36.4.0-rs.22.release.main.1 TTElectron/36.4.0-rs.22.release.main.1 Safari/537.36"
+                                    val cookieManager = android.webkit.CookieManager.getInstance()
+                                    cookieManager.setAcceptCookie(true)
+                                    cookieManager.setAcceptThirdPartyCookies(this, true)
+                                    webViewClient = android.webkit.WebViewClient()
+                                    loadUrl(verifyUrl)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
             }
         }
     }
