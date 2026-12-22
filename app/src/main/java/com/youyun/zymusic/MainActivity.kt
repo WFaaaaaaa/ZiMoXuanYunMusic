@@ -8420,7 +8420,7 @@ fun LyricKtLyricsView(
                         mainTextSizeSp = mainTextSizeSp * fontScale,
                         translationTextSizeSp = 17f,
                         lineSpacingOffsetDp = 0f,
-                        leftContentInsetDp = 24f,
+                        leftContentInsetDp = if (effectiveAlign == "center") 16f else 24f,
                         rightContentInsetDp = 16f,
                         centerAligned = effectiveAlign == "center"
                     )
@@ -8446,7 +8446,7 @@ fun LyricKtLyricsView(
                     mainTextSizeSp = mainTextSizeSp * fontScale,
                     translationTextSizeSp = 17f,
                         lineSpacingOffsetDp = 0f,
-                    leftContentInsetDp = 24f,
+                    leftContentInsetDp = if (effectiveAlign == "center") 16f else 24f,
                     rightContentInsetDp = 16f,
                     centerAligned = effectiveAlign == "center"
                 )
@@ -8656,6 +8656,7 @@ fun CapsulePlayer(
         color = Color.Transparent,
         shape = RoundedCornerShape(24.dp),
         shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
             .background(
                 Brush.horizontalGradient(listOf(capsuleTintColor, capsuleTintSoft, capsuleTintSoft)),
@@ -9955,10 +9956,12 @@ fun PlaylistsScreen(
     }
 
     if (opsKind.isNotBlank()) {
-        ZySpringSheet(
+        ModalBottomSheet(
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             onDismissRequest = { opsKind = "" },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -10310,10 +10313,12 @@ fun PlaylistsScreen(
     if (showHiddenSheet) {
         val hiddenPlaylists = allPlaylists.filter { (it.source + ":" + it.id) in hiddenKeys }
         val hiddenCustom = customNames.filter { "custom:$it" in hiddenKeys }
-        ZySpringSheet(
+        ModalBottomSheet(
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             onDismissRequest = { showHiddenSheet = false },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -11102,10 +11107,12 @@ fun PlaylistsScreen(
             }
         }
         if (showMultiOps) {
-            ZySpringSheet(
+            ModalBottomSheet(
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 onDismissRequest = { showMultiOps = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                tonalElevation = 0.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -12213,10 +12220,12 @@ fun PlaylistDetailScreen(
             }
         }
         if (showSortSheet) {
-            ZySpringSheet(
+            ModalBottomSheet(
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 onDismissRequest = { showSortSheet = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                tonalElevation = 0.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -12255,10 +12264,12 @@ fun PlaylistDetailScreen(
             }
         }
         if (showOpsSheet && opsTracks.isNotEmpty()) {
-            ZySpringSheet(
+            ModalBottomSheet(
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 onDismissRequest = { showOpsSheet = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                tonalElevation = 0.dp
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -12420,10 +12431,12 @@ fun PlaylistDetailScreen(
             var newName by remember { mutableStateOf("") }
         var showCreateDialog by remember { mutableStateOf(false) }
             var names by remember { mutableStateOf(loadCustomPlaylistNames(detailPrefs)) }
-            ZySpringSheet(
+            ModalBottomSheet(
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 onDismissRequest = { showAddToSheet = false },
                 containerColor = CardBg,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                tonalElevation = 0.dp
             ) {
                 PlaylistPickerSheetContent(
                     title = "添加到歌单",
@@ -12858,9 +12871,7 @@ fun SearchScreen(
                                         modifier = Modifier.fillMaxWidth().clickable { onArtist(artist) }.padding(vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Box {
-                                            CoverImage(artist.avatarUrl, Modifier.size(52.dp).clip(CircleShape))
-                                        }
+                                        CoverImage(artist.avatarUrl, Modifier.size(52.dp).clip(CircleShape))
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(artist.name, color = Ink, fontWeight = FontWeight.SemiBold)
@@ -16417,10 +16428,12 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     }
     val selectedSongs = songs.filter { it.id in selectedIds }
     if (showLocalOps && selectedSongs.isNotEmpty()) {
-        ZySpringSheet(
+        ModalBottomSheet(
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             onDismissRequest = { showLocalOps = false; if (!multiSelect) selectedIds.clear() },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -16574,10 +16587,12 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
         var newName by remember { mutableStateOf("") }
         var showCreateDialog by remember { mutableStateOf(false) }
         var names by remember { mutableStateOf(loadCustomPlaylistNames(localPrefs)) }
-        ZySpringSheet(
+        ModalBottomSheet(
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             onDismissRequest = { showMoveSheet = false; if (!multiSelect) selectedIds.clear() },
             containerColor = CardBg,
             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            tonalElevation = 0.dp
         ) {
             PlaylistPickerSheetContent(
                 title = "移入歌单",
@@ -17389,10 +17404,12 @@ internal fun LyricShareSheet(
     val bitmap = remember(file.absolutePath) {
         runCatching { android.graphics.BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
     }
-    ZySpringSheet(
+    ModalBottomSheet(
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF1B1B1D),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        tonalElevation = 0.dp
         dragHandle = null
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp)) {
@@ -17960,7 +17977,7 @@ fun NowPlayingScreen(
                                 songKey = lyricSongKey,
                                 positionMs = engine.positionMs + 80,
                                 playing = engine.playing,
-                                mainTextSizeSp = 29f,
+                                mainTextSizeSp = 28f,
                                 focusCenterPx = null,
                                 onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                                 lyricAlign = lyricAlign,
@@ -19708,14 +19725,14 @@ fun NowPlayingScreen(
                     }
                     val coverTranslationX = pauseCenterOffset
                     val coverTranslationY = with(density) {
-                        (coverTop * (1f - morph) + 54.dp * morph).toPx()
+                        (coverTop * (1f - morph) + 6.dp * morph).toPx()
                     } + pauseCenterOffset
 
                     if (morph > 0.01f) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
-                                .padding(start = 92.dp)
-                                .offset(y = 14.dp)
+                                .padding(start = 68.dp)
+                                .offset(y = 8.dp)
                                 .alpha(morph),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -19746,7 +19763,7 @@ fun NowPlayingScreen(
 
                         if (morph > 0.01f) Box(
                             modifier = Modifier.fillMaxSize()
-                                .padding(top = 96.dp, bottom = lyricsBottomPadding)
+                                .padding(top = 82.dp, bottom = lyricsBottomPadding)
                                 .offset(y = (26 * (1f - morph)).dp)
                                 .alpha(if (showQueue || queueBlend > 0.001f) 0f else morph)
                                 .pointerInput(showLyrics, showQueue) {
@@ -20066,13 +20083,15 @@ fun NowPlayingScreen(
                     showCommentSheet -> "comment"
                     else -> "more"
                 }
-                ZySpringSheet(
+                ModalBottomSheet(
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     onDismissRequest = {
                         showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
                         showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false; showCommentSheet = false; showPlaybackSheet = false
                     },
                     containerColor = Color(0xFF1B1B1D),
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    tonalElevation = 0.dp,
                     dragHandle = null
                 ) {
                     BackHandler {
@@ -21560,10 +21579,12 @@ fun NowPlayingScreen(
             }
 
             if (showSpeedSheet) {
-                ZySpringSheet(
+                ModalBottomSheet(
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     onDismissRequest = { showSpeedSheet = false },
                     containerColor = CardBg,
                     shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                    tonalElevation = 0.dp
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -21792,10 +21813,12 @@ fun NowPlayingScreen(
             }
 
             if (showQueueSheet) {
-                ZySpringSheet(
+                ModalBottomSheet(
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     onDismissRequest = { showQueueSheet = false },
                     containerColor = CardBg,
                     shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                    tonalElevation = 0.dp
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

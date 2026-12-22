@@ -26,21 +26,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -58,7 +52,6 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -176,38 +169,6 @@ internal fun Modifier.iosOverscroll(): Modifier = composed {
         .onSizeChanged { containerHeight = it.height }
         .nestedScroll(connection)
         .graphicsLayer { translationY = translation() }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun ZySpringSheet(
-    onDismissRequest: () -> Unit,
-    containerColor: Color = CardBg,
-    shape: Shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-    dragHandle: (@Composable () -> Unit)? = { ZySheetHandle() },
-    content: @Composable ColumnScope.() -> Unit
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = containerColor,
-        shape = shape,
-        dragHandle = dragHandle
-    ) {
-        Column(modifier = Modifier.navigationBarsPadding()) {
-            content()
-        }
-    }
-}
-
-@Composable
-internal fun ZySheetHandle() {
-    Box(
-        modifier = Modifier.padding(vertical = 10.dp)
-            .size(width = 38.dp, height = 5.dp)
-            .clip(CircleShape)
-            .background(Muted.copy(alpha = 0.45f))
-    )
 }
 
 private class AnchoredMenuPositionProvider(

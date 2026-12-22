@@ -1637,10 +1637,9 @@ open class NativeLyricsView @JvmOverloads constructor(
         if (height <= 0 || width <= 0) return
         val timed = document?.timing != "None"
         val horizontal = timed && focusCenter != null
-        val nextTopFadeEnd = if (horizontal) 0f else height * .10f
-        val anchorPx = height * 0.10f
+        val nextTopFadeEnd = if (horizontal) 0f else height * .1f
         val topPadding = topInsetPx?.coerceIn(0, height) ?: when {
-            timed -> (focusCenter ?: anchorPx).coerceIn(0f, height.toFloat()).roundToInt()
+            timed -> (focusCenter ?: nextTopFadeEnd).coerceIn(0f, height.toFloat()).roundToInt()
             applyViewportFade -> maxOf(dp(24f), ceil(nextTopFadeEnd).toInt())
             else -> dp(24f)
         }
