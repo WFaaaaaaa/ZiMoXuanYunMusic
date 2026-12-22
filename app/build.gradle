@@ -18,7 +18,7 @@ android {
         applicationId 'com.youyun.zymusic'
         minSdk 29
         targetSdk 36
-        versionCode 267
+        versionCode 268
         versionName '1.2.0'
     }
 
@@ -80,6 +80,7 @@ android {
     sourceSets {
         main {
             res.srcDirs += layout.buildDirectory.dir('generated/res/appIcon').get().asFile
+            res.srcDirs += layout.buildDirectory.dir('generated/res/platformIcons').get().asFile
         }
     }
 }
@@ -98,7 +99,7 @@ tasks.register('generateAppIcon') {
 
 tasks.register('generatePlatformIcons') {
     def inputDir = layout.projectDirectory.dir('src/main/assets/platform')
-    def outputDir = layout.buildDirectory.dir('generated/res/appIcon/drawable-nodpi')
+    def outputDir = layout.buildDirectory.dir('generated/res/platformIcons/drawable-nodpi')
     inputs.dir(inputDir)
     outputs.dir(outputDir)
     doLast {
