@@ -5554,6 +5554,7 @@ internal fun zyUploadAvatar(context: Context, uri: Uri, token: String): String {
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashLog.install(this)
         super.onCreate(savedInstanceState)
         handleAuthIntent(intent)
         AppContextHolder.context = applicationContext
@@ -5607,7 +5608,12 @@ class MainActivity : ComponentActivity() {
             ) {
                 CompositionLocalProvider(LocalIndication provides NoIndication) {
                     Surface(modifier = Modifier.fillMaxSize(), color = Paper) {
-                        ZYMusicApp()
+                        var crashGate by remember { mutableStateOf(CrashLog.read(this@MainActivity) != null) }
+                        if (crashGate) {
+                            CrashLogDialog(onClose = { crashGate = false })
+                        } else {
+                            ZYMusicApp()
+                        }
                     }
                 }
             }
@@ -5628,6 +5634,31 @@ class MainActivity : ComponentActivity() {
             if (ZyAuthDeepLink.code.isNotBlank()) ZyAuthDeepLink.nonce++
         }
     }
+}
+
+@Composable
+internal fun CrashLogDialog(onClose: () -> Unit = {}) {
+    val context = LocalContext.current
+    var log by remember { mutableStateOf(CrashLog.read(context)) }
+    val text = log ?: return
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { CrashLog.clear(context); log = null; onClose() },
+        title = { Text("上次崩溃日志") },
+        text = {
+            Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Text(text, fontSize = 11.sp)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                clipboard.setText(AnnotatedString(text))
+            }) { Text("复制") }
+        },
+        dismissButton = {
+            TextButton(onClick = { CrashLog.clear(context); log = null; onClose() }) { Text("关闭") }
+        }
+    )
 }
 
 internal fun loadLocalSongs(context: Context): List<LocalSong> {
