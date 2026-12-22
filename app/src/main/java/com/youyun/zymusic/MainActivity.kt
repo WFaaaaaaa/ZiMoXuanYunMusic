@@ -9848,6 +9848,16 @@ fun PlaylistsScreen(
     var filterMenuOpen by remember { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var sortMode by remember { mutableStateOf("default") }
+    var customOrderKeys by remember {
+        mutableStateOf<List<String>>(
+            runCatching {
+                val arr = org.json.JSONArray(prefs.getString("playlist_custom_order", "") ?: "")
+                List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+            }.getOrDefault(emptyList())
+        )
+    }
+    var draggingPlaylistKey by remember { mutableStateOf<String?>(null) }
+    var draggingPlaylistOffset by remember { mutableStateOf(0f) }
     var multiSelect by remember { mutableStateOf(false) }
     val selectedPlaylistKeys = remember { mutableStateListOf<String>() }
     var confirmDeletePlaylists by remember { mutableStateOf(false) }
@@ -9959,6 +9969,7 @@ fun PlaylistsScreen(
     val sortedOwnBase = when (sortMode) {
         "name" -> filteredOwn.sortedBy { (nameOverrides[it.source + ":" + it.id] ?: it.name).lowercase() }
         "count" -> filteredOwn.sortedByDescending { it.trackCount }
+        "plays" -> filteredOwn.sortedByDescending { it.playCount }
         else -> filteredOwn
     }
     val sortedOwn = sortedOwnBase.sortedByDescending { (it.source + ":" + it.id) in pinnedKeys }
@@ -10867,7 +10878,7 @@ fun PlaylistsScreen(
                                         Icon(Icons.Outlined.Sort, contentDescription = "排序", tint = Muted)
                                     }
                                     ZyDropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                                        listOf(Triple("default", "默认顺序", Icons.Outlined.Sort), Triple("name", "按名称排序", Icons.Outlined.SwapVert), Triple("count", "按歌曲数排序", Icons.Filled.BarChart)).forEach { (value, label, icon) ->
+                                        listOf(Triple("default", "默认顺序", Icons.Outlined.Sort), Triple("name", "按名称排序", Icons.Outlined.SwapVert), Triple("count", "按歌曲数排序", Icons.Filled.BarChart), Triple("plays", "按播放次数排序", Icons.Outlined.GraphicEq)).forEach { (value, label, icon) ->
                                             ZyDropdownMenuItem(
                                                 text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
                                                 leadingIcon = { Icon(icon, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
@@ -10991,17 +11002,26 @@ fun PlaylistsScreen(
                         (if (showFavEntry) listOf(Triple("fav", null, null)) else emptyList()) +
                         visibleCustom.map { Triple("custom", it, null) } +
                         visibleOwn.map { Triple("own", null, it) })
-                        .sortedWith(compareBy { entry ->
+                        .sortedWith(compareBy<Triple<String, String?, NeteasePlaylist?>> { entry ->
                             val key = when (entry.first) {
                                 "recent" -> "recent"
                                 "fav" -> "fav"
                                 "custom" -> "custom:" + entry.second.orEmpty()
                                 else -> (entry.third?.source ?: "") + ":" + (entry.third?.id ?: 0L)
                             }
+                            if (key in pinnedKeys) 0 else 1
+                        }.thenBy { entry ->
+                            val key = when (entry.first) {
+                                "recent" -> "recent"
+                                "fav" -> "fav"
+                                "custom" -> "custom:" + entry.second.orEmpty()
+                                else -> (entry.third?.source ?: "") + ":" + (entry.third?.id ?: 0L)
+                            }
+                            val customIndex = if (sortMode == "default") customOrderKeys.indexOf(key) else -1
                             when {
-                                key in pinnedKeys -> 0
-                                entry.first == "recent" || entry.first == "fav" -> 1
-                                else -> 2
+                                customIndex >= 0 -> customIndex
+                                entry.first == "recent" || entry.first == "fav" -> 100000
+                                else -> 100001
                             }
                         })
                 itemsIndexed(
@@ -11014,10 +11034,71 @@ fun PlaylistsScreen(
                             else -> "own|" + (entry.third?.source ?: "") + "|" + (entry.third?.id ?: 0L)
                         }
                     }
-                ) { _, entry ->
+                ) { entryIndex, entry ->
+                    val entryKey = when (entry.first) {
+                        "recent" -> "recent"
+                        "fav" -> "fav"
+                        "custom" -> "custom:" + entry.second.orEmpty()
+                        else -> (entry.third?.source ?: "") + ":" + (entry.third?.id ?: 0L)
+                    }
+                    val entryKeys = playlistEntries.map {
+                        when (it.first) {
+                            "recent" -> "recent"
+                            "fav" -> "fav"
+                            "custom" -> "custom:" + it.second.orEmpty()
+                            else -> (it.third?.source ?: "") + ":" + (it.third?.id ?: 0L)
+                        }
+                    }
+                    val currentEntryKeys by rememberUpdatedState(entryKeys)
+                    val dragModifier = Modifier.fillMaxWidth()
+                        .graphicsLayer {
+                            translationY = if (draggingPlaylistKey == entryKey) draggingPlaylistOffset else 0f
+                        }
+                        .zIndex(if (draggingPlaylistKey == entryKey) 2f else 0f)
+                        .pointerInput(entryKey, multiSelect) {
+                            if (multiSelect) return@pointerInput
+                            var accum = 0f
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    draggingPlaylistKey = entryKey
+                                    draggingPlaylistOffset = 0f
+                                    accum = 0f
+                                    sortMode = "default"
+                                },
+                                onDragEnd = {
+                                    draggingPlaylistKey = null
+                                    draggingPlaylistOffset = 0f
+                                },
+                                onDragCancel = {
+                                    draggingPlaylistKey = null
+                                    draggingPlaylistOffset = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    accum += dragAmount.y
+                                    draggingPlaylistOffset = accum
+                                    val step = 78.dp.toPx()
+                                    val keysNow = currentEntryKeys
+                                    val currentIndex = keysNow.indexOf(entryKey)
+                                    val targetIndex = (currentIndex + (accum / step).toInt())
+                                        .coerceIn(0, keysNow.lastIndex.coerceAtLeast(0))
+                                    if (targetIndex != currentIndex && currentIndex >= 0) {
+                                        val reordered = keysNow.toMutableList()
+                                        reordered.removeAt(currentIndex)
+                                        reordered.add(targetIndex, entryKey)
+                                        customOrderKeys = reordered
+                                        val arr = org.json.JSONArray()
+                                        reordered.forEach { arr.put(it) }
+                                        prefs.edit().putString("playlist_custom_order", arr.toString()).apply()
+                                        accum -= (targetIndex - currentIndex) * step
+                                        draggingPlaylistOffset = accum
+                                    }
+                                }
+                            )
+                        }
                     when (entry.first) {
                         "recent" -> {
-                            Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
+                            Surface(color = CardBg, modifier = dragModifier) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (multiSelect) onToast("最近播放不能删除") else onOpenRecent()
@@ -11051,7 +11132,7 @@ fun PlaylistsScreen(
                             }
                         }
                         "fav" -> {
-                            Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
+                            Surface(color = CardBg, modifier = dragModifier) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (multiSelect) onToast("喜欢的歌曲不能删除") else onOpenFavorites()
@@ -11088,7 +11169,7 @@ fun PlaylistsScreen(
                             val name = entry.second.orEmpty()
                             val tracks = remember(name, customNames, playlistVersion) { loadCustomPlaylistTracks(prefs, name) }
                             val selectKey = "custom:$name"
-                            Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
+                            Surface(color = CardBg, modifier = dragModifier) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (multiSelect) {
@@ -11129,7 +11210,7 @@ fun PlaylistsScreen(
                         else -> {
                             val playlist = entry.third!!
                             val selectKey = playlist.source + ":" + playlist.id
-                            Surface(color = CardBg, modifier = Modifier.fillMaxWidth()) {
+                            Surface(color = CardBg, modifier = dragModifier) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (multiSelect) {
@@ -11865,7 +11946,10 @@ fun PlaylistDetailScreen(
     }
     var showImportMusic by remember { mutableStateOf(false) }
     var importingMusic by remember { mutableStateOf(false) }
-    val displayTracks = remember(tracks.toList(), sortMode, searchQuery, trackRemarks) {
+    val playCountMap = remember(sortMode) {
+        if (sortMode == "plays") ListenStats.playCounts(detailPrefs) else emptyMap()
+    }
+    val displayTracks = remember(tracks.toList(), sortMode, searchQuery, trackRemarks, playCountMap) {
         val indexed = tracks.mapIndexed { index, track -> index to track }
         val filtered = if (searchQuery.isBlank()) indexed else indexed.filter { (_, track) ->
             val word = searchQuery.trim()
@@ -11880,6 +11964,9 @@ fun PlaylistDetailScreen(
             "name" -> filtered.sortedBy { displayNameFor(it.second).lowercase() }
             "album" -> filtered.sortedBy { it.second.album.lowercase() }
             "artist" -> filtered.sortedBy { it.second.artists.lowercase() }
+            "plays" -> filtered.sortedByDescending {
+                playCountMap[it.second.toQueueItem().toSavedTrack().key()] ?: 0
+            }
             "time_desc" -> when {
                 !hasImportTime -> filtered
                 newestFirstOriginal -> filtered.sortedBy { it.first }
@@ -12377,7 +12464,8 @@ fun PlaylistDetailScreen(
                         Triple("original", "歌单原顺序", Icons.Outlined.LibraryMusic),
                         Triple("name", "按歌曲名排序", Icons.Outlined.GraphicEq),
                         Triple("album", "按专辑名排序", Icons.Outlined.Album),
-                        Triple("artist", "按歌手名排序", Icons.Outlined.Person)
+                        Triple("artist", "按歌手名排序", Icons.Outlined.Person),
+                        Triple("plays", "按播放次数排序", Icons.Filled.BarChart)
                     ) + if (customName != null || coverKind == "favorites" || coverKind == "recent" || isLocalFavorites) listOf(
                         Triple("time_desc", "最新导入在前", Icons.Outlined.Schedule),
                         Triple("time_asc", "最新导入在后", Icons.Outlined.History)
@@ -13440,6 +13528,17 @@ object PlayStats {
             save(prefs, root)
         }
     }
+
+    fun playCounts(prefs: android.content.SharedPreferences): Map<String, Int> = runCatching {
+        val songs = load(prefs).optJSONObject("songs") ?: return emptyMap()
+        val map = mutableMapOf<String, Int>()
+        val keys = songs.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            map[k] = songs.optJSONObject(k)?.optInt("plays") ?: 0
+        }
+        map
+    }.getOrDefault(emptyMap())
 
     fun recordSeconds(prefs: android.content.SharedPreferences, track: SavedTrack, seconds: Int) {
         if (seconds <= 0) return
@@ -22029,11 +22128,61 @@ fun NowPlayingScreen(
                             LazyColumn(state = sheetListState, modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
                                 itemsIndexed(engine.queue, key = { i, item -> "sheet-$i-${item.title}-${item.neteaseId}-${item.qqMid}" }) { i, item ->
                                     val current = i == engine.index
+                                    val sheetSwipe = remember(i, item.title, engine.queueVersion) { Animatable(0f) }
+                                    val sheetScope = rememberCoroutineScope()
+                                    val sheetDensity = androidx.compose.ui.platform.LocalDensity.current
+                                    val sheetDeletePx = with(sheetDensity) { 92.dp.toPx() }
+                                    val sheetProgress = (sheetSwipe.value / sheetDeletePx).coerceIn(0f, 1f)
+                                    Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
+                                        Box(
+                                            Modifier.matchParentSize().background(
+                                                Color(0xFFE5484D).copy(alpha = sheetProgress * 0.16f)
+                                            ),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Delete, contentDescription = "删除",
+                                                tint = Color(0xFFE5484D).copy(alpha = sheetProgress),
+                                                modifier = Modifier.padding(start = 18.dp).size(22.dp)
+                                            )
+                                        }
                                     Row(
                                         modifier = Modifier.fillMaxWidth()
+                                            .graphicsLayer { translationX = sheetSwipe.value }
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(if (current) ChipBg else Color.Transparent)
-                                            .clickable { engine.playAt(i); showQueueSheet = false }
+                                            .background(if (current) ChipBg else CardBg)
+                                            .pointerInput(i, engine.queueVersion) {
+                                                detectHorizontalDragGestures(
+                                                    onHorizontalDrag = { change, amount ->
+                                                        if (amount > 0f || sheetSwipe.value > 1f) {
+                                                            change.consume()
+                                                            sheetScope.launch {
+                                                                sheetSwipe.snapTo(
+                                                                    (sheetSwipe.value + amount).coerceIn(0f, sheetDeletePx)
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragEnd = {
+                                                        sheetScope.launch {
+                                                            if (sheetSwipe.value >= sheetDeletePx * 0.78f) {
+                                                                sheetSwipe.animateTo(sheetDeletePx, spring(0.78f, 520f))
+                                                                engine.removeQueue(i)
+                                                            } else {
+                                                                sheetSwipe.animateTo(0f, spring(0.82f, 380f))
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        sheetScope.launch { sheetSwipe.animateTo(0f, spring(0.82f, 380f)) }
+                                                    }
+                                                )
+                                            }
+                                            .clickable {
+                                                if (sheetSwipe.value < 1f) {
+                                                    engine.playAt(i); showQueueSheet = false
+                                                }
+                                            }
                                             .padding(vertical = 7.dp, horizontal = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -22048,6 +22197,7 @@ fun NowPlayingScreen(
                                                 contentDescription = null, tint = VinylOrange, modifier = Modifier.size(20.dp)
                                             )
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -22117,7 +22267,7 @@ fun NowPlayingScreen(
                                 val rowScope = rememberCoroutineScope()
                                 val rowDensity = androidx.compose.ui.platform.LocalDensity.current
                                 val deleteWidthPx = with(rowDensity) { 92.dp.toPx() }
-                                val deleteProgress = (-swipeOffset.value / deleteWidthPx).coerceIn(0f, 1f)
+                                val deleteProgress = (kotlin.math.abs(swipeOffset.value) / deleteWidthPx).coerceIn(0f, 1f)
                                 var reorderAccum by remember(i, queueVersion) { mutableStateOf(0f) }
                                 Box(
                                     modifier = Modifier.fillMaxWidth().height(56.dp)
@@ -22137,10 +22287,10 @@ fun NowPlayingScreen(
                                                 alpha = if (deleteProgress > 0.001f) 0.08f + deleteProgress * 0.22f else 0f
                                             )
                                         ),
-                                        contentAlignment = Alignment.CenterEnd
+                                        contentAlignment = if (swipeOffset.value > 0f) Alignment.CenterStart else Alignment.CenterEnd
                                     ) {
                                         Box(
-                                            Modifier.padding(end = 16.dp).size(38.dp)
+                                            Modifier.padding(horizontal = 16.dp).size(38.dp)
                                                 .graphicsLayer {
                                                     scaleX = 0.72f + 0.28f * deleteProgress
                                                     scaleY = 0.72f + 0.28f * deleteProgress
@@ -22161,19 +22311,21 @@ fun NowPlayingScreen(
                                             .pointerInput(i, queueVersion) {
                                                 detectHorizontalDragGestures(
                                                     onHorizontalDrag = { change, amount ->
-                                                        if (amount < 0f || swipeOffset.value < -1f) {
-                                                            change.consume()
-                                                            rowScope.launch {
-                                                                swipeOffset.snapTo(
-                                                                    (swipeOffset.value + amount).coerceIn(-deleteWidthPx, 0f)
-                                                                )
-                                                            }
+                                                        change.consume()
+                                                        rowScope.launch {
+                                                            swipeOffset.snapTo(
+                                                                (swipeOffset.value + amount)
+                                                                    .coerceIn(-deleteWidthPx, deleteWidthPx)
+                                                            )
                                                         }
                                                     },
                                                     onDragEnd = {
                                                         rowScope.launch {
-                                                            if (swipeOffset.value <= -deleteWidthPx * 0.78f) {
-                                                                swipeOffset.animateTo(-deleteWidthPx, spring(0.78f, 520f))
+                                                            if (kotlin.math.abs(swipeOffset.value) >= deleteWidthPx * 0.78f) {
+                                                                swipeOffset.animateTo(
+                                                                    if (swipeOffset.value > 0f) deleteWidthPx else -deleteWidthPx,
+                                                                    spring(0.78f, 520f)
+                                                                )
                                                                 engine.removeQueue(i)
                                                             } else {
                                                                 swipeOffset.animateTo(0f, spring(0.82f, 380f))
@@ -22185,7 +22337,7 @@ fun NowPlayingScreen(
                                                     }
                                                 )
                                             }
-                                            .clickable { if (swipeOffset.value > -1f) engine.playAt(i) }
+                                            .clickable { if (kotlin.math.abs(swipeOffset.value) < 1f) engine.playAt(i) }
                                             .padding(vertical = 6.dp, horizontal = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
