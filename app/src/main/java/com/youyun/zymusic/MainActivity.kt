@@ -8418,10 +8418,10 @@ fun LyricKtLyricsView(
                 setTypography(
                     LyricTypography(
                         mainTextSizeSp = mainTextSizeSp * fontScale,
-                        translationTextSizeSp = 18f,
-                        lineSpacingOffsetDp = -9f,
-                        leftContentInsetDp = 4f,
-                        rightContentInsetDp = 4f,
+                        translationTextSizeSp = 17f,
+                        lineSpacingOffsetDp = 0f,
+                        leftContentInsetDp = 24f,
+                        rightContentInsetDp = 16f,
                         centerAligned = effectiveAlign == "center"
                     )
                 )
@@ -8444,10 +8444,10 @@ fun LyricKtLyricsView(
             view.setTypography(
                 LyricTypography(
                     mainTextSizeSp = mainTextSizeSp * fontScale,
-                    translationTextSizeSp = 18f,
-                        lineSpacingOffsetDp = -9f,
-                    leftContentInsetDp = 4f,
-                    rightContentInsetDp = 4f,
+                    translationTextSizeSp = 17f,
+                        lineSpacingOffsetDp = 0f,
+                    leftContentInsetDp = 24f,
+                    rightContentInsetDp = 16f,
                     centerAligned = effectiveAlign == "center"
                 )
             )
@@ -17778,7 +17778,7 @@ fun NowPlayingScreen(
 
     LaunchedEffect(showLyrics, lyricsControlsVisible, lyricsControlsTick) {
         if (showLyrics && lyricsControlsVisible) {
-            delay(5000)
+            delay(3000)
             lyricsControlsVisible = false
         }
     }
@@ -19700,13 +19700,13 @@ fun NowPlayingScreen(
                     val largeCoverSize = minOf(maxWidth, (maxHeight - 312.dp).coerceAtLeast(180.dp))
                     val coverTop = (maxHeight - 334.dp - largeCoverSize).coerceAtLeast(8.dp)
                     val density = androidx.compose.ui.platform.LocalDensity.current
-                    val morphScale = (62f / largeCoverSize.value) * morph + (1f - morph)
+                    val morphScale = (56f / largeCoverSize.value) * morph + (1f - morph)
                     val pauseFactor = 1f - (1f - pauseScale) * (1f - morph)
                     val coverScale = morphScale * pauseFactor
                     val pauseCenterOffset = with(density) {
                         (largeCoverSize.toPx() * morphScale * (1f - pauseFactor) / 2f)
                     }
-                    val coverTranslationX = pauseCenterOffset + with(density) { (4.dp * morph).toPx() }
+                    val coverTranslationX = pauseCenterOffset
                     val coverTranslationY = with(density) {
                         (coverTop * (1f - morph) + 54.dp * morph).toPx()
                     } + pauseCenterOffset
@@ -19714,7 +19714,7 @@ fun NowPlayingScreen(
                     if (morph > 0.01f) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
-                                .padding(start = 80.dp)
+                                .padding(start = 92.dp)
                                 .offset(y = 14.dp)
                                 .alpha(morph),
                             verticalAlignment = Alignment.CenterVertically
@@ -19722,7 +19722,7 @@ fun NowPlayingScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     engine.currentTitle.ifBlank { "未在播放" },
-                                    color = playerTitleColor, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+                                    color = playerTitleColor, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.combinedClickable(
                                         onClick = {},
@@ -19731,7 +19731,7 @@ fun NowPlayingScreen(
                                 )
                                 Text(
                                     engine.currentArtist,
-                                    color = playerSubColor, fontSize = 16.sp,
+                                    color = playerSubColor, fontSize = 13.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -19789,7 +19789,7 @@ fun NowPlayingScreen(
                                         songKey = lyricSongKey,
                                         positionMs = engine.positionMs + 80,
                                         playing = engine.playing,
-                                        mainTextSizeSp = 29f,
+                                        mainTextSizeSp = 28f,
                                         focusCenterPx = null,
                                         onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else if (showLyrics) engine.seekTo(it) },
                                         lyricAlign = lyricAlign,
