@@ -5,7 +5,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -43,7 +42,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -203,11 +202,14 @@ internal fun ArtistScreen(
     var loading by remember(artist) { mutableStateOf(true) }
     var data by remember(artist) { mutableStateOf(ArtistPageData(avatarUrl = artist.avatarUrl)) }
     var aboutExpanded by remember(artist) { mutableStateOf(false) }
-    var menuExpanded by remember(artist) { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val palette = rememberCoverPalette(data.avatarUrl.ifBlank { artist.avatarUrl })
     val pageBg = androidx.compose.ui.graphics.lerp(Paper, palette.vibrant, if (IsDarkTheme) 0.22f else 0.10f)
+    val accent = androidx.compose.ui.graphics.lerp(palette.orb0, Color.White, 0.16f)
+    val accentText = if (accent.luminance() > 0.52f) Ink else Color.White
+    val accentSoft = androidx.compose.ui.graphics.lerp(palette.orb0, Color.White, 0.82f)
+    val accentIcon = androidx.compose.ui.graphics.lerp(palette.orb0, Color.Black, 0.18f)
     val pastHero by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     LaunchedEffect(artist) {
         loading = true
@@ -218,18 +220,6 @@ internal fun ArtistScreen(
         loading = false
         if (data.hotSongs.isEmpty() && data.albums.isEmpty() && data.singles.isEmpty()) {
             onToast("这个歌手暂时没有拿到数据")
-        }
-    }
-    fun shareArtist() {
-        val text = artist.name + " - " + platformLabel(artist.source) +
-            if (artist.source == "netease" && artist.id > 0) " https://music.163.com/artist?id=" + artist.id else ""
-        runCatching {
-            context.startActivity(
-                android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(android.content.Intent.EXTRA_TEXT, text)
-                }.let { android.content.Intent.createChooser(it, "分享歌手") }
-            )
         }
     }
     fun playHot(index: Int = 0, shuffle: Boolean = false) {
@@ -286,13 +276,13 @@ internal fun ArtistScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(22.dp)
                                 ) {
-                                    ArtistCircleButton(Icons.Filled.Info, "关于", 46.dp) {
+                                    ArtistCircleButton(Icons.Filled.Info, "关于", 46.dp, containerColor = accentSoft, contentColor = accentIcon) {
                                         scope.launch { listState.animateScrollToItem(aboutIndex) }
                                     }
-                                    ArtistCircleButton(Icons.Filled.PlayArrow, "播放", 64.dp, filled = true) {
+                                    ArtistCircleButton(Icons.Filled.PlayArrow, "播放", 64.dp, filled = true, containerColor = accent, contentColor = accentText) {
                                         playHot(0)
                                     }
-                                    ArtistCircleButton(Icons.Filled.Shuffle, "随机播放", 46.dp) {
+                                    ArtistCircleButton(Icons.Filled.Shuffle, "随机播放", 46.dp, containerColor = accentSoft, contentColor = accentIcon) {
                                         playHot(data.hotSongs.indices.randomOrNull() ?: 0, shuffle = true)
                                     }
                                 }
@@ -387,7 +377,7 @@ internal fun ArtistScreen(
                                 ArtistSectionTitle("关于" + artist.name)
                                 Column(
                                     modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth()
-                                        .background(ChipBg, RoundedCornerShape(14.dp))
+                                        .background(accentSoft, RoundedCornerShape(14.dp))
                                         .clickable { aboutExpanded = !aboutExpanded }
                                         .padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -438,37 +428,7 @@ internal fun ArtistScreen(
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                     Spacer(Modifier.weight(1f))
-                }
-                Row(
-                    modifier = Modifier.clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.28f))
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { shareArtist() }, modifier = Modifier.size(38.dp)) {
-                        Icon(Icons.Filled.Share, contentDescription = "分享", tint = Color.White, modifier = Modifier.size(20.dp))
-                    }
-                    Box {
-                        IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(38.dp)) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
-                        ZyDropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            ZyDropdownMenuItem(
-                                text = { Text("随机播放热门歌曲") },
-                                onClick = {
-                                    menuExpanded = false
-                                    playHot(data.hotSongs.indices.randomOrNull() ?: 0, shuffle = true)
-                                }
-                            )
-                            ZyDropdownMenuItem(
-                                text = { Text("分享歌手") },
-                                onClick = {
-                                    menuExpanded = false
-                                    shareArtist()
-                                }
-                            )
-                        }
-                    }
+                    Spacer(Modifier.size(40.dp))
                 }
             }
         }
@@ -497,18 +457,20 @@ private fun ArtistCircleButton(
     description: String,
     size: androidx.compose.ui.unit.Dp,
     filled: Boolean = false,
+    containerColor: Color,
+    contentColor: Color,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier.size(size).clip(CircleShape)
-            .background(if (filled) VinylOrange else ChipBg.copy(alpha = 0.92f))
+            .background(containerColor)
             .pressScaleClickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Icon(
             icon,
             contentDescription = description,
-            tint = if (filled) Color.White else Ink,
+            tint = contentColor,
             modifier = Modifier.size(if (filled) 32.dp else 22.dp)
         )
     }

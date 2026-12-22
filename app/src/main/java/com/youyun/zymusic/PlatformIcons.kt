@@ -85,22 +85,6 @@ internal fun PlatformIcon(
 }
 
 @Composable
-internal fun PlatformIconBadge(
-    source: String,
-    modifier: Modifier = Modifier,
-    iconSize: Dp = 16.dp
-) {
-    Surface(
-        color = Color.White.copy(alpha = 0.92f),
-        shape = CircleShape,
-        shadowElevation = 1.dp,
-        modifier = modifier
-    ) {
-        PlatformIcon(source, size = iconSize, modifier = Modifier.padding(2.dp))
-    }
-}
-
-@Composable
 internal fun PlatformLabelChip(source: String, modifier: Modifier = Modifier) {
     Surface(
         color = Color.White.copy(alpha = 0.9f),

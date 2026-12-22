@@ -5735,19 +5735,12 @@ internal fun formatCount(count: Long): String = when {
 }
 
 @Composable
-fun TrackRow(track: NeteaseTrack, isCurrent: Boolean, showPlatformIcon: Boolean = false, onClick: () -> Unit) {
+fun TrackRow(track: NeteaseTrack, isCurrent: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().pressScaleClickable { onClick() }.padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box {
-            CoverImage(track.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
-            if (showPlatformIcon) PlatformIconBadge(
-                track.source,
-                Modifier.align(Alignment.BottomEnd).padding(2.dp),
-                iconSize = 12.dp
-            )
-        }
+        CoverImage(track.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(track.name, color = if (isCurrent) VinylOrange else Ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -12830,7 +12823,7 @@ fun SearchScreen(
                                     item { Text("没有找到相关歌曲", color = Muted, modifier = Modifier.padding(vertical = 12.dp)) }
                                 }
                                 itemsIndexed(if (tab == 0) songs.take(5) else songs, key = { index, t -> index.toString() + "|" + t.source + t.id + t.qqMid + t.extraId }) { _, track ->
-                                    TrackRow(track, engine.currentNeteaseId == track.id && engine.playing, showPlatformIcon = true) {
+                                    TrackRow(track, engine.currentNeteaseId == track.id && engine.playing) {
                                         engine.playQueue(
                                             songs.map { it.toQueueItem() },
                                             songs.indexOf(track)
@@ -12848,10 +12841,7 @@ fun SearchScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 14.dp)) {
                                         row.forEach { album ->
                                             Column(modifier = Modifier.weight(1f).pressScaleClickable { onAlbum(album) }) {
-                                                Box {
-                                                    CoverImage(album.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
-                                                    PlatformIconBadge(album.source, Modifier.align(Alignment.TopStart).padding(6.dp), iconSize = 14.dp)
-                                                }
+                                                CoverImage(album.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
                                                 Spacer(Modifier.height(6.dp))
                                                 Text(album.name, fontSize = 13.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(album.artist, fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -12930,7 +12920,6 @@ fun SearchScreen(
                                                             tint = Color.White, modifier = Modifier.size(26.dp)
                                                         )
                                                     }
-                                                    PlatformIconBadge(mv.source, Modifier.align(Alignment.TopStart).padding(7.dp), iconSize = 15.dp)
                                                     if (mv.durationMs > 0) {
                                                         Text(
                                                             formatMs(mv.durationMs), color = Color.White, fontSize = 11.sp,
