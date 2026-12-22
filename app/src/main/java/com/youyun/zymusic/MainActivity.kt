@@ -17398,7 +17398,7 @@ internal fun LyricShareSheet(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF1B1B1D),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        tonalElevation = 0.dp
+        tonalElevation = 0.dp,
         dragHandle = null
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp)) {
