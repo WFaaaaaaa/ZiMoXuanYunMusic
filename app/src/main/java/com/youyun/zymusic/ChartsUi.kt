@@ -193,8 +193,6 @@ private fun ChartCoverCard(
                             listOf(Color.Transparent, Color.Black.copy(alpha = 0.42f))
                         )
                     )
-            ).padding(7.dp),
-                iconSize = 15.dp
             )
             Surface(
                 color = Color.Black.copy(alpha = 0.55f),

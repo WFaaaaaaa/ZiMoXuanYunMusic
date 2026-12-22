@@ -325,9 +325,7 @@ internal fun ArtistScreen(
                                 modifier = Modifier.width(28.dp)
                             )
                             Box {
-                                CoverImage(track.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))).padding(2.dp),
-                                    iconSize = 12.dp
-                                )
+                                CoverImage(track.coverUrl, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -364,9 +362,7 @@ internal fun ArtistScreen(
                                 .padding(14.dp)
                         ) {
                             Box {
-                                CoverImage(latest.coverUrl, Modifier.size(76.dp).clip(RoundedCornerShape(14.dp))).padding(3.dp),
-                                    iconSize = 13.dp
-                                )
+                                CoverImage(latest.coverUrl, Modifier.size(76.dp).clip(RoundedCornerShape(14.dp)))
                             }
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -479,8 +475,6 @@ private fun ArtistAlbumRow(
                     CoverImage(
                         album.coverUrl,
                         Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
-                    ).padding(6.dp),
-                        iconSize = 14.dp
                     )
                 }
                 Spacer(Modifier.height(7.dp))
