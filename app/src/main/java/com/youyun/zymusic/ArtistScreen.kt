@@ -4,6 +4,9 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.alpha
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Info
@@ -205,12 +208,22 @@ internal fun ArtistScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val palette = rememberCoverPalette(data.avatarUrl.ifBlank { artist.avatarUrl })
-    val pageBg = androidx.compose.ui.graphics.lerp(Paper, palette.vibrant, if (IsDarkTheme) 0.22f else 0.10f)
     val accent = androidx.compose.ui.graphics.lerp(palette.orb0, Color.White, 0.16f)
     val accentText = if (accent.luminance() > 0.52f) Ink else Color.White
-    val accentSoft = androidx.compose.ui.graphics.lerp(palette.orb0, Color.White, 0.82f)
-    val accentIcon = androidx.compose.ui.graphics.lerp(palette.orb0, Color.Black, 0.18f)
+    val accentSoft = if (IsDarkTheme) androidx.compose.ui.graphics.lerp(palette.orb0, Color.Black, 0.55f)
+        else androidx.compose.ui.graphics.lerp(palette.orb0, Color.White, 0.82f)
+    val accentIcon = if (IsDarkTheme) androidx.compose.ui.graphics.lerp(palette.orb0, Color.White, 0.35f)
+        else androidx.compose.ui.graphics.lerp(palette.orb0, Color.Black, 0.18f)
+    val pageBg = accentSoft
+    val aboutBg = if (IsDarkTheme) androidx.compose.ui.graphics.lerp(palette.orb0, Color.Black, 0.38f)
+        else androidx.compose.ui.graphics.lerp(palette.orb0, Color.White, 0.64f)
+    val featherColor = if (IsDarkTheme) androidx.compose.ui.graphics.lerp(palette.orb0, Color.Black, 0.30f) else accent
     val pastHero by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+    val featherAlpha by animateFloatAsState(
+        targetValue = if (pastHero) 1f else 0f,
+        animationSpec = tween(220),
+        label = "artist-feather"
+    )
     LaunchedEffect(artist) {
         loading = true
         data = withContext(Dispatchers.IO) {
@@ -377,7 +390,7 @@ internal fun ArtistScreen(
                                 ArtistSectionTitle("关于" + artist.name)
                                 Column(
                                     modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth()
-                                        .background(accentSoft, RoundedCornerShape(14.dp))
+                                        .background(aboutBg, RoundedCornerShape(14.dp))
                                         .clickable { aboutExpanded = !aboutExpanded }
                                         .padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -406,30 +419,39 @@ internal fun ArtistScreen(
                     }
                 }
             }
+            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            if (featherAlpha > 0f) {
+                Box(
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                        .height(statusTop + 60.dp + 32.dp)
+                        .alpha(featherAlpha)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to featherColor.copy(alpha = 0.97f),
+                                ((statusTop.value + 30f) / (statusTop.value + 92f)) to featherColor.copy(alpha = 0.93f),
+                                ((statusTop.value + 60f) / (statusTop.value + 92f)) to featherColor.copy(alpha = 0.78f),
+                                1f to Color.Transparent
+                            )
+                        )
+                )
+            }
             Row(
-                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                    .padding(
-                        start = 12.dp, end = 12.dp,
-                        top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp
-                    ),
+                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(statusTop + 60.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = statusTop),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ArtistGlassButton(Icons.Filled.KeyboardArrowLeft, "返回", onBack)
-                Spacer(Modifier.weight(1f))
-                if (pastHero) {
-                    Text(
-                        artist.name,
-                        color = Ink,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(2f),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Spacer(Modifier.size(40.dp))
-                }
+                Text(
+                    artist.name,
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp).alpha(featherAlpha),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                Spacer(Modifier.size(40.dp))
             }
         }
     }

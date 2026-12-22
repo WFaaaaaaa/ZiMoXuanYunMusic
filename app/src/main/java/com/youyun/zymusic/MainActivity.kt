@@ -6959,7 +6959,7 @@ fun ZYMusicApp() {
         activity?.window?.let { window ->
             WindowInsetsControllerCompat(window, window.decorView).apply {
                 val whiteIcons = topRouteForStatus is AppRoute.Playlist || topRouteForStatus is AppRoute.LocalGroup ||
-                    topRouteForStatus is AppRoute.GuessYouLike ||
+                    topRouteForStatus is AppRoute.GuessYouLike || topRouteForStatus is AppRoute.Artist ||
                     (topRouteForStatus is AppRoute.Player && flowBackground)
                 isAppearanceLightStatusBars = if (whiteIcons) false else !darkTheme
                 isAppearanceLightNavigationBars = if (whiteIcons) false else !darkTheme
@@ -7321,7 +7321,7 @@ fun ZYMusicApp() {
                 modifier = Modifier.fillMaxSize()
                     .background(Paper)
                     .padding(
-                        top = if (route is AppRoute.Playlist || route is AppRoute.LocalGroup || route is AppRoute.GuessYouLike) 0.dp else statusBarPadding,
+                        top = if (route is AppRoute.Playlist || route is AppRoute.LocalGroup || route is AppRoute.GuessYouLike || route is AppRoute.Artist) 0.dp else statusBarPadding,
                         bottom = navBarPadding
                     )
               ) {
