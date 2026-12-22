@@ -11947,7 +11947,7 @@ fun PlaylistDetailScreen(
     var showImportMusic by remember { mutableStateOf(false) }
     var importingMusic by remember { mutableStateOf(false) }
     val playCountMap = remember(sortMode) {
-        if (sortMode == "plays") ListenStats.playCounts(detailPrefs) else emptyMap()
+        if (sortMode == "plays") PlayStats.playCounts(detailPrefs) else emptyMap<String, Int>()
     }
     val displayTracks = remember(tracks.toList(), sortMode, searchQuery, trackRemarks, playCountMap) {
         val indexed = tracks.mapIndexed { index, track -> index to track }

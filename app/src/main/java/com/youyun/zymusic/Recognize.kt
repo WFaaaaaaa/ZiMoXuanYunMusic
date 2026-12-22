@@ -626,7 +626,7 @@ private class ZyShazamSignature {
 
     private fun magnitude(v: Float) = ln(max(1.0 / 64, v.toDouble())) * 1477.3 + 6144
 
-    fun uri(): String = "data:audio/vnd.shazam.sig;base64," + Base64.getEncoder().encodeToString(encode())
+    fun uri(): String = "data:audio/vnd.shazam.sig;base64," + Base64.encodeToString(encode(), Base64.NO_WRAP)
 
     fun peakCount() = peaks.sumOf { it.size }
 
