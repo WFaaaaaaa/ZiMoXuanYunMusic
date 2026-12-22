@@ -484,7 +484,8 @@ object Netease {
         val translation: String = "",
         val syllables: List<LyricSyllable> = emptyList(),
         val pronunciation: String = "",
-        val durationMs: Long = 0
+        val durationMs: Long = 0,
+        val duetRight: Boolean? = null
     )
 
     fun parseLrcLines(lrc: String): List<LyricLine> {

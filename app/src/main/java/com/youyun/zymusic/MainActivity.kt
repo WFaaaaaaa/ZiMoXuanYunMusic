@@ -6181,6 +6181,12 @@ fun ZYMusicApp() {
     val bodianPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val kuwoPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val biliPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
+    val applePlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
+    val youtubePlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
+    val spotifyPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
+    val miguPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
+    val qianqianPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
+    val sodaPlaylists = remember { mutableStateListOf<NeteasePlaylist>() }
     val collectedPlaylists = remember { mutableStateListOf<NeteasePlaylist>().apply { addAll(loadCollectedPlaylists(prefs)) } }
     val syncedPlatformPlaylists = remember { mutableStateListOf<NeteasePlaylist>().apply { addAll(loadCollectedPlaylists(prefs, "synced_platform_playlists")) } }
     val recommended = remember { mutableStateListOf<NeteasePlaylist>() }
@@ -6348,7 +6354,42 @@ fun ZYMusicApp() {
                 fetch { Huawei.userPlaylists() }?.takeIf { it.isNotEmpty() }
                     ?.let { huaweiPlaylists.clear(); huaweiPlaylists.addAll(it) }
             }
-            if (expired.isNotEmpty()) expiredPlatforms = expired else showToast("歌单已同步")
+            val failedSync = mutableListOf<String>()
+            if (AppleMusic.loggedIn()) {
+                val list = fetch { AppleMusic.libraryPlaylists() }
+                if (!list.isNullOrEmpty()) { applePlaylists.clear(); applePlaylists.addAll(list) } else failedSync += "Apple Music"
+            }
+            if (YouTubeMusic.loggedIn(context)) {
+                val list = fetch { YouTubeMusic.libraryPlaylists() }
+                if (!list.isNullOrEmpty()) { youtubePlaylists.clear(); youtubePlaylists.addAll(list) } else failedSync += "YouTube Music"
+            }
+            if (Spotify.loggedIn(context)) {
+                val list = fetch { Spotify.libraryPlaylists(context) }
+                if (!list.isNullOrEmpty()) { spotifyPlaylists.clear(); spotifyPlaylists.addAll(list) } else failedSync += "Spotify"
+            }
+            val miguToken = prefs.getString("migu_token", "") ?: ""
+            if (miguToken.isNotBlank()) {
+                Migu.token = miguToken
+                val list = fetch { Migu.userPlaylists() }
+                if (!list.isNullOrEmpty()) { miguPlaylists.clear(); miguPlaylists.addAll(list) } else failedSync += "咪咕"
+            }
+            val qianqianToken = prefs.getString("qianqian_token", "") ?: ""
+            if (qianqianToken.isNotBlank()) {
+                Qianqian.token = qianqianToken
+                val list = fetch { Qianqian.userPlaylists() }
+                if (!list.isNullOrEmpty()) { qianqianPlaylists.clear(); qianqianPlaylists.addAll(list) } else failedSync += "千千"
+            }
+            if (sodaCookie.isNotBlank()) {
+                Platforms.sodaCookie = sodaCookie
+                val list = fetch { Platforms.sodaUserPlaylists() }
+                if (!list.isNullOrEmpty()) { sodaPlaylists.clear(); sodaPlaylists.addAll(list) } else failedSync += "汽水"
+            }
+            if (failedSync.isNotEmpty()) {
+                AppLog.event(AppLog.LOGIN, "platform_playlists_sync_failed", "platforms" to failedSync.joinToString(","))
+            }
+            if (expired.isNotEmpty()) expiredPlatforms = expired
+            else if (failedSync.isNotEmpty()) showToast("歌单已同步，" + failedSync.joinToString("、") + "未拉到歌单")
+            else showToast("歌单已同步")
         }
     }
 
@@ -7041,7 +7082,7 @@ fun ZYMusicApp() {
                             onToast = { showToast(it) }
                         )
                         1 -> PlaylistsScreen(
-                            playlists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
+                            playlists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists + applePlaylists + youtubePlaylists + spotifyPlaylists + miguPlaylists + qianqianPlaylists + sodaPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
                             collectedPlaylists = collectedPlaylists,
                             recommended = recommended,
                             favoriteTracks = favoriteTracks,
@@ -7103,7 +7144,7 @@ fun ZYMusicApp() {
                             },
                             onOpenUserCenter = { push(AppRoute.UserCenter) },
                             onGoSource = { push(AppRoute.Settings("source")) },
-                            playlistCount = run { val pv = UiState.playlistVersion; (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId }.size + collectedPlaylists.size + loadCustomPlaylistNames(prefs).size },
+                            playlistCount = run { val pv = UiState.playlistVersion; (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists + applePlaylists + youtubePlaylists + spotifyPlaylists + miguPlaylists + qianqianPlaylists + sodaPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId }.size + collectedPlaylists.size + loadCustomPlaylistNames(prefs).size },
                             favoriteCount = favoriteTracks.size,
                             onFavorites = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-1L, "喜欢的歌曲", favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), favoriteTracks.size, 0, source = "local", liked = true), kind = "favorites", subtitle = "本地歌单", collectable = false)) },
                             onSettings = { push(AppRoute.Settings()) },
@@ -7553,7 +7594,7 @@ fun ZYMusicApp() {
                         )
                         AppRoute.UserCenter -> UserCenterScreen(
                             zyName = zyName, zyAvatar = zyAvatar, zyEmail = zyEmail, zyCreated = zyCreated, zyToken = zyToken, zyPro = zyPro,
-                            platformPlaylists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
+                            platformPlaylists = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists + applePlaylists + youtubePlaylists + spotifyPlaylists + miguPlaylists + qianqianPlaylists + sodaPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId },
                             onPlaylistsSynced = {
                                 favoriteTracks.clear(); favoriteTracks.addAll(loadSavedTracks(prefs, "favorite_tracks"))
                                 collectedPlaylists.clear(); collectedPlaylists.addAll(loadCollectedPlaylists(prefs))
@@ -8131,7 +8172,7 @@ fun ZYMusicApp() {
             zyToken = zyToken,
             unreadCount = announcementUnread,
             favoriteCount = favoriteTracks.size,
-            playlistCount = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId }.size + collectedPlaylists.size + loadCustomPlaylistNames(prefs).size,
+            playlistCount = (myPlaylists + qqPlaylists + kugouPlaylists + kugouConceptPlaylists + bodianPlaylists + huaweiPlaylists + kuwoPlaylists + biliPlaylists + applePlaylists + youtubePlaylists + spotifyPlaylists + miguPlaylists + qianqianPlaylists + sodaPlaylists + syncedPlatformPlaylists).distinctBy { it.source + ":" + it.id + ":" + it.extraId }.size + collectedPlaylists.size + loadCustomPlaylistNames(prefs).size,
             onClose = { drawerOpen = false },
             onNotifications = { drawerOpen = false; push(AppRoute.Notifications) },
             onUserCenter = {
@@ -8390,7 +8431,7 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left",
                 },
                 pronunciation = if (mainMode == "pronunciation") "" else line.pronunciation
             ),
-            duetRightAligned = when (lyricAlign) { "right" -> true; "left" -> false; else -> null }
+            duetRightAligned = line.duetRight ?: when (lyricAlign) { "right" -> true; "left" -> false; else -> null }
         )
     }
     return LyricSong(
@@ -17890,8 +17931,14 @@ fun NowPlayingScreen(
                         }
                     }
                     item?.lyricsText?.isNotBlank() == true -> Platforms.parseLrc(item.lyricsText)
-                    qqMid.isNotBlank() -> QqMusic.fetchLyrics(qqMid, qqCookie.ifBlank { null })
-                    else -> Netease.fetchLyrics(songId!!, cookie.ifBlank { null })
+                    qqMid.isNotBlank() -> {
+                        val official = QqMusic.fetchLyrics(qqMid, qqCookie.ifBlank { null })
+                        AmllLyrics.duetLines("qq", qqMid, official) ?: official
+                    }
+                    else -> {
+                        val official = Netease.fetchLyrics(songId!!, cookie.ifBlank { null })
+                        AmllLyrics.duetLines("netease", songId.toString(), official) ?: official
+                    }
                 }
             }
             lyrics.clear()

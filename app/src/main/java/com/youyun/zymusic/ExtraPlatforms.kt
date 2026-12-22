@@ -183,6 +183,35 @@ object Migu {
         return out
     }
 
+
+    fun userPlaylists(): List<NeteasePlaylist> {
+        if (token.isBlank()) return emptyList()
+        val urls = listOf(
+            "https://app.c.nf.migu.cn/pc/user/song-list/v1.0?pageNo=1&pageSize=100",
+            "https://app.c.nf.migu.cn/pc/user/playlist/v1.0?pageNo=1&pageSize=100",
+            "https://app.c.nf.migu.cn/MIGUM3.0/user/songList/v1.0?pageNo=1&pageSize=100",
+            "https://c.musicapp.migu.cn/MIGUM2.0/v1.0/user/songList.do?pageNo=1&pageSize=100"
+        )
+        for (url in urls) {
+            val list = runCatching {
+                val root = getJson(url)
+                val found = mutableListOf<NeteasePlaylist>()
+                fun walk(node: Any?, depth: Int) {
+                    if (depth > 5) return
+                    when (node) {
+                        is JSONArray -> { found.addAll(playlistsFromActions(node)); for (i in 0 until node.length()) walk(node.opt(i), depth + 1) }
+                        is JSONObject -> { val it = node.keys(); while (it.hasNext()) walk(node.opt(it.next()), depth + 1) }
+                    }
+                }
+                walk(root, 0)
+                found.distinctBy { it.id }
+            }.getOrDefault(emptyList())
+            if (list.isNotEmpty()) return list
+        }
+        AppLog.event(AppLog.LOGIN, "migu_user_playlists_empty")
+        return emptyList()
+    }
+
     fun homeSections(): List<Pair<String, List<NeteasePlaylist>>> {
         val sections = mutableListOf<Pair<String, List<NeteasePlaylist>>>()
         runCatching {
@@ -551,6 +580,32 @@ object Qianqian {
         val data = dataOf(root)
         tracksOf(data.optJSONArray("result") ?: data.optJSONArray("list") ?: data.optJSONArray("trackList"))
     }.getOrDefault(emptyList())
+
+
+    fun userPlaylists(): List<NeteasePlaylist> {
+        if (token.isBlank()) return emptyList()
+        for (path in listOf("/v1/tracklist/user", "/v1/user/tracklist", "/v1/tracklist/my", "/v1/user/playlist")) {
+            val list = runCatching {
+                val root = request(path, linkedMapOf("pageNo" to "1", "pageSize" to "100"))
+                val arr = dataOf(root).optJSONArray("result") ?: dataOf(root).optJSONArray("list")
+                    ?: root.optJSONArray("data")
+                val out = mutableListOf<NeteasePlaylist>()
+                if (arr != null) for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optLong("id")
+                    if (id <= 0) continue
+                    out.add(NeteasePlaylist(id = id, name = o.optString("title").ifBlank { o.optString("name") },
+                        coverUrl = o.optString("pic").replace("http://", "https://"),
+                        trackCount = o.optInt("trackCount"), playCount = o.optLong("playCount"),
+                        source = "qianqian", extraId = "playlist"))
+                }
+                out.filter { it.name.isNotBlank() }
+            }.getOrDefault(emptyList())
+            if (list.isNotEmpty()) return list
+        }
+        AppLog.event(AppLog.LOGIN, "qianqian_user_playlists_empty")
+        return emptyList()
+    }
 
     fun homeSections(): List<Pair<String, List<NeteasePlaylist>>> {
         val sections = mutableListOf<Pair<String, List<NeteasePlaylist>>>()

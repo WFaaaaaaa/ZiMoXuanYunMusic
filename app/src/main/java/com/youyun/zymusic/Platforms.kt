@@ -1804,6 +1804,26 @@ object Platforms {
         )
     }
 
+
+    fun sodaUserPlaylists(): List<NeteasePlaylist> {
+        if (sodaCookie.isBlank()) return emptyList()
+        val mine = sodaPlaylistList(listOf(
+            "https://api.qishui.com/luna/pc/me/playlist?aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/pc/me/playlists?aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/me/playlist?aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/pc/user/playlist/list?aid=386088&device_platform=web"
+        ))
+        val collected = sodaPlaylistList(listOf(
+            "https://api.qishui.com/luna/pc/me/collect/playlist?aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/pc/me/collect/playlists?aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/me/collect/playlist?aid=386088&device_platform=web",
+            "https://api.qishui.com/luna/pc/collect/playlist/list?aid=386088&device_platform=web"
+        ))
+        val all = (mine + collected).distinctBy { it.extraId }
+        if (all.isEmpty()) AppLog.event(AppLog.LOGIN, "soda_user_playlists_empty")
+        return all
+    }
+
     fun sodaHomeSections(): List<Pair<String, List<NeteasePlaylist>>> {
         val sections = mutableListOf<Pair<String, List<NeteasePlaylist>>>()
         if (sodaCookie.isNotBlank()) {
