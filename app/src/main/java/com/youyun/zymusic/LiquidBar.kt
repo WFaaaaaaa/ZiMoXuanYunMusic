@@ -340,7 +340,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntOffset
@@ -414,9 +413,6 @@ fun FloatingBottomNav(
     var dragging by remember { mutableStateOf(false) }
     val lensAnim = remember { Animatable(-1f) }
     val scope = rememberCoroutineScope()
-    val liquidShader = remember {
-        if (Build.VERSION.SDK_INT >= 33) runCatching { android.graphics.RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull() else null
-    }
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth().height(56.dp)
             .onGloballyPositioned { barOffset = it.positionInRoot() }
@@ -450,20 +446,17 @@ fun FloatingBottomNav(
             if (dragging) 1f else 0f,
             spring(dampingRatio = 1f, stiffness = 1000f), label = "liquid-press"
         )
-        val glassModifier = if (Build.VERSION.SDK_INT >= 33 && strength > 0 && liquidShader != null) {
-            Modifier.graphicsLayer {
-                val shader = liquidShader
-                runCatching {
-                    shader.setFloatUniform("lens", lensX + blurInsetPx, barHeightPx / 2f + blurInsetPx)
-                    shader.setFloatUniform("lensHalf", slotPx * 0.46f * lensScale, barHeightPx * 0.40f * lensScale)
-                    shader.setFloatUniform("amount", refractionPx * (0.35f + 0.65f * pressProgress))
-                    shader.setFloatUniform("chroma", chromaPx * pressProgress)
-                    shader.setFloatUniform("highlight", when (strength) { 1 -> 0.10f; 2 -> 0.16f; else -> 0.24f })
-                    renderEffect = android.graphics.RenderEffect
-                        .createRuntimeShaderEffect(shader, "content")
-                        .asComposeRenderEffect()
-                }
-            }
+        val glassModifier = if (Build.VERSION.SDK_INT >= 33) {
+            rememberLiquidGlassModifier(
+                enabled = strength > 0,
+                lensX = lensX + blurInsetPx,
+                lensY = barHeightPx / 2f + blurInsetPx,
+                lensHalfX = slotPx * 0.46f * lensScale,
+                lensHalfY = barHeightPx * 0.40f * lensScale,
+                amount = refractionPx * (0.35f + 0.65f * pressProgress),
+                chroma = chromaPx * pressProgress,
+                highlight = when (strength) { 1 -> 0.10f; 2 -> 0.16f; else -> 0.24f }
+            )
         } else Modifier
         if (Build.VERSION.SDK_INT >= 31) {
             Canvas(
