@@ -1628,7 +1628,6 @@ internal fun LiquidStrengthRow(strength: Int, onChange: (Int) -> Unit) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("底部栏液态玻璃", color = Ink, fontSize = 15.sp)
-                Text("仅悬浮底部栏生效，拖动指示器折射背景", color = Muted, fontSize = 12.sp)
             }
             Text(labels[strength.coerceIn(0, 3)], color = Muted, fontSize = 13.sp)
             Spacer(Modifier.width(4.dp))
@@ -1722,14 +1721,6 @@ internal fun PlaybackSettingsContent(
                     }
                 }
             }
-            if (keepAlive) {
-                Text(
-                    if (batteryWhitelisted) "保活已生效：前台播放服务、唤醒锁与电池白名单已联动"
-                    else "保活需电池白名单，点下方卡片或重新开关保活申请",
-                    color = Muted, fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
-                )
-            }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
             SettingsSwitchLine("允许与其他应用同时播放", simultaneousPlay) { onChange("simultaneous", it) }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
@@ -1760,7 +1751,6 @@ internal fun PlaybackSettingsContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("歌曲衔接", color = Ink, fontSize = 15.sp)
-                        Text("智能过渡为 Pro 专属，分析两首歌能量自动衔接，投屏与网页源自动降级", color = Muted, fontSize = 12.sp)
                     }
                     Text(transitionLabels[transitionMode.coerceIn(0, 2)], color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.width(4.dp))

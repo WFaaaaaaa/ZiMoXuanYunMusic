@@ -9428,6 +9428,78 @@ internal fun fetchHomeDailyTracks(source: String, logins: Map<String, String>): 
     }.getOrDefault(emptyList())
 }
 
+
+internal fun dailyCacheKey(source: String, credential: String): String =
+    "daily_cache_" + source + "_" + credential.hashCode()
+
+internal fun dailyToday(): String =
+    java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+
+internal fun loadDailyCache(
+    prefs: android.content.SharedPreferences,
+    source: String,
+    credential: String
+): Pair<String, List<NeteaseTrack>>? = runCatching {
+    val raw = prefs.getString(dailyCacheKey(source, credential), null) ?: return null
+    val root = org.json.JSONObject(raw)
+    val date = root.optString("date")
+    val arr = root.optJSONArray("tracks") ?: return null
+    val tracks = mutableListOf<NeteaseTrack>()
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        tracks.add(
+            NeteaseTrack(
+                id = o.optLong("id"), name = o.optString("name"),
+                artists = o.optString("artists"), album = o.optString("album"),
+                coverUrl = o.optString("coverUrl"), durationMs = o.optLong("durationMs"),
+                source = o.optString("source", source), qqMid = o.optString("qqMid"),
+                qqMediaMid = o.optString("qqMediaMid"), extraId = o.optString("extraId"),
+                localUri = o.optString("localUri")
+            )
+        )
+    }
+    if (tracks.isEmpty()) null else date to tracks
+}.getOrNull()
+
+internal fun saveDailyCache(
+    prefs: android.content.SharedPreferences,
+    source: String,
+    credential: String,
+    tracks: List<NeteaseTrack>
+) {
+    runCatching {
+        val arr = org.json.JSONArray()
+        tracks.forEach { t ->
+            arr.put(
+                org.json.JSONObject()
+                    .put("id", t.id).put("name", t.name).put("artists", t.artists)
+                    .put("album", t.album).put("coverUrl", t.coverUrl)
+                    .put("durationMs", t.durationMs).put("source", t.source)
+                    .put("qqMid", t.qqMid).put("qqMediaMid", t.qqMediaMid)
+                    .put("extraId", t.extraId).put("localUri", t.localUri)
+            )
+        }
+        prefs.edit().putString(
+            dailyCacheKey(source, credential),
+            org.json.JSONObject().put("date", dailyToday()).put("tracks", arr).toString()
+        ).apply()
+    }
+}
+
+internal fun dailyCardOf(source: String, tracks: List<NeteaseTrack>): HomeDailyCard = HomeDailyCard(
+    source = source,
+    playlist = NeteasePlaylist(
+        id = -910000L - resultSourceOrder.indexOf(source),
+        name = platformLabel(source) + "日推",
+        coverUrl = tracks.firstOrNull()?.coverUrl.orEmpty(),
+        trackCount = tracks.size,
+        playCount = 0L,
+        source = source,
+        extraId = dailyExtraId(source)
+    ),
+    tracks = tracks
+)
+
 @Composable
 internal fun HomeDailyCardView(
     card: HomeDailyCard,
@@ -9531,28 +9603,42 @@ fun HomeScreen(
             dailyLoading = false
             return@LaunchedEffect
         }
-        dailyLoading = true
-        val cards = coroutineScope {
-            logged.map { source ->
+        val today = dailyToday()
+        val cached = logged.mapNotNull { source ->
+            loadDailyCache(homePrefs, source, dailyLogins[source].orEmpty())
+                ?.let { (date, tracks) -> Triple(source, date, tracks) }
+        }
+        if (cached.isNotEmpty()) {
+            dailyCards = cached.map { (source, _, tracks) -> dailyCardOf(source, tracks) }
+            dailyLoading = false
+        } else {
+            dailyLoading = true
+        }
+        val staleSources = logged.filter { source ->
+            cached.none { it.first == source && it.second == today }
+        }
+        if (staleSources.isEmpty()) {
+            dailyLoading = false
+            return@LaunchedEffect
+        }
+        val fresh = coroutineScope {
+            staleSources.map { source ->
                 async(Dispatchers.IO) {
                     val tracks = fetchHomeDailyTracks(source, dailyLogins)
-                    if (tracks.isEmpty()) null else HomeDailyCard(
-                        source = source,
-                        playlist = NeteasePlaylist(
-                            id = -910000L - resultSourceOrder.indexOf(source),
-                            name = platformLabel(source) + "日推",
-                            coverUrl = tracks.firstOrNull()?.coverUrl.orEmpty(),
-                            trackCount = tracks.size,
-                            playCount = 0L,
-                            source = source,
-                            extraId = dailyExtraId(source)
-                        ),
-                        tracks = tracks
-                    )
+                    if (tracks.isNotEmpty()) {
+                        saveDailyCache(homePrefs, source, dailyLogins[source].orEmpty(), tracks)
+                        source to tracks
+                    } else null
                 }
             }.map { it.await() }
+        }.filterNotNull().toMap()
+        val merged = logged.mapNotNull { source ->
+            val tracks = fresh[source]
+                ?: cached.firstOrNull { it.first == source }?.third
+                ?: return@mapNotNull null
+            dailyCardOf(source, tracks)
         }
-        dailyCards = cards.filterNotNull()
+        if (merged.isNotEmpty()) dailyCards = merged
         dailyLoading = false
     }
     val sectionSnapshot = sections.toList()

@@ -108,6 +108,12 @@ import java.util.zip.GZIPOutputStream
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.sqrt
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.sin
+import java.util.zip.CRC32
 
 data class RecognizedSong(val track: NeteaseTrack, val startMs: Long)
 
@@ -281,6 +287,443 @@ object NeteaseRecognize {
             songs.add(RecognizedSong(track, item.optLong("startTime", 0L)))
         }
         return if (songs.isEmpty()) RecognizeOutcome.NoMatch else RecognizeOutcome.Matched(songs)
+    }
+}
+
+
+object MultiRecognize {
+    private fun downsample(samples: ShortArray, toRate: Int): ShortArray {
+        if (toRate >= RECOGNIZE_SAMPLE_RATE) return samples
+        val outLen = samples.size * toRate / RECOGNIZE_SAMPLE_RATE
+        val out = ShortArray(outLen)
+        for (i in 0 until outLen) {
+            val start = i * RECOGNIZE_SAMPLE_RATE / toRate
+            val end = ((i + 1) * RECOGNIZE_SAMPLE_RATE / toRate).coerceAtMost(samples.size)
+            var sum = 0L
+            for (j in start until maxOf(end, start + 1)) sum += samples[j]
+            out[i] = (sum / maxOf(1, end - start)).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        return out
+    }
+
+    private fun pcmBytes(samples: ShortArray): ByteArray {
+        val buf = java.nio.ByteBuffer.allocate(samples.size * 2)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        samples.forEach { buf.putShort(it) }
+        return buf.array()
+    }
+
+    private fun post(url: String, body: ByteArray, headers: Map<String, String> = emptyMap()): String? =
+        runCatching {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 15000
+            conn.readTimeout = 30000
+            conn.doOutput = true
+            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            conn.outputStream.use { it.write(body) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            conn.disconnect()
+            if (code in 200..299) text else null
+        }.getOrNull()
+
+    private fun b64Decode(value: String): String = runCatching {
+        String(Base64.decode(value, Base64.DEFAULT), Charsets.UTF_8)
+    }.getOrDefault(value)
+
+    private fun mapPlayable(title: String, artist: String, album: String, cover: String): NeteaseTrack? {
+        val query = (title + " " + artist).trim()
+        val qq = runCatching { QqMusic.searchSongs(query, null) }.getOrDefault(emptyList())
+            .firstOrNull { it.name.contains(title, true) || title.contains(it.name, true) }
+        if (qq != null) return qq
+        val netease = runCatching { Netease.searchSongs(query, null) }.getOrDefault(emptyList())
+            .firstOrNull { it.name.contains(title, true) || title.contains(it.name, true) }
+        if (netease != null) return netease
+        return if (title.isNotBlank()) NeteaseTrack(0, title, artist, album, cover, 0, source = "netease") else null
+    }
+
+    private fun tencent(samples: ShortArray): RecognizeOutcome {
+        val pcm = pcmBytes(downsample(samples, 8000))
+        val sessionId = System.currentTimeMillis()
+        for (fpType in listOf(5, 4)) {
+            val text = post(
+                "https://c6.y.qq.com/youtu/humming/search?sessionid=" + sessionId +
+                    "&recognizetype=1&fpType=" + fpType,
+                Base64.encode(pcm, Base64.NO_WRAP)
+            ) ?: continue
+            val root = runCatching { JSONObject(text) }.getOrNull() ?: continue
+            if (root.optString("message") == "not_match") continue
+            val list = root.optJSONArray("songlist") ?: continue
+            val songs = mutableListOf<RecognizedSong>()
+            for (i in 0 until list.length()) {
+                val item = list.optJSONObject(i) ?: continue
+                val title = b64Decode(item.optString("songname"))
+                if (title.isBlank()) continue
+                val artist = b64Decode(item.optString("singername"))
+                val album = b64Decode(item.optString("albumname"))
+                val albumMid = item.optString("albummid")
+                val cover = if (albumMid.isNotBlank())
+                    "https://y.gtimg.cn/music/photo_new/T002R300x300M000" + albumMid + ".jpg" else ""
+                val mid = item.optString("songmid").ifBlank { item.optString("mid") }
+                val track = if (mid.isNotBlank()) {
+                    NeteaseTrack(0, title, artist, album, cover, 0, source = "qq", qqMid = mid)
+                } else mapPlayable(title, artist, album, cover)
+                if (track != null) songs.add(RecognizedSong(track, 0))
+            }
+            if (songs.isNotEmpty()) return RecognizeOutcome.Matched(songs)
+        }
+        return RecognizeOutcome.NoMatch
+    }
+
+    private fun kugou(samples: ShortArray): RecognizeOutcome {
+        val pcm = pcmBytes(downsample(samples, 8000))
+        val key = "OIlwieks28dk2k092lksi2UIkp"
+        val dfid = "-"
+        fun md5Hex(bytes: ByteArray): String =
+            MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val mid = java.math.BigInteger(md5Hex(dfid.toByteArray()), 16).toString()
+        val clienttime = System.currentTimeMillis() / 1000
+        val params = linkedMapOf<String, String>(
+            "dfid" to dfid, "mid" to mid, "uuid" to md5Hex((dfid + mid).toByteArray()),
+            "appid" to "1005", "clientver" to "20489", "clienttime" to clienttime.toString(),
+            "fpid" to System.currentTimeMillis().toString(), "area_code" to "1",
+            "include_unpublish" to "1", "useid" to "0", "multi_result" to "1"
+        )
+        val paramsString = params.keys.sorted().joinToString("") { it + "=" + params[it] }
+        val signature = md5Hex(key.toByteArray() + paramsString.toByteArray() + pcm + key.toByteArray())
+        val query = (params.entries.map { it.key + "=" + URLEncoder.encode(it.value, "UTF-8") } +
+            listOf("signature=" + signature)).joinToString("&")
+        val text = post(
+            "https://gateway.kugou.com/fingerprint.service/v1/music_trackid_mulit?" + query,
+            pcm,
+            mapOf(
+                "Content-Type" to "application/octet-stream", "dfid" to dfid, "mid" to mid,
+                "clienttime" to clienttime.toString(), "kg-rc" to "1", "kg-thash" to "5d816a0",
+                "kg-rec" to "1", "kg-rf" to "B9EDA08A64250DEFFBCADDEE00F8F25F"
+            )
+        ) ?: return RecognizeOutcome.NoMatch
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return RecognizeOutcome.NoMatch
+        if (root.optInt("status", 0) != 1) return RecognizeOutcome.NoMatch
+        val data = root.opt("data")
+        val items = when (data) {
+            is org.json.JSONArray -> data
+            is JSONObject -> data.optJSONArray("list") ?: data.optJSONArray("songs")
+            else -> null
+        } ?: return RecognizeOutcome.NoMatch
+        val songs = mutableListOf<RecognizedSong>()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val base = item.optString("songname").ifBlank { item.optString("song_name") }
+            if (base.isBlank()) continue
+            val suffix = item.optString("songNameSuffix").ifBlank { item.optString("song_name_suffix") }
+            val title = if (suffix.isNotBlank()) base + " (" + suffix + ")" else base
+            val authors = item.optJSONArray("authors")
+            val artist = item.optString("singername").ifBlank { item.optString("singer_name") }
+                .ifBlank {
+                    if (authors == null) "" else (0 until authors.length()).mapNotNull { j ->
+                        authors.optJSONObject(j)?.optString("name")
+                            ?.ifBlank { authors.optJSONObject(j)?.optString("author_name") }
+                    }.joinToString("、")
+                }
+            val albumObj = item.optJSONArray("album")?.optJSONObject(0) ?: item.optJSONObject("album")
+            val album = albumObj?.optString("albumname")?.ifBlank { albumObj.optString("name") }
+                ?: item.optString("album_name")
+            val cover = item.optString("union_cover").replace("{size}", "400")
+            val hash = item.optString("hash").ifBlank { item.optString("FileHash") }
+                .ifBlank { item.optString("file_hash") }
+            val track = if (hash.isNotBlank()) {
+                NeteaseTrack(0, title, artist, album, cover, 0, source = "kugou", extraId = hash)
+            } else {
+                runCatching { Platforms.kugouSearch(title + " " + artist) }.getOrDefault(emptyList())
+                    .firstOrNull() ?: mapPlayable(title, artist, album, cover)
+            }
+            if (track != null) songs.add(RecognizedSong(track, 0))
+        }
+        return if (songs.isEmpty()) RecognizeOutcome.NoMatch else RecognizeOutcome.Matched(songs)
+    }
+
+    private fun shazam(samples: ShortArray): RecognizeOutcome {
+        val pcm16 = downsample(samples, 16000)
+        val take = minOf(pcm16.size, 16000 * 12)
+        val signature = ZyShazamSignature().apply {
+            feed(pcm16.copyOfRange(pcm16.size - take, pcm16.size))
+        }
+        if (signature.peakCount() == 0) return RecognizeOutcome.NoMatch
+        val now = System.currentTimeMillis()
+        val body = JSONObject()
+            .put("geolocation", JSONObject().put("altitude", 300).put("latitude", 45).put("longitude", 2))
+            .put("signature", JSONObject().put("samplems", signature.durationMs).put("timestamp", now).put("uri", signature.uri()))
+            .put("timestamp", now)
+            .put("timezone", java.util.TimeZone.getDefault().id)
+            .toString()
+        val url = "https://amp.shazam.com/discovery/v5/en/US/android/-/tag/" +
+            UUID.randomUUID().toString().uppercase() + "/" + UUID.randomUUID() +
+            "?sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&video=v3"
+        val text = post(url, body.toByteArray(Charsets.UTF_8), mapOf(
+            "User-Agent" to "Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/AP2A.240805.005)",
+            "Content-Language" to "en_US", "Content-Type" to "application/json"
+        )) ?: return RecognizeOutcome.NoMatch
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return RecognizeOutcome.NoMatch
+        val trackObj = root.optJSONObject("track") ?: return RecognizeOutcome.NoMatch
+        val title = trackObj.optString("title")
+        if (title.isBlank()) return RecognizeOutcome.NoMatch
+        val artist = trackObj.optString("subtitle")
+        val images = trackObj.optJSONObject("images")
+        val cover = images?.optString("coverarthq")?.ifBlank { images.optString("coverart") }.orEmpty()
+        val sections = trackObj.optJSONArray("sections")
+        var album = ""
+        val meta = sections?.optJSONObject(0)?.optJSONArray("metadata")
+        if (meta != null) for (i in 0 until meta.length()) {
+            val row = meta.optJSONObject(i) ?: continue
+            if (row.optString("title") == "Album") album = row.optString("text")
+        }
+        val offset = root.optJSONArray("matches")?.optJSONObject(0)
+            ?.optDouble("offset", 0.0)?.let { (it * 1000).toLong() } ?: 0L
+        val track = mapPlayable(title, artist, album, cover) ?: return RecognizeOutcome.NoMatch
+        return RecognizeOutcome.Matched(listOf(RecognizedSong(track, offset)))
+    }
+
+    fun recognize(context: Context, cookie: String, samples: ShortArray): RecognizeOutcome {
+        val errors = mutableListOf<String>()
+        for ((name, block) in listOf<Pair<String, () -> RecognizeOutcome>>(
+            "腾讯" to { tencent(samples) },
+            "酷狗" to { kugou(samples) }
+        )) {
+            val outcome = runCatching { block() }.getOrElse {
+                errors.add(name + "：" + (it.message ?: it.javaClass.simpleName))
+                RecognizeOutcome.NoMatch
+            }
+            if (outcome is RecognizeOutcome.Matched) {
+                AppLog.event(AppLog.SYSTEM, "recognize_matched", "backend" to name)
+                return outcome
+            }
+            if (outcome is RecognizeOutcome.Failed) errors.add(name + "：" + outcome.message)
+        }
+        if (cookie.isNotBlank()) {
+            val m4a = encodeAacM4a(context, samples)
+            if (m4a != null) {
+                val outcome = NeteaseRecognize.recognize(cookie, m4a, RECOGNIZE_DURATION_MS / 1000)
+                if (outcome is RecognizeOutcome.Matched) return outcome
+                if (outcome is RecognizeOutcome.Failed) errors.add("网易云：" + outcome.message)
+            }
+        }
+        val shazamOutcome = runCatching { shazam(samples) }.getOrElse {
+            errors.add("Shazam：" + (it.message ?: it.javaClass.simpleName))
+            RecognizeOutcome.NoMatch
+        }
+        if (shazamOutcome is RecognizeOutcome.Matched) return shazamOutcome
+        return if (errors.isEmpty()) RecognizeOutcome.NoMatch
+        else RecognizeOutcome.Failed("没听出来这首歌（" + errors.joinToString("；") + "），换个片段再试")
+    }
+}
+
+private class ZyShazamSignature {
+    private val samples = ShortArray(WINDOW)
+    private var samplePos = 0
+    private val fftOutputs = Array(RING) { FloatArray(BINS) }
+    private var fftPos = 0
+    private val spreadOutputs = Array(RING) { FloatArray(BINS) }
+    private var spreadPos = 0
+    private var spreadDone = 0
+    private var totalSamples = 0
+    private val peaks = Array(4) { mutableListOf<Peak>() }
+
+    private val re = DoubleArray(WINDOW)
+    private val im = DoubleArray(WINDOW)
+
+    private class Peak(val pass: Int, val magnitude: Int, val bin: Int)
+
+    private val pending = ShortArray(CHUNK)
+    private var pendingSize = 0
+
+    fun feed(pcm: ShortArray, length: Int = pcm.size) {
+        var i = 0
+        while (i < length) {
+            pending[pendingSize++] = pcm[i++]
+            if (pendingSize == CHUNK) {
+                processChunk(pending)
+                pendingSize = 0
+            }
+        }
+    }
+
+    val durationMs: Long get() = totalSamples * 1000L / SAMPLE_RATE
+
+    private fun processChunk(chunk: ShortArray) {
+        totalSamples += CHUNK
+        for (s in chunk) {
+            samples[samplePos] = s
+            samplePos = (samplePos + 1) % WINDOW
+        }
+        doFft()
+        doSpreading()
+        spreadDone++
+        if (spreadDone >= 46) recognizePeaks()
+    }
+
+    private fun doFft() {
+        for (i in 0 until WINDOW) {
+            re[i] = samples[(samplePos + i) % WINDOW] * HANNING[i]
+            im[i] = 0.0
+        }
+        fft(re, im)
+        val out = fftOutputs[fftPos]
+        for (i in 0 until BINS) {
+            out[i] = max(((re[i] * re[i] + im[i] * im[i]) / (1 shl 17)).toFloat(), 1e-10f)
+        }
+        fftPos = (fftPos + 1) % RING
+    }
+
+    private fun doSpreading() {
+        val latest = fftOutputs[(fftPos - 1 + RING) % RING]
+        val spread = spreadOutputs[spreadPos]
+        latest.copyInto(spread)
+        for (p in 0..BINS - 3) spread[p] = max(spread[p], max(spread[p + 1], spread[p + 2]))
+        for (p in 0 until BINS) {
+            var m = spread[p]
+            for (former in intArrayOf(1, 3, 6)) {
+                val f = spreadOutputs[(spreadPos - former + RING) % RING]
+                m = max(m, f[p])
+                f[p] = m
+            }
+        }
+        spreadPos = (spreadPos + 1) % RING
+    }
+
+    private fun recognizePeaks() {
+        val fft46 = fftOutputs[(fftPos - 46 + RING) % RING]
+        val spread49 = spreadOutputs[(spreadPos - 49 + RING) % RING]
+        for (bin in 10..1014) {
+            val v = fft46[bin]
+            if (v < 1f / 64f || v < spread49[bin - 1]) continue
+            var neighbor = 0f
+            for (o in NEIGHBORS) neighbor = max(neighbor, spread49[bin + o])
+            if (v <= neighbor) continue
+            var other = neighbor
+            for (o in OTHERS) other = max(other, spreadOutputs[((spreadPos + o) % RING + RING) % RING][bin - 1])
+            if (v <= other) continue
+            val mag = magnitude(v)
+            val before = magnitude(fft46[bin - 1])
+            val after = magnitude(fft46[bin + 1])
+            val variation1 = mag * 2 - before - after
+            if (variation1 <= 0) continue
+            val variation2 = (after - before) * 32 / variation1
+            val corrected = bin * 64 + variation2.toInt()
+            val hz = corrected * (SAMPLE_RATE / 2.0 / 1024.0 / 64.0)
+            val band = when {
+                hz < 250 -> continue
+                hz < 520 -> 0
+                hz < 1450 -> 1
+                hz < 3500 -> 2
+                hz <= 5500 -> 3
+                else -> continue
+            }
+            peaks[band] += Peak(spreadDone - 46, mag.toInt(), corrected)
+        }
+    }
+
+    private fun magnitude(v: Float) = ln(max(1.0 / 64, v.toDouble())) * 1477.3 + 6144
+
+    fun uri(): String = "data:audio/vnd.shazam.sig;base64," + Base64.getEncoder().encodeToString(encode())
+
+    fun peakCount() = peaks.sumOf { it.size }
+
+    private fun encode(): ByteArray {
+        val contents = ByteArrayOutputStream()
+        for (band in 0 until 4) {
+            val list = peaks[band]
+            if (list.isEmpty()) continue
+            val buf = ByteArrayOutputStream()
+            var pass = 0
+            for (p in list) {
+                if (p.pass - pass >= 255) {
+                    buf.write(0xff)
+                    buf.write(le32(p.pass))
+                    pass = p.pass
+                }
+                buf.write(p.pass - pass)
+                buf.write(le16(p.magnitude))
+                buf.write(le16(p.bin))
+                pass = p.pass
+            }
+            val bytes = buf.toByteArray()
+            contents.write(le32(0x60030040 + band))
+            contents.write(le32(bytes.size))
+            contents.write(bytes)
+            repeat((4 - bytes.size % 4) % 4) { contents.write(0) }
+        }
+        val body = contents.toByteArray()
+        val sizeMinusHeader = body.size + 8
+        val out = ByteBuffer.allocate(48 + 8 + body.size).order(ByteOrder.LITTLE_ENDIAN)
+        out.putInt(0xcafe2580.toInt())
+        out.putInt(0)
+        out.putInt(sizeMinusHeader)
+        out.putInt(0x94119c00.toInt())
+        out.putInt(0); out.putInt(0); out.putInt(0)
+        out.putInt(SAMPLE_RATE_ID shl 27)
+        out.putInt(0); out.putInt(0)
+        out.putInt((totalSamples + SAMPLE_RATE * 0.24).toInt())
+        out.putInt((15 shl 19) + 0x40000)
+        out.putInt(0x40000000)
+        out.putInt(sizeMinusHeader)
+        out.put(body)
+        val array = out.array()
+        val crc = CRC32().apply { update(array, 8, array.size - 8) }.value.toInt()
+        ByteBuffer.wrap(array, 4, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(crc)
+        return array
+    }
+
+    private fun le32(v: Int) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v).array()
+    private fun le16(v: Int) = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN).putShort(v.toShort()).array()
+
+    companion object {
+        const val SAMPLE_RATE = 16000
+        private const val SAMPLE_RATE_ID = 3
+        private const val WINDOW = 2048
+        private const val BINS = 1025
+        private const val CHUNK = 128
+        private const val RING = 256
+        private val NEIGHBORS = intArrayOf(-10, -7, -4, -3, 1, 2, 5, 8)
+        private val OTHERS = intArrayOf(-53, -45, 165, 172, 179, 186, 193, 200, 214, 221, 228, 235, 242, 249)
+        private val HANNING = DoubleArray(WINDOW) { 0.5 - 0.5 * cos(2 * PI * (it + 1) / 2049) }
+
+        private fun fft(re: DoubleArray, im: DoubleArray) {
+            val n = re.size
+            var j = 0
+            for (i in 1 until n) {
+                var bit = n shr 1
+                while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
+                j = j xor bit
+                if (i < j) {
+                    var t = re[i]; re[i] = re[j]; re[j] = t
+                    t = im[i]; im[i] = im[j]; im[j] = t
+                }
+            }
+            var len = 2
+            while (len <= n) {
+                val ang = -2 * PI / len
+                val wr = cos(ang); val wi = sin(ang)
+                var i = 0
+                while (i < n) {
+                    var cr = 1.0; var ci = 0.0
+                    for (k in 0 until len / 2) {
+                        val ar = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci
+                        val ai = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr
+                        re[i + k + len / 2] = re[i + k] - ar
+                        im[i + k + len / 2] = im[i + k] - ai
+                        re[i + k] += ar
+                        im[i + k] += ai
+                        val nr = cr * wr - ci * wi
+                        ci = cr * wi + ci * wr
+                        cr = nr
+                    }
+                    i += len
+                }
+                len = len shl 1
+            }
+        }
     }
 }
 
@@ -686,12 +1129,7 @@ fun RecognizeScreen(
         phase = RecognizePhase.RECOGNIZING
         job = scope.launch {
             val outcome = withContext(Dispatchers.IO) {
-                val m4a = encodeAacM4a(context, samples)
-                if (m4a == null) {
-                    RecognizeOutcome.Failed("录音编码失败，请重试")
-                } else {
-                    NeteaseRecognize.recognize(cookie, m4a, RECOGNIZE_DURATION_MS / 1000)
-                }
+                MultiRecognize.recognize(context, cookie, samples)
             }
             when (outcome) {
                 is RecognizeOutcome.Matched -> {
@@ -770,11 +1208,6 @@ fun RecognizeScreen(
     }
 
     fun start() {
-        if (cookie.isBlank()) {
-            phase = RecognizePhase.ERROR
-            errorText = "听歌识曲需要先登录网易云账号"
-            return
-        }
         val granted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
@@ -873,25 +1306,6 @@ fun RecognizeScreen(
             modifier = Modifier.padding(top = 12.dp)
         )
 
-        if (cookie.isBlank()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 14.dp)
-                    .clip(RoundedCornerShape(18.dp)).background(chipBg).padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "识曲走你的网易云账号，需要先登录网易云",
-                    color = ink, fontSize = 14.sp, modifier = Modifier.weight(1f)
-                )
-                Box(
-                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(accent)
-                        .clickable { onGoLogin() }.padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Text("去登录", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
         Box(
             modifier = Modifier.fillMaxWidth().padding(top = 26.dp),
             contentAlignment = Alignment.Center
@@ -970,14 +1384,6 @@ fun RecognizeScreen(
                 Text(errorText, color = ink, fontSize = 14.sp)
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (cookie.isBlank()) {
-                        Box(
-                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(accent)
-                                .clickable { onGoLogin() }.padding(horizontal = 20.dp, vertical = 10.dp)
-                        ) {
-                            Text("去登录网易云", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
                     Box(
                         modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(chipBg)
                             .clickable { start() }.padding(horizontal = 20.dp, vertical = 10.dp)
