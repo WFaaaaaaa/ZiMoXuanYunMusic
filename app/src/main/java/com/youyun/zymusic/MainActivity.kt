@@ -84,6 +84,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Schedule
@@ -17142,6 +17143,42 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
         hasPermission = granted
         if (granted) reload() else onToast("没有音频读取权限，无法扫描本地音乐")
     }
+    var videoImportBusy by remember { mutableStateOf(false) }
+    var showVideoLinkDialog by remember { mutableStateOf(false) }
+    var videoLinkText by remember { mutableStateOf("") }
+    fun addImportedSong(song: LocalSong?) {
+        videoImportBusy = false
+        if (song == null) { onToast("视频导入失败，没抽到音轨"); return }
+        songs.add(0, song); persistSongs(); onToast("已导入本地音乐：" + song.title)
+    }
+    val videoFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            videoImportBusy = true; onToast("正在抽取视频音轨…")
+            scope.launch { addImportedSong(withContext(Dispatchers.IO) { VideoImport.extractFromUri(context, uri) }) }
+        }
+    }
+    if (showVideoLinkDialog) {
+        AlertDialog(
+            onDismissRequest = { showVideoLinkDialog = false },
+            title = { Text("视频链接导入") },
+            text = {
+                Column {
+                    Text("粘贴视频直链、B站或抖音链接，抽音频存本地音乐", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(value = videoLinkText, onValueChange = { videoLinkText = it }, singleLine = false, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val link = videoLinkText.trim(); showVideoLinkDialog = false
+                    if (link.isBlank()) return@TextButton
+                    videoImportBusy = true; onToast("正在下载并抽取音轨…")
+                    scope.launch { addImportedSong(withContext(Dispatchers.IO) { VideoImport.extractFromLink(context, link) }) }
+                }) { Text("导入") }
+            },
+            dismissButton = { TextButton(onClick = { showVideoLinkDialog = false }) { Text("取消") } }
+        )
+    }
     fun scan() {
         if (hasPermission) reload()
         else permissionLauncher.launch(
@@ -17611,6 +17648,12 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("本地音乐", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
+                IconButton(onClick = { if (!videoImportBusy) videoFileLauncher.launch("video/*") }) {
+                    Icon(Icons.Filled.Add, contentDescription = "视频文件导入", tint = Ink)
+                }
+                IconButton(onClick = { if (!videoImportBusy) showVideoLinkDialog = true }) {
+                    Icon(Icons.Filled.Link, contentDescription = "视频链接导入", tint = Ink)
+                }
                 IconButton(onClick = { scan() }) {
                     Icon(Icons.Filled.Refresh, contentDescription = "扫描本地音乐", tint = Ink)
                 }
