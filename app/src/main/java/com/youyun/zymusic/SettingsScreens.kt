@@ -2760,20 +2760,15 @@ internal fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: 
                     }
                 }
             )
-            Row(
-                modifier = Modifier.align(Alignment.BottomStart)
-                    .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                color = Color.White.copy(alpha = 0.55f), shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
             ) {
-                Text("用心听歌", color = Color(0xFF8A4A63), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(10.dp))
-                Surface(color = Color.White.copy(alpha = 0.55f), shape = RoundedCornerShape(999.dp)) {
-                    Text(
-                        "版本 $versionName" + if (versionCode > 0) " · $versionCode" else "",
-                        color = Color(0xFFD81B60), fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
-                    )
-                }
+                Text(
+                    "版本 $versionName" + if (versionCode > 0) " · $versionCode" else "",
+                    color = Color(0xFFD81B60), fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                )
             }
         }
     }

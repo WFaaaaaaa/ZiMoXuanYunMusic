@@ -8841,7 +8841,8 @@ fun LyricKtLyricsView(
     onLongPressLine: ((Int) -> Unit)? = null,
     selectedBegins: Set<Long> = emptySet(),
     selectionMode: Boolean = false,
-    allowStaccato: Boolean = true
+    allowStaccato: Boolean = true,
+    accentColor: Color = VinylOrange
 ) {
     val lyricBlur = LyricBlurEnabled
     val wordLineCount = remember(lyrics) { lyrics.count { it.syllables.size >= 2 } }
@@ -8852,7 +8853,7 @@ fun LyricKtLyricsView(
             val containerHeightPx = with(staccatoDensity) { maxHeight.toPx() }
             val anchorPx = (focusCenterPx ?: containerHeightPx * 0.30f)
                 .coerceIn(0f, containerHeightPx.coerceAtLeast(0f))
-            StaccatoLyricsView(lyrics, positionMs, playing, mainTextSizeSp * fontScale, onSeek, lyricAlign, onLongPressLine, mainMode, selectedBegins, selectionMode, anchorPx, containerHeightPx)
+            StaccatoLyricsView(lyrics, positionMs, playing, mainTextSizeSp * fontScale, onSeek, lyricAlign, onLongPressLine, mainMode, selectedBegins, selectionMode, anchorPx, containerHeightPx, accentColor)
         }
         return
     }
@@ -8870,8 +8871,8 @@ fun LyricKtLyricsView(
     val song = remember(songKey, lyricContentHash, effectiveAlign, mainMode, LyricShowTranslation, LyricShowPronunciation, LyricShowCredits) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val density = androidx.compose.ui.platform.LocalDensity.current
-    // Depth book rows share a horizon at 44% height, sit on a 26dp left
-    // inset with content capped at 74vw. Classic rows with no explicit
+    // Depth book rows share a horizon at 44% height, sit on an 18dp left
+    // inset with content capped at 65vw. Classic rows with no explicit
     // focus pass null through so NativeLyricsView keeps its old default:
     // highlighted row top edge at 10% of the lyric area. An explicit
     // focusCenterPx (vinyl centre, landscape) always wins.
@@ -8882,13 +8883,13 @@ fun LyricKtLyricsView(
         else -> null
     }
     val leftInsetDp = when {
-        isDepthStyle -> 26f
+        isDepthStyle -> 18f
         effectiveAlign == "center" -> 16f
         else -> 24f
     }
     val rightInsetDp = if (isDepthStyle) {
-        // Book page: content capped at 74vw with the 26dp left inset.
-        (maxWidth.value * 0.26f - 26f).coerceAtLeast(0f)
+        // Book page: content capped at 65vw with the 18dp left inset.
+        (maxWidth.value * 0.35f - 18f).coerceAtLeast(0f)
     } else {
         16f
     }
@@ -8977,6 +8978,13 @@ private data class StaccatoRow(
     val startIndex: Int
 )
 
+private data class StaccatoSegment(
+    val rows: List<StaccatoRow>,
+    val startMs: Long,
+    val endMs: Long,
+    val charCount: Int
+)
+
 private fun staccatoSegment(text: String): List<String> {
     val t = text.trim()
     if (t.isEmpty()) return emptyList()
@@ -9048,14 +9056,14 @@ private fun staccatoEmWidth(text: String): Float {
     return em
 }
 
-private fun buildStaccatoRows(
+private fun buildStaccatoSegments(
     line: Netease.LyricLine,
     mainText: String,
     mainMode: String,
     lineEndMs: Long,
     stageIndex: Int,
     lyricAlign: String
-): List<StaccatoRow> {
+): List<StaccatoSegment> {
     val tokens = staccatoSegment(mainText)
     if (tokens.isEmpty()) return emptyList()
     val totalChars = tokens.sumOf { it.length }.coerceAtLeast(1)
@@ -9090,66 +9098,123 @@ private fun buildStaccatoRows(
             ends[i] = line.timeMs + eff * cum / totalChars
         }
     }
-    val stop = setOf("the", "a", "an", "and", "or", "of", "to", "in", "的", "了", "着", "过", "呢", "吗", "啊", "吧", "呀", "哦", "嘛", "啦", "哇")
-    var accentIndex = -1
-    var bestScore = Int.MIN_VALUE
-    tokens.forEachIndexed { i, tok ->
-        val clean = tok.trim().trimEnd('，', '。', '、', ',', '.', '!', '?', '！', '？')
-        val effChars = clean.count { it.isLetterOrDigit() }
-        val singleCjk = effChars == 1 && clean.any { it.code > 127 }
-        if (clean.lowercase() in stop || singleCjk || effChars == 0) return@forEachIndexed
-        var score = minOf(effChars, 8)
-        if (i >= tokens.size / 2) score += 3
-        if (i == tokens.lastIndex) score += 2
-        if (score > bestScore) {
-            bestScore = score
-            accentIndex = i
-        }
+    // Long lines split into sequential stage segments instead of
+    // shrinking the whole sentence: >26 chars two segments, very long
+    // three, each segment then dual-row splits and width-shrinks on its
+    // own so the font stays large. Short/medium lines stay one segment.
+    var segCount = when {
+        totalChars > 44 || tokens.size > 16 -> 3
+        totalChars > 26 || tokens.size > 10 -> 2
+        else -> 1
     }
-    val words = tokens.mapIndexed { i, tok ->
-        val weak = i == 0 && tok.length <= 2 && stageIndex % 2 == 0 &&
-            tokens.size >= 3 && i != accentIndex
-        StaccatoWord(tok, starts[i], ends[i], weak, i == accentIndex)
-    }
-    fun rowRight(rowIndex: Int): Boolean = when {
-        line.duetRight != null -> line.duetRight
-        lyricAlign == "center" -> false
-        else -> (stageIndex % 2 == 0) == (rowIndex == 1)
-    }
-    if (words.size < 3) {
-        return listOf(
-            StaccatoRow(words, if (words.size <= 2) 1.08f else 1.22f, rowRight(0), 0f, 0)
-        )
-    }
-    var bestSplit = words.size / 2
-    var bestCost = Float.MAX_VALUE
-    for (split in 1 until words.size) {
-        val left = words.take(split).sumOf { it.text.length }
-        val right = words.drop(split).sumOf { it.text.length }
-        var cost = kotlin.math.abs(left - right).toFloat()
-        val prevEnd = words[split - 1].text.trimEnd().lastOrNull()
-        cost += when (prevEnd) {
+    val lineDur = (lineEndMs - line.timeMs).coerceAtLeast(0L)
+    if (lineDur > 0L) segCount = minOf(segCount, maxOf(1, (lineDur / 650L).toInt()))
+    segCount = minOf(segCount, maxOf(1, tokens.size / 2))
+    fun splitBonus(at: Int): Float {
+        val prevEnd = tokens[at - 1].trimEnd().lastOrNull()
+        var bonus = when (prevEnd) {
             '，', '、', ',' -> -6f
             '。', '.', '!', '?', '！', '？', '；', ';', '：', ':' -> -9f
             else -> 0f
         }
-        if (words[split].startMs - words[split - 1].endMs >= 420L) cost -= 3.5f
-        if (cost < bestCost) {
-            bestCost = cost
-            bestSplit = split
-        }
+        if (starts[at] - ends[at - 1] >= 420L) bonus -= 3.5f
+        return bonus
     }
-    val first = words.take(bestSplit)
-    val second = words.drop(bestSplit)
-    return listOf(
-        StaccatoRow(first, 0.98f, rowRight(0), 0f, 0),
-        StaccatoRow(
-            second, 1.12f, rowRight(1),
-            if (lyricAlign == "center" && line.duetRight == null) 0f
-            else if (rowRight(1)) -12f else 12f,
-            bestSplit
+    val bounds = mutableListOf(0)
+    if (segCount > 1) {
+        val target = totalChars.toFloat() / segCount
+        fun rangeChars(from: Int, to: Int) = (from until to).sumOf { tokens[it].length }
+        var best: List<Int>? = null
+        var bestCost = Float.MAX_VALUE
+        fun consider(splits: List<Int>) {
+            val pts = listOf(0) + splits + listOf(tokens.size)
+            var cost = 0f
+            for (k in 0 until pts.size - 1) {
+                cost += kotlin.math.abs(rangeChars(pts[k], pts[k + 1]) - target)
+            }
+            splits.forEach { cost += splitBonus(it) }
+            if (cost < bestCost) { bestCost = cost; best = splits }
+        }
+        if (segCount == 2) {
+            for (a in 2..tokens.size - 2) consider(listOf(a))
+        } else {
+            for (a in 2..tokens.size - 4) for (b in a + 2..tokens.size - 2) consider(listOf(a, b))
+        }
+        bounds.addAll(best ?: listOf(tokens.size / 2))
+    }
+    bounds.add(tokens.size)
+    val stop = setOf("the", "a", "an", "and", "or", "of", "to", "in", "的", "了", "着", "过", "呢", "吗", "啊", "吧", "呀", "哦", "嘛", "啦", "哇")
+    val segments = mutableListOf<StaccatoSegment>()
+    for (segIdx in 0 until bounds.size - 1) {
+        val from = bounds[segIdx]
+        val to = bounds[segIdx + 1]
+        val segTokens = tokens.subList(from, to)
+        var accentLocal = -1
+        var bestScore = Int.MIN_VALUE
+        segTokens.forEachIndexed { i, tok ->
+            val clean = tok.trim().trimEnd('，', '。', '、', ',', '.', '!', '?', '！', '？')
+            val effChars = clean.count { it.isLetterOrDigit() }
+            val singleCjk = effChars == 1 && clean.any { it.code > 127 }
+            if (clean.lowercase() in stop || singleCjk || effChars == 0) return@forEachIndexed
+            var score = minOf(effChars, 8)
+            if (i >= segTokens.size / 2) score += 3
+            if (i == segTokens.lastIndex) score += 2
+            if (score > bestScore) {
+                bestScore = score
+                accentLocal = i
+            }
+        }
+        val words = segTokens.mapIndexed { i, tok ->
+            val weak = i == 0 && tok.length <= 2 && (stageIndex + segIdx) % 2 == 0 &&
+                segTokens.size >= 3 && i != accentLocal
+            StaccatoWord(tok, starts[from + i], ends[from + i], weak, i == accentLocal)
+        }
+        fun rowRight(rowIndex: Int): Boolean = when {
+            line.duetRight != null -> line.duetRight
+            lyricAlign == "center" -> false
+            else -> ((stageIndex + segIdx) % 2 == 0) == (rowIndex == 1)
+        }
+        val rows = if (words.size < 3) {
+            listOf(StaccatoRow(words, if (words.size <= 2) 1.08f else 1.22f, rowRight(0), 0f, from))
+        } else {
+            var bestSplit = words.size / 2
+            var splitCost = Float.MAX_VALUE
+            for (split in 1 until words.size) {
+                val left = words.take(split).sumOf { it.text.length }
+                val right = words.drop(split).sumOf { it.text.length }
+                var cost = kotlin.math.abs(left - right).toFloat()
+                val prevEnd = words[split - 1].text.trimEnd().lastOrNull()
+                cost += when (prevEnd) {
+                    '，', '、', ',' -> -6f
+                    '。', '.', '!', '?', '！', '？', '；', ';', '：', ':' -> -9f
+                    else -> 0f
+                }
+                if (words[split].startMs - words[split - 1].endMs >= 420L) cost -= 3.5f
+                if (cost < splitCost) {
+                    splitCost = cost
+                    bestSplit = split
+                }
+            }
+            listOf(
+                StaccatoRow(words.take(bestSplit), 0.98f, rowRight(0), 0f, from),
+                StaccatoRow(
+                    words.drop(bestSplit), 1.12f, rowRight(1),
+                    if (lyricAlign == "center" && line.duetRight == null) 0f
+                    else if (rowRight(1)) -12f else 12f,
+                    from + bestSplit
+                )
+            )
+        }
+        segments.add(
+            StaccatoSegment(
+                rows = rows,
+                startMs = if (segIdx == 0) line.timeMs else starts[from],
+                endMs = if (to < tokens.size) starts[to] else lineEndMs,
+                charCount = segTokens.sumOf { it.length }
+            )
         )
-    )
+    }
+    return segments
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -9166,7 +9231,8 @@ fun StaccatoLyricsView(
     selectedBegins: Set<Long> = emptySet(),
     selectionMode: Boolean = false,
     anchorPx: Float = 0f,
-    containerHeightPx: Float = 0f
+    containerHeightPx: Float = 0f,
+    accentColor: Color = VinylOrange
 ) {
     // Single-sentence stage aligned to the reference Cut geometry:
     // 38sp base with sentence-length coefficient, estimated-width
@@ -9235,15 +9301,32 @@ fun StaccatoLyricsView(
             if (LyricShowTranslation) line.translation else ""
         ).filter { it.isNotBlank() }.joinToString("\n")
     }
-    val rows = remember(line, mainText, mainMode, lineEndMs, currentIndex, lyricAlign) {
-        buildStaccatoRows(line, mainText, mainMode, lineEndMs, currentIndex, lyricAlign)
+    val segments = remember(line, mainText, mainMode, lineEndMs, currentIndex, lyricAlign) {
+        buildStaccatoSegments(line, mainText, mainMode, lineEndMs, currentIndex, lyricAlign)
     }
-    val allWords = remember(rows) { rows.flatMap { it.words } }
+    val segmentIndex = segments.indexOfLast { it.startMs <= pos }.coerceAtLeast(0)
+    val segment = segments.getOrNull(segmentIndex)
+    val rows = segment?.rows ?: emptyList()
+    val allWords = remember(segments) { segments.flatMap { seg -> seg.rows.flatMap { it.words } } }
     val selected = selectionMode && line.timeMs in selectedBegins
     val exitBase = if (nextLine != null && nextLine.timeMs - gapStart >= 1000L) gapStart else lineEndMs
-    val exitProgress = if (nextLine != null && !interlude && pos >= exitBase - 95L && pos < lineEndMs) {
-        ((pos - (exitBase - 95L)) / 95f).coerceIn(0f, 1f)
+    // Segment switch uses the same 95ms fade-up exit as the whole line;
+    // only the lyric rows fade, translation and next-line preview stay.
+    val segExitBase = if (segment != null && segmentIndex < segments.lastIndex) segment.endMs else exitBase
+    val segEndMs = segment?.endMs ?: lineEndMs
+    val exitProgress = if (!interlude && pos >= segExitBase - 95L && pos < segEndMs) {
+        ((pos - (segExitBase - 95L)) / 95f).coerceIn(0f, 1f)
+    } else if (!interlude && segmentIndex >= segments.lastIndex && pos >= segExitBase - 95L && pos < lineEndMs) {
+        ((pos - (segExitBase - 95L)) / 95f).coerceIn(0f, 1f)
     } else 0f
+    // Accent stamp follows the cover vibrant colour; grey/too light/too
+    // dark covers fall back to the theme orange, text keeps contrast.
+    val accentSpread = maxOf(accentColor.red, accentColor.green, accentColor.blue) -
+        minOf(accentColor.red, accentColor.green, accentColor.blue)
+    val accentLum = 0.2126f * accentColor.red + 0.7152f * accentColor.green + 0.0722f * accentColor.blue
+    val stampColor = if (accentSpread >= 0.12f && accentLum in 0.04f..0.72f) accentColor else VinylOrange
+    val stampLum = 0.2126f * stampColor.red + 0.7152f * stampColor.green + 0.0722f * stampColor.blue
+    val stampTextColor = if (stampLum > 0.45f) Color(0xFF1A1D24) else Color.White
     val density = androidx.compose.ui.platform.LocalDensity.current
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
@@ -9267,10 +9350,6 @@ fun StaccatoLyricsView(
         } else {
             Column(
                 modifier = Modifier.width(availDp.dp)
-                    .graphicsLayer {
-                        alpha = 1f - exitProgress
-                        translationY = with(density) { (-14f * exitProgress).dp.toPx() }
-                    }
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                     .combinedClickable(
@@ -9279,7 +9358,7 @@ fun StaccatoLyricsView(
                     ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val lenChars = mainText.count { !it.isWhitespace() }
+                val lenChars = segment?.charCount ?: mainText.count { !it.isWhitespace() }
                 val lenCoef = when {
                     lenChars <= 8 -> 1.18f
                     lenChars <= 16 -> 1.02f
@@ -9287,6 +9366,13 @@ fun StaccatoLyricsView(
                     else -> 0.76f
                 }
                 val baseFont = 38f * (mainTextSizeSp / 28f).coerceIn(0.75f, 1.4f) * lenCoef
+                Column(
+                    modifier = Modifier.fillMaxWidth().graphicsLayer {
+                        alpha = 1f - exitProgress
+                        translationY = with(density) { (-14f * exitProgress).dp.toPx() }
+                    },
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                 rows.forEach { row ->
                     var rowFont = (baseFont * row.scale).coerceIn(20f, 56f)
                     val estWidth = row.words.sumOf {
@@ -9341,20 +9427,21 @@ fun StaccatoLyricsView(
                                     } else 0f
                                 }.padding(bottom = 2.dp)
                             ) {
+                                val stamp = if (word.accent) {
+                                    ((pos - (word.startMs + 16L)) / 110f).coerceIn(0f, 1f)
+                                } else 0f
                                 if (word.accent) {
-                                    val stamp = ((pos - (word.startMs + 16L)) / 110f)
-                                        .coerceIn(0f, 1f)
                                     Box(
                                         Modifier.matchParentSize().graphicsLayer {
                                             scaleX = stamp
                                             transformOrigin = TransformOrigin(0f, 0.5f)
                                         }.clip(RoundedCornerShape(4.dp))
-                                            .background(VinylOrange)
+                                            .background(stampColor)
                                     )
                                 }
                                 Text(
                                     word.text,
-                                    color = Color.White,
+                                    color = if (word.accent && stamp > 0.3f) stampTextColor else Color.White,
                                     fontSize = fontSp.sp,
                                     lineHeight = (rowFont * 1.08f).sp,
                                     letterSpacing = (-0.6f).sp,
@@ -9368,6 +9455,7 @@ fun StaccatoLyricsView(
                             }
                         }
                     }
+                }
                 }
                 if (annotation.isNotBlank() && pos >= line.timeMs) {
                     val annAlpha = ((pos - line.timeMs) / 220f).coerceIn(0f, 1f)
@@ -19802,7 +19890,7 @@ fun NowPlayingScreen(
                                 mainMode = lyricMainMode,
                                 onLongPressLine = { startLyricSelect(it) },
                                 selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(),
-                                selectionMode = lyricSelectMode
+                                selectionMode = lyricSelectMode, accentColor = coverPalette.vibrant
                             )
                         }
                     }
@@ -19954,7 +20042,7 @@ fun NowPlayingScreen(
                                     mainMode = lyricMainMode,
                                     onLongPressLine = { startLyricSelect(it) },
                                 selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(),
-                                selectionMode = lyricSelectMode
+                                selectionMode = lyricSelectMode, accentColor = coverPalette.vibrant
                                 )
                             }
                         }
@@ -20106,7 +20194,7 @@ fun NowPlayingScreen(
                             when {
                                 lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
                                 lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("暂无歌词", color = Color.White.copy(alpha = 0.55f), fontSize = 16.sp) }
-                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.audiblePlaying, mainTextSizeSp = 22.4f, focusCenterPx = with(androidx.compose.ui.platform.LocalDensity.current) { (vinylMaxHeight / 2).toPx() }, onSeek = { lyricLineTapAt = System.currentTimeMillis(); if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) }, lyricAlign = "center", fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
+                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.audiblePlaying, mainTextSizeSp = 22.4f, focusCenterPx = with(androidx.compose.ui.platform.LocalDensity.current) { (vinylMaxHeight / 2).toPx() }, onSeek = { lyricLineTapAt = System.currentTimeMillis(); if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) }, lyricAlign = "center", fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode, accentColor = coverPalette.vibrant)
                             }
                         }
                     } else {
@@ -20821,7 +20909,7 @@ fun NowPlayingScreen(
                                     mainMode = lyricMainMode,
                                     onLongPressLine = { startLyricSelect(it) },
                                 selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(),
-                                selectionMode = lyricSelectMode
+                                selectionMode = lyricSelectMode, accentColor = coverPalette.vibrant
                                 )
                             }
                         }
@@ -21248,7 +21336,7 @@ fun NowPlayingScreen(
                             mainMode = lyricMainMode,
                             onLongPressLine = { startLyricSelect(it) },
                                 selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(),
-                                selectionMode = lyricSelectMode
+                                selectionMode = lyricSelectMode, accentColor = coverPalette.vibrant
                         )
                     }
                 }
@@ -21631,7 +21719,7 @@ fun NowPlayingScreen(
                                         mainMode = lyricMainMode,
                                         onLongPressLine = { startLyricSelect(it) },
                                 selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(),
-                                selectionMode = lyricSelectMode
+                                selectionMode = lyricSelectMode, accentColor = coverPalette.vibrant
                                     )
                                 }
                             }

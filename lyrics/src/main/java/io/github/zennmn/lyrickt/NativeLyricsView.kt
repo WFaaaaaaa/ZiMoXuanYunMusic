@@ -619,9 +619,9 @@ open class NativeLyricsView @JvmOverloads constructor(
         val density = resources.displayMetrics.density
         if (spec.depthBook) {
             // Book page: every row rotates around its content left edge
-            // (26dp inset) with a shared horizon pivot at 44% height, so
+            // (18dp inset) with a shared horizon pivot at 44% height, so
             // rows fan in depth like a turning page. Camera distance uses
-            // the MeiloX conversion ((900dp - z) / 72, clamped, times
+            // the MeiloX conversion ((1600dp - z) / 72, clamped, times
             // densityDpi); feeding raw pixels made perspective ~6x too
             // strong. Distance is continuous: row centre gap to the
             // horizon over the row height.
@@ -635,14 +635,14 @@ open class NativeLyricsView @JvmOverloads constructor(
             child.translationX = 0f
             child.translationY = baseTranslationY
             child.translationZ = zDp * density
-            child.pivotX = 26f * density
+            child.pivotX = 18f * density
             child.pivotY = horizonY - child.top - baseTranslationY
             child.rotation = 0f
             child.rotationX = 0f
             child.rotationY = spec.cameraTiltYDeg
             child.scaleX = rowScale
             child.scaleY = rowScale
-            val composeCamera = ((900f - zDp) / 72f).coerceIn(4f, 60f)
+            val composeCamera = ((1600f - zDp) / 72f).coerceIn(4f, 60f)
             child.cameraDistance = composeCamera * resources.displayMetrics.densityDpi
             // Sole fade in depth mode: wrapperOpacity is held at 1 by
             // updateWrapperOpacity, so this never stacks on the classic
