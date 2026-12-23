@@ -146,6 +146,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -2004,8 +2005,8 @@ fun isWifiNetwork(context: Context): Boolean = runCatching {
 
 class PlayerEngine {
     private var player: ExoPlayer? = null
-    var queue: List<QueueItem> = emptyList()
-    var index: Int = -1
+    var queue by mutableStateOf<List<QueueItem>>(emptyList())
+    var index by mutableIntStateOf(-1)
     var queueVersion by mutableIntStateOf(0)
     var localEditTick by mutableIntStateOf(0)
 
@@ -5730,15 +5731,14 @@ object ZySongDeepLink {
 
 internal fun zySongShareUrl(item: QueueItem?): String {
     if (item == null) return "https://zymusic.cv"
+    val hasId = (item.neteaseId ?: 0L) > 0L || item.qqMid.isNotBlank() || item.extraId.isNotBlank()
+    if (!hasId) return "https://zymusic.cv"
     fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
-    return "https://zymusic.cv/share/?s=" + enc(item.source) +
-        "&id=" + (item.neteaseId ?: 0L) +
-        "&mid=" + enc(item.qqMid) +
-        "&extra=" + enc(item.extraId) +
-        "&t=" + enc(item.title) +
-        "&a=" + enc(item.artist) +
-        "&al=" + enc(item.album) +
-        "&c=" + enc(item.coverUrl)
+    val params = mutableListOf("s=" + enc(item.source.ifBlank { "netease" }))
+    if ((item.neteaseId ?: 0L) > 0L) params.add("id=" + item.neteaseId)
+    if (item.qqMid.isNotBlank()) params.add("mid=" + enc(item.qqMid))
+    if (item.extraId.isNotBlank()) params.add("extra=" + enc(item.extraId))
+    return "https://zymusic.cv/share/?" + params.joinToString("&")
 }
 
 internal fun zyApiJson(path: String, token: String = "", body: JSONObject? = null): JSONObject {
@@ -6938,7 +6938,6 @@ fun ZYMusicApp() {
             }
             recentTracks.removeAll { it.key() == saved.key() }
             recentTracks.add(0, saved)
-            while (recentTracks.size > 50) recentTracks.removeAt(recentTracks.lastIndex)
             saveSavedTracks(prefs, "recent_tracks", recentTracks)
         }
         val savedQueue = loadSavedTracks(prefs, "playback_queue")
@@ -8789,12 +8788,35 @@ fun AlbumDynamicCover(url: String, modifier: Modifier = Modifier) {
         factory = { ctx ->
             android.view.TextureView(ctx).apply {
                 alpha = 0f; isOpaque = false
+                val textureView = this
+                var videoWidth = 0
+                var videoHeight = 0
+                var pixelRatio = 1f
+                fun applyCenterCrop() {
+                    val viewWidth = textureView.width
+                    val viewHeight = textureView.height
+                    if (viewWidth <= 0 || viewHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) return
+                    val videoAspect = videoWidth * pixelRatio / videoHeight
+                    val viewAspect = viewWidth.toFloat() / viewHeight
+                    val scaleX = if (videoAspect > viewAspect) videoAspect / viewAspect else 1f
+                    val scaleY = if (videoAspect > viewAspect) 1f else viewAspect / videoAspect
+                    textureView.setTransform(android.graphics.Matrix().apply {
+                        setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+                    })
+                }
+                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyCenterCrop() }
                 val exo = ExoPlayer.Builder(ctx).build()
                 tag = exo; exo.volume = 0f; exo.repeatMode = Player.REPEAT_MODE_ONE
                 exo.setVideoTextureView(this)
                 exo.addListener(object : Player.Listener {
                     override fun onRenderedFirstFrame() { alpha = 1f }
                     override fun onPlayerError(error: PlaybackException) { failed = true }
+                    override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                        videoWidth = videoSize.width
+                        videoHeight = videoSize.height
+                        pixelRatio = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
+                        applyCenterCrop()
+                    }
                 })
                 exo.setMediaItem(MediaItem.fromUri(dynamicCoverUri(url))); exo.prepare(); exo.playWhenReady = true
             }
@@ -8825,15 +8847,22 @@ fun LyricKtLyricsView(
     val wordLineCount = remember(lyrics) { lyrics.count { it.syllables.size >= 2 } }
     val hasWordTiming = lyrics.isNotEmpty() && wordLineCount * 2 >= lyrics.size
     if (allowStaccato && LyricStyleMode == "staccato" && hasWordTiming && mainMode == "original") {
-        StaccatoLyricsView(lyrics, positionMs, playing, mainTextSizeSp * fontScale, onSeek, lyricAlign, onLongPressLine, mainMode, selectedBegins, selectionMode)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val staccatoDensity = androidx.compose.ui.platform.LocalDensity.current
+            val containerHeightPx = with(staccatoDensity) { maxHeight.toPx() }
+            val anchorPx = (focusCenterPx ?: containerHeightPx * 0.30f)
+                .coerceIn(0f, containerHeightPx.coerceAtLeast(0f))
+            StaccatoLyricsView(lyrics, positionMs, playing, mainTextSizeSp * fontScale, onSeek, lyricAlign, onLongPressLine, mainMode, selectedBegins, selectionMode, anchorPx, containerHeightPx)
+        }
         return
     }
     val styleTransform = if (allowStaccato && LyricStyleMode == "depth") {
         LyricStyleTransform(
             cameraTiltXDeg = 0f,
-            cameraTiltYDeg = -40f,
-            depthShrink = 0.045f,
-            heroScale = 1f
+            cameraTiltYDeg = 0f,
+            depthShrink = 0.07f,
+            heroScale = 1f,
+            depthFan = true
         )
     } else null
     val effectiveAlign = lyricAlign
@@ -8841,31 +8870,38 @@ fun LyricKtLyricsView(
     val song = remember(songKey, lyricContentHash, effectiveAlign, mainMode, LyricShowTranslation, LyricShowPronunciation, LyricShowCredits) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val density = androidx.compose.ui.platform.LocalDensity.current
-    // Depth (book-page 3D) rows share a horizon at 44% height, sit on a
-    // 26dp left inset and cap content at 74vw, matching MeiloX-Salt3D;
-    // classic rows keep the 30% anchor and full-width insets.
+    // Depth fan rows share a horizon at 45% height, sit on a 26dp left
+    // inset with content about 87vw wide. Classic rows with no explicit
+    // focus pass null through so NativeLyricsView keeps its old default:
+    // highlighted row top edge at 10% of the lyric area. An explicit
+    // focusCenterPx (vinyl centre, landscape) always wins.
     val isDepthStyle = styleTransform != null
-    val effectiveFocusCenterPx = focusCenterPx
-        ?: with(density) { (maxHeight * if (isDepthStyle) 0.44f else 0.30f).toPx() }
+    val effectiveFocusCenterPx: Float? = when {
+        focusCenterPx != null -> focusCenterPx
+        isDepthStyle -> with(density) { (maxHeight * 0.45f).toPx() }
+        else -> null
+    }
     val leftInsetDp = when {
         isDepthStyle -> 26f
         effectiveAlign == "center" -> 16f
         else -> 24f
     }
     val rightInsetDp = if (isDepthStyle) {
-        (maxWidth.value * 0.26f - 26f).coerceAtLeast(16f)
+        (maxWidth.value * 0.13f - 26f).coerceIn(18f, 24f)
     } else {
         16f
     }
+    val effectiveMainTextSizeSp = if (isDepthStyle) 35f * fontScale else mainTextSizeSp * fontScale
+    val effectiveLineSpacingOffsetDp = if (isDepthStyle) 8f else -8f
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
             NativeLyricsView(context).apply {
                 setTypography(
                     LyricTypography(
-                        mainTextSizeSp = mainTextSizeSp * fontScale,
+                        mainTextSizeSp = effectiveMainTextSizeSp,
                         translationTextSizeSp = 17f,
-                        lineSpacingOffsetDp = -8f,
+                        lineSpacingOffsetDp = effectiveLineSpacingOffsetDp,
                         leftContentInsetDp = leftInsetDp,
                         rightContentInsetDp = rightInsetDp,
                         centerAligned = effectiveAlign == "center"
@@ -8889,9 +8925,9 @@ fun LyricKtLyricsView(
             }
             view.setTypography(
                 LyricTypography(
-                    mainTextSizeSp = mainTextSizeSp * fontScale,
+                    mainTextSizeSp = effectiveMainTextSizeSp,
                     translationTextSizeSp = 17f,
-                        lineSpacingOffsetDp = -8f,
+                    lineSpacingOffsetDp = effectiveLineSpacingOffsetDp,
                     leftContentInsetDp = leftInsetDp,
                     rightContentInsetDp = rightInsetDp,
                     centerAligned = effectiveAlign == "center"
@@ -8936,7 +8972,9 @@ fun StaccatoLyricsView(
     onLongPressLine: ((Int) -> Unit)? = null,
     mainMode: String = "original",
     selectedBegins: Set<Long> = emptySet(),
-    selectionMode: Boolean = false
+    selectionMode: Boolean = false,
+    anchorPx: Float = 0f,
+    containerHeightPx: Float = 0f
 ) {
     val creditIndices = remember(lyrics) { lyricCreditIndices(lyrics) }
     val body = remember(lyrics, creditIndices) {
@@ -8969,29 +9007,70 @@ fun StaccatoLyricsView(
             body.indexOfLast { it.second.timeMs <= framePosition.longValue }.coerceAtLeast(0)
         }
     }
-    var userScrolledAt by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            userScrolledAt = System.currentTimeMillis()
-        } else if (userScrolledAt > 0L) {
-            delay(2500)
-            if (!listState.isScrollInProgress && body.isNotEmpty()) {
-                listState.animateScrollToItem((currentIndex - 2).coerceAtLeast(0))
-            }
-            userScrolledAt = 0L
+    LaunchedEffect(positionMs, playing) {
+        if (!playing) framePosition.longValue = positionMs
+    }
+    // Program scrolls and user drags are tracked separately: only a real
+    // drag (interactionSource) pauses following, never our own
+    // animateScrollBy, so a chase animation cannot cancel itself by being
+    // mistaken for a hand swipe. Following resumes 2.5s after the drag
+    // ends (and after any fling settles).
+    val isDragged by listState.interactionSource.collectIsDraggedAsState()
+    var userHoldUntilMs by remember { mutableLongStateOf(0L) }
+    var lastDragEndMs by remember { mutableLongStateOf(0L) }
+    var programScrolling by remember { mutableStateOf(false) }
+    LaunchedEffect(isDragged) {
+        if (isDragged) {
+            userHoldUntilMs = Long.MAX_VALUE / 4
+        } else if (userHoldUntilMs == Long.MAX_VALUE / 4) {
+            lastDragEndMs = System.currentTimeMillis()
+            userHoldUntilMs = lastDragEndMs + 2500L
         }
     }
-    LaunchedEffect(currentIndex) {
-        if (body.isNotEmpty() && !listState.isScrollInProgress &&
-            System.currentTimeMillis() - userScrolledAt > 2500L
+    val creditsOffset = if (LyricShowCredits && creditIndices.isNotEmpty()) 1 else 0
+    LaunchedEffect(currentIndex, isDragged, userHoldUntilMs, anchorPx, creditsOffset, body) {
+        if (body.isEmpty() || isDragged) return@LaunchedEffect
+        val holdRemainingMs = userHoldUntilMs - System.currentTimeMillis()
+        if (holdRemainingMs > 0L) delay(holdRemainingMs)
+        while (listState.isScrollInProgress && !programScrolling &&
+            System.currentTimeMillis() - lastDragEndMs < 4000L
         ) {
-            listState.animateScrollToItem((currentIndex - 2).coerceAtLeast(0))
+            delay(90L)
         }
+        if (isDragged) return@LaunchedEffect
+        val targetItemIndex = currentIndex + creditsOffset
+        // Closed loop on layoutInfo: measure the current row's real centre
+        // (wrapped lines and translation rows included) and scroll by the
+        // exact delta to the anchor, repeating until it lands there.
+        repeat(4) {
+            val layoutInfo = listState.layoutInfo
+            val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetItemIndex }
+            programScrolling = true
+            try {
+                if (itemInfo == null) {
+                    listState.animateScrollToItem(targetItemIndex)
+                } else {
+                    val itemCenterPx = itemInfo.offset + itemInfo.size / 2f
+                    val anchorCoordPx = layoutInfo.viewportStartOffset + anchorPx
+                    val deltaPx = itemCenterPx - anchorCoordPx
+                    if (kotlin.math.abs(deltaPx) <= 1f) return@LaunchedEffect
+                    val consumedPx = listState.animateScrollBy(deltaPx, tween(durationMillis = 400))
+                    if (kotlin.math.abs(consumedPx) < 1f) return@LaunchedEffect
+                }
+            } finally {
+                programScrolling = false
+            }
+        }
+    }
+    val staccatoDensity = androidx.compose.ui.platform.LocalDensity.current
+    val topPaddingDp = with(staccatoDensity) { anchorPx.toDp() }
+    val bottomPaddingDp = with(staccatoDensity) {
+        (containerHeightPx - anchorPx).coerceAtLeast(0f).toDp()
     }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 80.dp, bottom = 160.dp, start = 24.dp, end = 16.dp)
+        contentPadding = PaddingValues(top = topPaddingDp, bottom = bottomPaddingDp, start = 24.dp, end = 16.dp)
     ) {
         if (LyricShowCredits && creditIndices.isNotEmpty()) {
             item(key = "staccato-credits") {
@@ -9034,7 +9113,7 @@ fun StaccatoLyricsView(
                         onClick = { onSeek(line.timeMs) },
                         onLongClick = { onLongPressLine?.invoke(origIndex) }
                     )
-                    .padding(horizontal = 8.dp, vertical = if (isCurrent) 16.dp else 9.dp),
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
                 horizontalAlignment = when (lyricAlign) {
                     "center" -> Alignment.CenterHorizontally
                     "right" -> Alignment.End
@@ -14026,10 +14105,10 @@ fun SearchScreen(
                         if (hot.isNotEmpty()) {
                             item {
                                 SectionTitle(if (loggedIn) "猜你喜欢" else "热门搜索", "换一换") {
-                                    hotOffset = if (hot.size <= 16) 0 else (hotOffset + 16) % hot.size
+                                    hotOffset = if (hot.size <= 9) 0 else (hotOffset + 9) % hot.size
                                 }
                             }
-                            val visibleHot = List(minOf(16, hot.size)) { hot[(hotOffset + it) % hot.size] }
+                            val visibleHot = List(minOf(9, hot.size)) { hot[(hotOffset + it) % hot.size] }
                             item {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -14038,21 +14117,16 @@ fun SearchScreen(
                                         .horizontalScroll(rememberScrollState())
                                         .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
                                 ) {
-                                    visibleHot.chunked(2).forEach { columnWords ->
-                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            columnWords.forEach { word ->
-                                                Surface(
-                                                    color = ChipBg, shape = RoundedCornerShape(20.dp),
-                                                    modifier = Modifier.widthIn(min = 84.dp, max = 168.dp).clickable { doSearch(word) }
-                                                ) {
-                                                    Text(
-                                                        word, fontSize = 13.sp, color = Ink, maxLines = 1, softWrap = false,
-                                                        overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp)
-                                                    )
-                                                }
-                                            }
-                                            if (columnWords.size == 1) Spacer(Modifier.height(36.dp))
+                                    visibleHot.forEach { word ->
+                                        Surface(
+                                            color = ChipBg, shape = RoundedCornerShape(20.dp),
+                                            modifier = Modifier.widthIn(min = 84.dp, max = 168.dp).clickable { doSearch(word) }
+                                        ) {
+                                            Text(
+                                                word, fontSize = 13.sp, color = Ink, maxLines = 1, softWrap = false,
+                                                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -19031,8 +19105,7 @@ internal fun buildLyricShareImage(
     runCatching {
         val hints = mapOf(
             com.google.zxing.EncodeHintType.ERROR_CORRECTION to com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.L,
-            com.google.zxing.EncodeHintType.MARGIN to 2,
-            com.google.zxing.EncodeHintType.CHARACTER_SET to "UTF-8"
+            com.google.zxing.EncodeHintType.MARGIN to 4
         )
         val matrix = com.google.zxing.qrcode.QRCodeWriter()
             .encode(shareUrl, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0, hints)
@@ -19094,6 +19167,8 @@ fun NowPlayingScreen(
     var showMoreSheet by rememberSaveable { mutableStateOf(false) }
     var showTimerSheet by rememberSaveable { mutableStateOf(false) }
     var showLyricSheet by rememberSaveable { mutableStateOf(false) }
+    var showLyricStyleSheet by rememberSaveable { mutableStateOf(false) }
+    var showLyricContentSheet by rememberSaveable { mutableStateOf(false) }
     var showAddToSheet by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showThemeSheet by rememberSaveable { mutableStateOf(false) }
@@ -19257,8 +19332,10 @@ fun NowPlayingScreen(
         }
     }
 
-    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet)) {
+    BackHandler(enabled = active && (showQueue || showLyrics || showQualitySheet || showMoreSheet || showTimerSheet || showLyricSheet || showLyricStyleSheet || showLyricContentSheet || showAddToSheet || showQueueSheet || showThemeSheet || showSpeedSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet)) {
         when {
+            showLyricStyleSheet -> showLyricStyleSheet = false
+            showLyricContentSheet -> showLyricContentSheet = false
             showDeviceSheet -> showDeviceSheet = false
             showPlaybackSheet -> { showPlaybackSheet = false; showMoreSheet = true }
             showCommentSheet -> { showCommentSheet = false; showMoreSheet = true }
@@ -21568,9 +21645,11 @@ fun NowPlayingScreen(
                     onToast = onToast
                 )
             }
-            if (showMoreSheet || showThemeSheet || showLyricSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet) {
+            if (showMoreSheet || showThemeSheet || showLyricSheet || showLyricStyleSheet || showLyricContentSheet || showTimerSheet || showAddToSheet || showVocalSheet || showSourceSheet || showDlnaSheet || showDeviceSheet || showCommentSheet || showPlaybackSheet) {
                 val moreSheetPage = when {
                     showThemeSheet -> "theme"
+                    showLyricStyleSheet -> "lyricstyle"
+                    showLyricContentSheet -> "lyriccontent"
                     showLyricSheet -> "lyric"
                     showTimerSheet -> "timer"
                     showAddToSheet -> "add"
@@ -21586,6 +21665,7 @@ fun NowPlayingScreen(
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     onDismissRequest = {
                         showMoreSheet = false; showThemeSheet = false; showLyricSheet = false
+                        showLyricStyleSheet = false; showLyricContentSheet = false
                         showTimerSheet = false; showAddToSheet = false; showVocalSheet = false; showSourceSheet = false; showDlnaSheet = false; showDeviceSheet = false; showCommentSheet = false; showPlaybackSheet = false
                     },
                     containerColor = Color(0xFF1B1B1D),
@@ -21595,6 +21675,8 @@ fun NowPlayingScreen(
                 ) {
                     BackHandler {
                         when {
+                            showLyricStyleSheet -> showLyricStyleSheet = false
+                            showLyricContentSheet -> showLyricContentSheet = false
                             showDeviceSheet -> showDeviceSheet = false
                             showPlaybackSheet -> { showPlaybackSheet = false; showMoreSheet = true }
                             showCommentSheet -> { showCommentSheet = false; showMoreSheet = true }
@@ -21616,7 +21698,7 @@ fun NowPlayingScreen(
                     AnimatedContent(
                         targetState = moreSheetPage,
                         transitionSpec = {
-                            if (targetState == "more" || (targetState == "lyric" && initialState == "lyricstyle") || (targetState == "dlna" && initialState == "device")) {
+                            if (targetState == "more" || (targetState == "lyric" && (initialState == "lyricstyle" || initialState == "lyriccontent")) || (targetState == "dlna" && initialState == "device")) {
                                 (slideInHorizontally(tween(300)) { -it } + fadeIn(tween(220))) togetherWith
                                     (slideOutHorizontally(tween(300)) { it } + fadeOut(tween(180)))
                             } else {
@@ -21761,24 +21843,21 @@ fun NowPlayingScreen(
                                     }
                                 }
                                 Spacer(Modifier.height(18.dp))
-                                Text("歌词样式", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(10.dp))
-                                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.07f)).padding(5.dp)) {
-                                    listOf("classic" to "经典", "staccato" to "断奏", "depth" to "立体").forEach { (value, label) ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                                        .background(Color.White.copy(alpha = 0.07f))
+                                        .clickable { showLyricStyleSheet = true }
+                                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("歌词样式", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                         Text(
-                                            label,
-                                            color = if (LyricStyleMode == value) Color.White else Color.White.copy(alpha = 0.62f),
-                                            fontSize = 14.sp,
-                                            fontWeight = if (LyricStyleMode == value) FontWeight.Bold else FontWeight.Normal,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                                                .background(if (LyricStyleMode == value) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                                                .clickable {
-                                                    LyricStyleMode = value
-                                                    playerPrefs.edit().putString("lyric_style", value).apply()
-                                                }.padding(vertical = 10.dp)
+                                            when (LyricStyleMode) { "staccato" -> "断奏"; "depth" -> "立体"; else -> "经典" },
+                                            color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
                                         )
                                     }
+                                    Icon(Icons.Filled.ChevronRight, contentDescription = "歌词样式", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(20.dp))
                                 }
                                 Spacer(Modifier.height(22.dp))
                                 Text("主歌词", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -21851,23 +21930,25 @@ fun NowPlayingScreen(
                                     }
                                 }
                                 Spacer(Modifier.height(18.dp))
-                                Text("显示内容", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                listOf(
-                                    Triple("翻译", LyricShowTranslation, "lyric_show_translation"),
-                                    Triple("音译", LyricShowPronunciation, "lyric_show_pronunciation"),
-                                    Triple("制作信息", LyricShowCredits, "lyric_show_credits")
-                                ).forEach { (label, checked, key) ->
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
-                                        Text(label, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                                        IosSwitch(checked = checked) { enabled ->
-                                            when (key) {
-                                                "lyric_show_translation" -> LyricShowTranslation = enabled
-                                                "lyric_show_pronunciation" -> LyricShowPronunciation = enabled
-                                                else -> LyricShowCredits = enabled
-                                            }
-                                            playerPrefs.edit().putBoolean(key, enabled).apply()
-                                        }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                                        .background(Color.White.copy(alpha = 0.07f))
+                                        .clickable { showLyricContentSheet = true }
+                                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("显示内容", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            listOfNotNull(
+                                                if (LyricShowTranslation) "翻译" else null,
+                                                if (LyricShowPronunciation) "音译" else null,
+                                                if (LyricShowCredits) "制作信息" else null
+                                            ).joinToString(" · ").ifBlank { "全部关闭" },
+                                            color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
+                                        )
                                     }
+                                    Icon(Icons.Filled.ChevronRight, contentDescription = "显示内容", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(20.dp))
                                 }
                                 val lyricItem = engine.queue.getOrNull(engine.index)
                                 if (lyricItem?.localUri != null || lyricItem?.source == "local") {
@@ -21890,6 +21971,68 @@ fun NowPlayingScreen(
                                                 if (lyricsLoading) "正在按歌名歌手匹配…" else if (lyrics.isEmpty()) "本地歌曲暂无歌词，点按匹配" else "匹配不对时点按重新匹配",
                                                 color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                            }
+                            "lyricstyle" -> {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { showLyricStyleSheet = false }) {
+                                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                    Text("歌词样式", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { showLyricStyleSheet = false; showLyricSheet = false; showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(24.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(18.dp))
+                                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.07f)).padding(5.dp)) {
+                                    listOf("classic" to "经典", "staccato" to "断奏", "depth" to "立体").forEach { (value, label) ->
+                                        Text(
+                                            label,
+                                            color = if (LyricStyleMode == value) Color.White else Color.White.copy(alpha = 0.62f),
+                                            fontSize = 14.sp,
+                                            fontWeight = if (LyricStyleMode == value) FontWeight.Bold else FontWeight.Normal,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                                                .background(if (LyricStyleMode == value) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                                                .clickable {
+                                                    LyricStyleMode = value
+                                                    playerPrefs.edit().putString("lyric_style", value).apply()
+                                                }.padding(vertical = 10.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            }
+                            "lyriccontent" -> {
+                            Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { showLyricContentSheet = false }) {
+                                        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                    Text("显示内容", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { showLyricContentSheet = false; showLyricSheet = false; showMoreSheet = false }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(24.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                listOf(
+                                    Triple("翻译", LyricShowTranslation, "lyric_show_translation"),
+                                    Triple("音译", LyricShowPronunciation, "lyric_show_pronunciation"),
+                                    Triple("制作信息", LyricShowCredits, "lyric_show_credits")
+                                ).forEach { (label, checked, key) ->
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
+                                        Text(label, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                        IosSwitch(checked = checked) { enabled ->
+                                            when (key) {
+                                                "lyric_show_translation" -> LyricShowTranslation = enabled
+                                                "lyric_show_pronunciation" -> LyricShowPronunciation = enabled
+                                                else -> LyricShowCredits = enabled
+                                            }
+                                            playerPrefs.edit().putBoolean(key, enabled).apply()
                                         }
                                     }
                                 }
@@ -23359,25 +23502,27 @@ fun NowPlayingScreen(
                     tonalElevation = 0.dp
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
+                        val sheetQueue = engine.queue
+                        val sheetIndex = engine.index
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("播放列表", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            Text("${engine.queue.size} 首", color = Muted, fontSize = 13.sp)
+                            Text("${sheetQueue.size} 首", color = Muted, fontSize = 13.sp)
                             IconButton(onClick = { showQueueSheet = false }) {
                                 Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        if (engine.queue.isEmpty()) {
+                        if (sheetQueue.isEmpty()) {
                             Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
                                 Text("播放队列是空的", color = Muted, fontSize = 15.sp)
                             }
                         } else {
                             val sheetListState = rememberLazyListState(
-                                initialFirstVisibleItemIndex = engine.index.coerceIn(0, engine.queue.lastIndex.coerceAtLeast(0))
+                                initialFirstVisibleItemIndex = sheetIndex.coerceIn(0, sheetQueue.lastIndex.coerceAtLeast(0))
                             )
                             LazyColumn(state = sheetListState, modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
-                                itemsIndexed(engine.queue, key = { i, item -> "sheet-$i-${item.title}-${item.neteaseId}-${item.qqMid}" }) { i, item ->
-                                    val current = i == engine.index
+                                itemsIndexed(sheetQueue, key = { i, item -> "sheet-$i-${item.title}-${item.neteaseId}-${item.qqMid}" }) { i, item ->
+                                    val current = i == sheetIndex
                                     val sheetSwipe = remember(i, item.title, engine.queueVersion) { Animatable(0f) }
                                     val sheetScope = rememberCoroutineScope()
                                     val sheetDensity = androidx.compose.ui.platform.LocalDensity.current

@@ -68,6 +68,10 @@ public data class LyricStyleTransform(
     val glitchDp: Float = 0f,
     val verticalStrip: Boolean = false,
     val constellation: Boolean = false,
+    // Independent flag for the depth-fan style: it runs with
+    // cameraTiltYDeg = 0, so it must not fall through to the generic
+    // transform branch below.
+    val depthFan: Boolean = false,
 )
 
 /**
@@ -579,6 +583,7 @@ open class NativeLyricsView @JvmOverloads constructor(
 
     private fun resetRowTransform(child: View) {
         child.translationX = 0f
+        child.translationZ = 0f
         child.pivotX = child.width * 0.5f
         child.pivotY = child.height * 0.5f
         child.rotation = 0f
@@ -597,11 +602,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         val spec = styleTransform
         val line = row.line
         if (spec == null || line == null || width == 0) {
-            if (spec == null) {
-                resetRowTransform(child)
-            } else {
-                (child as? LyricInkView)?.styleAlphaMultiplier = 1f
-            }
+            resetRowTransform(child)
             return
         }
         val current = snapshot
@@ -616,49 +617,36 @@ open class NativeLyricsView @JvmOverloads constructor(
         }
         val unfocused = 1f - emphasis
         val density = resources.displayMetrics.density
-        if (spec.cameraTiltYDeg != 0f) {
-            // Salt-style book page (MeiloX-Salt3D parameters, reimplemented):
-            // every row yaws inward around its content left edge (rotateY
-            // -40deg, 26dp left inset, content capped at 74vw by the host
-            // insets), sharing one horizon pivot at 44% height so rows above
-            // focus slope up, the focus row stays level and rows below slope
-            // down. Depth shrink 0.045/line, perspective P=900dp, z step
-            // 26dp/line (near row +18dp), exponential fade 0.55 up / 0.40 down.
-            val horizonY = (focusCenter ?: (height * 0.44f)).coerceIn(0f, height.toFloat())
+        if (spec.depthFan) {
+            // Depth fan: rows pivot on their content left edge (26dp inset,
+            // own row centre vertically) and fan around the horizon anchor
+            // (45% height from the host, or the explicit focus centre).
+            // Rows above tilt up (negative rotationZ), rows below tilt down,
+            // the current row stays level. Distance is the row centre's
+            // pixel gap to the horizon over a fixed 76dp pitch, never the
+            // row's own height, so wrapped/translated rows stay even.
+            val horizonY = (focusCenter ?: (height * 0.45f)).coerceIn(0f, height.toFloat())
             val centerY = child.top + baseTranslationY + child.height * 0.5f
-            // Continuous distance in line pitches from the row's visual
-            // centre to the horizon, so shrink/fade/z slide smoothly while
-            // scrolling instead of jumping per integer line.
-            val pitchPx = child.height.toFloat().coerceAtLeast(1f)
-            val signedDistance = (centerY - horizonY) / pitchPx
+            val signedDistance = (centerY - horizonY) / (76f * density)
             val ad = abs(signedDistance)
             val near = (1f - ad).coerceAtLeast(0f)
-            val z = (18f * near - 26f * ad) * density
-            val pPx = 900f * density
-            val perspZ = (pPx / (pPx - z).coerceAtLeast(120f)).coerceIn(0.35f, 1.35f)
-            val rowScale = (1f - spec.depthShrink * ad).coerceAtLeast(0.55f) * perspZ
-            val pivotY = child.height * 0.5f - (centerY - horizonY) / rowScale.coerceAtLeast(0.1f)
+            val rowScale = (1f - spec.depthShrink * ad).coerceAtLeast(0.72f)
             child.translationX = 0f
-            child.translationY = baseTranslationY + (1f - rowScale) * (child.height * 0.5f - pivotY)
+            child.translationY = baseTranslationY
+            child.translationZ = (6f * near - (8f * ad).coerceAtMost(24f)) * density
             child.pivotX = 26f * density
-            child.pivotY = pivotY
-            child.rotation = 0f
+            child.pivotY = child.height * 0.5f
+            child.rotation = (signedDistance * 8f).coerceIn(-16f, 16f)
             child.rotationX = 0f
-            child.rotationY = spec.cameraTiltYDeg
+            child.rotationY = -6f * ad.coerceAtMost(1f)
             child.scaleX = rowScale
             child.scaleY = rowScale
-            // MeiloX works in Compose cameraDistance units:
-            // ((pPx - z) / 72).coerceIn(4, 60), about 34 at density 2.75.
-            // View.cameraDistance is in pixels, so convert with densityDpi
-            // (about 34 * densityDpi at focus). Feeding pPx - z straight in
-            // made perspective roughly 6x too strong: rows ballooned and
-            // sloped off the right edge.
-            val composeCamera = ((pPx - z) / 72f).coerceIn(4f, 60f)
-            child.cameraDistance = composeCamera * resources.displayMetrics.densityDpi
-            val fadeRate = if (signedDistance < 0f) 0.55f else 0.40f
-            // Multiply wrapperOpacity instead of overwriting View alpha.
+            child.cameraDistance = 1400f * density
+            // Sole fade in depth mode: wrapperOpacity is held at 1 by
+            // updateWrapperOpacity, so this never stacks on the classic
+            // 0.2/0.8 inactive dimming.
             (child as? LyricInkView)?.styleAlphaMultiplier =
-                kotlin.math.exp(-ad * fadeRate).coerceIn(0.08f, 1f)
+                kotlin.math.exp(-0.95f * ad).coerceIn(0.03f, 1f)
             return
         }
         val staggerRatio = spec.staggerPattern[((line % spec.staggerPattern.size) + spec.staggerPattern.size) % spec.staggerPattern.size]
@@ -677,6 +665,7 @@ open class NativeLyricsView @JvmOverloads constructor(
             (now / 90L + line) % 17L == 0L
         ) spec.glitchDp * density * (if (line % 2 == 0) 1f else -1f) else 0f
         child.translationX = staggerX + entryX + swayX + arcX + glitchX
+        child.translationZ = 0f
         if (playing && spec.floatDp > 0f) {
             child.translationY = baseTranslationY + cos(timeSec * 1.6f + line * 0.9f) * spec.floatDp * density
         }
@@ -2021,6 +2010,10 @@ open class NativeLyricsView @JvmOverloads constructor(
     ) {
         val view = holder.itemView as LyricInkView
         val target = when {
+            // Depth fan carries its own exp fade in styleAlphaMultiplier;
+            // hold the wrapper base at 1 so the two never stack. Classic
+            // keeps the 0.8/0.2 inactive dimming below untouched.
+            styleTransform?.depthFan == true -> 1f
             // Sweep dims resting ink; wrapper adds a floor so rows without
             // word bands can never render at full brightness when inactive.
             document?.timing == "Word" -> if (active) 1f else 0.8f

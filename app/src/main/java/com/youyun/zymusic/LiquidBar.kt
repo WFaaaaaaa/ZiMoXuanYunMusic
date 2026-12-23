@@ -407,70 +407,29 @@ fun FloatingBottomNav(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val blurInsetPx = with(density) { blurInset.toPx() }
     val strength = liquidStrength.coerceIn(0, 3)
-    val tintAlpha = when (strength) { 0 -> 0.40f; 1 -> if (IsDarkTheme) 0.45f else 0.40f; 2 -> if (IsDarkTheme) 0.46f else 0.40f; else -> if (IsDarkTheme) 0.45f else 0.40f }
-    val blurRadius = when (strength) { 0 -> 18.dp; 1 -> 4.dp; 2 -> 5.dp; else -> 6.dp }
+    val tintAlpha = if (IsDarkTheme) 0.14f else 0.12f
+    val blurRadius = when (strength) { 0 -> 10.dp; 1 -> 4.dp; 2 -> 5.dp; else -> 6.dp }
     val refractionPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 16.dp; 2 -> 20.dp; else -> 56.dp }.toPx() }
     val chromaPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 8.dp; 2 -> 6.dp; else -> 22.dp }.toPx() }
     var dragging by remember { mutableStateOf(false) }
-    var frostBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-    var frostDstOffset by remember { mutableStateOf(IntOffset.Zero) }
-    var frostDstSize by remember { mutableStateOf(IntSize.Zero) }
-    var barSizePx by remember { mutableStateOf(IntSize.Zero) }
-    val latestBarOffset by rememberUpdatedState(barOffset)
-    val latestBarSize by rememberUpdatedState(barSizePx)
-    val latestBackdropTop by rememberUpdatedState(backdropTopPx)
-    if (Build.VERSION.SDK_INT < 31) {
-        LaunchedEffect(backdropLayer) {
-            while (true) {
-                runCatching {
-                    val src = backdropLayer.toImageBitmap().asAndroidBitmap()
-                    val barX = latestBarOffset.x.toInt()
-                    val barY = (latestBarOffset.y - latestBackdropTop).toInt()
-                    val barW = if (latestBarSize.width > 0) latestBarSize.width
-                        else (src.width - barX * 2).coerceAtLeast(1)
-                    val barH = if (latestBarSize.height > 0) latestBarSize.height
-                        else with(density) { 56.dp.toPx() }.toInt().coerceAtLeast(1)
-                    val pad = with(density) { 24.dp.toPx() }.toInt().coerceAtLeast(1)
-                    val x0 = (barX - pad).coerceAtLeast(0)
-                    val y0 = (barY - pad).coerceAtLeast(0)
-                    val x1 = (barX + barW + pad).coerceAtMost(src.width)
-                    val y1 = (barY + barH + pad).coerceAtMost(src.height)
-                    if (x1 > x0 && y1 > y0) {
-                        val crop = Bitmap.createBitmap(src, x0, y0, x1 - x0, y1 - y0)
-                        val targetW = (crop.width / 7).coerceAtLeast(1)
-                        val targetH = (crop.height / 7).coerceAtLeast(1)
-                        var scaled = crop
-                        while (scaled.width > targetW * 2 || scaled.height > targetH * 2) {
-                            val next = Bitmap.createScaledBitmap(
-                                scaled,
-                                (scaled.width / 2).coerceAtLeast(targetW),
-                                (scaled.height / 2).coerceAtLeast(targetH),
-                                true
-                            )
-                            if (scaled !== crop) scaled.recycle()
-                            scaled = next
-                        }
-                        if (scaled.width != targetW || scaled.height != targetH) {
-                            val next = Bitmap.createScaledBitmap(scaled, targetW, targetH, true)
-                            if (scaled !== crop) scaled.recycle()
-                            scaled = next
-                        }
-                        val blurred = boxBlurFrost(scaled, 2, 2)
-                        if (!crop.isRecycled) crop.recycle()
-                        frostDstOffset = IntOffset(x0 - barX, y0 - barY)
-                        frostDstSize = IntSize(x1 - x0, y1 - y0)
-                        frostBitmap = blurred.asImageBitmap()
-                    }
-                }
-                delay(40)
-            }
+    val frostSample = rememberGraphicsLayer()
+    val frostHorizontal = rememberGraphicsLayer()
+    val frostVertical = rememberGraphicsLayer()
+    remember(frostSample, frostHorizontal, frostVertical) {
+        for (layer in listOf(frostSample, frostHorizontal)) {
+            layer.compositingStrategy = CompositingStrategy.Offscreen
+            layer.blendMode = BlendMode.Plus
+            layer.alpha = 0.2f
         }
+        frostVertical.compositingStrategy = CompositingStrategy.Offscreen
+        true
     }
     val lensAnim = remember { Animatable(-1f) }
     val scope = rememberCoroutineScope()
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth().height(56.dp)
-            .onGloballyPositioned { barOffset = it.positionInRoot(); barSizePx = it.size }
+            .onGloballyPositioned { barOffset = it.positionInRoot() }
+            .then(if (Build.VERSION.SDK_INT < 31) Modifier.shadow(5.dp, shape, clip = false) else Modifier)
             .clip(shape)
     ) {
         val barWidthPx = with(density) { maxWidth.toPx() }
@@ -540,40 +499,48 @@ fun FloatingBottomNav(
             ))
         } else {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val frost = frostBitmap
-                if (frost != null && frostDstSize.width > 0 && frostDstSize.height > 0) {
-                    drawImage(
-                        image = frost,
-                        dstOffset = frostDstOffset,
-                        dstSize = frostDstSize,
-                        filterQuality = androidx.compose.ui.graphics.FilterQuality.High
-                    )
-                } else {
-                    drawRect(
-                        color = (if (IsDarkTheme) Color(0xFF1A2338) else Color.White)
-                            .copy(alpha = 0.96f)
-                    )
+                val step = (density.density * if (strength > 0) 3.2f else 5f).coerceAtLeast(4f)
+                val texW = kotlin.math.ceil(size.width / step).toInt().coerceAtLeast(1)
+                val texH = kotlin.math.ceil(size.height / step).toInt().coerceAtLeast(1)
+                val relX = barOffset.x
+                val relY = barOffset.y - backdropTopPx
+                frostSample.record(IntSize(texW + 4, texH + 4)) {
+                    translate(2f, 2f) {
+                        scale(1f / step, 1f / step, Offset.Zero) {
+                            translate(-relX, -relY) { drawLayer(backdropLayer) }
+                        }
+                    }
                 }
-            }
-            Box(modifier = Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.28f),
-                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.35f),
-                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.42f)
+                frostHorizontal.record(IntSize(texW, texH + 4)) {
+                    repeat(5) { i -> translate(-i.toFloat(), 0f) { drawLayer(frostSample) } }
+                }
+                frostVertical.record(IntSize(texW, texH)) {
+                    repeat(5) { i -> translate(0f, -i.toFloat()) { drawLayer(frostHorizontal) } }
+                }
+                clipRect { scale(step, step, Offset.Zero) { drawLayer(frostVertical) } }
+                val base = lerp(Paper, if (IsDarkTheme) Color(0xFF141A28) else Color.White, 0.38f)
+                drawRect(base.copy(alpha = if (strength > 0) 0.57f else 0.73f))
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = if (IsDarkTheme) 0.14f else 0.42f),
+                        0.42f to Color.White.copy(alpha = if (IsDarkTheme) 0.035f else 0.06f),
+                        1f to Color.Black.copy(alpha = if (IsDarkTheme) 0.12f else 0.035f)
+                    )
                 )
-            ).border(
-                (1f / density.density).dp,
+            }
+            Box(modifier = Modifier.fillMaxSize().border(
+                0.75.dp,
                 Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = if (IsDarkTheme) 0.38f else 0.70f),
-                        Color.White.copy(alpha = 0.10f),
-                        Color.White.copy(alpha = if (IsDarkTheme) 0.16f else 0.32f)
+                        Color.White.copy(alpha = 0.44f),
+                        (if (IsDarkTheme) Color.White else Color.Black).copy(alpha = 0.08f),
+                        Color.White.copy(alpha = 0.21f)
                     )
                 ),
                 shape
             ))
         }
-        if (strength > 0) {
+        if (strength > 0 && Build.VERSION.SDK_INT >= 31) {
             Box(
                 modifier = Modifier.fillMaxSize()
                     .background(
@@ -595,6 +562,8 @@ fun FloatingBottomNav(
                         shape
                     )
             )
+        }
+        if (strength > 0) {
             val lensWidthDp = with(density) { (slotPx * 0.92f).toDp() }
             Box(
                 modifier = Modifier
@@ -743,54 +712,6 @@ fun FloatingBottomNav(
             rightItems.forEach { (outlineIcon, filledIcon, index) -> TabItem(outlineIcon, filledIcon, index) }
         }
     }
-}
-
-private fun boxBlurFrost(src: Bitmap, radius: Int, passes: Int): Bitmap {
-    var current = src
-    repeat(passes) { pass ->
-        val w = current.width
-        val h = current.height
-        val pixels = IntArray(w * h)
-        current.getPixels(pixels, 0, w, 0, 0, w, h)
-        val tmp = IntArray(w * h)
-        val count = radius * 2 + 1
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                var a = 0; var r = 0; var g = 0; var b = 0
-                for (k in -radius..radius) {
-                    val p = pixels[y * w + (x + k).coerceIn(0, w - 1)]
-                    a += p ushr 24; r += p shr 16 and 0xFF
-                    g += p shr 8 and 0xFF; b += p and 0xFF
-                }
-                tmp[y * w + x] = (a / count shl 24) or (r / count shl 16) or
-                    (g / count shl 8) or (b / count)
-            }
-        }
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                var a = 0; var r = 0; var g = 0; var b = 0
-                for (k in -radius..radius) {
-                    val p = tmp[(y + k).coerceIn(0, h - 1) * w + x]
-                    a += p ushr 24; r += p shr 16 and 0xFF
-                    g += p shr 8 and 0xFF; b += p and 0xFF
-                }
-                var rr = r / count; var gg = g / count; var bb = b / count
-                if (pass == passes - 1) {
-                    val gray = (rr * 299 + gg * 587 + bb * 114) / 1000
-                    rr = ((gray + (rr - gray) * 5 / 4 - 128) * 27 / 25 + 128).coerceIn(0, 255)
-                    gg = ((gray + (gg - gray) * 5 / 4 - 128) * 27 / 25 + 128).coerceIn(0, 255)
-                    bb = ((gray + (bb - gray) * 5 / 4 - 128) * 27 / 25 + 128).coerceIn(0, 255)
-                }
-                pixels[y * w + x] = (0xFF shl 24) or (rr shl 16) or
-                    (gg shl 8) or bb
-            }
-        }
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        out.setPixels(pixels, 0, w, 0, 0, w, h)
-        current.recycle()
-        current = out
-    }
-    return current
 }
 
 internal const val LIQUID_GLASS_AGSL = """
