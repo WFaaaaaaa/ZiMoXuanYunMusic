@@ -397,6 +397,7 @@ internal var OnChip by mutableStateOf(Color(0xFF1B2340))
 internal var OutlineSoft by mutableStateOf(Color(0xFFD7DEEA))
 internal var IsDarkTheme by mutableStateOf(false)
 internal var LyricBlurEnabled by mutableStateOf(true)
+internal var LyricStyleMode by mutableStateOf("classic")
 
 internal fun themeColorValue(name: String): Color = when (name) {
     "mint" -> Color(0xFF3FA98A)
@@ -8506,6 +8507,10 @@ fun LyricKtLyricsView(
     selectionMode: Boolean = false
 ) {
     val lyricBlur = LyricBlurEnabled
+    if (LyricStyleMode == "staccato") {
+        StaccatoLyricsView(lyrics, positionMs, playing, mainTextSizeSp * fontScale, onSeek, lyricAlign)
+        return
+    }
     val effectiveAlign = lyricAlign
     val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, effectiveAlign, mainMode) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
     Box(Modifier.fillMaxSize()) {
@@ -8571,6 +8576,138 @@ fun LyricKtLyricsView(
             }
         }
     )
+    }
+}
+
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StaccatoLyricsView(
+    lyrics: List<Netease.LyricLine>,
+    positionMs: Long,
+    playing: Boolean,
+    mainTextSizeSp: Float,
+    onSeek: (Long) -> Unit,
+    lyricAlign: String = "left"
+) {
+    val listState = rememberLazyListState()
+    val currentIndex = remember(lyrics, positionMs) {
+        lyrics.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
+    }
+    LaunchedEffect(currentIndex) {
+        if (lyrics.isNotEmpty() && !listState.isScrollInProgress) {
+            listState.animateScrollToItem((currentIndex - 2).coerceAtLeast(0))
+        }
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 80.dp, bottom = 160.dp, start = 24.dp, end = 16.dp)
+    ) {
+        itemsIndexed(lyrics, key = { index, line -> "staccato-$index-${line.timeMs}" }) { index, line ->
+            val isCurrent = index == currentIndex
+            val distance = kotlin.math.abs(index - currentIndex)
+            Column(
+                modifier = Modifier.fillMaxWidth().clickable { onSeek(line.timeMs) }
+                    .padding(vertical = if (isCurrent) 18.dp else 10.dp),
+                horizontalAlignment = when (lyricAlign) {
+                    "center" -> Alignment.CenterHorizontally
+                    "right" -> Alignment.End
+                    else -> Alignment.Start
+                }
+            ) {
+                if (isCurrent && line.syllables.size >= 2) {
+                    val words = remember(line) {
+                        val result = mutableListOf<Triple<String, Long, Long>>()
+                        var text = ""
+                        var start = 0L
+                        var end = 0L
+                        line.syllables.forEach { syl ->
+                            if (text.isEmpty()) start = syl.startMs
+                            text += syl.text.trim()
+                            end = syl.endMs
+                            val boundary = syl.text.endsWith(" ") ||
+                                syl.text.trimEnd().lastOrNull() in listOf('，', '。', '、', ',', '.', '!', '?', '！', '？') ||
+                                text.length >= 3
+                            if (boundary && text.isNotBlank()) {
+                                result.add(Triple(text, start, end))
+                                text = ""
+                            }
+                        }
+                        if (text.isNotBlank()) result.add(Triple(text, start, end))
+                        result
+                    }
+                    FlowRow(
+                        horizontalArrangement = when (lyricAlign) {
+                            "center" -> Arrangement.Center
+                            "right" -> Arrangement.End
+                            else -> Arrangement.Start
+                        },
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        words.forEachIndexed { wi, word ->
+                            val dur = (word.third - word.second).coerceAtLeast(1L)
+                            val entryMs = dur.coerceIn(95L, 165L)
+                            val progress = ((positionMs - word.second).toFloat() / entryMs).coerceIn(0f, 1f)
+                            val accent = dur >= 420L
+                            val weak = dur <= 180L
+                            val dir = wi % 3
+                            val offsetX = when (dir) {
+                                1 -> (1f - progress) * -18f
+                                2 -> (1f - progress) * 18f
+                                else -> 0f
+                            }
+                            val offsetY = if (dir == 0) (1f - progress) * 22f else 0f
+                            val floatY = if (accent && progress >= 1f && positionMs < word.third) -6f else 0f
+                            Box(
+                                modifier = Modifier.graphicsLayer {
+                                    translationX = offsetX
+                                    translationY = offsetY + floatY
+                                    alpha = if (progress <= 0f) 0f else if (weak) 0.66f else 1f
+                                    val sc = 0.92f + 0.08f * progress
+                                    scaleX = sc; scaleY = sc
+                                }
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (accent && progress > 0f) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                .padding(horizontal = 3.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    word.first,
+                                    color = Color.White,
+                                    fontSize = mainTextSizeSp.sp,
+                                    fontWeight = if (accent) FontWeight.ExtraBold else FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        line.text,
+                        color = Color.White.copy(alpha = when {
+                            isCurrent -> 1f
+                            distance == 1 -> 0.42f
+                            distance == 2 -> 0.28f
+                            else -> 0.16f
+                        }),
+                        fontSize = mainTextSizeSp.sp,
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                        textAlign = when (lyricAlign) {
+                            "center" -> TextAlign.Center
+                            "right" -> TextAlign.End
+                            else -> TextAlign.Start
+                        }
+                    )
+                }
+                if (line.translation.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        line.translation,
+                        color = Color.White.copy(alpha = if (isCurrent) 0.62f else 0.3f),
+                        fontSize = 15.sp
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -18192,6 +18329,7 @@ fun NowPlayingScreen(
     }
     LaunchedEffect(Unit) {
         lyricAlign = playerPrefs.getString("lyric_align", "left") ?: "left"
+        LyricStyleMode = playerPrefs.getString("lyric_style", "classic") ?: "classic"
         playerPrefs.edit().remove("lyric_style").apply()
         lyricFontScale = playerPrefs.getFloat("lyric_font_scale", 1f)
         lyricMainMode = playerPrefs.getString("lyric_main_mode", "original") ?: "original"
@@ -20722,6 +20860,26 @@ fun NowPlayingScreen(
                                     }
                                 }
                                 Spacer(Modifier.height(18.dp))
+                                Text("歌词样式", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(10.dp))
+                                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.07f)).padding(5.dp)) {
+                                    listOf("classic" to "经典", "staccato" to "断奏").forEach { (value, label) ->
+                                        Text(
+                                            label,
+                                            color = if (LyricStyleMode == value) Color.White else Color.White.copy(alpha = 0.62f),
+                                            fontSize = 14.sp,
+                                            fontWeight = if (LyricStyleMode == value) FontWeight.Bold else FontWeight.Normal,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                                                .background(if (LyricStyleMode == value) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                                                .clickable {
+                                                    LyricStyleMode = value
+                                                    playerPrefs.edit().putString("lyric_style", value).apply()
+                                                }.padding(vertical = 10.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(22.dp))
                                 Text("主歌词", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(10.dp))
                                 Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.07f)).padding(5.dp)) {
