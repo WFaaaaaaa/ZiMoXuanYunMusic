@@ -2560,6 +2560,9 @@ class PlayerEngine {
     private var dlnaPositionBaseMs: Long = 0L
     private var dlnaClockStartedAtMs: Long = 0L
     private var dlnaLocalStale: Boolean = false
+    private var webLastPositionMs: Long = -1L
+    private var webLastAdvanceAtMs: Long = 0L
+    @Volatile private var dlnaAudible: Boolean = true
     private var dlnaEndedAttempt: Int = -1
     private var startPausedOnce: Boolean = false
     private val dlnaMutex = kotlinx.coroutines.sync.Mutex()
@@ -2577,6 +2580,10 @@ class PlayerEngine {
                     logStaleCallback("web_state", tx?.attempt ?: attemptId, webItem?.title ?: currentTitle)
                 }
             } else if (tx == null || tx.committed) {
+                if (pos > webLastPositionMs + 30L || webLastPositionMs < 0L) {
+                    webLastAdvanceAtMs = System.currentTimeMillis()
+                }
+                webLastPositionMs = pos
                 positionMs = pos.coerceAtLeast(0)
                 if (dur > 0) durationMs = dur
                 if (!paused && !wantPlaying && !attemptWantPlaying) {
@@ -2665,11 +2672,30 @@ class PlayerEngine {
         }
         scope.launch {
             while (true) {
+                delay(2000)
+                if (dlnaActive && dlnaPlaying) {
+                    val info = withContext(Dispatchers.IO) { runCatching { Dlna.positionInfo() }.getOrNull() }
+                    if (info != null) {
+                        val (state, posMs) = info
+                        dlnaAudible = state == "PLAYING" || state.isBlank()
+                        if (posMs >= 0L) {
+                            dlnaPositionBaseMs = posMs
+                            dlnaClockStartedAtMs = System.currentTimeMillis()
+                            if (!dlnaAudible) dlnaPositionBaseMs = posMs
+                        }
+                    }
+                } else {
+                    dlnaAudible = true
+                }
+            }
+        }
+        scope.launch {
+            while (true) {
                 if (dlnaActive && pendingTx?.committed != false && startedAttempt == attemptId) {
                     val pos = dlnaPositionNow()
                     positionMs = if (durationMs > 0) pos.coerceAtMost(durationMs) else pos
                     playing = dlnaPlaying
-                    audiblePlaying = dlnaPlaying
+                    audiblePlaying = dlnaPlaying && dlnaAudible
                     if (dlnaPlaying && durationMs > 3000L && pos >= durationMs - 400L &&
                         dlnaEndedAttempt != attemptId
                     ) {
@@ -2714,7 +2740,8 @@ class PlayerEngine {
                     stalePollLoggedAttempt = attemptId
                     logStaleCallback("progress_poll", startedAttempt, currentTitle)
                 }
-                if (webSource.isNotBlank()) audiblePlaying = playing && wantPlaying
+                if (webSource.isNotBlank()) audiblePlaying = playing && wantPlaying &&
+                    System.currentTimeMillis() - webLastAdvanceAtMs < 800L
                 if (transitionMode == 1 && transitionProAllowed) maybeStageTransition()
                 else if (stagedTransition?.fading != true && stagedTransition != null) cancelStagedTransition()
                 delay(100)
@@ -2723,7 +2750,7 @@ class PlayerEngine {
     }
 
     fun dlnaPositionNow(): Long {
-        val pos = if (dlnaPlaying) {
+        val pos = if (dlnaPlaying && dlnaAudible) {
             dlnaPositionBaseMs + (System.currentTimeMillis() - dlnaClockStartedAtMs).coerceAtLeast(0L)
         } else dlnaPositionBaseMs
         return pos.coerceAtLeast(0L)
@@ -8566,7 +8593,7 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left",
     while (creditCount < lyrics.size - 1 && creditCount < 8 && creditPattern.matches(lyrics[creditCount].text)) creditCount++
     val credits = if (LyricShowCredits) lyrics.take(creditCount).map { it.text.trim() } else emptyList()
     val body = lyrics.drop(creditCount)
-    var hasTokens = false
+    var tokenLineCount = 0
     val lines = body.mapIndexed { index, line ->
         val startMs = line.timeMs
         val nextStartMs = body.getOrNull(index + 1)?.timeMs
@@ -8588,7 +8615,7 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left",
             capped.coerceAtLeast(startMs + 1)
         }
         val tokens = if (mainMode == "original" && line.syllables.size >= 2) {
-            hasTokens = true
+            tokenLineCount++
             line.syllables.filter { nextStartMs == null || it.startMs < nextStartMs }.map { syllable ->
                 LyricToken(
                     begin = syllable.startMs,
@@ -8619,7 +8646,7 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left",
         )
     }
     return LyricSong(
-        timing = if (hasTokens) "Word" else "Line",
+        timing = if (tokenLineCount > 0 && tokenLineCount * 2 >= body.size) "Word" else "Line",
         duration = lines.lastOrNull()?.end ?: 0,
         lines = lines,
         credits = credits
@@ -8669,10 +8696,10 @@ fun LyricKtLyricsView(
 ) {
     val lyricBlur = LyricBlurEnabled
     if (allowStaccato && LyricStyleMode == "staccato") {
-        StaccatoLyricsView(lyrics, positionMs, playing, mainTextSizeSp * fontScale, onSeek, lyricAlign, onLongPressLine)
+        StaccatoLyricsView(lyrics, positionMs, playing, mainTextSizeSp * fontScale, onSeek, lyricAlign, onLongPressLine, mainMode, selectedBegins, selectionMode)
         return
     }
-    val styleTransform = if (LyricStyleMode == "depth") {
+    val styleTransform = if (allowStaccato && LyricStyleMode == "depth") {
         LyricStyleTransform(
             cameraTiltXDeg = 62f,
             cameraTiltYDeg = 0f,
@@ -8681,7 +8708,8 @@ fun LyricKtLyricsView(
         )
     } else null
     val effectiveAlign = lyricAlign
-    val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, effectiveAlign, mainMode, LyricShowTranslation, LyricShowPronunciation, LyricShowCredits) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
+    val lyricContentHash = remember(lyrics) { lyrics.fold(17L) { acc, l -> acc * 31 + l.timeMs % 1000003 + l.text.length * 131L + l.translation.length * 17L + l.pronunciation.length * 7L + l.syllables.size * 1009L + (l.syllables.firstOrNull()?.startMs ?: 0L) % 100003 } }
+    val song = remember(songKey, lyricContentHash, effectiveAlign, mainMode, LyricShowTranslation, LyricShowPronunciation, LyricShowCredits) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
     Box(Modifier.fillMaxSize()) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
@@ -8691,7 +8719,7 @@ fun LyricKtLyricsView(
                     LyricTypography(
                         mainTextSizeSp = mainTextSizeSp * fontScale,
                         translationTextSizeSp = 17f,
-                        lineSpacingOffsetDp = 0f,
+                        lineSpacingOffsetDp = -8f,
                         leftContentInsetDp = if (effectiveAlign == "center") 16f else 24f,
                         rightContentInsetDp = 16f,
                         centerAligned = effectiveAlign == "center"
@@ -8717,7 +8745,7 @@ fun LyricKtLyricsView(
                 LyricTypography(
                     mainTextSizeSp = mainTextSizeSp * fontScale,
                     translationTextSizeSp = 17f,
-                        lineSpacingOffsetDp = 0f,
+                        lineSpacingOffsetDp = -8f,
                     leftContentInsetDp = if (effectiveAlign == "center") 16f else 24f,
                     rightContentInsetDp = 16f,
                     centerAligned = effectiveAlign == "center"
@@ -8728,7 +8756,7 @@ fun LyricKtLyricsView(
             view.setLightweightMode(false)
             view.setStyleTransform(styleTransform)
             view.showAnnotations(LyricShowTranslation, LyricShowPronunciation)
-            val contentKey = songKey + "|" + effectiveAlign + "|" + mainMode + "|" + LyricShowTranslation + LyricShowPronunciation + LyricShowCredits + "|" + lyrics.size + "|" + (lyrics.firstOrNull()?.timeMs ?: 0) + "|" + (lyrics.lastOrNull()?.timeMs ?: 0) + "|" + lyrics.sumOf { it.text.length + it.pronunciation.length }
+            val contentKey = songKey + "|" + effectiveAlign + "|" + mainMode + "|" + LyricShowTranslation + LyricShowPronunciation + LyricShowCredits + "|" + lyricContentHash
             val previousTag = view.tag as? String
             when {
                 previousTag == null || !previousTag.startsWith(songKey + "|") -> {
@@ -8758,12 +8786,19 @@ fun StaccatoLyricsView(
     mainTextSizeSp: Float,
     onSeek: (Long) -> Unit,
     lyricAlign: String = "left",
-    onLongPressLine: ((Int) -> Unit)? = null
+    onLongPressLine: ((Int) -> Unit)? = null,
+    mainMode: String = "original",
+    selectedBegins: Set<Long> = emptySet(),
+    selectionMode: Boolean = false
 ) {
-    val listState = rememberLazyListState()
-    val currentIndex = remember(lyrics, positionMs) {
-        lyrics.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
+    val creditPattern = remember { Regex("^\\s*(作词|作曲|编曲|制作人|制作|混音|母带|录音|和声编写|词曲|词|曲|Producer|Composer|Lyricist|Arranger)\\s*[:：].*") }
+    val creditCount = remember(lyrics) {
+        var c = 0
+        while (c < lyrics.size - 1 && c < 8 && creditPattern.matches(lyrics[c].text)) c++
+        c
     }
+    val body = remember(lyrics, creditCount) { lyrics.drop(creditCount) }
+    val listState = rememberLazyListState()
     val latestPosition by rememberUpdatedState(positionMs)
     val framePosition = remember { mutableLongStateOf(positionMs) }
     LaunchedEffect(playing) {
@@ -8777,20 +8812,36 @@ fun StaccatoLyricsView(
         while (true) {
             withFrameMillis { frame ->
                 val external = latestPosition
-                if (external != anchorPos) {
+                if (kotlin.math.abs(external - (anchorPos + (frame - anchorFrame))) > 250L) {
                     anchorPos = external
                     anchorFrame = frame
                 }
-                framePosition.longValue = anchorPos + (frame - anchorFrame).coerceIn(0L, 180L)
+                framePosition.longValue = anchorPos + (frame - anchorFrame).coerceAtLeast(0L)
             }
         }
     }
+    val currentIndex by remember(body) {
+        derivedStateOf {
+            body.indexOfLast { it.timeMs <= framePosition.longValue }.coerceAtLeast(0)
+        }
+    }
+    var userScrolledAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            userScrolledAt = System.currentTimeMillis()
+        } else if (userScrolledAt > 0L) {
+            delay(2500)
+            if (!listState.isScrollInProgress && body.isNotEmpty()) {
+                listState.animateScrollToItem((currentIndex - 2).coerceAtLeast(0))
+            }
+            userScrolledAt = 0L
+        }
+    }
     LaunchedEffect(currentIndex) {
-        if (lyrics.isNotEmpty() && !listState.isScrollInProgress) {
-            listState.animateScrollToItem(
-                (currentIndex - 2).coerceAtLeast(0),
-                scrollOffset = 0
-            )
+        if (body.isNotEmpty() && !listState.isScrollInProgress &&
+            System.currentTimeMillis() - userScrolledAt > 2500L
+        ) {
+            listState.animateScrollToItem((currentIndex - 2).coerceAtLeast(0))
         }
     }
     LazyColumn(
@@ -8798,20 +8849,55 @@ fun StaccatoLyricsView(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 80.dp, bottom = 160.dp, start = 24.dp, end = 16.dp)
     ) {
-        itemsIndexed(lyrics, key = { index, line -> "staccato-$index-${line.timeMs}" }, contentType = { index, _ -> if (index == currentIndex) "current" else "line" }) { index, line ->
+        if (LyricShowCredits && creditCount > 0) {
+            item(key = "staccato-credits") {
+                Column(modifier = Modifier.padding(bottom = 18.dp)) {
+                    lyrics.take(creditCount).forEach { credit ->
+                        Text(
+                            credit.text.trim(),
+                            color = Color.White.copy(alpha = 0.45f),
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+        itemsIndexed(body, key = { index, line -> "staccato-$index-${line.timeMs}" }, contentType = { _, _ -> "line" }) { index, line ->
             val isCurrent = index == currentIndex
             val distance = kotlin.math.abs(index - currentIndex)
-            if (distance > 7) { Spacer(Modifier.height(52.dp)); return@itemsIndexed }
+            val selected = selectionMode && line.timeMs in selectedBegins
+            val mainText = when {
+                mainMode == "translation" && line.translation.isNotBlank() -> line.translation
+                mainMode == "pronunciation" && line.pronunciation.isNotBlank() -> line.pronunciation
+                else -> line.text
+            }
+            val annotation = when {
+                mainMode == "translation" ->
+                    if (LyricShowTranslation && line.translation.isNotBlank()) line.text else ""
+                mainMode == "pronunciation" ->
+                    if (LyricShowTranslation) line.translation else ""
+                else -> listOf(
+                    if (LyricShowPronunciation) line.pronunciation else "",
+                    if (LyricShowTranslation) line.translation else ""
+                ).filter { it.isNotBlank() }.joinToString("\n")
+            }
             Column(
-                modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { onSeek(line.timeMs) }, onLongClick = { onLongPressLine?.invoke(index) })
-                    .padding(vertical = if (isCurrent) 18.dp else 10.dp),
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent)
+                    .combinedClickable(
+                        onClick = { onSeek(line.timeMs) },
+                        onLongClick = { onLongPressLine?.invoke(index + creditCount) }
+                    )
+                    .padding(horizontal = 8.dp, vertical = if (isCurrent) 16.dp else 9.dp),
                 horizontalAlignment = when (lyricAlign) {
                     "center" -> Alignment.CenterHorizontally
                     "right" -> Alignment.End
                     else -> Alignment.Start
                 }
             ) {
-                if (isCurrent && line.syllables.size >= 2) {
+                if (isCurrent && mainMode == "original" && line.syllables.size >= 2) {
                     val words = remember(line) {
                         val result = mutableListOf<Triple<String, Long, Long>>()
                         var text = ""
@@ -8819,13 +8905,14 @@ fun StaccatoLyricsView(
                         var end = 0L
                         line.syllables.forEach { syl ->
                             if (text.isEmpty()) start = syl.startMs
+                            val spaceAfter = syl.text.endsWith(" ")
                             text += syl.text.trim()
                             end = syl.endMs
-                            val boundary = syl.text.endsWith(" ") ||
+                            val boundary = spaceAfter ||
                                 syl.text.trimEnd().lastOrNull() in listOf('，', '。', '、', ',', '.', '!', '?', '！', '？') ||
-                                text.length >= 3
+                                (text.length >= 3 && !text.any { it.isLetter() && it.code < 128 })
                             if (boundary && text.isNotBlank()) {
-                                result.add(Triple(text, start, end))
+                                result.add(Triple(if (spaceAfter) "$text " else text, start, end))
                                 text = ""
                             }
                         }
@@ -8843,7 +8930,9 @@ fun StaccatoLyricsView(
                         val displayPositionMs = framePosition.longValue
                         words.forEachIndexed { wi, word ->
                             val dur = (word.third - word.second).coerceAtLeast(1L)
-                            val entryMs = dur.coerceIn(95L, 165L)
+                            val nextStart = words.getOrNull(wi + 1)?.second
+                            val gap = if (nextStart != null) (nextStart - word.second).coerceAtLeast(1L) else dur
+                            val entryMs = (gap * 0.58f).toLong().coerceIn(95L, 165L)
                             val rawProgress = ((displayPositionMs - word.second).toFloat() / entryMs).coerceIn(0f, 1f)
                             val progress = 1f - (1f - rawProgress) * (1f - rawProgress) * (1f - rawProgress) * (1f - rawProgress)
                             val accent = dur >= 420L
@@ -8860,12 +8949,12 @@ fun StaccatoLyricsView(
                                 modifier = Modifier.graphicsLayer {
                                     translationX = offsetX
                                     translationY = offsetY + floatY
-                                    alpha = if (progress <= 0f) 0f else if (weak) 0.66f else 1f
+                                    alpha = progress * if (weak) 0.66f else 1f
                                     val sc = 0.92f + 0.08f * progress
                                     scaleX = sc; scaleY = sc
                                 }
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (accent && progress > 0f) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                .background(if (accent) Color.White.copy(alpha = 0.22f * progress) else Color.Transparent)
                                 .padding(horizontal = 3.dp, vertical = 1.dp)
                             ) {
                                 Text(
@@ -8879,7 +8968,7 @@ fun StaccatoLyricsView(
                     }
                 } else {
                     Text(
-                        line.text,
+                        mainText,
                         color = Color.White.copy(alpha = when {
                             isCurrent -> 1f
                             distance == 1 -> 0.42f
@@ -8895,12 +8984,17 @@ fun StaccatoLyricsView(
                         }
                     )
                 }
-                if (LyricShowTranslation && line.translation.isNotBlank()) {
+                if (annotation.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        line.translation,
+                        annotation,
                         color = Color.White.copy(alpha = if (isCurrent) 0.62f else 0.3f),
-                        fontSize = 15.sp
+                        fontSize = 15.sp,
+                        textAlign = when (lyricAlign) {
+                            "center" -> TextAlign.Center
+                            "right" -> TextAlign.End
+                            else -> TextAlign.Start
+                        }
                     )
                 }
             }
@@ -12622,7 +12716,7 @@ fun PlaylistDetailScreen(
         }
     }
     Box(modifier = Modifier.fillMaxSize().background(if (isAlbum) albumBg else Paper)) {
-        Box(
+        if (!isAlbum) Box(
             modifier = Modifier.fillMaxWidth().height(headerHeight + 40.dp)
                 .graphicsLayer {
                     translationY = -collapseFraction * with(density) { 120.dp.toPx() }
@@ -12666,10 +12760,10 @@ fun PlaylistDetailScreen(
                 )
             )
         }
-        Box(
+        if (!isAlbum) Box(
             modifier = Modifier.fillMaxSize()
                 .padding(top = headerHeight + 62.dp)
-                .background(if (isAlbum) albumBg else CardBg)
+                .background(CardBg)
         )
         LazyColumn(
             state = listState,
@@ -12677,8 +12771,47 @@ fun PlaylistDetailScreen(
             contentPadding = PaddingValues(bottom = 84.dp)
         ) {
             item(key = "header") {
-                Column(modifier = Modifier.fillMaxWidth().height(headerHeight)) {
-                    Spacer(Modifier.weight(1f))
+                Box(
+                    modifier = if (isAlbum) Modifier.fillMaxWidth().aspectRatio(0.86f).background(albumBg)
+                    else Modifier.fillMaxWidth().height(headerHeight)
+                ) {
+                    if (isAlbum) {
+                        CoverImage(
+                            headerCover,
+                            Modifier.fillMaxWidth().requiredHeight(180.dp)
+                                .align(Alignment.TopCenter).offset(y = (-180).dp)
+                                .graphicsLayer { scaleY = -1.12f; scaleX = 1.08f }
+                                .blur(20.dp),
+                            large = true
+                        )
+                        CoverImage(
+                            headerCover,
+                            Modifier.fillMaxWidth().aspectRatio(0.92f).align(Alignment.TopCenter),
+                            large = true
+                        )
+                        if (!albumDynamicUrl.isNullOrBlank()) {
+                            AlbumDynamicCover(
+                                albumDynamicUrl!!,
+                                Modifier.fillMaxWidth().aspectRatio(0.92f).align(Alignment.TopCenter)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.18f),
+                                    0.16f to Color.Transparent,
+                                    0.48f to Color.Transparent,
+                                    0.8f to albumBg.copy(alpha = 0.92f),
+                                    1f to albumBg
+                                )
+                            )
+                        )
+                    }
+                    Column(
+                        modifier = if (isAlbum) Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        else Modifier.fillMaxSize()
+                    ) {
+                    if (!isAlbum) Spacer(Modifier.weight(1f))
                     Column(modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth(), horizontalAlignment = if (isAlbum) Alignment.CenterHorizontally else Alignment.Start) {
                         Text(
                             playlist.name, fontSize = if (isAlbum) 30.sp else 26.sp, textAlign = if (isAlbum) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start, fontWeight = FontWeight.Bold, color = Color.White,
@@ -12756,7 +12889,8 @@ if (!isAlbum) Surface(
                             }
                         }
                     }
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(if (isAlbum) 8.dp else 18.dp))
+                    }
                 }
             }
             if (!isAlbum) stickyHeader(key = "sheet-toolbar") {
@@ -12916,12 +13050,12 @@ if (!isAlbum) Surface(
         )
         Column(
             modifier = Modifier.fillMaxWidth()
-                .then(if (isAlbum) Modifier.height(statusBarPadding + 60.dp + 32.dp).alpha(albumFeatherAlpha) else Modifier)
+                .then(if (isAlbum) Modifier.height(statusBarPadding + 60.dp + 32.dp) else Modifier)
                 .background(
                     if (isAlbum) Brush.verticalGradient(
-                        0f to albumBg.copy(alpha = 0.97f),
-                        ((statusBarPadding.value + 60f) / (statusBarPadding.value + 92f)) * 0.75f to albumBg.copy(alpha = 0.93f),
-                        ((statusBarPadding.value + 60f) / (statusBarPadding.value + 92f)) to albumBg.copy(alpha = 0.78f),
+                        0f to albumBg.copy(alpha = 0.97f * albumFeatherAlpha),
+                        ((statusBarPadding.value + 60f) / (statusBarPadding.value + 92f)) * 0.75f to albumBg.copy(alpha = 0.93f * albumFeatherAlpha),
+                        ((statusBarPadding.value + 60f) / (statusBarPadding.value + 92f)) to albumBg.copy(alpha = 0.78f * albumFeatherAlpha),
                         1f to Color.Transparent
                     ) else Brush.verticalGradient(listOf(Paper.copy(alpha = topBarFraction), Paper.copy(alpha = topBarFraction)))
                 )
@@ -13740,26 +13874,28 @@ fun SearchScreen(
                         if (hot.isNotEmpty()) {
                             item {
                                 SectionTitle(if (loggedIn) "猜你喜欢" else "热门搜索", "换一换") {
-                                    hotOffset = if (hot.size <= 8) 0 else (hotOffset + 8) % hot.size
+                                    hotOffset = if (hot.size <= 12) 0 else (hotOffset + 12) % hot.size
                                 }
                             }
-                            val visibleHot = List(minOf(8, hot.size)) { hot[(hotOffset + it) % hot.size] }
+                            val visibleHot = List(minOf(12, hot.size)) { hot[(hotOffset + it) % hot.size] }
                             itemsIndexed(visibleHot.chunked(4)) { _, row ->
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.offset(x = (-14).dp).requiredWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp).padding(start = 14.dp, bottom = 10.dp).horizontalScroll(rememberScrollState())
+                                    modifier = Modifier.offset(x = (-14).dp).requiredWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp).padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
                                 ) {
                                     row.forEach { word ->
                                         Surface(
                                             color = ChipBg, shape = RoundedCornerShape(20.dp),
-                                            modifier = Modifier.wrapContentWidth().clickable { doSearch(word) }
+                                            modifier = Modifier.weight(1f).clickable { doSearch(word) }
                                         ) {
                                             Text(
                                                 word, fontSize = 13.sp, color = Ink, maxLines = 1, softWrap = false,
-                                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
+                                                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 9.dp)
                                             )
                                         }
                                     }
+                                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                         }

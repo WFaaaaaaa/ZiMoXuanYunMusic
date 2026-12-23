@@ -151,6 +151,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.layer.toImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -411,6 +413,35 @@ fun FloatingBottomNav(
     val refractionPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 16.dp; 2 -> 20.dp; else -> 56.dp }.toPx() }
     val chromaPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 8.dp; 2 -> 6.dp; else -> 22.dp }.toPx() }
     var dragging by remember { mutableStateOf(false) }
+    var frostBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    val latestBarOffset by rememberUpdatedState(barOffset)
+    val latestBackdropTop by rememberUpdatedState(backdropTopPx)
+    if (Build.VERSION.SDK_INT < 31) {
+        LaunchedEffect(backdropLayer) {
+            while (true) {
+                runCatching {
+                    val full = backdropLayer.toImageBitmap()
+                    val src = full.asAndroidBitmap()
+                    val bw = (src.width - latestBarOffset.x.toInt() * 2).coerceAtLeast(1)
+                    val bh = with(density) { 56.dp.toPx() }.toInt().coerceAtLeast(1)
+                    val x = latestBarOffset.x.toInt().coerceIn(0, (src.width - 1).coerceAtLeast(0))
+                    val y = (latestBarOffset.y - latestBackdropTop).toInt()
+                        .coerceIn(0, (src.height - 1).coerceAtLeast(0))
+                    val w = bw.coerceAtMost(src.width - x).coerceAtLeast(1)
+                    val h = bh.coerceAtMost(src.height - y).coerceAtLeast(1)
+                    val crop = Bitmap.createBitmap(src, x, y, w, h)
+                    val small = Bitmap.createScaledBitmap(
+                        crop,
+                        (w / 12).coerceAtLeast(1),
+                        (h / 12).coerceAtLeast(1),
+                        true
+                    )
+                    frostBitmap = small.asImageBitmap()
+                }
+                delay(240)
+            }
+        }
+    }
     val lensAnim = remember { Animatable(-1f) }
     val scope = rememberCoroutineScope()
     BoxWithConstraints(
@@ -475,19 +506,13 @@ fun FloatingBottomNav(
             ))
         } else {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val frostPaint = androidx.compose.ui.graphics.Paint().apply { alpha = 0.22f }
-                val offsets = listOf(
-                    0f to 0f, -9f to 0f, 9f to 0f, 0f to -9f, 0f to 9f,
-                    -7f to -7f, 7f to -7f, -7f to 7f, 7f to 7f,
-                    -16f to 0f, 16f to 0f, 0f to -16f, 0f to 16f
-                )
-                offsets.forEach { (dx, dy) ->
-                    drawContext.canvas.saveLayer(
-                        androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height), frostPaint
+                val frost = frostBitmap
+                if (frost != null) {
+                    drawImage(
+                        image = frost,
+                        dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.High
                     )
-                    drawContext.canvas.translate(dx - barOffset.x, dy - (barOffset.y - backdropTopPx))
-                    drawLayer(backdropLayer)
-                    drawContext.canvas.restore()
                 }
             }
             Box(modifier = Modifier.fillMaxSize().background(

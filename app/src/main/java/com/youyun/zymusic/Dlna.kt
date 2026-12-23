@@ -206,6 +206,25 @@ object Dlna {
         return "%d:%02d:%02d".format(h, m, sec)
     }
 
+    /** Returns transport state to relative position ms, or null when the renderer does not answer. */
+    fun positionInfo(): Pair<String, Long>? {
+        val device = connected ?: return null
+        val (tCode, tText) = runCatching {
+            soapText(device.controlUrl, device.serviceType, "GetTransportInfo",
+                "<InstanceID>0</InstanceID>")
+        }.getOrDefault(-1 to "")
+        val (pCode, pText) = runCatching {
+            soapText(device.controlUrl, device.serviceType, "GetPositionInfo",
+                "<InstanceID>0</InstanceID>")
+        }.getOrDefault(-1 to "")
+        if (tCode !in 200..299 && pCode !in 200..299) return null
+        val state = tagValue(tText, "CurrentTransportState").trim().uppercase()
+        val rel = tagValue(pText, "RelTime").trim()
+        val parts = rel.split(":").mapNotNull { it.toLongOrNull() }
+        val posMs = if (parts.size == 3) (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000L else -1L
+        return state to posMs
+    }
+
     fun seek(positionMs: Long): Boolean {
         val device = connected ?: return false
         val body = "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit>" +
