@@ -2390,12 +2390,75 @@ class PlayerEngine {
     private var lastExternalPauseAtMs = 0L
     private var lastExternalPauseAttempt = -1
     private var ducked = false
+    private var interruptWatchJob: kotlinx.coroutines.Job? = null
+    private var interruptLostAtMs = 0L
+
+    private fun otherPlaybackActive(): Boolean {
+        val ctx = runCatching { AppContextHolder.context }.getOrNull() ?: return false
+        val am = audioManager ?: runCatching {
+            (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).also { audioManager = it }
+        }.getOrNull() ?: return false
+        return runCatching {
+            am.activePlaybackConfigurations.any {
+                it.clientUid != android.os.Process.myUid() &&
+                    it.playerState == android.media.AudioPlaybackConfiguration.PLAYER_STATE_STARTED
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun resumeFromInterrupt(source: String) {
+        if (!pausedByInterrupt || focusPausedAttempt != attemptId || !resumeAfterInterrupt ||
+            !wantPlaying || !attemptWantPlaying || dlnaActive) return
+        pausedByInterrupt = false
+        focusPausedAttempt = -1
+        interruptWatchJob?.cancel()
+        interruptWatchJob = null
+        requestFocus()
+        runCatching {
+            checkResumeMobileData()
+            val item = queue.getOrNull(index)
+            if (webSource.isNotBlank() && item != null) {
+                WebPlayer.resume(AppContextHolder.context, webSource, item.extraId, positionMs)
+            } else {
+                player?.play()
+            }
+            playing = true
+            started = true
+            startedAttempt = attemptId
+        }
+        AppLog.event(AppLog.PLAY, "audio_focus_resume", "source" to source, "attempt" to attemptId)
+        updateMediaService()
+    }
+
+    private fun startInterruptWatcher() {
+        interruptWatchJob?.cancel()
+        val watchedAttempt = attemptId
+        interruptWatchJob = (scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main)).launch(Dispatchers.Main) {
+            var quietSinceMs = 0L
+            while (pausedByInterrupt && focusPausedAttempt == watchedAttempt &&
+                attemptId == watchedAttempt && resumeAfterInterrupt && wantPlaying && attemptWantPlaying) {
+                delay(1000)
+                if (player?.isPlaying == true) break
+                if (otherPlaybackActive()) {
+                    quietSinceMs = 0L
+                } else {
+                    val now = System.currentTimeMillis()
+                    if (quietSinceMs == 0L) quietSinceMs = now
+                    if (now - quietSinceMs >= 1200L && now - interruptLostAtMs >= 2500L) {
+                        resumeFromInterrupt("playback_quiet")
+                        break
+                    }
+                }
+            }
+        }
+    }
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS -> {
                 focusHeld = false
+                if (simultaneousPlay) return@OnAudioFocusChangeListener
                 val recentExternalPause = lastExternalPauseAttempt == attemptId &&
-                    System.currentTimeMillis() - lastExternalPauseAtMs in 0..3000L
+                    System.currentTimeMillis() - lastExternalPauseAtMs in 0..5000L
                 if (player?.isPlaying == true || player?.playWhenReady == true || (webSource.isNotBlank() && playing) ||
                     (recentExternalPause && resumeAfterInterrupt)) {
                     if (resumeAfterInterrupt) {
@@ -2403,6 +2466,13 @@ class PlayerEngine {
                         focusPausedAttempt = attemptId
                         wantPlaying = true
                         attemptWantPlaying = true
+                        if (change == AudioManager.AUDIOFOCUS_LOSS) {
+                            interruptLostAtMs = System.currentTimeMillis()
+                            startInterruptWatcher()
+                        }
+                    } else {
+                        wantPlaying = false
+                        attemptWantPlaying = false
                     }
                     logPauseSource("audio_focus_loss")
                     AppLog.event(AppLog.PLAY, "audio_focus_loss", "change" to change,
@@ -2410,16 +2480,21 @@ class PlayerEngine {
                         "attemptWantPlaying" to attemptWantPlaying)
                     if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
                     playing = false
+                    updateMediaService()
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (simultaneousPlay) return@OnAudioFocusChangeListener
                 if (resumeAfterInterrupt) {
                     if (player?.isPlaying == true || player?.playWhenReady == true || (webSource.isNotBlank() && playing)) {
                         logPauseSource("audio_focus_duck_pause")
                         pausedByInterrupt = true
                         focusPausedAttempt = attemptId
+                        wantPlaying = true
+                        attemptWantPlaying = true
                         if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
                         playing = false
+                        updateMediaService()
                     }
                 } else {
                     ducked = true
@@ -2437,21 +2512,7 @@ class PlayerEngine {
                     pausedByInterrupt = false
                     focusPausedAttempt = -1
                 }
-                if (pausedByInterrupt && focusPausedAttempt == attemptId && resumeAfterInterrupt && wantPlaying && attemptWantPlaying && !dlnaActive) {
-                    pausedByInterrupt = false
-                    focusPausedAttempt = -1
-                    runCatching {
-                        checkResumeMobileData()
-                        val item = queue.getOrNull(index)
-                        if (webSource.isNotBlank() && item != null) {
-                            WebPlayer.resume(AppContextHolder.context, webSource, item.extraId, positionMs)
-                        } else {
-                            player?.play()
-                        }
-                        playing = true
-                        started = true
-                    }
-                }
+                resumeFromInterrupt("audio_focus_gain")
             }
         }
     }
@@ -2469,6 +2530,7 @@ class PlayerEngine {
                 .setAudioAttributes(attrs)
                 .setOnAudioFocusChangeListener(focusListener)
                 .setWillPauseWhenDucked(resumeAfterInterrupt)
+                .setAcceptsDelayedFocusGain(true)
                 .build().also {
                     focusRequest = it
                     focusRequestDuck = resumeAfterInterrupt
@@ -2629,17 +2691,41 @@ class PlayerEngine {
             scope.launch(Dispatchers.Main) {
                 when (action) {
                     PlaybackService.ACTION_PLAY -> if (!playing) toggle("action_play")
-                    PlaybackService.ACTION_PAUSE, PlaybackService.ACTION_SESSION_PAUSE -> {
-                        val pauseSource = if (action == PlaybackService.ACTION_PAUSE) "action_pause" else "media_session_on_pause"
-                        logPauseSource(pauseSource)
+                    PlaybackService.ACTION_PAUSE -> {
+                        logPauseSource("action_pause")
+                        pausedByInterrupt = false
+                        focusPausedAttempt = -1
+                        interruptWatchJob?.cancel()
+                        wantPlaying = false
+                        attemptWantPlaying = false
+                        if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
+                        playing = false
+                        updateMediaService()
+                    }
+                    PlaybackService.ACTION_SESSION_PAUSE -> {
+                        logPauseSource("media_session_on_pause")
                         if (pausedByInterrupt) {
                             if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
                             playing = false
                             updateMediaService()
+                        } else if (simultaneousPlay && otherPlaybackActive()) {
+                            AppLog.event(AppLog.PLAY, "session_pause_ignored_simultaneous",
+                                "attempt" to attemptId)
+                        } else if (resumeAfterInterrupt && !dlnaActive &&
+                            (playing || wantPlaying) && otherPlaybackActive()) {
+                            pausedByInterrupt = true
+                            focusPausedAttempt = attemptId
+                            wantPlaying = true
+                            attemptWantPlaying = true
+                            interruptLostAtMs = System.currentTimeMillis()
+                            if (webSource.isNotBlank()) WebPlayer.pause() else runCatching { player?.pause() }
+                            playing = false
+                            updateMediaService()
+                            startInterruptWatcher()
                         } else if (playing || wantPlaying) {
                             lastExternalPauseAtMs = System.currentTimeMillis()
                             lastExternalPauseAttempt = attemptId
-                            if (playing) toggle(pauseSource)
+                            if (playing) toggle("media_session_on_pause")
                         }
                     }
                     PlaybackService.ACTION_SESSION_STOP -> { logPauseSource("media_session_on_stop"); if (playing) toggle("media_session_on_stop") }
@@ -5276,6 +5362,7 @@ class PlayerEngine {
     }
 
     fun release() {
+        interruptWatchJob?.cancel()
         cancelStagedTransition()
         attemptId++
         attemptFallbackGate.set(false)
@@ -9074,7 +9161,7 @@ fun GlowLyricsView(lyrics: List<Netease.LyricLine>, positionMs: Long, onSeek: (L
                     .alpha(alpha)
             ) {
                 if (isCurrent) {
-                    val endMs = body.getOrNull(index + 1)?.second?.timeMs ?: (line.timeMs + 4000)
+                    val endMs = lyrics.getOrNull(index + 1)?.timeMs ?: (line.timeMs + 4000)
                     val progress = if (endMs > line.timeMs) {
                         ((positionMs - line.timeMs).toFloat() / (endMs - line.timeMs)).coerceIn(0f, 1f)
                     } else 1f
