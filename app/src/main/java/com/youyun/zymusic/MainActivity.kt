@@ -689,7 +689,8 @@ data class QueueItem(
     val source: String = "netease",
     val extraId: String = "",
     val lyricsText: String = "",
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val originalCoverUrl: String = ""
 )
 
 data class SavedTrack(
@@ -754,7 +755,7 @@ internal fun QueueItem.toSavedTrack(): SavedTrack = SavedTrack(
     artist = artist,
     neteaseId = neteaseId,
     localUri = localUri?.toString().orEmpty(),
-    coverUrl = coverUrl,
+    coverUrl = originalCoverUrl.ifBlank { coverUrl },
     album = album,
     qqMid = qqMid,
     qqMediaMid = qqMediaMid,
@@ -902,6 +903,34 @@ internal fun savePrefStringMap(prefs: android.content.SharedPreferences, key: St
     values.forEach { (k, v) -> obj.put(k, v) }
     prefs.edit().putString(key, obj.toString()).apply()
     UiState.playlistVersion++
+}
+
+internal const val TRACK_COVER_OVERRIDES_KEY = "track_cover_overrides"
+
+internal fun QueueItem.songKey(): String = toSavedTrack().key()
+
+internal fun NeteaseTrack.songKey(): String = toQueueItem().songKey()
+
+internal fun trackCoverOverridePath(overrides: Map<String, String>, songKey: String): String =
+    overrides[songKey]?.takeIf { it.isNotBlank() && File(it).exists() }.orEmpty()
+
+internal fun applyTrackCoverOverrides(items: List<QueueItem>): List<QueueItem> {
+    val overrides = runCatching {
+        loadPrefStringMap(
+            AppContextHolder.context.getSharedPreferences("zymusic", Context.MODE_PRIVATE),
+            TRACK_COVER_OVERRIDES_KEY
+        )
+    }.getOrDefault(emptyMap())
+    if (overrides.isEmpty()) return items
+    return items.map { item ->
+        val path = trackCoverOverridePath(overrides, item.songKey())
+        if (path.isNotBlank() && path != item.coverUrl) item.copy(
+            coverUrl = path,
+            originalCoverUrl = item.originalCoverUrl.ifBlank {
+                if (item.coverUrl.contains("/track_cover_")) "" else item.coverUrl
+            }
+        ) else item
+    }
 }
 
 internal fun renameCustomPlaylist(prefs: android.content.SharedPreferences, oldName: String, newName: String): Boolean {
@@ -2920,7 +2949,29 @@ class PlayerEngine {
 
     fun playQueue(items: List<QueueItem>, startIndex: Int) {
         if (startIndex !in items.indices) return
-        playAtInternal(startIndex, 0L, false, items, 0)
+        playAtInternal(startIndex, 0L, false, applyTrackCoverOverrides(items), 0)
+    }
+
+    fun refreshTrackCover(songKey: String, coverUrl: String, isOverride: Boolean) {
+        var changed = false
+        queue = queue.map { item ->
+            if (item.songKey() == songKey && item.coverUrl != coverUrl) {
+                changed = true
+                item.copy(
+                    coverUrl = coverUrl,
+                    originalCoverUrl = if (isOverride) item.originalCoverUrl.ifBlank {
+                        if (item.coverUrl.contains("/track_cover_")) "" else item.coverUrl
+                    } else ""
+                )
+            } else item
+        }
+        if (!changed) return
+        queueVersion++
+        val current = queue.getOrNull(index)
+        if (current != null && current.songKey() == songKey) {
+            currentCover = coverUrl
+            updateMediaService()
+        }
     }
 
     fun updateLocalItem(
@@ -2950,8 +3001,9 @@ class PlayerEngine {
         }
     }
 
-    fun enqueueNext(items: List<QueueItem>) {
-        if (items.isEmpty()) return
+    fun enqueueNext(rawItems: List<QueueItem>) {
+        if (rawItems.isEmpty()) return
+        val items = applyTrackCoverOverrides(rawItems)
         if (queue.isEmpty() || index !in queue.indices) {
             queue = items
             index = 0
@@ -2969,8 +3021,9 @@ class PlayerEngine {
         if (currentTitle.isNotBlank()) schedulePrepareNext(index)
     }
 
-    fun enqueueEnd(items: List<QueueItem>) {
-        if (items.isEmpty()) return
+    fun enqueueEnd(rawItems: List<QueueItem>) {
+        if (rawItems.isEmpty()) return
+        val items = applyTrackCoverOverrides(rawItems)
         if (queue.isEmpty()) {
             queue = items
             index = 0
@@ -2993,9 +3046,10 @@ class PlayerEngine {
         repeatMode: Boolean
     ) {
         if (items.isEmpty()) return
-        queue = items
-        index = startIndex.coerceIn(items.indices)
-        val item = items[index]
+        val restored = applyTrackCoverOverrides(items)
+        queue = restored
+        index = startIndex.coerceIn(restored.indices)
+        val item = restored[index]
         currentTitle = item.title
         currentArtist = item.artist
         currentCover = item.coverUrl
@@ -6603,7 +6657,8 @@ fun ZYMusicApp() {
             return item.toSavedTrack().copy(
                 title = engine.currentTitle,
                 artist = engine.currentArtist,
-                coverUrl = engine.currentCover.ifBlank { item.coverUrl },
+                coverUrl = item.originalCoverUrl.ifBlank { engine.currentCover.ifBlank { item.coverUrl } }
+                    .takeUnless { it.contains("/track_cover_") }.orEmpty(),
                 album = engine.currentAlbum.ifBlank { item.album }
             )
         }
@@ -11403,7 +11458,7 @@ fun PlaylistsScreen(
                             scaleX = dragScale
                             scaleY = dragScale
                             shadowElevation = dragElevation.toPx()
-                            shape = RoundedCornerShape(16.dp)
+                            shape = androidx.compose.ui.graphics.RectangleShape
                             clip = isDraggingEntry
                         }
                         .pointerInput(entryKey, multiSelect) {
@@ -12260,6 +12315,68 @@ fun PlaylistDetailScreen(
     fun remarkFor(track: NeteaseTrack): String =
         trackRemarks[remarkPlaylistKey + "|" + track.toQueueItem().toSavedTrack().key()].orEmpty()
     fun displayNameFor(track: NeteaseTrack): String = remarkFor(track).ifBlank { track.name }
+    var trackCoverOverrides by remember {
+        mutableStateOf(loadPrefStringMap(detailPrefs, TRACK_COVER_OVERRIDES_KEY))
+    }
+    fun coverFor(track: NeteaseTrack): String =
+        trackCoverOverridePath(trackCoverOverrides, track.songKey()).ifBlank { track.coverUrl }
+    var coverTrack by remember { mutableStateOf<NeteaseTrack?>(null) }
+    var pendingTrackCoverBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val trackCoverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && coverTrack != null) {
+            detailScope.launch {
+                val bitmap = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val bytes = detailContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: return@runCatching null
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        var sample = 1
+                        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                    }.getOrNull()
+                }
+                if (bitmap != null) pendingTrackCoverBitmap = bitmap
+                else onToast("封面读取失败，换张图片试试")
+            }
+        }
+    }
+    pendingTrackCoverBitmap?.let { bitmap ->
+        val target = coverTrack
+        CoverCropDialog(
+            bitmap = bitmap,
+            onDismiss = { pendingTrackCoverBitmap = null },
+            onConfirm = { cropped ->
+                if (target == null) {
+                    pendingTrackCoverBitmap = null
+                } else detailScope.launch {
+                    val songKey = target.songKey()
+                    val savedPath = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val file = File(
+                                detailContext.filesDir,
+                                "track_cover_" + songKey.hashCode().toString() + "_" + System.currentTimeMillis() + ".jpg"
+                            )
+                            file.outputStream().use { cropped.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                            file.absolutePath
+                        }.getOrDefault("")
+                    }
+                    pendingTrackCoverBitmap = null
+                    if (savedPath.isNotBlank()) {
+                        val oldPath = trackCoverOverrides[songKey].orEmpty()
+                        val updated = trackCoverOverrides + (songKey to savedPath)
+                        trackCoverOverrides = updated
+                        savePrefStringMap(detailPrefs, TRACK_COVER_OVERRIDES_KEY, updated)
+                        engine.refreshTrackCover(songKey, savedPath, isOverride = true)
+                        if (oldPath.isNotBlank() && oldPath != savedPath) {
+                            withContext(Dispatchers.IO) { runCatching { File(oldPath).delete() } }
+                        }
+                        onToast("已设置歌曲封面")
+                    } else onToast("封面保存失败，换张图片试试")
+                }
+            }
+        )
+    }
     var pendingCoverBitmap by remember { mutableStateOf<Bitmap?>(null) }
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && customName != null) {
@@ -12597,7 +12714,7 @@ fun PlaylistDetailScreen(
                             Text((displayIndex + 1).toString(), color = Color.White.copy(alpha = 0.75f), fontSize = 15.sp, modifier = Modifier.width(28.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                             Spacer(Modifier.width(6.dp))
                         }
-                        CoverImage(track.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
+                        CoverImage(coverFor(track), Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -12874,7 +12991,7 @@ fun PlaylistDetailScreen(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CoverImage(opsTracks.first().coverUrl, Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
+                        CoverImage(coverFor(opsTracks.first()), Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -12975,6 +13092,44 @@ fun PlaylistDetailScreen(
                                 if (remarkFor(opsTracks.first()).isBlank()) "添加备注" else "修改备注",
                                 color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f)
                             )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                coverTrack = opsTracks.first()
+                                showOpsSheet = false
+                                trackCoverPicker.launch("image/*")
+                            }.padding(vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.Image, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(18.dp))
+                            Text(
+                                if (trackCoverOverridePath(trackCoverOverrides, opsTracks.first().songKey()).isBlank()) "添加封面" else "更换封面",
+                                color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (trackCoverOverridePath(trackCoverOverrides, opsTracks.first().songKey()).isNotBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    val target = opsTracks.first()
+                                    val songKey = target.songKey()
+                                    val oldPath = trackCoverOverrides[songKey].orEmpty()
+                                    val updated = trackCoverOverrides - songKey
+                                    trackCoverOverrides = updated
+                                    savePrefStringMap(detailPrefs, TRACK_COVER_OVERRIDES_KEY, updated)
+                                    engine.refreshTrackCover(songKey, target.coverUrl, isOverride = false)
+                                    if (oldPath.isNotBlank()) {
+                                        detailScope.launch(Dispatchers.IO) { runCatching { File(oldPath).delete() } }
+                                    }
+                                    showOpsSheet = false
+                                    onToast("已恢复原封面")
+                                }.padding(vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                                Spacer(Modifier.width(18.dp))
+                                Text("移除封面", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                            }
                         }
                     }
                     if (customName != null || isLocalFavorites) {

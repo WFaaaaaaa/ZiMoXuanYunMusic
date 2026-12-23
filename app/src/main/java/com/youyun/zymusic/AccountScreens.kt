@@ -2182,7 +2182,7 @@ fun UserCenterScreen(
     fun collectSettings(): JSONObject {
         val obj = JSONObject()
         centerPrefs.all.forEach { (k, v) ->
-            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("password") || k.contains("local") || k in listOf("downloaded_items", "recent_tracks", "favorite_tracks", "collected_playlists", "custom_playlist_names", "synced_platform_playlists", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides", "playlist_track_remarks") || k.startsWith("custom_playlist_")) return@forEach
+            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("password") || k.contains("local") || k in listOf("downloaded_items", "recent_tracks", "favorite_tracks", "collected_playlists", "custom_playlist_names", "synced_platform_playlists", "pinned_playlists", "hidden_playlists", "playlist_name_overrides", "playlist_cover_overrides", "playlist_track_remarks", "track_cover_overrides") || k.startsWith("custom_playlist_")) return@forEach
             when (v) {
                 is String -> obj.put(k, JSONObject().put("t", "s").put("v", v))
                 is Boolean -> obj.put(k, JSONObject().put("t", "b").put("v", v))
@@ -2198,7 +2198,7 @@ fun UserCenterScreen(
         val it = obj.keys()
         while (it.hasNext()) {
             val k = it.next()
-            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("local") || k in listOf("downloaded_items", "recent_tracks", "favorite_tracks", "collected_playlists", "custom_playlist_names", "synced_platform_playlists", "playlist_track_remarks")) continue
+            if (k.startsWith("zy_") || k.contains("cookie") || k.contains("token") || k.contains("local") || k in listOf("downloaded_items", "recent_tracks", "favorite_tracks", "collected_playlists", "custom_playlist_names", "synced_platform_playlists", "playlist_track_remarks", "track_cover_overrides")) continue
             val o = obj.optJSONObject(k) ?: continue
             when (o.optString("t")) {
                 "s" -> e.putString(k, o.optString("v"))
