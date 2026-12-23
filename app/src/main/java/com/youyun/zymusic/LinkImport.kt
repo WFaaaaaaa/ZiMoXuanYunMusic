@@ -232,7 +232,7 @@ object LinkImport {
     private fun qq(text: String, cookie: String): Result {
         val label = "QQ音乐"
         val ck = cookie.ifBlank { null }
-        val personalizedId = find(text, """personalized_playlist(?:_v2)?(?:\.html)?\?[^#\s]*\bid=(\d+)""")
+        val personalizedId = find(text, """personalized_playlist(?:_v2)?(?:/index\.html|\.html)?\?[^#\s]*\bid=(\d+)""")
             ?.toLongOrNull()
         val albumKey = find(text, """albumDetail/([A-Za-z0-9]{8,})""")
             ?: find(text, """[?&#](?:albummid|albumMid|album_mid)=([A-Za-z0-9]{8,})""")

@@ -10809,17 +10809,21 @@ fun PlaylistsScreen(
                         is LinkImport.Result.Failed -> onToast(result.message)
                         is LinkImport.Result.Single -> {
                             showImportDialog = false
-                            engine.shuffle = false
-                            engine.playQueue(listOf(result.track.toQueueItem()), 0)
-                            onToast("正在播放：${result.track.name}")
+                            val targetName = importedPlaylistName(result.track.name.ifBlank { "链接导入" }, result.track.source)
+                            importWithNaming(listOf(targetName to listOf(result.track.toQueueItem().toSavedTrack())))
+                            if (pendingRenameImport == null) onOpenCustom(targetName)
                         }
                         is LinkImport.Result.Album -> {
                             showImportDialog = false
-                            onAlbum(result.album, result.tracks)
+                            val targetName = importedPlaylistName(result.album.name.ifBlank { "链接导入" }, result.album.source)
+                            importWithNaming(listOf(targetName to result.tracks.map { it.toQueueItem().toSavedTrack() }))
+                            if (pendingRenameImport == null) onOpenCustom(targetName)
                         }
                         is LinkImport.Result.Artist -> {
                             showImportDialog = false
-                            onArtist(result.artist, result.tracks)
+                            val targetName = importedPlaylistName(result.artist.name.ifBlank { "链接导入" }, result.artist.source)
+                            importWithNaming(listOf(targetName to result.tracks.map { it.toQueueItem().toSavedTrack() }))
+                            if (pendingRenameImport == null) onOpenCustom(targetName)
                         }
                         is LinkImport.Result.Playlist -> {
                             showImportDialog = false
@@ -10837,7 +10841,7 @@ fun PlaylistsScreen(
             }
         ) {
                 Column {
-                    Text("粘贴各平台单曲/歌单/专辑/歌手分享链接（网易云、QQ、酷狗、酷我、汽水、波点、咪咕、千千、华为、B站、抖音、Apple、YouTube、Spotify），单曲直接播放、专辑歌手进页面、歌单导入、视频链接抽音频导入", color = Muted, fontSize = 13.sp)
+                    Text("粘贴各平台单曲/歌单/专辑/歌手分享链接（网易云、QQ、酷狗、酷我、汽水、波点、咪咕、千千、华为、B站、抖音、Apple、YouTube、Spotify），单曲、专辑、歌手、歌单都导入创建歌单，视频链接抽音频导入", color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = link, onValueChange = { link = it },
@@ -17160,7 +17164,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                         .put("matchedNeteaseId", song.matchedNeteaseId))
                 }
                 localPrefs.edit().putString("local_songs_cache", arr.toString())
-                    .putBoolean("local_songs_scanned", true).apply()
+                    .putBoolean("local_songs_scanned", true).commit()
             }
             loading = false
             onToast("扫描完成，共 ${result.size} 首本地歌曲")
@@ -17227,21 +17231,6 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             dismissButton = { TextButton(onClick = { showVideoLinkDialog = false }) { Text("取消") } }
         )
     }
-    if (showVideoImportMenu) {
-        ZyAlertDialog(icon = Icons.Filled.Add, title = "视频导入音乐", confirmText = "选视频文件", dismissText = "取消", onDismissRequest = { showVideoImportMenu = false }, onConfirm = { showVideoImportMenu = false; videoFileLauncher.launch("video/*") }) {
-            Column {
-                Text("把视频抽成音频存进本地音乐", color = Muted, fontSize = 14.sp)
-                Spacer(Modifier.height(14.dp))
-                Surface(color = ChipBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable { showVideoImportMenu = false; showVideoLinkDialog = true }) {
-                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Link, contentDescription = null, tint = VinylOrange)
-                        Spacer(Modifier.width(12.dp))
-                        Column { Text("粘贴视频链接导入", color = Ink, fontWeight = FontWeight.SemiBold); Text("直链、B站、抖音链接", color = Muted, fontSize = 12.sp) }
-                    }
-                }
-            }
-        }
-    }
     fun scan() {
         if (hasPermission) reload()
         else permissionLauncher.launch(
@@ -17249,7 +17238,11 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             else Manifest.permission.READ_EXTERNAL_STORAGE
         )
     }
-    LaunchedEffect(Unit) { if (forceScan) scan() else if (hasPermission && !localPrefs.getBoolean("local_songs_scanned", false)) reload() }
+    LaunchedEffect(Unit) {
+        val scanned = localPrefs.getBoolean("local_songs_scanned", false)
+        if (songs.isNotEmpty() && !scanned) localPrefs.edit().putBoolean("local_songs_scanned", true).commit()
+        if (forceScan) scan() else if (hasPermission && !scanned && songs.isEmpty()) reload()
+    }
     val filteredBase = if (query.isBlank()) songs.toList() else songs.filter {
         it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true) || it.folder.contains(query, true)
     }
