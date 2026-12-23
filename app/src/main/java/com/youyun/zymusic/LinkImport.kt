@@ -18,7 +18,7 @@ object LinkImport {
         Regex(pattern).find(text)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
 
     private fun failed(kind: String, label: String): Result =
-        Result.Failed("认出了$label$kind链接，但没拿到歌曲（可能已下架、私密或需登录对应平台）")
+        Result.Failed("认出了${label}${kind}链接，但没拿到歌曲（可能已下架、私密或需登录对应平台）")
 
     private fun single(track: NeteaseTrack?, label: String): Result =
         if (track != null && track.name.isNotBlank()) Result.Single(track)

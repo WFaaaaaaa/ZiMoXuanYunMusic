@@ -12271,7 +12271,7 @@ fun PlaylistDetailScreen(
     var albumTint by remember(headerCover) { mutableStateOf(Color(0xFF3A3A3E)) }
     LaunchedEffect(headerCover, isAlbum) {
         if (isAlbum && headerCover.isNotBlank()) {
-            val bmp = withContext(Dispatchers.IO) { ImageCache.load(headerCover) }
+            val bmp = withContext(Dispatchers.IO) { ImageCache.load(AppContextHolder.context, headerCover) }
             if (bmp != null) albumTint = withContext(Dispatchers.Default) { qsDominantTint(bmp) }
         }
     }
@@ -12364,7 +12364,7 @@ fun PlaylistDetailScreen(
                     pendingTrackCoverBitmap = null
                     if (savedPath.isNotBlank()) {
                         val oldPath = trackCoverOverrides[songKey].orEmpty()
-                        val updated = trackCoverOverrides + (songKey to savedPath)
+                        val updated = (trackCoverOverrides + (songKey to savedPath)).toMutableMap()
                         trackCoverOverrides = updated
                         savePrefStringMap(detailPrefs, TRACK_COVER_OVERRIDES_KEY, updated)
                         engine.refreshTrackCover(songKey, savedPath, isOverride = true)
@@ -13114,7 +13114,7 @@ fun PlaylistDetailScreen(
                                     val target = opsTracks.first()
                                     val songKey = target.songKey()
                                     val oldPath = trackCoverOverrides[songKey].orEmpty()
-                                    val updated = trackCoverOverrides - songKey
+                                    val updated = (trackCoverOverrides - songKey).toMutableMap()
                                     trackCoverOverrides = updated
                                     savePrefStringMap(detailPrefs, TRACK_COVER_OVERRIDES_KEY, updated)
                                     engine.refreshTrackCover(songKey, target.coverUrl, isOverride = false)

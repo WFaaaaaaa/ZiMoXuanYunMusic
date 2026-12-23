@@ -428,7 +428,7 @@ internal fun EditLocalSongDialog(
                         }
                         if (bitmap != null) {
                             androidx.compose.foundation.Image(
-                                bitmap = bitmap.asImageBitmap(),
+                                bitmap = bitmap.toComposeImageBitmap(),
                                 contentDescription = null,
                                 modifier = Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)),
                                 contentScale = androidx.compose.ui.layout.ContentScale.Crop
@@ -530,5 +530,5 @@ private fun EditField(label: String, value: String, onChange: (String) -> Unit) 
     }
 }
 
-private fun Bitmap.asImageBitmap(): androidx.compose.ui.graphics.ImageBitmap =
+private fun Bitmap.toComposeImageBitmap(): androidx.compose.ui.graphics.ImageBitmap =
     androidx.compose.ui.graphics.asImageBitmap(this)
