@@ -487,11 +487,27 @@ object MultiRecognize {
 
     fun recognize(context: Context, cookie: String, samples: ShortArray): RecognizeOutcome {
         val errors = mutableListOf<String>()
-        for ((name, block) in listOf<Pair<String, () -> RecognizeOutcome>>(
-            "腾讯" to { tencent(samples) },
-            "酷狗" to { kugou(samples) }
-        )) {
-            val outcome = runCatching { block() }.getOrElse {
+        val preferred = context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+            .getString("recognize_platform", "netease") ?: "netease"
+        val backends = listOf<Pair<String, String>>(
+            "netease" to "网易云", "qq" to "QQ音乐", "kugou" to "酷狗", "shazam" to "Shazam"
+        ).sortedBy { if (it.first == preferred) 0 else 1 }
+        for ((key, name) in backends) {
+            val outcome = runCatching {
+                when (key) {
+                    "qq" -> tencent(samples)
+                    "kugou" -> kugou(samples)
+                    "shazam" -> shazam(samples)
+                    else -> {
+                        if (cookie.isBlank()) RecognizeOutcome.NoMatch
+                        else {
+                            val m4a = encodeAacM4a(context, samples)
+                            if (m4a == null) RecognizeOutcome.NoMatch
+                            else NeteaseRecognize.recognize(cookie, m4a, RECOGNIZE_DURATION_MS / 1000)
+                        }
+                    }
+                }
+            }.getOrElse {
                 errors.add(name + "：" + (it.message ?: it.javaClass.simpleName))
                 RecognizeOutcome.NoMatch
             }
@@ -501,19 +517,6 @@ object MultiRecognize {
             }
             if (outcome is RecognizeOutcome.Failed) errors.add(name + "：" + outcome.message)
         }
-        if (cookie.isNotBlank()) {
-            val m4a = encodeAacM4a(context, samples)
-            if (m4a != null) {
-                val outcome = NeteaseRecognize.recognize(cookie, m4a, RECOGNIZE_DURATION_MS / 1000)
-                if (outcome is RecognizeOutcome.Matched) return outcome
-                if (outcome is RecognizeOutcome.Failed) errors.add("网易云：" + outcome.message)
-            }
-        }
-        val shazamOutcome = runCatching { shazam(samples) }.getOrElse {
-            errors.add("Shazam：" + (it.message ?: it.javaClass.simpleName))
-            RecognizeOutcome.NoMatch
-        }
-        if (shazamOutcome is RecognizeOutcome.Matched) return shazamOutcome
         return if (errors.isEmpty()) RecognizeOutcome.NoMatch
         else RecognizeOutcome.Failed("没听出来这首歌（" + errors.joinToString("；") + "），换个片段再试")
     }

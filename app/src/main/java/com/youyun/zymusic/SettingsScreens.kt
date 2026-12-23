@@ -2129,16 +2129,6 @@ internal fun BeautySettingsContent(
             SettingsSwitchLine("悬浮底部栏", floatingBottomBar) { onFloatingBottomBarChange(it) }
             if (floatingBottomBar) LiquidStrengthRow(liquidStrength, onLiquidStrengthChange)
             SettingsSwitchLine("播放界面背景流光", flowBackground) { onFlowBackgroundChange(it) }
-            var ipodWheelSound by remember { mutableStateOf(prefs.getBoolean("ipod_wheel_sound", false)) }
-            SettingsSwitchLine("iPod 转盘音效", ipodWheelSound) {
-                ipodWheelSound = it
-                prefs.edit().putBoolean("ipod_wheel_sound", it).apply()
-            }
-            var ipodWheelVibrate by remember { mutableStateOf(prefs.getBoolean("ipod_wheel_vibrate", false)) }
-            SettingsSwitchLine("iPod 转盘震动", ipodWheelVibrate) {
-                ipodWheelVibrate = it
-                prefs.edit().putBoolean("ipod_wheel_vibrate", it).apply()
-            }
             SettingsSwitchLine("音乐胶囊背景取色", capsuleTint) { onCapsuleTintChange(it) }
             SettingsSwitchLine("莫奈取色", monetEnabled) { enabled ->
                 onMonetChange(enabled)
@@ -2204,6 +2194,101 @@ internal fun BeautySettingsContent(
 
 
 
+
+
+@Composable
+internal fun OtherSettingsContent(onToast: (String) -> Unit = {}) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    SectionTitle("通用")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            var ipodWheelSound by remember { mutableStateOf(prefs.getBoolean("ipod_wheel_sound", false)) }
+            SettingsSwitchLine("iPod 转盘音效", ipodWheelSound) {
+                ipodWheelSound = it
+                prefs.edit().putBoolean("ipod_wheel_sound", it).apply()
+            }
+            var ipodWheelVibrate by remember { mutableStateOf(prefs.getBoolean("ipod_wheel_vibrate", false)) }
+            SettingsSwitchLine("iPod 转盘震动", ipodWheelVibrate) {
+                ipodWheelVibrate = it
+                prefs.edit().putBoolean("ipod_wheel_vibrate", it).apply()
+            }
+        }
+    }
+    SectionTitle("其他")
+    Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column {
+            var lyricLibrary by remember { mutableStateOf(prefs.getString("lyric_library", "official") ?: "official") }
+            var lyricMenuOpen by remember { mutableStateOf(false) }
+            Box {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { lyricMenuOpen = true }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("歌词库", color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text(if (lyricLibrary == "amll") "AMLL" else "官方", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+                }
+                Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                    ZyDropdownMenu(expanded = lyricMenuOpen, onDismissRequest = { lyricMenuOpen = false }) {
+                        listOf("official" to "官方", "amll" to "AMLL").forEach { (value, label) ->
+                            ZyDropdownMenuItem(
+                                text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
+                                trailingIcon = if (lyricLibrary == value) {
+                                    { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                onClick = {
+                                    lyricMenuOpen = false
+                                    lyricLibrary = value
+                                    prefs.edit().putString("lyric_library", value).apply()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = Paper)
+            var recognizePlatform by remember { mutableStateOf(prefs.getString("recognize_platform", "netease") ?: "netease") }
+            var recognizeMenuOpen by remember { mutableStateOf(false) }
+            val recognizeLabels = listOf(
+                "netease" to "网易云", "qq" to "QQ音乐", "kugou" to "酷狗", "shazam" to "Shazam"
+            )
+            Box {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { recognizeMenuOpen = true }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("听歌识曲平台", color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text(recognizeLabels.firstOrNull { it.first == recognizePlatform }?.second ?: "网易云", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+                }
+                Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                    ZyDropdownMenu(expanded = recognizeMenuOpen, onDismissRequest = { recognizeMenuOpen = false }) {
+                        recognizeLabels.forEach { (value, label) ->
+                            ZyDropdownMenuItem(
+                                text = { Text(label, color = if (IsDarkTheme) Ink else Color.Black, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = if (IsDarkTheme) Ink else Color.Black, modifier = Modifier.size(16.dp)) },
+                                trailingIcon = if (recognizePlatform == value) {
+                                    { Icon(Icons.Filled.CheckCircle, contentDescription = "已选择", tint = VinylOrange, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                onClick = {
+                                    recognizeMenuOpen = false
+                                    recognizePlatform = value
+                                    prefs.edit().putString("recognize_platform", value).apply()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun DebugSettingsContent() {

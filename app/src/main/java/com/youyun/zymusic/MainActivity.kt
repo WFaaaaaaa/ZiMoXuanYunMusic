@@ -14107,6 +14107,7 @@ fun SettingsScreen(
                             "data" -> "数据与缓存"
                             "playback" -> "播放设置"
                             "beauty" -> "美观"
+                            "other" -> "其他"
                             "statuslyrics" -> "状态栏歌词"
                             "about" -> "关于"
                             "thanks" -> "特别鸣谢"
@@ -14145,6 +14146,7 @@ fun SettingsScreen(
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "均衡器", DspEqState.presets.firstOrNull { it.first == effect }?.second ?: effects.firstOrNull { it.first == effect }?.second ?: "原声") { settingsPage = "equalizer" }
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
+                            SettingsEntryRow(Icons.Outlined.Extension, "其他", "") { settingsPage = "other" }
                             SettingsEntryRow(Icons.Outlined.MusicNote, "状态栏歌词", if (statusLyricsEnabled) "已开启" else "已关闭") { settingsPage = "statuslyrics" }
                             SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", resultSourceLabel(musicSource) + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
                             SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { pluginRepoOpen = false; settingsPage = "plugins" }
@@ -14833,6 +14835,9 @@ fun SettingsScreen(
                         onCapsuleTintChange = onCapsuleTintChange,
                         onToast = onToast
                     )
+                }
+                if (page == "other") {
+                    OtherSettingsContent(onToast = onToast)
                 }
                 if (page == "statuslyrics") {
                     StatusLyricsSettingsContent(
@@ -18178,11 +18183,15 @@ fun NowPlayingScreen(
                     item?.lyricsText?.isNotBlank() == true -> Platforms.parseLrc(item.lyricsText)
                     qqMid.isNotBlank() -> {
                         val official = QqMusic.fetchLyrics(qqMid, qqCookie.ifBlank { null })
-                        AmllLyrics.duetLines("qq", qqMid, official) ?: official
+                        if (context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+                                .getString("lyric_library", "official") == "amll"
+                        ) AmllLyrics.duetLines("qq", qqMid, official) ?: official else official
                     }
                     else -> {
                         val official = Netease.fetchLyrics(songId!!, cookie.ifBlank { null })
-                        AmllLyrics.duetLines("netease", songId.toString(), official) ?: official
+                        if (context.getSharedPreferences("zymusic", Context.MODE_PRIVATE)
+                                .getString("lyric_library", "official") == "amll"
+                        ) AmllLyrics.duetLines("netease", songId.toString(), official) ?: official else official
                     }
                 }
             }
