@@ -1102,6 +1102,46 @@ object YouTubeMusic {
         return out.distinctBy { it.extraId }
     }
 
+
+    private fun parseLockupTracks(root: JSONObject): List<NeteaseTrack> {
+        val items = mutableListOf<JSONObject>()
+        collect(root, "lockupViewModel", items)
+        return items.mapNotNull { item ->
+            val videoId = item.optString("contentId").takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            val meta = item.pathObj("metadata", "lockupMetadataViewModel")
+                ?: return@mapNotNull null
+            val title = meta.pathObj("title")?.optString("content")
+                ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val rows = meta.pathObj("metadata", "contentMetadataViewModel")
+                ?.optJSONArray("metadataRows")
+            val artists = rows?.optJSONObject(0)?.optJSONArray("metadataParts")
+                ?.optJSONObject(0)?.pathObj("text")?.optString("content").orEmpty()
+            val sources = item.pathObj("contentImage", "thumbnailViewModel", "image")
+                ?.optJSONArray("sources")
+            val cover = sources?.objects()?.lastOrNull()?.optString("url")
+                ?.takeIf { it.isNotBlank() }
+                ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+            val badges = mutableListOf<JSONObject>()
+            collect(item, "thumbnailBadgeViewModel", badges)
+            val durationText = badges.firstNotNullOfOrNull { badge ->
+                badge.optString("text").takeIf {
+                    Regex("^\\d{1,2}(:\\d{2}){1,2}$").matches(it)
+                }
+            }
+            NeteaseTrack(
+                id = videoId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+                name = title,
+                artists = artists,
+                album = "",
+                coverUrl = cover,
+                durationMs = durationText?.let { parseDuration(it) } ?: 0L,
+                source = "youtube",
+                extraId = videoId
+            )
+        }.distinctBy { it.extraId }
+    }
+
     private fun webClientPlaylistTracks(playlistId: String): List<NeteaseTrack> {
         val body = JSONObject().put(
             "context", JSONObject().put(
@@ -1125,6 +1165,8 @@ object YouTubeMusic {
         )
         if (code !in 200..299) throw IOException("YouTube 网页版请求失败（$code）")
         val root = JSONObject(text)
+        val lockups = parseLockupTracks(root)
+        if (lockups.isNotEmpty()) return lockups
         val items = mutableListOf<JSONObject>()
         collect(root, "playlistVideoRenderer", items)
         return items.mapNotNull { item ->
@@ -1160,30 +1202,33 @@ object YouTubeMusic {
             )
         )
         if (code !in 200..299) throw IOException("YouTube 歌单页请求失败（$code）")
-        val out = mutableListOf<NeteaseTrack>()
-        val seen = mutableSetOf<String>()
-        Regex("\"videoId\":\"([A-Za-z0-9_-]{11})\".{0,400}?\"title\":\{\"runs\":\[\{\"text\":\"((?:\\.|[^\"\\])*)\"")
-            .findAll(text).forEach { m ->
-                val videoId = m.groupValues[1]
-                if (!seen.add(videoId)) return@forEach
-                val title = runCatching {
-                    JSONObject("{\"t\":\"" + m.groupValues[2] + "\"}").optString("t")
-                }.getOrDefault(m.groupValues[2])
-                if (title.isBlank()) return@forEach
-                out.add(
-                    NeteaseTrack(
-                        id = videoId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
-                        name = title,
-                        artists = "",
-                        album = "",
-                        coverUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-                        durationMs = 0L,
-                        source = "youtube",
-                        extraId = videoId
-                    )
-                )
-            }
-        return out
+        val marker = text.indexOf("ytInitialData")
+        val brace = if (marker >= 0) text.indexOf('{', marker) else -1
+        if (brace < 0) throw IOException("YouTube 歌单页没有返回歌单数据（可能被地区或登录墙拦截）")
+        val root = runCatching {
+            org.json.JSONTokener(text.substring(brace)).nextValue() as? JSONObject
+        }.getOrNull() ?: throw IOException("YouTube 歌单页数据解析失败")
+        val lockups = parseLockupTracks(root)
+        if (lockups.isNotEmpty()) return lockups
+        val items = mutableListOf<JSONObject>()
+        collect(root, "playlistVideoRenderer", items)
+        return items.mapNotNull { item ->
+            val videoId = item.optString("videoId").takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            val title = runsText(item.pathObj("title")?.optJSONArray("runs"))
+                .ifBlank { item.pathObj("title")?.optString("simpleText").orEmpty() }
+                .takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            NeteaseTrack(
+                id = videoId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+                name = title,
+                artists = runsText(item.pathObj("shortBylineText")?.optJSONArray("runs")),
+                album = "",
+                coverUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                durationMs = item.optString("lengthSeconds").toLongOrNull()?.times(1000L) ?: 0L,
+                source = "youtube",
+                extraId = videoId
+            )
+        }.distinctBy { it.extraId }
     }
 
     private fun findContinuation(element: Any?): String? {

@@ -414,31 +414,56 @@ fun FloatingBottomNav(
     val chromaPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 8.dp; 2 -> 6.dp; else -> 22.dp }.toPx() }
     var dragging by remember { mutableStateOf(false) }
     var frostBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var frostDstOffset by remember { mutableStateOf(IntOffset.Zero) }
+    var frostDstSize by remember { mutableStateOf(IntSize.Zero) }
+    var barSizePx by remember { mutableStateOf(IntSize.Zero) }
     val latestBarOffset by rememberUpdatedState(barOffset)
+    val latestBarSize by rememberUpdatedState(barSizePx)
     val latestBackdropTop by rememberUpdatedState(backdropTopPx)
     if (Build.VERSION.SDK_INT < 31) {
         LaunchedEffect(backdropLayer) {
             while (true) {
                 runCatching {
-                    val full = backdropLayer.toImageBitmap()
-                    val src = full.asAndroidBitmap()
-                    val bw = (src.width - latestBarOffset.x.toInt() * 2).coerceAtLeast(1)
-                    val bh = with(density) { 56.dp.toPx() }.toInt().coerceAtLeast(1)
-                    val x = latestBarOffset.x.toInt().coerceIn(0, (src.width - 1).coerceAtLeast(0))
-                    val y = (latestBarOffset.y - latestBackdropTop).toInt()
-                        .coerceIn(0, (src.height - 1).coerceAtLeast(0))
-                    val w = bw.coerceAtMost(src.width - x).coerceAtLeast(1)
-                    val h = bh.coerceAtMost(src.height - y).coerceAtLeast(1)
-                    val crop = Bitmap.createBitmap(src, x, y, w, h)
-                    val small = Bitmap.createScaledBitmap(
-                        crop,
-                        (w / 12).coerceAtLeast(1),
-                        (h / 12).coerceAtLeast(1),
-                        true
-                    )
-                    frostBitmap = small.asImageBitmap()
+                    val src = backdropLayer.toImageBitmap().asAndroidBitmap()
+                    val barX = latestBarOffset.x.toInt()
+                    val barY = (latestBarOffset.y - latestBackdropTop).toInt()
+                    val barW = if (latestBarSize.width > 0) latestBarSize.width
+                        else (src.width - barX * 2).coerceAtLeast(1)
+                    val barH = if (latestBarSize.height > 0) latestBarSize.height
+                        else with(density) { 56.dp.toPx() }.toInt().coerceAtLeast(1)
+                    val pad = with(density) { 18.dp.toPx() }.toInt().coerceAtLeast(1)
+                    val x0 = (barX - pad).coerceAtLeast(0)
+                    val y0 = (barY - pad).coerceAtLeast(0)
+                    val x1 = (barX + barW + pad).coerceAtMost(src.width)
+                    val y1 = (barY + barH + pad).coerceAtMost(src.height)
+                    if (x1 > x0 && y1 > y0) {
+                        val crop = Bitmap.createBitmap(src, x0, y0, x1 - x0, y1 - y0)
+                        val targetW = (crop.width / 16).coerceAtLeast(1)
+                        val targetH = (crop.height / 16).coerceAtLeast(1)
+                        var scaled = crop
+                        while (scaled.width > targetW * 2 || scaled.height > targetH * 2) {
+                            val next = Bitmap.createScaledBitmap(
+                                scaled,
+                                (scaled.width / 2).coerceAtLeast(targetW),
+                                (scaled.height / 2).coerceAtLeast(targetH),
+                                true
+                            )
+                            if (scaled !== crop) scaled.recycle()
+                            scaled = next
+                        }
+                        if (scaled.width != targetW || scaled.height != targetH) {
+                            val next = Bitmap.createScaledBitmap(scaled, targetW, targetH, true)
+                            if (scaled !== crop) scaled.recycle()
+                            scaled = next
+                        }
+                        val blurred = boxBlurFrost(scaled, 2, 2)
+                        if (!crop.isRecycled) crop.recycle()
+                        frostDstOffset = IntOffset(x0 - barX, y0 - barY)
+                        frostDstSize = IntSize(x1 - x0, y1 - y0)
+                        frostBitmap = blurred.asImageBitmap()
+                    }
                 }
-                delay(240)
+                delay(160)
             }
         }
     }
@@ -446,7 +471,7 @@ fun FloatingBottomNav(
     val scope = rememberCoroutineScope()
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth().height(56.dp)
-            .onGloballyPositioned { barOffset = it.positionInRoot() }
+            .onGloballyPositioned { barOffset = it.positionInRoot(); barSizePx = it.size }
             .clip(shape)
     ) {
         val barWidthPx = with(density) { maxWidth.toPx() }
@@ -507,11 +532,17 @@ fun FloatingBottomNav(
         } else {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val frost = frostBitmap
-                if (frost != null) {
+                if (frost != null && frostDstSize.width > 0 && frostDstSize.height > 0) {
                     drawImage(
                         image = frost,
-                        dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
+                        dstOffset = frostDstOffset,
+                        dstSize = frostDstSize,
                         filterQuality = androidx.compose.ui.graphics.FilterQuality.High
+                    )
+                } else {
+                    drawRect(
+                        color = (if (IsDarkTheme) Color(0xFF1A2338) else Color.White)
+                            .copy(alpha = 0.92f)
                     )
                 }
             }
@@ -693,6 +724,47 @@ fun FloatingBottomNav(
             rightItems.forEach { (outlineIcon, filledIcon, index) -> TabItem(outlineIcon, filledIcon, index) }
         }
     }
+}
+
+private fun boxBlurFrost(src: Bitmap, radius: Int, passes: Int): Bitmap {
+    var current = src
+    repeat(passes) {
+        val w = current.width
+        val h = current.height
+        val pixels = IntArray(w * h)
+        current.getPixels(pixels, 0, w, 0, 0, w, h)
+        val tmp = IntArray(w * h)
+        val count = radius * 2 + 1
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                var a = 0; var r = 0; var g = 0; var b = 0
+                for (k in -radius..radius) {
+                    val p = pixels[y * w + (x + k).coerceIn(0, w - 1)]
+                    a += p ushr 24; r += p shr 16 and 0xFF
+                    g += p shr 8 and 0xFF; b += p and 0xFF
+                }
+                tmp[y * w + x] = (a / count shl 24) or (r / count shl 16) or
+                    (g / count shl 8) or (b / count)
+            }
+        }
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                var a = 0; var r = 0; var g = 0; var b = 0
+                for (k in -radius..radius) {
+                    val p = tmp[(y + k).coerceIn(0, h - 1) * w + x]
+                    a += p ushr 24; r += p shr 16 and 0xFF
+                    g += p shr 8 and 0xFF; b += p and 0xFF
+                }
+                pixels[y * w + x] = (a / count shl 24) or (r / count shl 16) or
+                    (g / count shl 8) or (b / count)
+            }
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        current.recycle()
+        current = out
+    }
+    return current
 }
 
 internal const val LIQUID_GLASS_AGSL = """
