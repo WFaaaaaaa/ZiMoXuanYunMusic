@@ -14241,16 +14241,16 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     Surface(color = CardBg, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                         Column {
-                            SettingsEntryRow(Icons.Outlined.GraphicEq, "音质", Netease.qualityLevels.firstOrNull { it.first == quality }?.second ?: quality) { settingsPage = "quality" }
-                            SettingsEntryRow(Icons.Outlined.GraphicEq, "均衡器", DspEqState.presets.firstOrNull { it.first == effect }?.second ?: effects.firstOrNull { it.first == effect }?.second ?: "原声") { settingsPage = "equalizer" }
                             SettingsEntryRow(Icons.Outlined.PlayArrow, "播放设置", "") { settingsPage = "playback" }
                             SettingsEntryRow(Icons.Outlined.Palette, "美观", "") { settingsPage = "beauty" }
-                            SettingsEntryRow(Icons.Outlined.Extension, "其他", "") { settingsPage = "other" }
-                            SettingsEntryRow(Icons.Outlined.MusicNote, "状态栏歌词", if (statusLyricsEnabled) "已开启" else "已关闭") { settingsPage = "statuslyrics" }
+                            SettingsEntryRow(Icons.Outlined.GraphicEq, "音质", Netease.qualityLevels.firstOrNull { it.first == quality }?.second ?: quality) { settingsPage = "quality" }
+                            SettingsEntryRow(Icons.Outlined.Download, "下载", "路径与下载音质") { settingsPage = "download" }
                             SettingsEntryRow(Icons.Outlined.LibraryMusic, "音源", resultSourceLabel(musicSource) + " · 播放 " + when (playSource) { "plugin" -> "插件"; "builtin" -> "内置"; else -> "官方" }) { settingsPage = "source" }
+                            SettingsEntryRow(Icons.Outlined.GraphicEq, "均衡器", DspEqState.presets.firstOrNull { it.first == effect }?.second ?: effects.firstOrNull { it.first == effect }?.second ?: "原声") { settingsPage = "equalizer" }
+                            SettingsEntryRow(Icons.Outlined.MusicNote, "状态栏歌词", if (statusLyricsEnabled) "已开启" else "已关闭") { settingsPage = "statuslyrics" }
                             SettingsEntryRow(Icons.Outlined.Extension, "插件", "洛雪音源") { pluginRepoOpen = false; settingsPage = "plugins" }
                             SettingsEntryRow(Icons.Outlined.GraphicEq, "模型", VocalSeparation.appliedModel(context)?.name ?: "人声分离") { settingsPage = "models" }
-                            SettingsEntryRow(Icons.Outlined.Download, "下载", "路径与下载音质") { settingsPage = "download" }
+                            SettingsEntryRow(Icons.Outlined.Extension, "其他", "") { settingsPage = "other" }
                         }
                     }
                     Spacer(Modifier.height(24.dp))
