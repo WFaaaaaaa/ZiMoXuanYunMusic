@@ -307,6 +307,129 @@ object Huawei {
         return tracksOf(root.optJSONObject("artistInfoEx")?.optJSONArray("songSimpleInfos"))
     }
 
+    private fun findTrack(node: Any?, depth: Int = 0): NeteaseTrack? {
+        if (depth > 6) return null
+        return when (node) {
+            is JSONObject -> {
+                trackOf(node)?.let { return it }
+                val keys = node.keys()
+                var found: NeteaseTrack? = null
+                while (found == null && keys.hasNext()) {
+                    found = findTrack(node.opt(keys.next()), depth + 1)
+                }
+                found
+            }
+            is JSONArray -> {
+                var found: NeteaseTrack? = null
+                var i = 0
+                while (found == null && i < node.length()) {
+                    found = findTrack(node.opt(i), depth + 1)
+                    i++
+                }
+                found
+            }
+            else -> null
+        }
+    }
+
+    fun songDetail(songId: String): NeteaseTrack? {
+        if (songId.isBlank()) return null
+        val attempts = listOf(
+            {
+                get(
+                    "/music-metacontent-service/v1/service/song/detail/bysongcode",
+                    mapOf("songCode" to songId)
+                )
+            },
+            {
+                post(
+                    "/music-metacontent-service/v2/service/song/detail/bysongcode",
+                    JSONObject().put("songCode", songId)
+                )
+            },
+            {
+                get(
+                    "/music-metacontent-service/v1/service/content/detail/bycontentcode",
+                    mapOf("contentCode" to songId, "contentType" to "1")
+                )
+            }
+        )
+        for (attempt in attempts) {
+            val track = runCatching { findTrack(attempt()) }.getOrNull()
+            if (track != null) return track
+        }
+        return search(songId).firstOrNull {
+            it.extraId.substringBefore("|") == songId
+        }
+    }
+
+    fun albumInfo(albumId: String): Netease.SearchAlbum? = runCatching {
+        val root = get(
+            "/music-metacontent-service/v1/service/album/detail/byalbumcode",
+            mapOf("albumCode" to albumId, "start" to "0", "limit" to "1")
+        )
+        val ex = root.optJSONObject("albumInfoEx") ?: return@runCatching null
+        val info = ex.optJSONObject("albumSimpleInfo") ?: ex.optJSONObject("albumInfo") ?: ex
+        val name = info.optString("contentName").ifBlank { info.optString("albumName") }
+            .ifBlank { info.optString("name") }
+        if (name.isBlank()) return@runCatching null
+        Netease.SearchAlbum(
+            id = albumId.hashCode().toLong(),
+            name = name,
+            artist = info.optString("artistName").ifBlank { info.optString("subTitle") },
+            coverUrl = coverOf(info).ifBlank { coverOf(ex) },
+            source = "huawei",
+            extraId = albumId
+        )
+    }.getOrNull()
+
+    fun artistInfo(artistId: String): Netease.SearchArtist? = runCatching {
+        val root = post(
+            "/music-metacontent-service/v2/service/artist/detail/byartistcode",
+            JSONObject().put("artistCode", artistId).put("songNum", 1).put("albumNum", 1)
+        )
+        val ex = root.optJSONObject("artistInfoEx") ?: return@runCatching null
+        val info = ex.optJSONObject("artistSimpleInfo") ?: ex.optJSONObject("artistInfo") ?: ex
+        val name = info.optString("contentName").ifBlank { info.optString("artistName") }
+            .ifBlank { info.optString("name") }
+        if (name.isBlank()) return@runCatching null
+        Netease.SearchArtist(
+            id = artistId.hashCode().toLong(),
+            name = name,
+            avatarUrl = coverOf(info).ifBlank { coverOf(ex) },
+            albumCount = info.optString("onlineAlbumNum").toIntOrNull() ?: 0,
+            musicCount = info.optString("onlineCount").toIntOrNull() ?: 0,
+            source = "huawei",
+            extraId = artistId
+        )
+    }.getOrNull()
+
+    fun playlistInfo(playlistId: String): NeteasePlaylist? = runCatching {
+        val root = post(
+            "/music-operation-service/v2/service/musiclist/detail/bymusiclistid",
+            JSONObject()
+                .put("musicListID", playlistId)
+                .put("copyrightSwitch", "1")
+                .put("start", 0)
+                .put("limit", "1"),
+            authenticated = token.isNotBlank()
+        )
+        val ex = root.optJSONObject("musicListInfoEx") ?: return@runCatching null
+        val info = ex.optJSONObject("musicListSimpleInfo") ?: ex.optJSONObject("musicListInfo") ?: ex
+        val name = info.optString("contentName").ifBlank { info.optString("musicListName") }
+            .ifBlank { info.optString("playListName") }.ifBlank { info.optString("name") }
+        if (name.isBlank()) return@runCatching null
+        NeteasePlaylist(
+            id = playlistId.toLongOrNull() ?: playlistId.hashCode().toLong(),
+            name = name,
+            coverUrl = coverOf(info).ifBlank { coverOf(ex) },
+            trackCount = info.optString("totalCount").toIntOrNull() ?: 0,
+            playCount = info.optString("times").toLongOrNull() ?: 0,
+            source = "huawei",
+            extraId = "playlist:$playlistId"
+        )
+    }.getOrNull()
+
     fun userPlaylists(): List<NeteasePlaylist> {
         if (token.isBlank() || snsUserId.isBlank() || sessionExpired) return emptyList()
         if (likedCacheOwner != snsUserId) {

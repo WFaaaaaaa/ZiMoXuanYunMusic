@@ -581,6 +581,48 @@ object Qianqian {
         tracksOf(data.optJSONArray("result") ?: data.optJSONArray("list") ?: data.optJSONArray("trackList"))
     }.getOrDefault(emptyList())
 
+    fun albumInfo(code: String): Netease.SearchAlbum? = runCatching {
+        val root = request("/v1/album/info", linkedMapOf("albumAssetCode" to code))
+        val data = dataOf(root)
+        val name = data.optString("title").ifBlank { data.optString("albumTitle") }
+            .ifBlank { data.optString("name") }
+        if (name.isBlank()) return@runCatching null
+        val artists = data.optJSONArray("artist")
+        Netease.SearchAlbum(
+            id = code.hashCode().toLong(),
+            name = name,
+            artist = if (artists == null) "" else (0 until artists.length())
+                .mapNotNull { artists.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }
+                .joinToString(" / "),
+            coverUrl = data.optString("pic").replace("http://", "https://"),
+            source = "qianqian",
+            extraId = code,
+            trackCount = data.optJSONArray("trackList")?.length() ?: 0
+        )
+    }.getOrNull()
+
+    fun artistInfo(code: String): Netease.SearchArtist? {
+        for (path in listOf("/v1/artist/info", "/v1/artist/detail")) {
+            val info = runCatching {
+                val root = request(path, linkedMapOf("artistCode" to code))
+                val data = dataOf(root)
+                val name = data.optString("name").ifBlank { data.optString("title") }
+                if (name.isBlank()) return@runCatching null
+                Netease.SearchArtist(
+                    id = code.hashCode().toLong(),
+                    name = name,
+                    avatarUrl = data.optString("pic").replace("http://", "https://"),
+                    albumCount = data.optInt("albumTotal"),
+                    musicCount = data.optInt("trackTotal"),
+                    source = "qianqian",
+                    extraId = code
+                )
+            }.getOrNull()
+            if (info != null) return info
+        }
+        return null
+    }
+
 
     fun userPlaylists(): List<NeteasePlaylist> {
         if (token.isBlank()) return emptyList()

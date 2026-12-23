@@ -729,7 +729,112 @@ object Netease {
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseTrack) }
     }
 
+    fun fetchAlbumInfo(albumId: Long, cookie: String?): SearchAlbum? = runCatching {
+        val json = getJson("https://music.163.com/api/album/$albumId", cookie)
+        val album = json.optJSONObject("album") ?: return@runCatching null
+        val name = album.optString("name")
+        if (name.isBlank()) return@runCatching null
+        val artists = album.optJSONArray("artists")
+        val artistName = album.optJSONObject("artist")?.optString("name").orEmpty().ifBlank {
+            if (artists == null) "" else (0 until artists.length())
+                .mapNotNull { artists.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }
+                .joinToString(" / ")
+        }
+        SearchAlbum(
+            id = album.optLong("id", albumId),
+            name = name,
+            artist = artistName,
+            coverUrl = album.optString("picUrl").ifBlank { album.optString("blurPicUrl") },
+            source = "netease",
+            publishTime = album.optLong("publishTime"),
+            trackCount = album.optInt("size").takeIf { it > 0 }
+                ?: (album.optJSONArray("songs")?.length() ?: 0)
+        )
+    }.getOrNull()
+
+    fun fetchPlaylistInfo(playlistId: Long, cookie: String?): NeteasePlaylist? = runCatching {
+        val json = getJson(
+            "https://music.163.com/api/v6/playlist/detail?id=$playlistId&n=1&s=0", cookie
+        )
+        val playlist = json.optJSONObject("playlist") ?: return@runCatching null
+        val name = playlist.optString("name")
+        if (name.isBlank()) return@runCatching null
+        NeteasePlaylist(
+            id = playlist.optLong("id", playlistId),
+            name = name,
+            coverUrl = playlist.optString("coverImgUrl"),
+            trackCount = playlist.optInt("trackCount"),
+            playCount = playlist.optLong("playCount"),
+            source = "netease"
+        )
+    }.getOrNull()
+
+    private fun radioProgramTrack(program: JSONObject): NeteaseTrack? {
+        val song = program.optJSONObject("mainSong") ?: return null
+        val track = parseTrack(song)
+        val cover = program.optString("coverUrl").ifBlank { program.optString("blurCoverUrl") }
+        val name = program.optString("name")
+        return track.copy(
+            name = name.ifBlank { track.name },
+            artists = track.artists.ifBlank {
+                program.optJSONObject("dj")?.optString("nickname").orEmpty()
+            }.ifBlank { "网易云电台" },
+            album = program.optJSONObject("radio")?.optString("name").orEmpty()
+                .ifBlank { track.album },
+            coverUrl = cover.ifBlank { track.coverUrl },
+            durationMs = track.durationMs.takeIf { it > 0 }
+                ?: program.optLong("duration")
+        ).takeIf { it.id > 0 && it.name.isNotBlank() }
+    }
+
+    fun fetchRadioInfo(radioId: Long, cookie: String?): NeteasePlaylist? = runCatching {
+        val json = getJson("https://music.163.com/api/dj/detail?rid=$radioId", cookie)
+        val radio = json.optJSONObject("djRadio") ?: json.optJSONObject("radio")
+            ?: json.optJSONObject("data") ?: return@runCatching null
+        val name = radio.optString("name")
+        if (name.isBlank()) return@runCatching null
+        NeteasePlaylist(
+            id = radio.optLong("id", radioId),
+            name = name,
+            coverUrl = radio.optString("picUrl").ifBlank { radio.optString("interPicUrl") },
+            trackCount = radio.optInt("programCount"),
+            playCount = radio.optLong("playCount"),
+            source = "netease"
+        )
+    }.getOrNull()
+
+    fun fetchRadioTracks(radioId: Long, cookie: String?): List<NeteaseTrack> {
+        val out = mutableListOf<NeteaseTrack>()
+        var offset = 0
+        while (offset < 1000) {
+            val json = runCatching {
+                getJson(
+                    "https://music.163.com/api/dj/program/byradio?radioId=$radioId" +
+                        "&limit=100&offset=$offset&asc=false",
+                    cookie
+                )
+            }.getOrNull() ?: break
+            val arr = json.optJSONArray("programs") ?: break
+            if (arr.length() == 0) break
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { radioProgramTrack(it) }?.let { out.add(it) }
+            }
+            val total = json.optInt("count")
+            offset += arr.length()
+            if (arr.length() < 100 || (total > 0 && offset >= total)) break
+        }
+        return out.distinctBy { it.id }
+    }
+
+    fun fetchRadioProgram(programId: Long, cookie: String?): NeteaseTrack? = runCatching {
+        val json = getJson("https://music.163.com/api/dj/program/detail?id=$programId", cookie)
+        val program = json.optJSONObject("program") ?: json.optJSONObject("data")
+            ?: return@runCatching null
+        radioProgramTrack(program)
+    }.getOrNull()
+
     data class ArtistDetail(
+        val name: String = "",
         val avatarUrl: String = "",
         val briefDesc: String = "",
         val albumCount: Int = 0,
@@ -742,6 +847,7 @@ object Netease {
         }.getOrNull() ?: return ArtistDetail()
         val artist = json.optJSONObject("artist") ?: return ArtistDetail()
         return ArtistDetail(
+            name = artist.optString("name"),
             avatarUrl = artist.optString("picUrl").ifBlank { artist.optString("img1v1Url") },
             briefDesc = artist.optString("briefDesc"),
             albumCount = artist.optInt("albumSize"),

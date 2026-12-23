@@ -117,7 +117,10 @@ internal suspend fun loadArtistPageData(
                 "kugou", "kugou_concept" -> Platforms.kugouArtistTracks(
                     artist.extraId.ifBlank { artist.id.toString() }, artist.source == "kugou_concept"
                 )
-                "kuwo" -> Platforms.kuwoArtistTracks(artist.name)
+                "kuwo" -> if (artist.extraId.isNotBlank() && artist.extraId.all { it.isDigit() }) {
+                    Platforms.kuwoArtistDetail(artist.extraId).second
+                        .ifEmpty { Platforms.kuwoArtistTracks(artist.name) }
+                } else Platforms.kuwoArtistTracks(artist.name)
                 "bodian" -> Bodian.artistTracks(artist.extraId.ifBlank { artist.id.toString() })
                 "qianqian" -> Qianqian.artistTracks(artist.extraId)
                 "huawei" -> Huawei.artistTracks(artist.extraId)
@@ -125,7 +128,10 @@ internal suspend fun loadArtistPageData(
                 "apple" -> AppleMusic.artistTopSongs(context, artist.extraId)
                 "youtube" -> YouTubeMusic.browseTracks(artist.extraId)
                 "spotify" -> Spotify.artistTopSongs(context, artist.extraId)
-                "soda" -> Platforms.sodaSearch(artist.name)
+                "soda" -> if (artist.extraId.isNotBlank() && artist.extraId.all { it.isDigit() }) {
+                    Platforms.sodaArtistDetail(artist.extraId).second
+                        .ifEmpty { Platforms.sodaSearch(artist.name) }
+                } else Platforms.sodaSearch(artist.name)
                 "bilibili" -> Bilibili.searchVideos(artist.name)
                 else -> Netease.fetchArtistTopSongs(artist.id, cookie.ifBlank { null })
             }
@@ -213,6 +219,7 @@ private fun formatPublishDate(timeMs: Long): String {
 @Composable
 internal fun ArtistScreen(
     artist: Netease.SearchArtist,
+    initialTracks: List<NeteaseTrack> = emptyList(),
     engine: PlayerEngine,
     cookie: String = "",
     qqCookie: String = "",
@@ -222,8 +229,10 @@ internal fun ArtistScreen(
     onToast: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    var loading by remember(artist) { mutableStateOf(true) }
-    var data by remember(artist) { mutableStateOf(ArtistPageData(avatarUrl = artist.avatarUrl)) }
+    var loading by remember(artist) { mutableStateOf(initialTracks.isEmpty()) }
+    var data by remember(artist) {
+        mutableStateOf(ArtistPageData(avatarUrl = artist.avatarUrl, hotSongs = initialTracks))
+    }
     var aboutExpanded by remember(artist) { mutableStateOf(false) }
     var opsTrack by remember(artist) { mutableStateOf<NeteaseTrack?>(null) }
     var addToTrack by remember(artist) { mutableStateOf<NeteaseTrack?>(null) }
@@ -245,11 +254,14 @@ internal fun ArtistScreen(
         label = "artist-feather"
     )
     LaunchedEffect(artist) {
-        loading = true
-        data = withContext(Dispatchers.IO) {
+        loading = initialTracks.isEmpty()
+        val loaded = withContext(Dispatchers.IO) {
             runCatching { loadArtistPageData(context, artist, cookie, qqCookie) }
                 .getOrDefault(ArtistPageData(avatarUrl = artist.avatarUrl))
         }
+        data = if (loaded.hotSongs.isEmpty() && initialTracks.isNotEmpty()) {
+            loaded.copy(hotSongs = initialTracks)
+        } else loaded
         loading = false
         if (data.hotSongs.isEmpty() && data.albums.isEmpty() && data.singles.isEmpty()) {
             onToast("这个歌手暂时没有拿到数据")

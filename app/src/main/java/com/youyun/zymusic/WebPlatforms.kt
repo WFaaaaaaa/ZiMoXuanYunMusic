@@ -585,6 +585,64 @@ return result
             pagedTracks(context, "/v1/me/library/playlists/$extraId/tracks?limit=100&include=catalog", true)
         }
 
+    fun albumInfo(context: Context, albumId: String): Netease.SearchAlbum? = runCatching {
+        val row = catalog(context, "albums/$albumId").arr("data").objects().firstOrNull()
+            ?: return@runCatching null
+        val attrs = row.obj("attributes") ?: return@runCatching null
+        val name = attrs.optString("name")
+        if (name.isBlank()) return@runCatching null
+        Netease.SearchAlbum(
+            id = albumId.toLongOrNull() ?: albumId.hashCode().toLong(),
+            name = name,
+            artist = attrs.optString("artistName"),
+            coverUrl = artwork(attrs),
+            source = "apple",
+            extraId = albumId,
+            trackCount = attrs.optInt("trackCount")
+        )
+    }.getOrNull()
+
+    fun artistInfo(context: Context, artistId: String): Netease.SearchArtist? = runCatching {
+        val row = catalog(context, "artists/$artistId").arr("data").objects().firstOrNull()
+            ?: return@runCatching null
+        val attrs = row.obj("attributes") ?: return@runCatching null
+        val name = attrs.optString("name")
+        if (name.isBlank()) return@runCatching null
+        Netease.SearchArtist(
+            id = artistId.toLongOrNull() ?: artistId.hashCode().toLong(),
+            name = name,
+            avatarUrl = artwork(attrs),
+            albumCount = 0,
+            musicCount = 0,
+            source = "apple",
+            extraId = artistId
+        )
+    }.getOrNull()
+
+    fun playlistInfo(context: Context, extraId: String): NeteasePlaylist? = runCatching {
+        val row = if (extraId.startsWith("catalog:")) {
+            catalog(context, "playlists/${extraId.removePrefix("catalog:")}")
+                .arr("data").objects().firstOrNull()
+        } else {
+            get(
+                "https://amp-api.music.apple.com/v1/me/library/playlists/$extraId",
+                userToken = true
+            ).arr("data").objects().firstOrNull()
+        } ?: return@runCatching null
+        val attrs = row.obj("attributes") ?: return@runCatching null
+        val name = attrs.optString("name")
+        if (name.isBlank()) return@runCatching null
+        NeteasePlaylist(
+            id = extraId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+            name = name,
+            coverUrl = artwork(attrs),
+            trackCount = 0,
+            playCount = 0,
+            source = "apple",
+            extraId = extraId
+        )
+    }.getOrNull()
+
     fun libraryPlaylists(): List<NeteasePlaylist> {
         val root = get("https://amp-api.music.apple.com/v1/me/library/playlists?limit=100", userToken = true)
         return root.arr("data").objects().mapNotNull { row ->

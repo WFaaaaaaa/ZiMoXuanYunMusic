@@ -840,8 +840,130 @@ object QqMusic {
                     .filter { it.qqMid.isNotBlank() }
             }
         }
+        if (albumName.isBlank()) return emptyList()
         return searchSongs(albumName, cookie).filter { it.album.contains(albumName, true) || albumName.contains(it.album, true) }
             .ifEmpty { searchSongs(albumName, cookie) }
+    }
+
+    fun fetchAlbumInfo(albumKey: String): Netease.SearchAlbum? {
+        if (albumKey.isBlank()) return null
+        val param = if (albumKey.all { it.isDigit() }) "albumid=$albumKey" else "albummid=$albumKey"
+        val url = "https://c.y.qq.com/v8/fcg-bin/fcg_v8_album_info_cp.fcg?$param" +
+            "&format=json&g_tk=5381&platform=yqq.json&needNewCode=0"
+        val resp = runCatching { request(url, headers = mapOf("Referer" to "https://y.qq.com/")) }
+            .getOrNull() ?: return null
+        val data = runCatching { JSONObject(resp.body) }.getOrNull()?.optJSONObject("data")
+            ?: return null
+        val mid = data.optString("mid").ifBlank { data.optString("albumMID") }
+            .ifBlank { data.optString("albummid") }.ifBlank { data.optString("albumMid") }
+            .ifBlank { if (albumKey.all { it.isDigit() }) "" else albumKey }
+        val name = data.optString("name").ifBlank { data.optString("albumName") }
+            .ifBlank { data.optString("albumname") }
+        if (name.isBlank()) return null
+        val singers = data.optJSONArray("singerlist") ?: data.optJSONArray("singer")
+        val artist = data.optString("singername").ifBlank { data.optString("singerName") }
+            .ifBlank {
+                if (singers == null) "" else (0 until singers.length())
+                    .mapNotNull { singers.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }
+                    .joinToString(" / ")
+            }
+        return Netease.SearchAlbum(
+            id = data.optLong("id").takeIf { it > 0 }
+                ?: data.optLong("albumID").takeIf { it > 0 }
+                ?: mid.hashCode().toLong(),
+            name = name,
+            artist = artist,
+            coverUrl = coverFromAlbumMid(mid),
+            source = "qq",
+            extraId = mid,
+            trackCount = data.optInt("total").takeIf { it > 0 }
+                ?: (data.optJSONArray("list")?.length() ?: 0)
+        )
+    }
+
+    fun fetchArtistInfo(singerKey: String): Netease.SearchArtist? {
+        if (singerKey.isBlank()) return null
+        val param = if (singerKey.all { it.isDigit() }) "singerid=$singerKey" else "singermid=$singerKey"
+        val url = "https://c.y.qq.com/v8/fcg-bin/fcg_v8_singer_info_cp.fcg?$param" +
+            "&format=json&g_tk=5381&platform=yqq.json&needNewCode=0"
+        val resp = runCatching { request(url, headers = mapOf("Referer" to "https://y.qq.com/")) }
+            .getOrNull() ?: return null
+        val data = runCatching { JSONObject(resp.body) }.getOrNull()?.optJSONObject("data")
+            ?: return null
+        val mid = data.optString("SingerMid").ifBlank { data.optString("singerMID") }
+            .ifBlank { data.optString("singermid") }.ifBlank { data.optString("mid") }
+            .ifBlank { if (singerKey.all { it.isDigit() }) "" else singerKey }
+        val name = data.optString("SingerName").ifBlank { data.optString("singerName") }
+            .ifBlank { data.optString("singername") }.ifBlank { data.optString("name") }
+        if (name.isBlank()) return null
+        return Netease.SearchArtist(
+            id = data.optLong("SingerId").takeIf { it > 0 }
+                ?: data.optLong("singerID").takeIf { it > 0 }
+                ?: data.optLong("id").takeIf { it > 0 }
+                ?: mid.hashCode().toLong(),
+            name = name,
+            avatarUrl = if (mid.isBlank()) "" else
+                "https://y.gtimg.cn/music/photo_new/T001R300x300M000$mid.jpg",
+            albumCount = data.optInt("AlbumNum", data.optInt("albumNum")),
+            musicCount = data.optInt("SongNum", data.optInt("songNum")),
+            source = "qq",
+            extraId = mid
+        )
+    }
+
+    fun fetchPlaylistInfo(dissId: Long, cookie: String?): NeteasePlaylist? {
+        val url = "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1" +
+            "&onlysong=0&new_format=1&disstid=$dissId&format=json&inCharset=utf8&outCharset=utf-8" +
+            "&platform=yqq.json&needNewCode=0"
+        val headers = mutableMapOf("Referer" to "https://y.qq.com/")
+        val safe = safeCookie(cookie)
+        if (safe.isNotBlank()) headers["Cookie"] = safe
+        val resp = runCatching { request(url, headers = headers) }.getOrNull() ?: return null
+        val cd = runCatching { JSONObject(resp.body) }.getOrNull()
+            ?.optJSONArray("cdlist")?.optJSONObject(0) ?: return null
+        val name = cd.optString("dissname").ifBlank { cd.optString("name") }
+            .ifBlank { cd.optString("title") }
+        if (name.isBlank()) return null
+        return NeteasePlaylist(
+            id = cd.optLong("disstid").takeIf { it > 0 } ?: dissId,
+            name = name,
+            coverUrl = cd.optString("logo").ifBlank { cd.optString("diss_cover") }
+                .replace("http://", "https://"),
+            trackCount = cd.optInt("songnum").takeIf { it > 0 }
+                ?: (cd.optJSONArray("songlist")?.length() ?: 0),
+            playCount = cd.optLong("visitnum"),
+            source = "qq"
+        )
+    }
+
+    fun fetchPersonalizedPlaylistTracks(id: Long, cookie: String?): List<NeteaseTrack> {
+        val direct = runCatching { fetchPlaylistTracks(id, cookie) }.getOrDefault(emptyList())
+        if (direct.isNotEmpty()) return direct
+        val params = listOf(
+            JSONObject().put("disstid", id).put("song_begin", 0).put("song_num", 100)
+                .put("userinfo", 0).put("pic_dpi", 300),
+            JSONObject().put("id", id).put("song_begin", 0).put("song_num", 100)
+                .put("userinfo", 0).put("pic_dpi", 300),
+            JSONObject().put("dirid", id).put("optype", 3).put("tag", 1)
+                .put("userinfo", 0).put("pic_dpi", 300)
+                .put("song_begin", 0).put("song_num", 100)
+        )
+        for (param in params) {
+            for (auth in listOf(false, true)) {
+                val root = runCatching {
+                    if (auth) musicuAuth(cookie, "music.srfDissInfo.aiDissInfo", "uniform_get_Dissinfo", param)
+                    else musicuWeb(cookie, "music.srfDissInfo.aiDissInfo", "uniform_get_Dissinfo", param)
+                }.getOrNull() ?: continue
+                val data = root.optJSONObject("req")?.optJSONObject("data") ?: continue
+                val page = data.optJSONArray("cdlist")?.optJSONObject(0) ?: data
+                val tracks = parseHubTracks(
+                    page.optJSONArray("songlist") ?: page.optJSONArray("songList")
+                        ?: data.optJSONArray("songlist")
+                )
+                if (tracks.isNotEmpty()) return tracks
+            }
+        }
+        return emptyList()
     }
 
     fun fetchSongUrl(mid: String, mediaMid: String, cookie: String?, preferQuality: String = "qqflac"): QqPlayResult {

@@ -167,6 +167,7 @@ object Bilibili {
     }
 
     fun playUrl(extraId: String): Pair<String?, String> {
+        if (extraId.startsWith("au:")) return audioPlayUrl(extraId.removePrefix("au:"))
         val bvid = extraId.substringBefore("|")
         var cid = extraId.substringAfter("|", "")
         if (bvid.isBlank()) return null to "哔哩哔哩缺少视频标识"
@@ -224,6 +225,7 @@ object Bilibili {
     }
 
     fun lyrics(extraId: String): List<Netease.LyricLine> {
+        if (extraId.startsWith("au:")) return emptyList()
         val bvid = extraId.substringBefore("|")
         var cid = extraId.substringAfter("|", "")
         if (bvid.isBlank()) return emptyList()
@@ -409,6 +411,168 @@ object Bilibili {
                 .getSharedPreferences("zymusic", android.content.Context.MODE_PRIVATE)
                 .getString("bilibili_cookie", "") ?: ""
         }.getOrDefault("")
+    }
+
+    fun fetchFavInfo(mediaId: Long): NeteasePlaylist? {
+        ensureLoginCookie()
+        val root = runCatching {
+            getJson("https://api.bilibili.com/x/v3/fav/resource/list?media_id=$mediaId&pn=1&ps=1&platform=web")
+        }.getOrNull() ?: return null
+        if (root.optInt("code") != 0) return null
+        val info = root.optJSONObject("data")?.optJSONObject("info") ?: return null
+        val title = info.optString("title")
+        if (title.isBlank()) return null
+        return NeteasePlaylist(
+            id = mediaId,
+            name = title,
+            coverUrl = info.optString("cover").replace("http://", "https://"),
+            trackCount = info.optInt("media_count"),
+            playCount = 0L,
+            source = "bilibili"
+        )
+    }
+
+    fun seasonInfo(mid: String, seasonId: String): NeteasePlaylist? {
+        ensureLoginCookie()
+        val root = runCatching {
+            getJson(
+                "https://api.bilibili.com/x/polymer/web-space/seasons_archives_list" +
+                    "?mid=$mid&season_id=$seasonId&sort_reverse=false&page_num=1&page_size=1"
+            )
+        }.getOrNull() ?: return null
+        if (root.optInt("code") != 0) return null
+        val meta = root.optJSONObject("data")?.optJSONObject("meta") ?: return null
+        val title = meta.optString("name").ifBlank { meta.optString("title") }
+        if (title.isBlank()) return null
+        return NeteasePlaylist(
+            id = seasonId.toLongOrNull() ?: seasonId.hashCode().toLong(),
+            name = title,
+            coverUrl = meta.optString("cover").ifBlank { meta.optString("pic") }
+                .replace("http://", "https://"),
+            trackCount = meta.optInt("total"),
+            playCount = 0L,
+            source = "bilibili",
+            extraId = "hub:season:$mid:$seasonId"
+        )
+    }
+
+    private fun audioTrackOf(data: JSONObject, fallbackSid: String): NeteaseTrack? {
+        val sid = data.optLong("id").takeIf { it > 0 }?.toString()
+            ?: data.optString("sid").ifBlank { fallbackSid }
+        val title = data.optString("title").ifBlank { data.optString("name") }
+        if (sid.isBlank() || title.isBlank()) return null
+        var cover = data.optString("cover").ifBlank { data.optString("pic") }
+        if (cover.startsWith("//")) cover = "https:$cover"
+        val duration = data.optLong("duration")
+        return NeteaseTrack(
+            id = sid.toLongOrNull() ?: 0L,
+            name = title,
+            artists = data.optString("uname").ifBlank { data.optString("author") }
+                .ifBlank { data.optJSONObject("up")?.optString("name").orEmpty() }
+                .ifBlank { "哔哩哔哩" },
+            album = "哔哩哔哩音频",
+            coverUrl = cover.replace("http://", "https://"),
+            durationMs = if (duration in 1..99999) duration * 1000 else duration,
+            source = "bilibili",
+            extraId = "au:$sid"
+        )
+    }
+
+    fun audioTrack(sid: String): NeteaseTrack? {
+        if (sid.isBlank()) return null
+        ensureLoginCookie()
+        val urls = listOf(
+            "https://www.bilibili.com/audio/music-service-c/web/song/info?sid=$sid",
+            "https://api.bilibili.com/audio/music-service-c/web/song/info?sid=$sid"
+        )
+        for (url in urls) {
+            val root = runCatching { getJson(url) }.getOrNull() ?: continue
+            if (root.optInt("code") != 0) continue
+            val data = root.optJSONObject("data") ?: continue
+            audioTrackOf(data, sid)?.let { return it }
+        }
+        return null
+    }
+
+    fun audioMenuTracks(menuId: String): Pair<NeteasePlaylist?, List<NeteaseTrack>> {
+        if (menuId.isBlank()) return null to emptyList()
+        ensureLoginCookie()
+        var info: NeteasePlaylist? = null
+        val infoRoot = runCatching {
+            getJson("https://www.bilibili.com/audio/music-service-c/web/menu/info?sid=$menuId")
+        }.getOrNull()
+        if (infoRoot != null && infoRoot.optInt("code") == 0) {
+            val data = infoRoot.optJSONObject("data")
+            val title = data?.optString("title").orEmpty().ifBlank { data?.optString("name").orEmpty() }
+            if (data != null && title.isNotBlank()) {
+                var cover = data.optString("cover").ifBlank { data.optString("pic") }
+                if (cover.startsWith("//")) cover = "https:$cover"
+                info = NeteasePlaylist(
+                    id = menuId.toLongOrNull() ?: menuId.hashCode().toLong(),
+                    name = title,
+                    coverUrl = cover.replace("http://", "https://"),
+                    trackCount = data.optInt("songNum").takeIf { it > 0 } ?: data.optInt("total"),
+                    playCount = 0L,
+                    source = "bilibili",
+                    extraId = "audio-menu:$menuId"
+                )
+            }
+        }
+        val tracks = mutableListOf<NeteaseTrack>()
+        var page = 1
+        while (page <= 10) {
+            val urls = listOf(
+                "https://www.bilibili.com/audio/music-service-c/web/menu/song?sid=$menuId&pn=$page&ps=100",
+                "https://www.bilibili.com/audio/music-service-c/web/song/of-menu?sid=$menuId&pn=$page&ps=100"
+            )
+            var pageTracks = emptyList<NeteaseTrack>()
+            for (url in urls) {
+                val root = runCatching { getJson(url) }.getOrNull() ?: continue
+                if (root.optInt("code") != 0) continue
+                val data = root.optJSONObject("data")
+                val arr = data?.optJSONArray("data") ?: data?.optJSONArray("list")
+                    ?: data?.optJSONArray("songs") ?: root.optJSONArray("data")
+                if (arr == null) continue
+                pageTracks = (0 until arr.length()).mapNotNull { i ->
+                    arr.optJSONObject(i)?.let { audioTrackOf(it, "") }
+                }
+                if (pageTracks.isNotEmpty()) break
+            }
+            if (pageTracks.isEmpty()) break
+            tracks.addAll(pageTracks)
+            if (pageTracks.size < 100) break
+            page++
+        }
+        return info to tracks.distinctBy { it.extraId }
+    }
+
+    private fun audioPlayUrl(sid: String): Pair<String?, String> {
+        if (sid.isBlank()) return null to "哔哩哔哩音频缺少歌曲标识"
+        ensureLoginCookie()
+        var lastMessage = ""
+        for (quality in listOf(2, 1, 0)) {
+            val urls = listOf(
+                "https://www.bilibili.com/audio/music-service-c/web/url?sid=$sid&privilege=2&quality=$quality",
+                "https://api.bilibili.com/audio/music-service-c/web/url?sid=$sid&privilege=2&quality=$quality"
+            )
+            for (url in urls) {
+                val root = runCatching { getJson(url) }.getOrNull() ?: continue
+                if (root.optInt("code") != 0) {
+                    lastMessage = root.optString("message").ifBlank { root.optString("msg") }
+                    continue
+                }
+                val data = root.optJSONObject("data") ?: continue
+                val cdns = data.optJSONArray("cdns")
+                val stream = cdns?.optString(0).orEmpty()
+                    .ifBlank { data.optString("url") }
+                if (stream.startsWith("http")) {
+                    return stream.replace("http://", "https://") to "哔哩哔哩音频"
+                }
+            }
+        }
+        return null to "哔哩哔哩音频拿不到播放地址" +
+            if (lastMessage.isNotBlank()) "（$lastMessage，可能需登录/会员或地区受限）"
+            else "（可能需登录/会员或地区受限）"
     }
 
     fun fetchFavTracks(mediaId: Long): List<NeteaseTrack> {

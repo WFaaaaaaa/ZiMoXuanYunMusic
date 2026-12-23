@@ -359,6 +359,7 @@ import io.github.zennmn.lyrickt.LyricSong
 import io.github.zennmn.lyrickt.LyricToken
 import io.github.zennmn.lyrickt.LyricTypography
 import io.github.zennmn.lyrickt.LyricVoice
+import io.github.zennmn.lyrickt.LyricStyleTransform
 import io.github.zennmn.lyrickt.NativeLyricsView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -731,14 +732,22 @@ data class SavedTrack(
     )
 }
 
-internal fun NeteaseTrack.toQueueItem(): QueueItem = QueueItem(
-    title = name, artist = artists,
-    localUri = localUri.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
-    neteaseId = if (source == "netease") id else null,
-    coverUrl = coverUrl, album = album,
-    qqMid = qqMid, qqMediaMid = qqMediaMid,
-    source = source, extraId = extraId, durationMs = durationMs
-)
+internal fun NeteaseTrack.toQueueItem(): QueueItem {
+    val editedLyrics = if (source == "local" && localUri.isNotBlank()) {
+        runCatching {
+            LocalSongOverrides.get(AppContextHolder.context, localUri)?.lyricsText.orEmpty()
+        }.getOrDefault("")
+    } else ""
+    return QueueItem(
+        title = name, artist = artists,
+        localUri = localUri.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
+        neteaseId = if (source == "netease") id else null,
+        coverUrl = coverUrl, album = album,
+        qqMid = qqMid, qqMediaMid = qqMediaMid,
+        source = source, extraId = extraId, lyricsText = editedLyrics,
+        durationMs = durationMs
+    )
+}
 
 internal fun QueueItem.toSavedTrack(): SavedTrack = SavedTrack(
     title = title,
@@ -1133,6 +1142,7 @@ internal fun SelectCircle(selected: Boolean) {
 object UiState {
     var multiSelectActive by mutableStateOf(false)
     var playlistVersion by mutableIntStateOf(0)
+    var localEditVersion by mutableIntStateOf(0)
     var mvRequest by mutableStateOf<MvOverlayRequest?>(null)
 }
 
@@ -1962,6 +1972,7 @@ class PlayerEngine {
     var queue: List<QueueItem> = emptyList()
     var index: Int = -1
     var queueVersion by mutableIntStateOf(0)
+    var localEditTick by mutableIntStateOf(0)
 
     fun moveQueue(from: Int, to: Int) {
         if (from !in queue.indices || to !in queue.indices || from == to) return
@@ -2910,6 +2921,33 @@ class PlayerEngine {
     fun playQueue(items: List<QueueItem>, startIndex: Int) {
         if (startIndex !in items.indices) return
         playAtInternal(startIndex, 0L, false, items, 0)
+    }
+
+    fun updateLocalItem(
+        uriText: String, title: String, artist: String, album: String,
+        coverUrl: String, lyricsText: String
+    ) {
+        var changed = false
+        queue = queue.map { item ->
+            if (item.localUri?.toString() == uriText) {
+                changed = true
+                item.copy(
+                    title = title, artist = artist, album = album,
+                    coverUrl = coverUrl, lyricsText = lyricsText
+                )
+            } else item
+        }
+        if (!changed) return
+        queueVersion++
+        localEditTick++
+        val current = queue.getOrNull(index)
+        if (current?.localUri?.toString() == uriText) {
+            currentTitle = title
+            currentArtist = artist
+            currentCover = coverUrl
+            currentAlbum = album
+            updateMediaService()
+        }
     }
 
     fun enqueueNext(items: List<QueueItem>) {
@@ -5719,7 +5757,7 @@ internal fun loadLocalSongs(context: Context): List<LocalSong> {
             )
         }
     }
-    return songs
+    return LocalSongOverrides.applyAll(context, songs)
 }
 
 internal fun formatPlaybackSpeed(speed: Float): String {
@@ -5815,8 +5853,9 @@ internal sealed class AppRoute(val key: String) {
         val subtitle: String? = null,
         val playLabel: String = "播放全部",
         val collectable: Boolean = true,
-        val customName: String? = null
-    ) : AppRoute("playlist-$kind-${playlist.source}-${playlist.id}-${customName ?: ""}")
+        val customName: String? = null,
+        val initialTracks: List<NeteaseTrack>? = null
+    ) : AppRoute("playlist-$kind-${playlist.source}-${playlist.id}-${playlist.extraId}-${customName ?: ""}")
     data class Local(val forceScan: Boolean = false) : AppRoute("local")
     data class LocalGroup(val title: String, val subtitle: String, val songs: List<LocalSong>) : AppRoute("local-group-$subtitle-$title")
     object MorePlaylists : AppRoute("more-playlists")
@@ -5833,7 +5872,10 @@ internal sealed class AppRoute(val key: String) {
     object Beta : AppRoute("beta")
     object Pro : AppRoute("pro")
     object Notifications : AppRoute("notifications")
-    data class Artist(val artist: Netease.SearchArtist) : AppRoute("artist-${artist.source}-${artist.id}-${artist.extraId}")
+    data class Artist(
+        val artist: Netease.SearchArtist,
+        val initialTracks: List<NeteaseTrack> = emptyList()
+    ) : AppRoute("artist-${artist.source}-${artist.id}-${artist.extraId}")
     object Recognize : AppRoute("recognize")
     object Feedback : AppRoute("feedback")
 }
@@ -6239,6 +6281,14 @@ fun ZYMusicApp() {
     val homeSections = remember { mutableStateListOf<Pair<String, List<NeteasePlaylist>>>() }
     val recentTracks = remember { mutableStateListOf<SavedTrack>().apply { addAll(loadSavedTracks(prefs, "recent_tracks")) } }
     val favoriteTracks = remember { mutableStateListOf<SavedTrack>().apply { addAll(loadSavedTracks(prefs, "favorite_tracks")) } }
+    LaunchedEffect(UiState.localEditVersion) {
+        if (UiState.localEditVersion > 0) {
+            favoriteTracks.clear()
+            favoriteTracks.addAll(loadSavedTracks(prefs, "favorite_tracks"))
+            recentTracks.clear()
+            recentTracks.addAll(loadSavedTracks(prefs, "recent_tracks"))
+        }
+    }
     var accountLoading by remember { mutableStateOf(false) }
     var recommendedLoading by remember { mutableStateOf(false) }
 
@@ -7156,6 +7206,18 @@ fun ZYMusicApp() {
                             },
                             onOpenFavorites = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-1L, "喜欢的歌曲", favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), favoriteTracks.size, 0, source = "local", liked = true), kind = "favorites", subtitle = "本地歌单", collectable = false)) },
                             onOpenRecent = { push(AppRoute.Playlist(playlist = NeteasePlaylist(-3L, "最近播放", recentTracks.firstOrNull()?.coverUrl.orEmpty(), recentTracks.size, 0, source = "local"), kind = "recent", subtitle = "本地歌单", collectable = false)) },
+                            onAlbum = { album, tracks ->
+                                push(
+                                    AppRoute.Playlist(
+                                        playlist = NeteasePlaylist(album.id, album.name, album.coverUrl, album.trackCount, 0, source = album.source, extraId = album.extraId),
+                                        kind = "album",
+                                        subtitle = platformLabel(album.source) + " · 专辑 · " + album.artist,
+                                        collectable = false,
+                                        initialTracks = tracks
+                                    )
+                                )
+                            },
+                            onArtist = { artist, tracks -> push(AppRoute.Artist(artist, tracks)) },
                             onLogin = { tab = 3 },
                             onRefreshRecommended = { loadRecommended() },
                             onToast = { showToast(it) }
@@ -7436,6 +7498,9 @@ fun ZYMusicApp() {
                             PlaylistDetailScreen(
                                 playlist = route.playlist, engine = engine, cookie = cookie, qqCookie = qqCookie,
                                 tracksLoader = when {
+                                    route.initialTracks != null -> {
+                                        { route.initialTracks.orEmpty() }
+                                    }
                                     route.kind == "recent" -> {
                                         {
                                             recentTracks.map {
@@ -7478,7 +7543,10 @@ fun ZYMusicApp() {
                                                 when (route.playlist.source) {
                                                     "qq" -> QqMusic.fetchAlbumTracks(route.playlist.extraId, route.playlist.name, qqCookie.ifBlank { null })
                                                     "kugou", "kugou_concept" -> Platforms.kugouAlbumTracks(route.playlist.extraId.ifBlank { route.playlist.id.toString() }, route.playlist.source == "kugou_concept")
-                                                    "kuwo" -> Platforms.kuwoAlbumTracks(route.playlist.name, "")
+                                                    "kuwo" -> if (route.playlist.extraId.isNotBlank() && route.playlist.extraId.all { it.isDigit() }) {
+                                                        Platforms.kuwoAlbumDetail(route.playlist.extraId).second
+                                                            .ifEmpty { Platforms.kuwoAlbumTracks(route.playlist.name, "") }
+                                                    } else Platforms.kuwoAlbumTracks(route.playlist.name, "")
                                                     "bodian" -> Bodian.albumTracks(route.playlist.extraId.ifBlank { route.playlist.id.toString() })
                                                     "qianqian" -> Qianqian.albumTracks(route.playlist.extraId)
                                                     "huawei" -> Huawei.albumTracks(route.playlist.extraId)
@@ -7486,7 +7554,10 @@ fun ZYMusicApp() {
                                                     "apple" -> AppleMusic.albumTracks(context, route.playlist.extraId)
                                                     "youtube" -> YouTubeMusic.browseTracks(route.playlist.extraId)
                                                     "spotify" -> Spotify.albumTracks(context, route.playlist.extraId)
-                                                    "soda" -> Platforms.sodaSearch(route.playlist.name).filter { it.album == route.playlist.name }
+                                                    "soda" -> if (route.playlist.extraId.isNotBlank() && route.playlist.extraId.all { it.isDigit() }) {
+                                                        Platforms.sodaAlbumDetail(route.playlist.extraId).second
+                                                            .ifEmpty { Platforms.sodaSearch(route.playlist.name) }
+                                                    } else Platforms.sodaSearch(route.playlist.name).filter { it.album == route.playlist.name }
                                                         .ifEmpty { Platforms.sodaSearch(route.playlist.name) }
                                                     else -> Netease.fetchAlbumTracks(route.playlist.id, cookie.ifBlank { null })
                                                 }
@@ -7511,7 +7582,10 @@ fun ZYMusicApp() {
                                                     "apple" -> AppleMusic.artistTopSongs(context, route.playlist.extraId)
                                                     "youtube" -> YouTubeMusic.browseTracks(route.playlist.extraId)
                                                     "spotify" -> Spotify.artistTopSongs(context, route.playlist.extraId)
-                                                    "soda" -> Platforms.sodaSearch(route.playlist.name)
+                                                    "soda" -> if (route.playlist.extraId.isNotBlank() && route.playlist.extraId.all { it.isDigit() }) {
+                                                        Platforms.sodaArtistDetail(route.playlist.extraId).second
+                                                            .ifEmpty { Platforms.sodaSearch(route.playlist.name) }
+                                                    } else Platforms.sodaSearch(route.playlist.name)
                                                     else -> Netease.fetchArtistTopSongs(route.playlist.id, cookie.ifBlank { null })
                                                 }
                                             }
@@ -7580,6 +7654,7 @@ fun ZYMusicApp() {
                         )
                         is AppRoute.Artist -> ArtistScreen(
                             artist = route.artist,
+                            initialTracks = route.initialTracks,
                             engine = engine,
                             cookie = cookie,
                             qqCookie = qqCookie,
@@ -8511,6 +8586,13 @@ fun LyricKtLyricsView(
         StaccatoLyricsView(lyrics, positionMs, playing, mainTextSizeSp * fontScale, onSeek, lyricAlign)
         return
     }
+    val styleTransform = if (LyricStyleMode == "depth") {
+        LyricStyleTransform(
+            cameraTiltXDeg = 18f,
+            cameraTiltYDeg = 10f,
+            depthShrink = 0.16f
+        )
+    } else null
     val effectiveAlign = lyricAlign
     val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, effectiveAlign, mainMode) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
     Box(Modifier.fillMaxSize()) {
@@ -8532,7 +8614,7 @@ fun LyricKtLyricsView(
                 setFontWeight(0)
                 setDistanceBlur(lyricBlur, 0)
                 setLightweightMode(false)
-                setStyleTransform(null)
+                setStyleTransform(styleTransform)
                 showAnnotations(true, true)
             }
         },
@@ -8557,7 +8639,7 @@ fun LyricKtLyricsView(
             view.setFontWeight(0)
             view.setDistanceBlur(lyricBlur, 0)
             view.setLightweightMode(false)
-            view.setStyleTransform(null)
+            view.setStyleTransform(styleTransform)
             view.showAnnotations(true, true)
             val contentKey = songKey + "|" + effectiveAlign + "|" + mainMode + "|" + lyrics.size + "|" + (lyrics.firstOrNull()?.timeMs ?: 0) + "|" + (lyrics.lastOrNull()?.timeMs ?: 0) + "|" + lyrics.sumOf { it.text.length + it.pronunciation.length }
             val previousTag = view.tag as? String
@@ -10018,6 +10100,8 @@ fun PlaylistsScreen(
     onOpenCustom: (String) -> Unit = {},
     onOpenFavorites: () -> Unit = {},
     onOpenRecent: () -> Unit = {},
+    onAlbum: (Netease.SearchAlbum, List<NeteaseTrack>) -> Unit = { _, _ -> },
+    onArtist: (Netease.SearchArtist, List<NeteaseTrack>) -> Unit = { _, _ -> },
     onLogin: () -> Unit,
     onRefreshRecommended: () -> Unit,
     onToast: (String) -> Unit = {}
@@ -10559,7 +10643,7 @@ fun PlaylistsScreen(
                 }) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                         Text("平台导入", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        Text("粘贴网易云 / QQ 音乐 / 哔哩哔哩链接或完整分享内容", color = Muted, fontSize = 12.sp)
+                        Text("粘贴各平台歌曲 / 歌单 / 专辑 / 歌手分享链接或完整分享内容", color = Muted, fontSize = 12.sp)
                     }
                 }
             }
@@ -10624,29 +10708,48 @@ fun PlaylistsScreen(
                 if (Douyin.isDouyinLink(link) && !prefs.getBoolean("zy_pro", false)) {
                     onToast("抖音导入是 Pro 权益，开通 Pro 后可使用")
                 } else scope.launch {
-                    val imported = withContext(Dispatchers.IO) {
+                    val result = withContext(Dispatchers.IO) {
                         runCatching {
                             LinkImport.resolve(context, link.trim(), cookie, qqCookie)
-                        }.getOrDefault(emptyList())
+                        }.getOrElse { LinkImport.Result.Failed("链接解析失败：${it.message ?: "未知错误"}") }
                     }
-                    if (imported.isEmpty()) {
-                        onToast("没认出这个链接，或拿不到歌曲，换个分享链接试试")
-                    } else {
-                        showImportDialog = false
-                        val src = imported.firstOrNull()?.source ?: "netease"
-                        val targetName = importedPlaylistName("链接导入", src)
-                        importWithNaming(listOf(targetName to imported.map { it.toQueueItem().toSavedTrack() }))
-                        if (pendingRenameImport == null) onOpenCustom(targetName)
+                    when (result) {
+                        is LinkImport.Result.Failed -> onToast(result.message)
+                        is LinkImport.Result.Single -> {
+                            showImportDialog = false
+                            engine.shuffle = false
+                            engine.playQueue(listOf(result.track.toQueueItem()), 0)
+                            onToast("正在播放：${result.track.name}")
+                        }
+                        is LinkImport.Result.Album -> {
+                            showImportDialog = false
+                            onAlbum(result.album, result.tracks)
+                        }
+                        is LinkImport.Result.Artist -> {
+                            showImportDialog = false
+                            onArtist(result.artist, result.tracks)
+                        }
+                        is LinkImport.Result.Playlist -> {
+                            showImportDialog = false
+                            val src = result.tracks.firstOrNull()?.source ?: "netease"
+                            val targetName = importedPlaylistName(
+                                result.name.ifBlank { "链接导入" }, src
+                            )
+                            importWithNaming(
+                                listOf(targetName to result.tracks.map { it.toQueueItem().toSavedTrack() })
+                            )
+                            if (pendingRenameImport == null) onOpenCustom(targetName)
+                        }
                     }
                 }
             }
         ) {
                 Column {
-                    Text("粘贴各平台歌单/单曲分享链接（网易云、QQ、酷狗、酷我、汽水、波点、咪咕、千千、B站、抖音、Apple、YouTube、Spotify）", color = Muted, fontSize = 13.sp)
+                    Text("粘贴各平台单曲/歌单/专辑/歌手分享链接（网易云、QQ、酷狗、酷我、汽水、波点、咪咕、千千、华为、B站、抖音、Apple、YouTube、Spotify），单曲直接播放、专辑歌手进页面、歌单导入", color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = link, onValueChange = { link = it },
-                        placeholder = { Text("歌单链接或 ID", style = searchFieldTextStyle(16.sp)) }, singleLine = false,
+                        placeholder = { Text("分享链接或 ID", style = searchFieldTextStyle(16.sp)) }, singleLine = false,
                         shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -12066,7 +12169,7 @@ fun PlaylistDetailScreen(
                 }
             }
             tracks.clear()
-            tracks.addAll(list)
+            tracks.addAll(list.map { LocalSongOverrides.apply(AppContextHolder.context, it) })
         }.onFailure { onToast("获取歌曲失败：${it.message}") }
         loading = false
     }
@@ -12153,6 +12256,7 @@ fun PlaylistDetailScreen(
         mutableStateOf(loadPrefStringMap(detailPrefs, "playlist_track_remarks"))
     }
     var remarkTrack by remember { mutableStateOf<NeteaseTrack?>(null) }
+    var editLocalTrack by remember { mutableStateOf<NeteaseTrack?>(null) }
     fun remarkFor(track: NeteaseTrack): String =
         trackRemarks[remarkPlaylistKey + "|" + track.toQueueItem().toSavedTrack().key()].orEmpty()
     fun displayNameFor(track: NeteaseTrack): String = remarkFor(track).ifBlank { track.name }
@@ -12262,14 +12366,18 @@ fun PlaylistDetailScreen(
         }
         importingMusic = true
         detailScope.launch {
-            val imported = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 runCatching {
                     LinkImport.resolve(detailContext, text, cookie, qqCookie)
-                }.getOrDefault(emptyList())
+                }.getOrElse { LinkImport.Result.Failed("链接解析失败：${it.message ?: "未知错误"}") }
             }
             importingMusic = false
+            val imported = LinkImport.tracksOf(result)
             if (imported.isEmpty()) {
-                onToast("没认出这个链接，或拿不到歌曲，换个分享链接试试")
+                onToast(
+                    (result as? LinkImport.Result.Failed)?.message
+                        ?: "没认出这个链接，或拿不到歌曲，换个分享链接试试"
+                )
                 return@launch
             }
             showImportMusic = false
@@ -12838,6 +12946,21 @@ fun PlaylistDetailScreen(
                             }
                         }
                     }
+                    if (opsTracks.size == 1 && opsTracks.first().source == "local" &&
+                        opsTracks.first().localUri.isNotBlank()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                editLocalTrack = opsTracks.first()
+                                showOpsSheet = false
+                            }.padding(vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(18.dp))
+                            Text("编辑歌曲", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        }
+                    }
                     if (opsTracks.size == 1) {
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable {
@@ -12919,6 +13042,48 @@ fun PlaylistDetailScreen(
                     )
                 }
             }
+        }
+        editLocalTrack?.let { target ->
+            val override = remember(target.localUri) {
+                LocalSongOverrides.get(detailContext, target.localUri)
+            }
+            EditLocalSongDialog(
+                initial = LocalEditInitial(
+                    uri = Uri.parse(target.localUri),
+                    title = target.name,
+                    artist = target.artists,
+                    album = target.album,
+                    coverUrl = target.coverUrl,
+                    lyricsText = override?.lyricsText.orEmpty(),
+                    durationMs = target.durationMs
+                ),
+                engine = engine,
+                onDismiss = { editLocalTrack = null },
+                onSaved = { result ->
+                    val index = tracks.indexOfFirst { it.localUri == target.localUri }
+                    if (index >= 0) {
+                        tracks[index] = tracks[index].copy(
+                            name = result.override.title,
+                            artists = result.override.artist,
+                            album = result.override.album,
+                            coverUrl = result.override.coverUrl
+                        )
+                    }
+                    val oldKey = remarkPlaylistKey + "|" +
+                        target.toQueueItem().toSavedTrack().key()
+                    val newKey = remarkPlaylistKey + "|" + target.copy(
+                        name = result.override.title
+                    ).toQueueItem().toSavedTrack().key()
+                    if (oldKey != newKey && trackRemarks.containsKey(oldKey)) {
+                        val updated = trackRemarks.toMutableMap()
+                        updated[newKey] = updated.remove(oldKey).orEmpty()
+                        trackRemarks = updated
+                        savePrefStringMap(detailPrefs, "playlist_track_remarks", updated)
+                    }
+                    editLocalTrack = null
+                },
+                onToast = onToast
+            )
         }
         if (showAddToSheet && addToTracks.isNotEmpty()) {
             var newName by remember { mutableStateOf("") }
@@ -16735,6 +16900,9 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                     }
                 }
             }
+            val applied = LocalSongOverrides.applyAll(context, this)
+            clear()
+            addAll(applied)
         }
     }
     var loading by remember { mutableStateOf(false) }
@@ -16746,6 +16914,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     var multiSelect by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateListOf<Long>() }
     var showLocalOps by remember { mutableStateOf(false) }
+    var editLocalSong by remember { mutableStateOf<LocalSong?>(null) }
     var showMoveSheet by remember { mutableStateOf(false) }
     var confirmDeleteFiles by remember { mutableStateOf(false) }
     LaunchedEffect(multiSelect) { UiState.multiSelectActive = multiSelect }
@@ -17077,6 +17246,19 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                     Text("移入歌单", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
                     Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Muted)
                 }
+                if (selectedSongs.size == 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            editLocalSong = selectedSongs.first()
+                            showLocalOps = false
+                        }.padding(vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.Edit, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(18.dp))
+                        Text("编辑歌曲", color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable {
                         smartCompleteCover(selectedSongs)
@@ -17129,6 +17311,40 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                 Spacer(Modifier.height(18.dp))
             }
         }
+    }
+    editLocalSong?.let { target ->
+        EditLocalSongDialog(
+            initial = LocalEditInitial(
+                uri = target.uri,
+                title = target.title,
+                artist = target.artist,
+                album = target.album,
+                coverUrl = target.coverUrl,
+                lyricsText = target.lyricsText,
+                durationMs = target.durationMs
+            ),
+            engine = engine,
+            onDismiss = {
+                editLocalSong = null
+                if (!multiSelect) selectedIds.clear()
+            },
+            onSaved = { result ->
+                val index = songs.indexOfFirst { it.uri == target.uri }
+                if (index >= 0) {
+                    songs[index] = songs[index].copy(
+                        title = result.override.title,
+                        artist = result.override.artist,
+                        album = result.override.album,
+                        coverUrl = result.override.coverUrl,
+                        lyricsText = result.override.lyricsText
+                    )
+                    persistSongs()
+                }
+                editLocalSong = null
+                if (!multiSelect) selectedIds.clear()
+            },
+            onToast = onToast
+        )
     }
     if (confirmDeleteFiles && selectedSongs.isNotEmpty()) {
         ZyAlertDialog(
@@ -18329,8 +18545,8 @@ fun NowPlayingScreen(
     }
     LaunchedEffect(Unit) {
         lyricAlign = playerPrefs.getString("lyric_align", "left") ?: "left"
-        LyricStyleMode = playerPrefs.getString("lyric_style", "classic") ?: "classic"
-        playerPrefs.edit().remove("lyric_style").apply()
+        LyricStyleMode = (playerPrefs.getString("lyric_style", "classic") ?: "classic")
+            .takeIf { it in listOf("classic", "staccato", "depth") } ?: "classic"
         lyricFontScale = playerPrefs.getFloat("lyric_font_scale", 1f)
         lyricMainMode = playerPrefs.getString("lyric_main_mode", "original") ?: "original"
         LyricBlurEnabled = playerPrefs.getBoolean("lyric_blur", true)
@@ -18393,7 +18609,8 @@ fun NowPlayingScreen(
     }
 
     val currentQueueItem = engine.queue.getOrNull(engine.index)
-    LaunchedEffect(songId, qqMid, currentQueueItem?.source, currentQueueItem?.extraId, engine.currentTitle, localLyricRematchTick) {
+    val localEditTick = engine.localEditTick
+    LaunchedEffect(songId, qqMid, currentQueueItem?.source, currentQueueItem?.extraId, engine.currentTitle, localLyricRematchTick, localEditTick) {
         lyrics.clear()
         val item = engine.queue.getOrNull(engine.index)
         val isLocalItem = item?.localUri != null || item?.source == "local"
@@ -18414,8 +18631,9 @@ fun NowPlayingScreen(
                         val force = localLyricRematchTick > 0
                         val cachedLines = if (force) emptyList() else LocalLyrics.cached(context, engine.currentTitle, engine.currentArtist, engine.durationMs)
                         when {
-                            cachedLines.isNotEmpty() -> cachedLines
+                            !force && item?.lyricsText == CLEARED_LYRICS -> emptyList()
                             !force && item?.lyricsText?.isNotBlank() == true -> Platforms.parseLrc(item.lyricsText)
+                            cachedLines.isNotEmpty() -> cachedLines
                             else -> LocalLyrics.match(context, engine.currentTitle, engine.currentArtist, engine.durationMs, cookie, qqCookie, force)
                         }
                     }
@@ -20863,7 +21081,7 @@ fun NowPlayingScreen(
                                 Text("歌词样式", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(10.dp))
                                 Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.07f)).padding(5.dp)) {
-                                    listOf("classic" to "经典", "staccato" to "断奏").forEach { (value, label) ->
+                                    listOf("classic" to "经典", "staccato" to "断奏", "depth" to "立体").forEach { (value, label) ->
                                         Text(
                                             label,
                                             color = if (LyricStyleMode == value) Color.White else Color.White.copy(alpha = 0.62f),

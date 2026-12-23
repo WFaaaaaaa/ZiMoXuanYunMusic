@@ -571,6 +571,45 @@ object Platforms {
     fun kugouArtistTracks(singerId: String, concept: Boolean = false): List<NeteaseTrack> =
         kugouInfoTracks("http://mobilecdn.kugou.com/api/v3/singer/song?format=json&singerid=$singerId&page=1&pagesize=50", concept)
 
+    fun kugouAlbumInfo(albumId: String, concept: Boolean = false): Netease.SearchAlbum? = runCatching {
+        val data = JSONObject(
+            get("http://mobilecdn.kugou.com/api/v3/album/info?format=json&albumid=$albumId")
+        ).optJSONObject("data") ?: return@runCatching null
+        val name = data.optString("albumname").ifBlank { data.optString("album_name") }
+            .ifBlank { data.optString("name") }
+        if (name.isBlank()) return@runCatching null
+        Netease.SearchAlbum(
+            id = data.optLong("albumid").takeIf { it > 0 }
+                ?: albumId.toLongOrNull() ?: albumId.hashCode().toLong(),
+            name = name,
+            artist = data.optString("singername").ifBlank { data.optString("author_name") },
+            coverUrl = data.optString("imgurl").ifBlank { data.optString("img") }
+                .replace("{size}", "400").replace("http://", "https://"),
+            source = kugouSource(concept),
+            extraId = albumId,
+            trackCount = data.optInt("songcount").takeIf { it > 0 } ?: data.optInt("total")
+        )
+    }.getOrNull()
+
+    fun kugouArtistInfo(singerId: String, concept: Boolean = false): Netease.SearchArtist? = runCatching {
+        val data = JSONObject(
+            get("http://mobilecdn.kugou.com/api/v3/singer/info?format=json&singerid=$singerId")
+        ).optJSONObject("data") ?: return@runCatching null
+        val name = data.optString("singername").ifBlank { data.optString("name") }
+        if (name.isBlank()) return@runCatching null
+        Netease.SearchArtist(
+            id = data.optLong("singerid").takeIf { it > 0 }
+                ?: singerId.toLongOrNull() ?: singerId.hashCode().toLong(),
+            name = name,
+            avatarUrl = data.optString("imgurl").ifBlank { data.optString("img") }
+                .replace("{size}", "400").replace("http://", "https://"),
+            albumCount = data.optInt("albumcount"),
+            musicCount = data.optInt("songcount"),
+            source = kugouSource(concept),
+            extraId = singerId
+        )
+    }.getOrNull()
+
     fun sodaSearchAlbums(keyword: String): List<Netease.SearchAlbum> {
         val tracks = sodaSearch(keyword)
         return tracks.filter { it.album.isNotBlank() }
@@ -925,6 +964,152 @@ object Platforms {
 
     fun kuwoArtistTracks(artistName: String): List<NeteaseTrack> =
         kuwoSearch(artistName).filter { it.artists.contains(artistName, true) }.ifEmpty { kuwoSearch(artistName) }
+
+    private fun kuwoWwwTrack(o: JSONObject, fallbackAlbum: String = "", fallbackArtist: String = ""): NeteaseTrack? {
+        val rid = o.optString("rid").ifBlank { o.optString("id") }
+            .ifBlank { o.optString("musicrid").substringAfter("_") }
+            .ifBlank { o.optString("musicId") }
+        val name = o.optString("name").ifBlank { o.optString("title") }
+            .ifBlank { o.optString("songName") }
+        if (rid.isBlank() || rid == "0" || name.isBlank()) return null
+        val duration = o.optString("duration").toLongOrNull() ?: o.optLong("duration")
+        return NeteaseTrack(
+            id = rid.toLongOrNull() ?: 0L,
+            name = name,
+            artists = o.optString("artist").ifBlank { fallbackArtist }.ifBlank { "未知歌手" },
+            album = o.optString("album").ifBlank { fallbackAlbum },
+            coverUrl = o.optString("pic").ifBlank { o.optString("albumpic") }
+                .ifBlank { o.optString("img") }.replace("http://", "https://"),
+            durationMs = if (duration in 1..9999) duration * 1000 else duration,
+            source = "kuwo",
+            extraId = rid
+        )
+    }
+
+    fun kuwoAlbumDetail(albumId: String): Pair<Netease.SearchAlbum?, List<NeteaseTrack>> {
+        if (albumId.isBlank()) return null to emptyList()
+        var info: Netease.SearchAlbum? = null
+        var tracks: List<NeteaseTrack> = emptyList()
+        for (base in listOf("https://www.kuwo.cn/api/www", "https://wapi.kuwo.cn/api/pc")) {
+            if (info == null) {
+                info = runCatching {
+                    val root = JSONObject(
+                        get("$base/album/albumInfo?albumId=$albumId&httpsStatus=1&reqId=zymusic", kuwoHeaders())
+                    )
+                    val data = root.optJSONObject("data") ?: return@runCatching null
+                    val name = data.optString("name").ifBlank { data.optString("album") }
+                        .ifBlank { data.optString("title") }
+                    if (name.isBlank()) return@runCatching null
+                    Netease.SearchAlbum(
+                        id = albumId.toLongOrNull() ?: albumId.hashCode().toLong(),
+                        name = name,
+                        artist = data.optString("artist").ifBlank { data.optString("artistName") },
+                        coverUrl = data.optString("pic").ifBlank { data.optString("img") }
+                            .ifBlank { data.optString("albumpic") }
+                            .replace("http://", "https://"),
+                        source = "kuwo",
+                        extraId = albumId,
+                        trackCount = data.optString("musicNum").toIntOrNull()
+                            ?: data.optInt("musicNum").takeIf { it > 0 }
+                            ?: data.optString("total").toIntOrNull() ?: 0
+                    )
+                }.getOrNull()
+            }
+            if (tracks.isEmpty()) {
+                tracks = runCatching {
+                    val root = JSONObject(
+                        get(
+                            "$base/album/albumMusicList?albumId=$albumId&pn=1&rn=100" +
+                                "&httpsStatus=1&reqId=zymusic",
+                            kuwoHeaders()
+                        )
+                    )
+                    findObjectArray(root, "musicList", "musiclist", "list", "data")
+                        .mapNotNull { kuwoWwwTrack(it, info?.name.orEmpty(), info?.artist.orEmpty()) }
+                        .distinctBy { it.extraId }
+                }.getOrDefault(emptyList())
+            }
+            if (info != null && tracks.isNotEmpty()) break
+        }
+        if (info == null && tracks.isNotEmpty()) {
+            val first = tracks.first()
+            if (first.album.isNotBlank()) {
+                info = Netease.SearchAlbum(
+                    id = albumId.toLongOrNull() ?: albumId.hashCode().toLong(),
+                    name = first.album,
+                    artist = first.artists,
+                    coverUrl = first.coverUrl,
+                    source = "kuwo",
+                    extraId = albumId,
+                    trackCount = tracks.size
+                )
+            }
+        }
+        return info to tracks
+    }
+
+    fun kuwoArtistDetail(artistId: String): Pair<Netease.SearchArtist?, List<NeteaseTrack>> {
+        if (artistId.isBlank()) return null to emptyList()
+        var info: Netease.SearchArtist? = null
+        var tracks: List<NeteaseTrack> = emptyList()
+        for (base in listOf("https://www.kuwo.cn/api/www", "https://wapi.kuwo.cn/api/pc")) {
+            if (info == null) {
+                info = runCatching {
+                    val root = JSONObject(
+                        get("$base/artist/artistInfo?artistId=$artistId&httpsStatus=1&reqId=zymusic", kuwoHeaders())
+                    )
+                    val data = root.optJSONObject("data") ?: return@runCatching null
+                    val name = data.optString("name").ifBlank { data.optString("artist") }
+                        .ifBlank { data.optString("title") }
+                    if (name.isBlank()) return@runCatching null
+                    Netease.SearchArtist(
+                        id = artistId.toLongOrNull() ?: artistId.hashCode().toLong(),
+                        name = name,
+                        avatarUrl = data.optString("pic").ifBlank { data.optString("img") }
+                            .ifBlank { data.optString("avatar") }
+                            .replace("http://", "https://"),
+                        albumCount = data.optString("albumNum").toIntOrNull()
+                            ?: data.optInt("albumNum"),
+                        musicCount = data.optString("musicNum").toIntOrNull()
+                            ?: data.optInt("musicNum").takeIf { it > 0 }
+                            ?: data.optString("songNum").toIntOrNull() ?: 0,
+                        source = "kuwo",
+                        extraId = artistId
+                    )
+                }.getOrNull()
+            }
+            if (tracks.isEmpty()) {
+                tracks = runCatching {
+                    val root = JSONObject(
+                        get(
+                            "$base/artist/artistMusic?artistId=$artistId&pn=1&rn=100" +
+                                "&httpsStatus=1&reqId=zymusic",
+                            kuwoHeaders()
+                        )
+                    )
+                    findObjectArray(root, "musicList", "musiclist", "list", "data")
+                        .mapNotNull { kuwoWwwTrack(it, "", info?.name.orEmpty()) }
+                        .distinctBy { it.extraId }
+                }.getOrDefault(emptyList())
+            }
+            if (info != null && tracks.isNotEmpty()) break
+        }
+        if (info == null && tracks.isNotEmpty()) {
+            val first = tracks.first()
+            if (first.artists.isNotBlank() && first.artists != "未知歌手") {
+                info = Netease.SearchArtist(
+                    id = artistId.toLongOrNull() ?: artistId.hashCode().toLong(),
+                    name = first.artists.substringBefore(" / "),
+                    avatarUrl = first.coverUrl,
+                    albumCount = 0,
+                    musicCount = tracks.size,
+                    source = "kuwo",
+                    extraId = artistId
+                )
+            }
+        }
+        return info to tracks
+    }
 
     fun kuwoPlayUrl(extraId: String): Pair<String?, String> {
         val rid = extraId.substringBefore("|").trim()
@@ -1909,6 +2094,98 @@ object Platforms {
         emptyList()
     }.getOrDefault(emptyList())
 
+
+    private fun sodaDetailTracks(urls: List<String>): Pair<JSONObject?, List<NeteaseTrack>> {
+        for (url in urls) {
+            val result = runCatching {
+                val root = JSONObject(get(url, sodaHeaders()))
+                val tracks = findObjectArray(
+                    root, "media_resources", "tracks", "track_list", "songs", "items", "list"
+                ).mapNotNull { sodaTrackFrom(it) }.distinctBy { it.extraId }
+                root to tracks
+            }.getOrNull() ?: continue
+            if (result.second.isNotEmpty()) return result
+        }
+        return null to emptyList()
+    }
+
+    private fun sodaInfoObject(root: JSONObject?, vararg keys: String): JSONObject? {
+        if (root == null) return null
+        val data = root.optJSONObject("data")
+        for (key in keys) {
+            data?.optJSONObject(key)?.let { return it }
+            root.optJSONObject(key)?.let { return it }
+        }
+        return data
+    }
+
+    fun sodaAlbumDetail(albumId: String): Pair<Netease.SearchAlbum?, List<NeteaseTrack>> {
+        if (albumId.isBlank()) return null to emptyList()
+        val id = enc(albumId)
+        val (root, tracks) = sodaDetailTracks(
+            listOf(
+                "https://api.qishui.com/luna/pc/album/detail?album_id=$id&aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/album/detail?album_id=$id&aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/pc/album/track/list?album_id=$id&aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/h5/album?album_id=$id&aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/pc/album/detail?id=$id&aid=386088&device_platform=web"
+            )
+        )
+        val obj = sodaInfoObject(root, "album", "album_info")
+        val name = obj?.optString("name").orEmpty().ifBlank { obj?.optString("title").orEmpty() }
+            .ifBlank { tracks.firstOrNull()?.album.orEmpty() }
+        if (name.isBlank()) return null to tracks
+        val artists = obj?.optJSONArray("artists")
+        val artist = if (artists != null && artists.length() > 0) {
+            (0 until artists.length())
+                .mapNotNull { artists.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }
+                .joinToString(" / ")
+        } else {
+            obj?.optJSONObject("author_info")?.optString("name").orEmpty()
+                .ifBlank { obj?.optString("artist").orEmpty() }
+                .ifBlank { tracks.firstOrNull()?.artists.orEmpty() }
+        }
+        val info = Netease.SearchAlbum(
+            id = albumId.toLongOrNull() ?: albumId.hashCode().toLong(),
+            name = name,
+            artist = artist,
+            coverUrl = obj?.let { sodaCoverUrl(it) }.orEmpty()
+                .ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() },
+            source = "soda",
+            extraId = albumId,
+            trackCount = tracks.size
+        )
+        return info to tracks
+    }
+
+    fun sodaArtistDetail(artistId: String): Pair<Netease.SearchArtist?, List<NeteaseTrack>> {
+        if (artistId.isBlank()) return null to emptyList()
+        val id = enc(artistId)
+        val (root, tracks) = sodaDetailTracks(
+            listOf(
+                "https://api.qishui.com/luna/pc/artist/detail?artist_id=$id&aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/artist/detail?artist_id=$id&aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/pc/artist/track/list?artist_id=$id&aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/h5/artist?artist_id=$id&aid=386088&device_platform=web",
+                "https://api.qishui.com/luna/pc/artist/detail?id=$id&aid=386088&device_platform=web"
+            )
+        )
+        val obj = sodaInfoObject(root, "artist", "artist_info", "author_info")
+        val name = obj?.optString("name").orEmpty().ifBlank { obj?.optString("title").orEmpty() }
+            .ifBlank { tracks.firstOrNull()?.artists?.substringBefore(" / ").orEmpty() }
+        if (name.isBlank()) return null to tracks
+        val info = Netease.SearchArtist(
+            id = artistId.toLongOrNull() ?: artistId.hashCode().toLong(),
+            name = name,
+            avatarUrl = obj?.let { sodaCoverUrl(it) }.orEmpty()
+                .ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() },
+            albumCount = obj?.optInt("album_count") ?: 0,
+            musicCount = obj?.optInt("track_count")?.takeIf { it > 0 } ?: tracks.size,
+            source = "soda",
+            extraId = artistId
+        )
+        return info to tracks
+    }
 
     fun kugouSongFromSharePage(url: String, concept: Boolean = false): NeteaseTrack? = runCatching {
         val html = get(url)

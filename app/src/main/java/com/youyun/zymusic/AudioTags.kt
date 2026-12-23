@@ -3,6 +3,7 @@ package com.youyun.zymusic
 import android.content.Context
 import android.net.Uri
 import java.io.ByteArrayOutputStream
+import java.nio.charset.Charset
 
 object AudioTags {
     fun embed(
@@ -129,6 +130,10 @@ object AudioTags {
         }
         if (audioEnd - audioStart < 1024) return null
         val frames = ByteArrayOutputStream()
+        val replaced = setOf("TIT2", "TPE1", "TALB", "USLT", "APIC")
+        mp3Frames(data).filter { it.first !in replaced }.forEach { (id, body) ->
+            writeFrame(frames, id, body)
+        }
         fun textFrame(id: String, value: String) {
             if (value.isBlank()) return
             val body = ByteArrayOutputStream()
@@ -219,7 +224,10 @@ object AudioTags {
         }
         if (data.size - pos < 1024) return null
         val audio = data.copyOfRange(pos, data.size)
-        val comments = mutableListOf<String>()
+        val replacedKeys = setOf("TITLE", "ARTIST", "ALBUM", "LYRICS", "UNSYNCEDLYRICS")
+        val comments = flacComments(data)
+            .filter { it.substringBefore("=").uppercase() !in replacedKeys }
+            .toMutableList()
         if (title.isNotBlank()) comments.add("TITLE=$title")
         if (artist.isNotBlank()) comments.add("ARTIST=$artist")
         if (album.isNotBlank()) comments.add("ALBUM=$album")
@@ -295,4 +303,183 @@ object AudioTags {
         out.write(coverBytes)
         return out.toByteArray()
     }
+    fun embeddedCover(context: Context, uri: Uri): ByteArray? {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            runCatching { retriever.setDataSource(context, uri) }
+            val picture = runCatching { retriever.embeddedPicture }.getOrNull()
+            if (picture != null && picture.isNotEmpty()) return picture
+        } finally {
+            runCatching { retriever.release() }
+        }
+        val data = readBounded(context, uri) ?: return null
+        return when {
+            isMp3(data) -> mp3Frames(data).firstOrNull { it.first == "APIC" }
+                ?.let { apicBytes(it.second) }
+            isFlac(data) -> flacPictureBytes(data)
+            else -> null
+        }
+    }
+
+    fun embeddedLyrics(context: Context, uri: Uri): String {
+        val data = readBounded(context, uri) ?: return ""
+        return when {
+            isMp3(data) -> mp3Frames(data).firstOrNull { it.first == "USLT" }
+                ?.let { usltText(it.second) }.orEmpty()
+            isFlac(data) -> flacComments(data).firstOrNull {
+                it.substringBefore("=").uppercase() in setOf("LYRICS", "UNSYNCEDLYRICS")
+            }?.substringAfter("=", "").orEmpty()
+            else -> ""
+        }
+    }
+
+    private fun readBounded(context: Context, uri: Uri): ByteArray? = runCatching {
+        val size = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+        if (size > 120L * 1024 * 1024) return@runCatching null
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+    }.getOrNull()
+
+    private fun mp3Frames(data: ByteArray): List<Pair<String, ByteArray>> {
+        if (data.size <= 10 || data[0] != 'I'.code.toByte() ||
+            data[1] != 'D'.code.toByte() || data[2] != '3'.code.toByte()
+        ) return emptyList()
+        val version = data[3].toInt() and 0xFF
+        if (version !in 3..4) return emptyList()
+        val tagSize = ((data[6].toInt() and 0x7F) shl 21) or
+            ((data[7].toInt() and 0x7F) shl 14) or
+            ((data[8].toInt() and 0x7F) shl 7) or (data[9].toInt() and 0x7F)
+        val tagEnd = minOf(data.size, 10 + tagSize)
+        val frames = mutableListOf<Pair<String, ByteArray>>()
+        var pos = 10
+        while (pos + 10 <= tagEnd) {
+            val id = String(data, pos, 4, Charsets.US_ASCII)
+            if (id.any { !(it.isLetterOrDigit()) }) break
+            val size = if (version == 4) {
+                ((data[pos + 4].toInt() and 0x7F) shl 21) or
+                    ((data[pos + 5].toInt() and 0x7F) shl 14) or
+                    ((data[pos + 6].toInt() and 0x7F) shl 7) or
+                    (data[pos + 7].toInt() and 0x7F)
+            } else {
+                ((data[pos + 4].toInt() and 0xFF) shl 24) or
+                    ((data[pos + 5].toInt() and 0xFF) shl 16) or
+                    ((data[pos + 6].toInt() and 0xFF) shl 8) or
+                    (data[pos + 7].toInt() and 0xFF)
+            }
+            if (size < 0 || pos + 10 + size > tagEnd) break
+            frames.add(id to data.copyOfRange(pos + 10, pos + 10 + size))
+            pos += 10 + size
+        }
+        return frames
+    }
+
+    private fun decodeId3Text(bytes: ByteArray, offset: Int, encoding: Int): String {
+        if (offset >= bytes.size) return ""
+        val charset: Charset = when (encoding) {
+            1 -> Charsets.UTF_16
+            2 -> Charsets.UTF_16BE
+            3 -> Charsets.UTF_8
+            else -> Charsets.ISO_8859_1
+        }
+        return String(bytes, offset, bytes.size - offset, charset)
+            .trimEnd('\u0000').trim()
+    }
+
+    private fun descriptorEnd(body: ByteArray, start: Int, encoding: Int): Int {
+        var pos = start
+        if (encoding == 1 || encoding == 2) {
+            while (pos + 1 < body.size) {
+                if (body[pos].toInt() == 0 && body[pos + 1].toInt() == 0) return pos + 2
+                pos += 2
+            }
+            return body.size
+        }
+        while (pos < body.size && body[pos].toInt() != 0) pos++
+        return minOf(body.size, pos + 1)
+    }
+
+    private fun usltText(body: ByteArray): String {
+        if (body.size < 5) return ""
+        val encoding = body[0].toInt() and 0xFF
+        val start = descriptorEnd(body, 4, encoding)
+        return decodeId3Text(body, start, encoding)
+    }
+
+    private fun apicBytes(body: ByteArray): ByteArray? {
+        if (body.size < 5) return null
+        val encoding = body[0].toInt() and 0xFF
+        var pos = 1
+        while (pos < body.size && body[pos].toInt() != 0) pos++
+        pos += 2
+        if (pos > body.size) return null
+        pos = descriptorEnd(body, pos, encoding)
+        if (pos >= body.size) return null
+        return body.copyOfRange(pos, body.size)
+    }
+
+    private fun flacBlocks(data: ByteArray): List<Pair<Int, ByteArray>> {
+        if (!isFlac(data) || data.size < 8) return emptyList()
+        val blocks = mutableListOf<Pair<Int, ByteArray>>()
+        var pos = 4
+        var last = false
+        while (!last) {
+            if (pos + 4 > data.size) return blocks
+            val header = data[pos].toInt() and 0xFF
+            last = (header and 0x80) != 0
+            val type = header and 0x7F
+            val length = ((data[pos + 1].toInt() and 0xFF) shl 16) or
+                ((data[pos + 2].toInt() and 0xFF) shl 8) or (data[pos + 3].toInt() and 0xFF)
+            if (pos + 4 + length > data.size) return blocks
+            blocks.add(type to data.copyOfRange(pos + 4, pos + 4 + length))
+            pos += 4 + length
+        }
+        return blocks
+    }
+
+    private fun flacComments(data: ByteArray): List<String> {
+        val body = flacBlocks(data).firstOrNull { it.first == 4 }?.second ?: return emptyList()
+        fun le32(offset: Int): Int {
+            if (offset + 4 > body.size) return -1
+            return (body[offset].toInt() and 0xFF) or
+                ((body[offset + 1].toInt() and 0xFF) shl 8) or
+                ((body[offset + 2].toInt() and 0xFF) shl 16) or
+                ((body[offset + 3].toInt() and 0xFF) shl 24)
+        }
+        var pos = 0
+        val vendorLength = le32(pos)
+        if (vendorLength < 0) return emptyList()
+        pos += 4 + vendorLength
+        val count = le32(pos)
+        if (count < 0 || count > 10000) return emptyList()
+        pos += 4
+        val comments = mutableListOf<String>()
+        repeat(count) {
+            val length = le32(pos)
+            if (length < 0 || pos + 4 + length > body.size) return comments
+            comments.add(String(body, pos + 4, length, Charsets.UTF_8))
+            pos += 4 + length
+        }
+        return comments
+    }
+
+    private fun flacPictureBytes(data: ByteArray): ByteArray? {
+        val body = flacBlocks(data).firstOrNull { it.first == 6 }?.second ?: return null
+        fun be32(offset: Int): Int {
+            if (offset + 4 > body.size) return -1
+            return ((body[offset].toInt() and 0xFF) shl 24) or
+                ((body[offset + 1].toInt() and 0xFF) shl 16) or
+                ((body[offset + 2].toInt() and 0xFF) shl 8) or
+                (body[offset + 3].toInt() and 0xFF)
+        }
+        var pos = 4
+        val mimeLength = be32(pos)
+        if (mimeLength < 0) return null
+        pos += 4 + mimeLength
+        val descLength = be32(pos)
+        if (descLength < 0) return null
+        pos += 4 + descLength + 16
+        val pictureLength = be32(pos)
+        if (pictureLength <= 0 || pos + 4 + pictureLength > body.size) return null
+        return body.copyOfRange(pos + 4, pos + 4 + pictureLength)
+    }
+
 }
