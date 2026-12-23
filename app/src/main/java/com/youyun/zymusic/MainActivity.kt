@@ -9877,7 +9877,7 @@ fun PlaylistsScreen(
         val currentIndex = keysNow.indexOf(key)
         if (currentIndex < 0 || keysNow.isEmpty()) return
         val step = with(playlistDensity) { 78.dp.toPx() }
-        val targetIndex = (currentIndex + (draggingPlaylistOffset / step).toInt())
+        val targetIndex = (currentIndex + kotlin.math.round(draggingPlaylistOffset / step).toInt())
             .coerceIn(0, keysNow.lastIndex)
         if (targetIndex != currentIndex) {
             val reordered = keysNow.toMutableList()
@@ -11109,7 +11109,9 @@ fun PlaylistsScreen(
                     )
                     val dragModifier = Modifier.fillMaxWidth()
                         .animateItem(
-                            placementSpec = if (isDraggingEntry) snap() else spring(dampingRatio = 0.9f, stiffness = 350f)
+                            fadeInSpec = null,
+                            fadeOutSpec = null,
+                            placementSpec = if (isDraggingEntry) snap() else tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                         )
                         .zIndex(if (isDraggingEntry) 2f else 0f)
                         .graphicsLayer {
@@ -11118,7 +11120,7 @@ fun PlaylistsScreen(
                             scaleY = dragScale
                             shadowElevation = dragElevation.toPx()
                             shape = RoundedCornerShape(16.dp)
-                            clip = false
+                            clip = isDraggingEntry
                         }
                         .pointerInput(entryKey, multiSelect) {
                             if (multiSelect) return@pointerInput
@@ -11166,7 +11168,7 @@ fun PlaylistsScreen(
                         }
                     when (entry.first) {
                         "recent" -> {
-                            Surface(color = CardBg, modifier = dragModifier) {
+                            Surface(color = CardBg, shape = RoundedCornerShape(16.dp), modifier = dragModifier) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (multiSelect) onToast("最近播放不能删除") else onOpenRecent()
@@ -11200,7 +11202,7 @@ fun PlaylistsScreen(
                             }
                         }
                         "fav" -> {
-                            Surface(color = CardBg, modifier = dragModifier) {
+                            Surface(color = CardBg, shape = RoundedCornerShape(16.dp), modifier = dragModifier) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (multiSelect) onToast("喜欢的歌曲不能删除") else onOpenFavorites()
@@ -11237,7 +11239,7 @@ fun PlaylistsScreen(
                             val name = entry.second.orEmpty()
                             val tracks = remember(name, customNames, playlistVersion) { loadCustomPlaylistTracks(prefs, name) }
                             val selectKey = "custom:$name"
-                            Surface(color = CardBg, modifier = dragModifier) {
+                            Surface(color = CardBg, shape = RoundedCornerShape(16.dp), modifier = dragModifier) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (multiSelect) {
@@ -11278,7 +11280,7 @@ fun PlaylistsScreen(
                         else -> {
                             val playlist = entry.third!!
                             val selectKey = playlist.source + ":" + playlist.id
-                            Surface(color = CardBg, modifier = dragModifier) {
+                            Surface(color = CardBg, shape = RoundedCornerShape(16.dp), modifier = dragModifier) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (multiSelect) {
