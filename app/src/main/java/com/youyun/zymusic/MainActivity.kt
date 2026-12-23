@@ -10286,6 +10286,22 @@ fun PlaylistsScreen(
             }
         }
     }
+    var playlistVideoBusy by remember { mutableStateOf(false) }
+    fun addVideoSong(song: LocalSong?) {
+        playlistVideoBusy = false
+        if (song == null) { onToast("视频导入失败，没抽到音轨"); return }
+        val saved = SavedTrack(song.title, song.artist, localUri = song.uri.toString(), album = song.album, source = "local")
+        addTracksToCustomPlaylist(prefs, "视频导入", listOf(saved))
+        customNames = loadCustomPlaylistNames(prefs)
+        onToast("已导入到「视频导入」歌单：" + song.title)
+        onOpenCustom("视频导入")
+    }
+    val playlistVideoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            playlistVideoBusy = true; onToast("正在抽取视频音轨…")
+            scope.launch { addVideoSong(withContext(Dispatchers.IO) { VideoImport.extractFromUri(context, uri) }) }
+        }
+    }
     var pinnedKeys by remember { mutableStateOf<Set<String>>(loadPrefStringSet(prefs, "pinned_playlists")) }
     var hiddenKeys by remember { mutableStateOf<Set<String>>(loadPrefStringSet(prefs, "hidden_playlists")) }
     var nameOverrides by remember { mutableStateOf<Map<String, String>>(loadPrefStringMap(prefs, "playlist_name_overrides")) }
@@ -10703,7 +10719,17 @@ fun PlaylistsScreen(
                 }) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                         Text("平台导入", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        Text("粘贴各平台歌曲 / 歌单 / 专辑 / 歌手分享链接或完整分享内容", color = Muted, fontSize = 12.sp)
+                        Text("粘贴各平台歌曲 / 歌单 / 专辑 / 歌手 / 视频分享链接或完整分享内容", color = Muted, fontSize = 12.sp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Surface(color = ChipBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable {
+                    showImportChoice = false
+                    if (!playlistVideoBusy) playlistVideoLauncher.launch("video/*")
+                }) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text("视频导入", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text("选择视频文件，抽音频导入到「视频导入」歌单", color = Muted, fontSize = 12.sp)
                     }
                 }
             }
@@ -10765,7 +10791,13 @@ fun PlaylistsScreen(
             dismissText = "取消",
             onDismissRequest = { showImportDialog = false },
             onConfirm = {
-                if (Douyin.isDouyinLink(link) && !prefs.getBoolean("zy_pro", false)) {
+                val cleanLink = link.trim()
+                val isVideoLink = Regex("(?i)\\.(mp4|mov|webm|mkv|m4v)(\\?|$)").containsMatchIn(cleanLink)
+                if (isVideoLink) {
+                    showImportDialog = false
+                    playlistVideoBusy = true; onToast("正在下载并抽取视频音轨…")
+                    scope.launch { addVideoSong(withContext(Dispatchers.IO) { VideoImport.extractFromLink(context, cleanLink) }) }
+                } else if (Douyin.isDouyinLink(link) && !prefs.getBoolean("zy_pro", false)) {
                     onToast("抖音导入是 Pro 权益，开通 Pro 后可使用")
                 } else scope.launch {
                     val result = withContext(Dispatchers.IO) {
@@ -10805,7 +10837,7 @@ fun PlaylistsScreen(
             }
         ) {
                 Column {
-                    Text("粘贴各平台单曲/歌单/专辑/歌手分享链接（网易云、QQ、酷狗、酷我、汽水、波点、咪咕、千千、华为、B站、抖音、Apple、YouTube、Spotify），单曲直接播放、专辑歌手进页面、歌单导入", color = Muted, fontSize = 13.sp)
+                    Text("粘贴各平台单曲/歌单/专辑/歌手分享链接（网易云、QQ、酷狗、酷我、汽水、波点、咪咕、千千、华为、B站、抖音、Apple、YouTube、Spotify），单曲直接播放、专辑歌手进页面、歌单导入、视频链接抽音频导入", color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = link, onValueChange = { link = it },
@@ -17679,14 +17711,6 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("本地音乐", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
-                Surface(color = VinylOrange, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { if (!videoImportBusy) showVideoImportMenu = true }) {
-                    Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (videoImportBusy) "导入中…" else "视频导入", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                Spacer(Modifier.width(6.dp))
                 IconButton(onClick = { scan() }) {
                     Icon(Icons.Filled.Refresh, contentDescription = "扫描本地音乐", tint = Ink)
                 }
