@@ -8587,12 +8587,31 @@ fun BottomNav(tab: Int, onSelect: (Int) -> Unit) {
 
 
 
+fun isLyricCreditLine(text: String): Boolean {
+    val t = text.trim()
+    if (t.isEmpty()) return false
+    val colon = t.indexOfFirst { it == ':' || it == '：' }
+    if (colon <= 0 || colon > 16) return false
+    val head = t.substring(0, colon).replace(" ", "").replace("/", "").replace("、", "").replace("-", "")
+    if (head in listOf("词", "曲", "OP", "SP")) return true
+    val keys = listOf(
+        "作词", "作曲", "编曲", "词曲", "制作", "监制", "混音", "母带", "录音", "人声",
+        "弦乐", "吉他", "贝斯", "鼓手", "钢琴", "键盘", "和声", "采样", "出品", "发行",
+        "Producer", "Composer", "Lyricist", "Arranger", "Mixing", "Mastering", "Recording",
+        "Vocal", "Strings", "Guitar", "Bass", "Drums", "Piano", "Keyboard", "Chorus"
+    )
+    return keys.any { head.contains(it, ignoreCase = true) }
+}
+
+fun lyricCreditIndices(lyrics: List<Netease.LyricLine>): Set<Int> {
+    val found = lyrics.take(12).indices.filter { isLyricCreditLine(lyrics[it].text) }
+    return if (found.size >= lyrics.size) emptySet() else found.toSet()
+}
+
 fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left", mainMode: String = "original"): LyricSong {
-    val creditPattern = Regex("^\\s*(作词|作曲|编曲|制作人|制作|混音|母带|录音|和声编写|词曲|词|曲|Producer|Composer|Lyricist|Arranger)\\s*[:：].*")
-    var creditCount = 0
-    while (creditCount < lyrics.size - 1 && creditCount < 8 && creditPattern.matches(lyrics[creditCount].text)) creditCount++
-    val credits = if (LyricShowCredits) lyrics.take(creditCount).map { it.text.trim() } else emptyList()
-    val body = lyrics.drop(creditCount)
+    val creditIndices = lyricCreditIndices(lyrics)
+    val credits = if (LyricShowCredits) creditIndices.sorted().map { lyrics[it].text.trim() } else emptyList()
+    val body = lyrics.filterIndexed { index, _ -> index !in creditIndices }
     var tokenLineCount = 0
     val lines = body.mapIndexed { index, line ->
         val startMs = line.timeMs
@@ -8796,13 +8815,10 @@ fun StaccatoLyricsView(
     selectedBegins: Set<Long> = emptySet(),
     selectionMode: Boolean = false
 ) {
-    val creditPattern = remember { Regex("^\\s*(作词|作曲|编曲|制作人|制作|混音|母带|录音|和声编写|词曲|词|曲|Producer|Composer|Lyricist|Arranger)\\s*[:：].*") }
-    val creditCount = remember(lyrics) {
-        var c = 0
-        while (c < lyrics.size - 1 && c < 8 && creditPattern.matches(lyrics[c].text)) c++
-        c
+    val creditIndices = remember(lyrics) { lyricCreditIndices(lyrics) }
+    val body = remember(lyrics, creditIndices) {
+        lyrics.withIndex().filter { it.index !in creditIndices }.map { it.index to it.value }
     }
-    val body = remember(lyrics, creditCount) { lyrics.drop(creditCount) }
     val listState = rememberLazyListState()
     val latestPosition by rememberUpdatedState(positionMs)
     val framePosition = remember { mutableLongStateOf(positionMs) }
@@ -8827,7 +8843,7 @@ fun StaccatoLyricsView(
     }
     val currentIndex by remember(body) {
         derivedStateOf {
-            body.indexOfLast { it.timeMs <= framePosition.longValue }.coerceAtLeast(0)
+            body.indexOfLast { it.second.timeMs <= framePosition.longValue }.coerceAtLeast(0)
         }
     }
     var userScrolledAt by remember { mutableLongStateOf(0L) }
@@ -8854,10 +8870,10 @@ fun StaccatoLyricsView(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 80.dp, bottom = 160.dp, start = 24.dp, end = 16.dp)
     ) {
-        if (LyricShowCredits && creditCount > 0) {
+        if (LyricShowCredits && creditIndices.isNotEmpty()) {
             item(key = "staccato-credits") {
                 Column(modifier = Modifier.padding(bottom = 18.dp)) {
-                    lyrics.take(creditCount).forEach { credit ->
+                    creditIndices.sorted().forEach { creditIndex -> val credit = lyrics[creditIndex]
                         Text(
                             credit.text.trim(),
                             color = Color.White.copy(alpha = 0.45f),
@@ -8868,7 +8884,7 @@ fun StaccatoLyricsView(
                 }
             }
         }
-        itemsIndexed(body, key = { index, line -> "staccato-$index-${line.timeMs}" }, contentType = { _, _ -> "line" }) { index, line ->
+        itemsIndexed(body, key = { index, pair -> "staccato-$index-${pair.second.timeMs}" }, contentType = { _, _ -> "line" }) { index, pair -> val origIndex = pair.first; val line = pair.second
             val isCurrent = index == currentIndex
             val distance = kotlin.math.abs(index - currentIndex)
             val selected = selectionMode && line.timeMs in selectedBegins
@@ -8893,7 +8909,7 @@ fun StaccatoLyricsView(
                     .background(if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                     .combinedClickable(
                         onClick = { onSeek(line.timeMs) },
-                        onLongClick = { onLongPressLine?.invoke(index + creditCount) }
+                        onLongClick = { onLongPressLine?.invoke(origIndex) }
                     )
                     .padding(horizontal = 8.dp, vertical = if (isCurrent) 16.dp else 9.dp),
                 horizontalAlignment = when (lyricAlign) {
@@ -9058,7 +9074,7 @@ fun GlowLyricsView(lyrics: List<Netease.LyricLine>, positionMs: Long, onSeek: (L
                     .alpha(alpha)
             ) {
                 if (isCurrent) {
-                    val endMs = lyrics.getOrNull(index + 1)?.timeMs ?: (line.timeMs + 4000)
+                    val endMs = body.getOrNull(index + 1)?.second?.timeMs ?: (line.timeMs + 4000)
                     val progress = if (endMs > line.timeMs) {
                         ((positionMs - line.timeMs).toFloat() / (endMs - line.timeMs)).coerceIn(0f, 1f)
                     } else 1f
@@ -13887,28 +13903,35 @@ fun SearchScreen(
                         if (hot.isNotEmpty()) {
                             item {
                                 SectionTitle(if (loggedIn) "猜你喜欢" else "热门搜索", "换一换") {
-                                    hotOffset = if (hot.size <= 12) 0 else (hotOffset + 12) % hot.size
+                                    hotOffset = if (hot.size <= 16) 0 else (hotOffset + 16) % hot.size
                                 }
                             }
-                            val visibleHot = List(minOf(12, hot.size)) { hot[(hotOffset + it) % hot.size] }
-                            itemsIndexed(visibleHot.chunked(4)) { _, row ->
+                            val visibleHot = List(minOf(16, hot.size)) { hot[(hotOffset + it) % hot.size] }
+                            item {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.offset(x = (-14).dp).requiredWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp).padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
+                                    modifier = Modifier.offset(x = (-14).dp)
+                                        .requiredWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp)
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
                                 ) {
-                                    row.forEach { word ->
-                                        Surface(
-                                            color = ChipBg, shape = RoundedCornerShape(20.dp),
-                                            modifier = Modifier.weight(1f).clickable { doSearch(word) }
-                                        ) {
-                                            Text(
-                                                word, fontSize = 13.sp, color = Ink, maxLines = 1, softWrap = false,
-                                                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 9.dp)
-                                            )
+                                    visibleHot.chunked(2).forEach { columnWords ->
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            columnWords.forEach { word ->
+                                                Surface(
+                                                    color = ChipBg, shape = RoundedCornerShape(20.dp),
+                                                    modifier = Modifier.widthIn(min = 84.dp, max = 168.dp).clickable { doSearch(word) }
+                                                ) {
+                                                    Text(
+                                                        word, fontSize = 13.sp, color = Ink, maxLines = 1, softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (columnWords.size == 1) Spacer(Modifier.height(36.dp))
                                         }
                                     }
-                                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                         }
