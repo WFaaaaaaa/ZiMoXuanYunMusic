@@ -5489,6 +5489,24 @@ object ZyAuthDeepLink {
     var nonce by mutableIntStateOf(0)
 }
 
+object ZySongDeepLink {
+    var item by mutableStateOf<QueueItem?>(null)
+    var nonce by mutableIntStateOf(0)
+}
+
+internal fun zySongShareUrl(item: QueueItem?): String {
+    if (item == null) return "https://zymusic.cv"
+    fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
+    return "https://zymusic.cv/share/?s=" + enc(item.source) +
+        "&id=" + (item.neteaseId ?: 0L) +
+        "&mid=" + enc(item.qqMid) +
+        "&extra=" + enc(item.extraId) +
+        "&t=" + enc(item.title) +
+        "&a=" + enc(item.artist) +
+        "&al=" + enc(item.album) +
+        "&c=" + enc(item.coverUrl)
+}
+
 internal fun zyApiJson(path: String, token: String = "", body: JSONObject? = null): JSONObject {
     val conn = java.net.URL("https://zymusic.cv/api/?action=" + path).openConnection() as java.net.HttpURLConnection
     conn.connectTimeout = 12000
@@ -5612,6 +5630,19 @@ class MainActivity : ComponentActivity() {
             ZyAuthDeepLink.code = data.getQueryParameter("code").orEmpty()
             ZyAuthDeepLink.state = data.getQueryParameter("state").orEmpty()
             if (ZyAuthDeepLink.code.isNotBlank()) ZyAuthDeepLink.nonce++
+        }
+        if (data.scheme == "zymusic" && data.host == "song") {
+            ZySongDeepLink.item = QueueItem(
+                title = data.getQueryParameter("t").orEmpty().ifBlank { "分享的歌曲" },
+                artist = data.getQueryParameter("a").orEmpty(),
+                neteaseId = data.getQueryParameter("id")?.toLongOrNull()?.takeIf { it > 0 },
+                coverUrl = data.getQueryParameter("c").orEmpty(),
+                album = data.getQueryParameter("al").orEmpty(),
+                qqMid = data.getQueryParameter("mid").orEmpty(),
+                source = data.getQueryParameter("s").orEmpty().ifBlank { "netease" },
+                extraId = data.getQueryParameter("extra").orEmpty()
+            )
+            ZySongDeepLink.nonce++
         }
     }
 }
@@ -5825,6 +5856,12 @@ fun ZYMusicApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val engine = remember { PlayerEngine() }
+    LaunchedEffect(ZySongDeepLink.nonce) {
+        val item = ZySongDeepLink.item
+        if (ZySongDeepLink.nonce > 0 && item != null) {
+            engine.playQueue(listOf(item), 0)
+        }
+    }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -17796,6 +17833,7 @@ internal fun LyricShareSheet(
     file: File,
     title: String,
     artist: String,
+    shareUrl: String = "https://zymusic.cv",
     onDismiss: () -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -17861,7 +17899,7 @@ internal fun LyricShareSheet(
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "image/png"
                             putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_TEXT, title + " - " + artist + "\nhttps://zymusic.cv")
+                            putExtra(Intent.EXTRA_TEXT, title + " - " + artist + "\n" + shareUrl)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         runCatching { context.startActivity(Intent.createChooser(intent, "分享歌词")) }
@@ -17885,7 +17923,8 @@ internal fun buildLyricShareImage(
     coverUrl: String,
     palette: FlowPalette,
     lightTone: Boolean,
-    highlightIndex: Int = 0
+    highlightIndex: Int = 0,
+    shareUrl: String = "https://zymusic.cv"
 ): File {
     val width = 1080
     val height = 1350
@@ -17961,7 +18000,7 @@ internal fun buildLyricShareImage(
     canvas.drawRoundRect(android.graphics.RectF(qrLeft - 14f, qrTop - 14f, qrLeft + qrSize + 14f, qrTop + qrSize + 14f), 30f, 30f, paint)
     runCatching {
         val matrix = com.google.zxing.qrcode.QRCodeWriter()
-            .encode("https://zymusic.cv", com.google.zxing.BarcodeFormat.QR_CODE, qrSize, qrSize)
+            .encode(shareUrl, com.google.zxing.BarcodeFormat.QR_CODE, qrSize, qrSize)
         paint.color = android.graphics.Color.WHITE
         for (x in 0 until qrSize) for (yy in 0 until qrSize) {
             if (matrix.get(x, yy)) canvas.drawRect(qrLeft + x, qrTop + yy, qrLeft + x + 1f, qrTop + yy + 1f, paint)
@@ -20452,7 +20491,8 @@ fun NowPlayingScreen(
                                                     shareContext.applicationContext, lines,
                                                     engine.currentTitle, engine.currentArtist,
                                                     engine.currentCover, coverPalette,
-                                                    flowTone != "dark", highlightIndex
+                                                    flowTone != "dark", highlightIndex,
+                                                    zySongShareUrl(engine.queue.getOrNull(engine.index))
                                                 )
                                             }.getOrNull()
                                         }
@@ -20475,6 +20515,7 @@ fun NowPlayingScreen(
                     file = shareFile,
                     title = engine.currentTitle,
                     artist = engine.currentArtist,
+                    shareUrl = zySongShareUrl(engine.queue.getOrNull(engine.index)),
                     onDismiss = { lyricShareFile = null },
                     onToast = onToast
                 )
