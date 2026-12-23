@@ -8722,10 +8722,10 @@ fun LyricKtLyricsView(
     }
     val styleTransform = if (allowStaccato && LyricStyleMode == "depth") {
         LyricStyleTransform(
-            cameraTiltXDeg = 44f,
-            cameraTiltYDeg = 0f,
-            depthShrink = 0.20f,
-            heroScale = 1.04f
+            cameraTiltXDeg = 0f,
+            cameraTiltYDeg = -40f,
+            depthShrink = 0.045f,
+            heroScale = 1f
         )
     } else null
     val effectiveAlign = lyricAlign

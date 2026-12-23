@@ -608,6 +608,35 @@ open class NativeLyricsView @JvmOverloads constructor(
         }
         val unfocused = 1f - emphasis
         val density = resources.displayMetrics.density
+        if (spec.cameraTiltYDeg != 0f) {
+            // Salt-style book page: every row yaws inward around its left edge
+            // (rotateY -40deg default), sharing one horizon pivot so rows above
+            // focus slope up, the focus row stays level and rows below slope
+            // down. Depth shrink 0.045/line, perspective P=900dp, z step
+            // 26dp/line (near row +18dp), exponential fade 0.55 up / 0.40 down.
+            val ad = distance.toFloat()
+            val near = (1f - ad).coerceAtLeast(0f)
+            val z = (18f * near - 26f * ad) * density
+            val pPx = 900f * density
+            val perspZ = (pPx / (pPx - z).coerceAtLeast(120f)).coerceIn(0.35f, 1.35f)
+            val rowScale = (1f - spec.depthShrink * ad).coerceAtLeast(0.55f) * perspZ
+            val horizonY = (focusCenter ?: (height * 0.44f)).coerceIn(0f, height.toFloat())
+            val centerY = child.top + baseTranslationY + child.height * 0.5f
+            val pivotY = child.height * 0.5f - (centerY - horizonY) / rowScale.coerceAtLeast(0.1f)
+            child.translationX = 0f
+            child.translationY = baseTranslationY + (1f - rowScale) * (child.height * 0.5f - pivotY)
+            child.pivotX = 0f
+            child.pivotY = pivotY
+            child.rotation = 0f
+            child.rotationX = 0f
+            child.rotationY = spec.cameraTiltYDeg
+            child.scaleX = rowScale
+            child.scaleY = rowScale
+            child.cameraDistance = (pPx - z).coerceAtLeast(120f)
+            val fadeRate = if (line < focus) 0.55f else 0.40f
+            child.alpha = kotlin.math.exp(-ad * fadeRate).coerceIn(0.08f, 1f)
+            return
+        }
         val staggerRatio = spec.staggerPattern[((line % spec.staggerPattern.size) + spec.staggerPattern.size) % spec.staggerPattern.size]
         val staggerX = (staggerRatio - 0.25f) * width * 0.30f
         val entryX = unfocused * spec.entrySlideDp * density * (if (line % 2 == 0) 1f else -1f)
