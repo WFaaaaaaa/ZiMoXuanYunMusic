@@ -940,13 +940,13 @@ object QqMusic {
         val direct = runCatching { fetchPlaylistTracks(id, cookie) }.getOrDefault(emptyList())
         if (direct.isNotEmpty()) return direct
         val params = listOf(
-            JSONObject().put("disstid", id).put("song_begin", 0).put("song_num", 100)
+            JSONObject().put("disstid", id).put("song_begin", 0).put("song_num", 1000)
                 .put("userinfo", 0).put("pic_dpi", 300),
-            JSONObject().put("id", id).put("song_begin", 0).put("song_num", 100)
+            JSONObject().put("id", id).put("song_begin", 0).put("song_num", 1000)
                 .put("userinfo", 0).put("pic_dpi", 300),
             JSONObject().put("dirid", id).put("optype", 3).put("tag", 1)
                 .put("userinfo", 0).put("pic_dpi", 300)
-                .put("song_begin", 0).put("song_num", 100)
+                .put("song_begin", 0).put("song_num", 1000)
         )
         for (param in params) {
             for (auth in listOf(false, true)) {

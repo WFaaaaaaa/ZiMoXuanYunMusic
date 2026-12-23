@@ -324,7 +324,7 @@ object Spotify {
         val out = mutableListOf<JSONObject>()
         var next: String? = firstUrl
         var pages = 0
-        while (next != null && pages < 10) {
+        while (next != null && pages < 100) {
             val root = get(context, next)
             out.addAll(root.arr("items").objects())
             next = root.optString("next").takeIf { it.isNotBlank() }
@@ -340,7 +340,7 @@ object Spotify {
             .mapNotNull { track(it, album) }.toMutableList()
         var next = tracksObj.optString("next").takeIf { it.isNotBlank() }
         var pages = 0
-        while (next != null && pages < 10) {
+        while (next != null && pages < 100) {
             val root = get(context, next)
             out.addAll(root.arr("items").objects().mapNotNull { track(it, album) })
             next = root.optString("next").takeIf { it.isNotBlank() }

@@ -215,6 +215,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -331,6 +332,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -400,6 +402,9 @@ internal var OutlineSoft by mutableStateOf(Color(0xFFD7DEEA))
 internal var IsDarkTheme by mutableStateOf(false)
 internal var LyricBlurEnabled by mutableStateOf(true)
 internal var LyricStyleMode by mutableStateOf("classic")
+internal var LyricShowTranslation by mutableStateOf(true)
+internal var LyricShowPronunciation by mutableStateOf(true)
+internal var LyricShowCredits by mutableStateOf(true)
 
 internal fun themeColorValue(name: String): Color = when (name) {
     "mint" -> Color(0xFF3FA98A)
@@ -7179,7 +7184,7 @@ fun ZYMusicApp() {
     }
     val floatingBackdropLayer = rememberGraphicsLayer()
     val floatingBackdropTopPx = remember { mutableFloatStateOf(0f) }
-    val floatingBackdropEnabled = floatingBottomBar && Build.VERSION.SDK_INT >= 31
+    val floatingBackdropEnabled = floatingBottomBar
     Box(modifier = Modifier.fillMaxSize().background(Paper)) {
         Column(modifier = Modifier.fillMaxSize()
             .then(if (floatingBackdropEnabled) Modifier.drawWithContent {
@@ -8559,7 +8564,7 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left",
     val creditPattern = Regex("^\\s*(作词|作曲|编曲|制作人|制作|混音|母带|录音|和声编写|词曲|词|曲|Producer|Composer|Lyricist|Arranger)\\s*[:：].*")
     var creditCount = 0
     while (creditCount < lyrics.size - 1 && creditCount < 8 && creditPattern.matches(lyrics[creditCount].text)) creditCount++
-    val credits = lyrics.take(creditCount).map { it.text.trim() }
+    val credits = if (LyricShowCredits) lyrics.take(creditCount).map { it.text.trim() } else emptyList()
     val body = lyrics.drop(creditCount)
     var hasTokens = false
     val lines = body.mapIndexed { index, line ->
@@ -8603,11 +8608,12 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left",
                     else -> line.text
                 },
                 tokens = tokens,
-                translation = when (mainMode) {
-                    "translation" -> if (line.translation.isNotBlank()) line.text else ""
+                translation = when {
+                    !LyricShowTranslation -> ""
+                    mainMode == "translation" -> if (line.translation.isNotBlank()) line.text else ""
                     else -> line.translation
                 },
-                pronunciation = if (mainMode == "pronunciation") "" else line.pronunciation
+                pronunciation = if (!LyricShowPronunciation || mainMode == "pronunciation") "" else line.pronunciation
             ),
             duetRightAligned = line.duetRight ?: when (lyricAlign) { "right" -> true; "left" -> false; else -> null }
         )
@@ -8668,14 +8674,14 @@ fun LyricKtLyricsView(
     }
     val styleTransform = if (LyricStyleMode == "depth") {
         LyricStyleTransform(
-            cameraTiltXDeg = 42f,
+            cameraTiltXDeg = 62f,
             cameraTiltYDeg = 0f,
-            depthShrink = 0.28f,
-            heroScale = 1.05f
+            depthShrink = 0.34f,
+            heroScale = 1.08f
         )
     } else null
     val effectiveAlign = lyricAlign
-    val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, effectiveAlign, mainMode) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
+    val song = remember(songKey, lyrics.size, lyrics.firstOrNull()?.timeMs, lyrics.lastOrNull()?.timeMs, lyrics.sumOf { it.pronunciation.length }, effectiveAlign, mainMode, LyricShowTranslation, LyricShowPronunciation, LyricShowCredits) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
     Box(Modifier.fillMaxSize()) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
@@ -8696,7 +8702,7 @@ fun LyricKtLyricsView(
                 setDistanceBlur(lyricBlur, 0)
                 setLightweightMode(false)
                 setStyleTransform(styleTransform)
-                showAnnotations(true, true)
+                showAnnotations(LyricShowTranslation, LyricShowPronunciation)
             }
         },
         update = { view ->
@@ -8721,8 +8727,8 @@ fun LyricKtLyricsView(
             view.setDistanceBlur(lyricBlur, 0)
             view.setLightweightMode(false)
             view.setStyleTransform(styleTransform)
-            view.showAnnotations(true, true)
-            val contentKey = songKey + "|" + effectiveAlign + "|" + mainMode + "|" + lyrics.size + "|" + (lyrics.firstOrNull()?.timeMs ?: 0) + "|" + (lyrics.lastOrNull()?.timeMs ?: 0) + "|" + lyrics.sumOf { it.text.length + it.pronunciation.length }
+            view.showAnnotations(LyricShowTranslation, LyricShowPronunciation)
+            val contentKey = songKey + "|" + effectiveAlign + "|" + mainMode + "|" + LyricShowTranslation + LyricShowPronunciation + LyricShowCredits + "|" + lyrics.size + "|" + (lyrics.firstOrNull()?.timeMs ?: 0) + "|" + (lyrics.lastOrNull()?.timeMs ?: 0) + "|" + lyrics.sumOf { it.text.length + it.pronunciation.length }
             val previousTag = view.tag as? String
             when {
                 previousTag == null || !previousTag.startsWith(songKey + "|") -> {
@@ -8758,9 +8764,33 @@ fun StaccatoLyricsView(
     val currentIndex = remember(lyrics, positionMs) {
         lyrics.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
     }
+    val latestPosition by rememberUpdatedState(positionMs)
+    val framePosition = remember { mutableLongStateOf(positionMs) }
+    LaunchedEffect(playing) {
+        if (!playing) {
+            framePosition.longValue = latestPosition
+            return@LaunchedEffect
+        }
+        var anchorPos = latestPosition
+        var anchorFrame = withFrameMillis { it }
+        framePosition.longValue = anchorPos
+        while (true) {
+            withFrameMillis { frame ->
+                val external = latestPosition
+                if (external != anchorPos) {
+                    anchorPos = external
+                    anchorFrame = frame
+                }
+                framePosition.longValue = anchorPos + (frame - anchorFrame).coerceIn(0L, 180L)
+            }
+        }
+    }
     LaunchedEffect(currentIndex) {
         if (lyrics.isNotEmpty() && !listState.isScrollInProgress) {
-            listState.animateScrollToItem((currentIndex - 2).coerceAtLeast(0))
+            listState.animateScrollToItem(
+                (currentIndex - 2).coerceAtLeast(0),
+                scrollOffset = 0
+            )
         }
     }
     LazyColumn(
@@ -8810,10 +8840,12 @@ fun StaccatoLyricsView(
                         },
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        val displayPositionMs = framePosition.longValue
                         words.forEachIndexed { wi, word ->
                             val dur = (word.third - word.second).coerceAtLeast(1L)
                             val entryMs = dur.coerceIn(95L, 165L)
-                            val progress = ((positionMs - word.second).toFloat() / entryMs).coerceIn(0f, 1f)
+                            val rawProgress = ((displayPositionMs - word.second).toFloat() / entryMs).coerceIn(0f, 1f)
+                            val progress = 1f - (1f - rawProgress) * (1f - rawProgress) * (1f - rawProgress) * (1f - rawProgress)
                             val accent = dur >= 420L
                             val weak = dur <= 180L
                             val dir = wi % 3
@@ -8823,7 +8855,7 @@ fun StaccatoLyricsView(
                                 else -> 0f
                             }
                             val offsetY = if (dir == 0) (1f - progress) * 22f else 0f
-                            val floatY = if (accent && progress >= 1f && positionMs < word.third) -6f else 0f
+                            val floatY = if (accent && progress >= 1f && displayPositionMs < word.third) -6f else 0f
                             Box(
                                 modifier = Modifier.graphicsLayer {
                                     translationX = offsetX
@@ -8863,7 +8895,7 @@ fun StaccatoLyricsView(
                         }
                     )
                 }
-                if (line.translation.isNotBlank()) {
+                if (LyricShowTranslation && line.translation.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         line.translation,
@@ -12597,6 +12629,14 @@ fun PlaylistDetailScreen(
                     alpha = 1f - collapseFraction * 0.55f
                 }
         ) {
+            if (isAlbum) CoverImage(
+                headerCover,
+                Modifier.fillMaxWidth().requiredHeight(180.dp)
+                    .align(Alignment.TopCenter).offset(y = (-180).dp)
+                    .graphicsLayer { scaleY = -1.12f; scaleX = 1.08f }
+                    .blur(20.dp),
+                large = true
+            )
             CoverImage(
                 headerCover,
                 Modifier.fillMaxSize(),
@@ -12606,10 +12646,15 @@ fun PlaylistDetailScreen(
                 AlbumDynamicCover(albumDynamicUrl!!, Modifier.fillMaxSize())
             }
             Box(
-                modifier = Modifier.fillMaxWidth().height(if (isAlbum) 320.dp else 210.dp).align(Alignment.BottomCenter).background(
-                    Brush.verticalGradient(
-                        if (isAlbum) listOf(Color.Transparent, albumBg.copy(alpha = 0.55f), albumBg)
-                        else listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f), Color.Black.copy(alpha = 0.52f))
+                modifier = Modifier.fillMaxWidth().height(if (isAlbum) headerHeight + 40.dp else 210.dp).align(Alignment.BottomCenter).background(
+                    if (isAlbum) Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.18f),
+                        0.16f to Color.Transparent,
+                        0.48f to Color.Transparent,
+                        0.8f to albumBg.copy(alpha = 0.92f),
+                        1f to albumBg
+                    ) else Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f), Color.Black.copy(alpha = 0.52f))
                     )
                 )
             )
@@ -12649,7 +12694,7 @@ fun PlaylistDetailScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (isAlbum) Surface(
                                 color = if (isAlbum) Color.White.copy(alpha = 0.16f) else accentSoft, shape = if (isAlbum) CircleShape else RoundedCornerShape(16.dp), shadowElevation = if (isAlbum) 0.dp else 3.dp,
-                                modifier = Modifier.size(if (isAlbum) 64.dp else 46.dp).clickable {
+                                modifier = Modifier.size(if (isAlbum) 52.dp else 46.dp).clickable {
                                     if (tracks.isNotEmpty()) {
                                         engine.shuffle = true
                                         engine.repeatOne = false
@@ -12658,12 +12703,12 @@ fun PlaylistDetailScreen(
                                 }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = if (isAlbum) Color.White else accentIcon, modifier = Modifier.size(if (isAlbum) 26.dp else 21.dp))
+                                    Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = if (isAlbum) Color.White else accentIcon, modifier = Modifier.size(if (isAlbum) 22.dp else 21.dp))
                                 }
                             }
                             Surface(
-                                color = if (isAlbum) Color.White else accent, shape = RoundedCornerShape(if (isAlbum) 32.dp else 23.dp), shadowElevation = 3.dp,
-                                modifier = Modifier.weight(1f).height(if (isAlbum) 64.dp else 46.dp).clickable {
+                                color = if (isAlbum) Color.White else accent, shape = RoundedCornerShape(if (isAlbum) 26.dp else 23.dp), shadowElevation = 3.dp,
+                                modifier = Modifier.weight(1f).height(if (isAlbum) 52.dp else 46.dp).clickable {
                                     if (tracks.isNotEmpty()) {
                                         engine.shuffle = false
                                         engine.playQueue(tracks.map { it.toQueueItem() }, 0)
@@ -12675,14 +12720,14 @@ fun PlaylistDetailScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = if (isAlbum) Color(0xFF1A1A1E) else accentText, modifier = Modifier.size(if (isAlbum) 30.dp else 21.dp))
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = if (isAlbum) Color(0xFF1A1A1E) else accentText, modifier = Modifier.size(if (isAlbum) 24.dp else 21.dp))
                                     Spacer(Modifier.width(6.dp))
                                     if (!isAlbum) Text(playLabel, color = accentText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                                 }
                             }
 if (!isAlbum) Surface(
                                 color = if (isAlbum) Color.White.copy(alpha = 0.16f) else accentSoft, shape = if (isAlbum) CircleShape else RoundedCornerShape(16.dp), shadowElevation = if (isAlbum) 0.dp else 3.dp,
-                                modifier = Modifier.size(if (isAlbum) 64.dp else 46.dp).clickable {
+                                modifier = Modifier.size(if (isAlbum) 52.dp else 46.dp).clickable {
                                     if (tracks.isNotEmpty()) {
                                         engine.shuffle = true
                                         engine.repeatOne = false
@@ -12691,12 +12736,12 @@ if (!isAlbum) Surface(
                                 }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = if (isAlbum) Color.White else accentIcon, modifier = Modifier.size(if (isAlbum) 26.dp else 21.dp))
+                                    Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = if (isAlbum) Color.White else accentIcon, modifier = Modifier.size(if (isAlbum) 22.dp else 21.dp))
                                 }
                             }
                             if (!hideCollectButton) Surface(
                                 color = if (isAlbum) Color.White.copy(alpha = 0.16f) else accentSoft, shape = if (isAlbum) CircleShape else RoundedCornerShape(16.dp), shadowElevation = if (isAlbum) 0.dp else 3.dp,
-                                modifier = Modifier.size(if (isAlbum) 64.dp else 46.dp).clickable {
+                                modifier = Modifier.size(if (isAlbum) 52.dp else 46.dp).clickable {
                                     if (collectable) onToggleCollect() else onToast("该功能正在开发中")
                                 }
                             ) {
@@ -12705,7 +12750,7 @@ if (!isAlbum) Surface(
                                         if (isCollected) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                         contentDescription = if (isCollected) "取消收藏歌单" else "收藏歌单",
                                         tint = if (isCollected) Color(0xFFE5484D) else if (isAlbum) Color.White else accentIcon,
-                                        modifier = Modifier.size(if (isAlbum) 26.dp else 21.dp)
+                                        modifier = Modifier.size(if (isAlbum) 22.dp else 21.dp)
                                     )
                                 }
                             }
@@ -12809,7 +12854,7 @@ if (!isAlbum) Surface(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 displayNameFor(track),
-                                color = if (engine.currentTitle == track.name && engine.playing) (if (isAlbum) (if (albumBg.luminance() > 0.45f) Color(0xFFB3261E) else Color(0xFFFFD54F)) else accentIcon) else if (isAlbum) Color.White else Ink,
+                                color = if (isAlbum && engine.currentTitle == track.name && engine.currentArtist == track.artists) VinylOrange else if (!isAlbum && engine.currentTitle == track.name && engine.playing) accentIcon else if (isAlbum) Color.White else Ink,
                                 fontWeight = FontWeight.Bold, fontSize = 15.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
@@ -12863,28 +12908,58 @@ if (!isAlbum) Surface(
             }
         }
         val topBarFraction = ((collapseFraction - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        val albumPastHero by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+        val albumFeatherAlpha by animateFloatAsState(
+            targetValue = if (albumPastHero) 1f else 0f,
+            animationSpec = tween(220),
+            label = "album-feather"
+        )
         Column(
             modifier = Modifier.fillMaxWidth()
-                .background(if (isAlbum) Brush.verticalGradient(listOf(albumBg.copy(alpha = 0.97f * topBarFraction), albumBg.copy(alpha = 0.78f * topBarFraction), Color.Transparent)) else Brush.verticalGradient(listOf(Paper.copy(alpha = topBarFraction), Paper.copy(alpha = topBarFraction))))
-                .padding(top = statusBarPadding)
+                .then(if (isAlbum) Modifier.height(statusBarPadding + 60.dp + 32.dp).alpha(albumFeatherAlpha) else Modifier)
+                .background(
+                    if (isAlbum) Brush.verticalGradient(
+                        0f to albumBg.copy(alpha = 0.97f),
+                        ((statusBarPadding.value + 60f) / (statusBarPadding.value + 92f)) * 0.75f to albumBg.copy(alpha = 0.93f),
+                        ((statusBarPadding.value + 60f) / (statusBarPadding.value + 92f)) to albumBg.copy(alpha = 0.78f),
+                        1f to Color.Transparent
+                    ) else Brush.verticalGradient(listOf(Paper.copy(alpha = topBarFraction), Paper.copy(alpha = topBarFraction)))
+                )
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 10.dp),
+                modifier = Modifier.fillMaxWidth().height(statusBarPadding + if (isAlbum) 60.dp else 56.dp)
+                    .padding(start = if (isAlbum) 16.dp else 10.dp, end = if (isAlbum) 16.dp else 10.dp, top = statusBarPadding),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
+                if (isAlbum) Box(
+                    modifier = Modifier.size(44.dp).clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .clickable { onBack() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(22.dp))
+                } else IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
                     Icon(
                         Icons.Filled.ArrowBack, contentDescription = "返回",
                         tint = lerp(Color.White, Ink, topBarFraction), modifier = Modifier.size(26.dp)
                     )
                 }
                 Text(
-                    playlist.name, color = if (isAlbum) Color.White else Ink, fontSize = 17.sp, textAlign = if (isAlbum) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start, fontWeight = FontWeight.SemiBold,
+                    playlist.name, color = if (isAlbum) Color.White else Ink, fontSize = 17.sp, textAlign = if (isAlbum) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start, fontWeight = if (isAlbum) FontWeight.Bold else FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).alpha(topBarFraction)
+                    modifier = Modifier.weight(1f).padding(horizontal = if (isAlbum) 12.dp else 0.dp).alpha(if (isAlbum) albumFeatherAlpha else topBarFraction)
                 )
                 Box {
-                    IconButton(onClick = { showDetailMenu = true }, modifier = Modifier.size(42.dp)) {
+                    if (isAlbum) Box(
+                        modifier = Modifier.size(44.dp).clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .clickable { showDetailMenu = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Color.White, modifier = Modifier.size(22.dp))
+                    } else IconButton(onClick = { showDetailMenu = true }, modifier = Modifier.size(42.dp)) {
                         Icon(
                             Icons.Filled.MoreVert, contentDescription = "更多",
                             tint = lerp(Color.White, Ink, topBarFraction), modifier = Modifier.size(26.dp)
@@ -13436,7 +13511,11 @@ fun SearchScreen(
     val mvs = remember { mutableStateListOf<MusicMv>() }
     var playingMv by remember { mutableStateOf<MusicMv?>(null) }
     var mvWasPlaying by remember { mutableStateOf(false) }
-    val hot = remember { mutableStateListOf<String>() }
+    val hot = remember {
+        mutableStateListOf<String>().apply {
+            addAll(prefs.getString("search_guess_cache", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList())
+        }
+    }
     val history = remember {
         mutableStateListOf<String>().apply {
             addAll(prefs.getString("search_history", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList())
@@ -13594,16 +13673,26 @@ fun SearchScreen(
         listOf("kugou_cookie", "kugou_concept_cookie", "bodian_session", "migu_token")
             .any { prefs.getString(it, "")?.isNotBlank() == true }
     LaunchedEffect(Unit) {
-        val list = withContext(Dispatchers.IO) { Netease.fetchHotSearch(cookie.ifBlank { null }) }
-        if (loggedIn) {
-            val guessed = runCatching { loadGuessYouLike(prefs, 24) }.getOrDefault(emptyList())
-            val terms = guessed.flatMap { listOf(it.artists.substringBefore("/").trim(), it.name.trim()) }
-                .filter { it.isNotBlank() && it != "<unknown>" }.distinct()
-            hot.clear()
-            hot.addAll((terms + list).distinct())
-        } else {
-            hot.clear()
-            hot.addAll(list)
+        val today = java.time.LocalDate.now().toString()
+        val fingerprint = (loggedIn.toString() + "|" +
+            (prefs.getString("favorite_tracks", "") ?: "").hashCode() + "|" +
+            (prefs.getString("recent_tracks", "") ?: "").hashCode())
+        val cacheFresh = prefs.getString("search_guess_cache_date", "") == today &&
+            prefs.getString("search_guess_cache_fp", "") == fingerprint && hot.isNotEmpty()
+        if (!cacheFresh) {
+            val list = withContext(Dispatchers.IO) { Netease.fetchHotSearch(cookie.ifBlank { null }) }
+            val terms = if (loggedIn) {
+                val guessed = runCatching { loadGuessYouLike(prefs, 24) }.getOrDefault(emptyList())
+                (guessed.flatMap { listOf(it.artists.substringBefore("/").trim(), it.name.trim()) }
+                    .filter { it.isNotBlank() && it != "<unknown>" }.distinct() + list).distinct()
+            } else list
+            if (terms.isNotEmpty()) {
+                hot.clear()
+                hot.addAll(terms)
+                prefs.edit().putString("search_guess_cache", terms.joinToString("\n"))
+                    .putString("search_guess_cache_date", today)
+                    .putString("search_guess_cache_fp", fingerprint).apply()
+            }
         }
     }
 
@@ -17142,7 +17231,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                     }
                 }
             }
-            val applied = LocalSongOverrides.applyAll(context, this)
+            val applied = LocalSongOverrides.applyAll(context, this).toList()
             clear()
             addAll(applied)
         }
@@ -17276,7 +17365,8 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     LaunchedEffect(Unit) {
         val scanned = localPrefs.getBoolean("local_songs_scanned", false)
         if (songs.isNotEmpty() && !scanned) localPrefs.edit().putBoolean("local_songs_scanned", true).commit()
-        if (forceScan) scan() else if (hasPermission && !scanned && songs.isEmpty()) reload()
+        val hasCache = localPrefs.getString("local_songs_cache", "")?.isNotBlank() == true
+        if (forceScan) scan() else if (hasPermission && songs.isEmpty() && !hasCache) reload()
     }
     val filteredBase = if (query.isBlank()) songs.toList() else songs.filter {
         it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true) || it.folder.contains(query, true)
@@ -18641,14 +18731,26 @@ internal fun buildLyricShareImage(
     val qrSize = 168
     val qrLeft = width - 48f - qrSize
     val qrTop = barTop + 30f
-    paint.color = android.graphics.Color.argb(120, 255, 255, 255)
-    canvas.drawRoundRect(android.graphics.RectF(qrLeft - 14f, qrTop - 14f, qrLeft + qrSize + 14f, qrTop + qrSize + 14f), 30f, 30f, paint)
+    paint.color = android.graphics.Color.WHITE
+    canvas.drawRoundRect(android.graphics.RectF(qrLeft - 16f, qrTop - 16f, qrLeft + qrSize + 16f, qrTop + qrSize + 16f), 24f, 24f, paint)
     runCatching {
+        val hints = mapOf(
+            com.google.zxing.EncodeHintType.ERROR_CORRECTION to com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.L,
+            com.google.zxing.EncodeHintType.MARGIN to 2,
+            com.google.zxing.EncodeHintType.CHARACTER_SET to "UTF-8"
+        )
         val matrix = com.google.zxing.qrcode.QRCodeWriter()
-            .encode(shareUrl, com.google.zxing.BarcodeFormat.QR_CODE, qrSize, qrSize)
-        paint.color = android.graphics.Color.WHITE
-        for (x in 0 until qrSize) for (yy in 0 until qrSize) {
-            if (matrix.get(x, yy)) canvas.drawRect(qrLeft + x, qrTop + yy, qrLeft + x + 1f, qrTop + yy + 1f, paint)
+            .encode(shareUrl, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0, hints)
+        val module = (qrSize / matrix.width).coerceAtLeast(1)
+        val drawn = module * matrix.width
+        val startX = qrLeft + (qrSize - drawn) / 2f
+        val startY = qrTop + (qrSize - drawn) / 2f
+        paint.color = android.graphics.Color.BLACK
+        for (x in 0 until matrix.width) for (yy in 0 until matrix.height) {
+            if (matrix.get(x, yy)) canvas.drawRect(
+                startX + x * module, startY + yy * module,
+                startX + (x + 1) * module, startY + (yy + 1) * module, paint
+            )
         }
     }
     val dir = File(context.cacheDir, "share").apply { mkdirs() }
@@ -18833,6 +18935,9 @@ fun NowPlayingScreen(
         lyricFontScale = playerPrefs.getFloat("lyric_font_scale", 1f)
         lyricMainMode = playerPrefs.getString("lyric_main_mode", "original") ?: "original"
         LyricBlurEnabled = playerPrefs.getBoolean("lyric_blur", true)
+        LyricShowTranslation = playerPrefs.getBoolean("lyric_show_translation", true)
+        LyricShowPronunciation = playerPrefs.getBoolean("lyric_show_pronunciation", true)
+        LyricShowCredits = playerPrefs.getBoolean("lyric_show_credits", true)
         playerStyle = playerPrefs.getString("player_style", "classic") ?: "classic"
     }
     LaunchedEffect(zyPro, playerStyle) {
@@ -21448,6 +21553,25 @@ fun NowPlayingScreen(
                                     IosSwitch(checked = LyricBlurEnabled) { enabled ->
                                         LyricBlurEnabled = enabled
                                         playerPrefs.edit().putBoolean("lyric_blur", enabled).apply()
+                                    }
+                                }
+                                Spacer(Modifier.height(18.dp))
+                                Text("显示内容", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                listOf(
+                                    Triple("翻译", LyricShowTranslation, "lyric_show_translation"),
+                                    Triple("音译", LyricShowPronunciation, "lyric_show_pronunciation"),
+                                    Triple("制作信息", LyricShowCredits, "lyric_show_credits")
+                                ).forEach { (label, checked, key) ->
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
+                                        Text(label, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                        IosSwitch(checked = checked) { enabled ->
+                                            when (key) {
+                                                "lyric_show_translation" -> LyricShowTranslation = enabled
+                                                "lyric_show_pronunciation" -> LyricShowPronunciation = enabled
+                                                else -> LyricShowCredits = enabled
+                                            }
+                                            playerPrefs.edit().putBoolean(key, enabled).apply()
+                                        }
                                     }
                                 }
                                 val lyricItem = engine.queue.getOrNull(engine.index)

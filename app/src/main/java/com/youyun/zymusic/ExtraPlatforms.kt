@@ -97,7 +97,7 @@ object Migu {
     fun playlistTracks(id: Long): List<NeteaseTrack> = runCatching {
         val out = mutableListOf<NeteaseTrack>()
         var page = 1
-        while (page <= 10) {
+        while (page <= 50) {
             val root = getJson(
                 "https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0?playlistId=$id&pageNo=$page&pageSize=100"
             )
@@ -550,7 +550,7 @@ object Qianqian {
     fun playlistTracks(id: Long): List<NeteaseTrack> = runCatching {
         val out = mutableListOf<NeteaseTrack>()
         var page = 1
-        while (page <= 10) {
+        while (page <= 50) {
             val root = request(
                 "/v1/tracklist/info",
                 linkedMapOf(

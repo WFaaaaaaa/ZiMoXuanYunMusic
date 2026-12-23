@@ -247,7 +247,7 @@ object Huawei {
         if (kind == "owned") {
             val out = mutableListOf<NeteaseTrack>()
             var start = 0
-            while (start < 500) {
+            while (start < 5000) {
                 val root = get(
                     "/music-userbehavior-service/v1/service/playlist/detail/all",
                     mapOf("playListID" to id, "start" to start.toString(), "limit" to "50"),
@@ -263,7 +263,7 @@ object Huawei {
         }
         val out = mutableListOf<NeteaseTrack>()
         var start = 0
-        while (start < 500) {
+        while (start < 5000) {
             val root = post(
                 "/music-operation-service/v2/service/musiclist/detail/bymusiclistid",
                 JSONObject()

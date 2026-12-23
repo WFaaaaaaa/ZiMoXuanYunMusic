@@ -218,7 +218,7 @@ object AppleMusic {
         val out = mutableListOf<NeteaseTrack>()
         var next: String? = firstPath
         var pages = 0
-        while (next != null && pages < 10) {
+        while (next != null && pages < 100) {
             val root = get("https://amp-api.music.apple.com$next", userToken = userToken)
             root.arr("data").objects().mapNotNullTo(out) { song(it) }
             next = root.optString("next").takeIf { it.isNotBlank() }
@@ -1107,7 +1107,7 @@ object YouTubeMusic {
             collect(root, "musicResponsiveListItemRenderer", items)
             items.mapNotNullTo(out) { parseSong(it) }
             val token = findContinuation(root) ?: break
-            if (++pages >= 10) break
+            if (++pages >= 50) break
             root = browse(null, token)
         }
         return out.distinctBy { it.extraId }

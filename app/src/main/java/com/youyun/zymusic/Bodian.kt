@@ -291,7 +291,7 @@ object Bodian {
     fun playlistTracks(id: Long, source: String): List<NeteaseTrack> = runCatching {
         val out = mutableListOf<NeteaseTrack>()
         var pn = 1
-        while (pn <= 10) {
+        while (pn <= 50) {
             val root = request(
                 "/api/service/playlist/$id/musicList",
                 linkedMapOf("source" to source.ifBlank { "4" }, "pn" to pn.toString(), "rn" to "100")

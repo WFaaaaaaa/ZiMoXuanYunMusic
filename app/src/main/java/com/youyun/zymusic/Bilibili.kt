@@ -520,7 +520,7 @@ object Bilibili {
         }
         val tracks = mutableListOf<NeteaseTrack>()
         var page = 1
-        while (page <= 10) {
+        while (page <= 50) {
             val urls = listOf(
                 "https://www.bilibili.com/audio/music-service-c/web/menu/song?sid=$menuId&pn=$page&ps=100",
                 "https://www.bilibili.com/audio/music-service-c/web/song/of-menu?sid=$menuId&pn=$page&ps=100"
@@ -800,7 +800,7 @@ object Bilibili {
                 if (mid.isBlank() || seasonId.isBlank()) return@runCatching emptyList()
                 val result = mutableListOf<NeteaseTrack>()
                 var page = 1
-                while (page <= 5) {
+                while (page <= 50) {
                     val root = runCatching {
                         getJson(
                             "https://api.bilibili.com/x/polymer/web-space/seasons_archives_list" +

@@ -586,6 +586,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         child.rotationY = 0f
         child.scaleX = 1f
         child.scaleY = 1f
+        child.alpha = 1f
     }
 
     private fun applyStyleTransform(child: View, row: Row, now: Long, baseTranslationY: Float) {
@@ -629,11 +630,32 @@ open class NativeLyricsView @JvmOverloads constructor(
         child.pivotX = child.width * (0.20f + 0.60f * staggerRatio)
         child.pivotY = child.height * 0.5f
         child.rotation = spec.tiltPatternDeg[((line % spec.tiltPatternDeg.size) + spec.tiltPatternDeg.size) % spec.tiltPatternDeg.size] * (0.45f + 0.55f * unfocused)
-        val scale = (1f + (spec.heroScale - 1f) * emphasis) * (1f - spec.depthShrink * unfocused)
+        val signedDistance = (line - focus).toFloat()
+        val cylinder = spec.cameraTiltXDeg > 0f
+        val scale = if (cylinder) {
+            (1f + (spec.heroScale - 1f) * emphasis) *
+                (1f - spec.depthShrink * minOf(abs(signedDistance), 4f) / 4f)
+        } else {
+            (1f + (spec.heroScale - 1f) * emphasis) * (1f - spec.depthShrink * unfocused)
+        }
         child.scaleX = scale
         child.scaleY = scale
-        child.cameraDistance = 1400f * density
-        child.rotationX = -normY * spec.cameraTiltXDeg * unfocused
+        child.cameraDistance = 900f * density
+        child.pivotY = child.height * 0.5f
+        child.rotationX = if (cylinder) {
+            -signedDistance.coerceIn(-4f, 4f) * (spec.cameraTiltXDeg / 4f)
+        } else {
+            -normY * spec.cameraTiltXDeg * unfocused
+        }
+        if (cylinder) {
+            child.alpha = when (abs(line - focus)) {
+                0 -> 1f
+                1 -> 0.72f
+                2 -> 0.48f
+                3 -> 0.30f
+                else -> 0.18f
+            }
+        }
         child.rotationY = spec.cameraTiltYDeg * unfocused * (if (line % 2 == 0) 1f else -1f)
     }
 

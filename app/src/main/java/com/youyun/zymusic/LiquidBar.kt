@@ -475,17 +475,26 @@ fun FloatingBottomNav(
             ))
         } else {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                drawContext.canvas.save()
-                drawContext.canvas.scale(0.12f, 0.12f)
-                drawContext.canvas.translate(-(barOffset.x) / 0.12f, -(barOffset.y - backdropTopPx) / 0.12f)
-                drawLayer(backdropLayer)
-                drawContext.canvas.restore()
+                val frostPaint = androidx.compose.ui.graphics.Paint().apply { alpha = 0.22f }
+                val offsets = listOf(
+                    0f to 0f, -9f to 0f, 9f to 0f, 0f to -9f, 0f to 9f,
+                    -7f to -7f, 7f to -7f, -7f to 7f, 7f to 7f,
+                    -16f to 0f, 16f to 0f, 0f to -16f, 0f to 16f
+                )
+                offsets.forEach { (dx, dy) ->
+                    drawContext.canvas.saveLayer(
+                        androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height), frostPaint
+                    )
+                    drawContext.canvas.translate(dx - barOffset.x, dy - (barOffset.y - backdropTopPx))
+                    drawLayer(backdropLayer)
+                    drawContext.canvas.restore()
+                }
             }
             Box(modifier = Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.62f),
-                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.72f),
-                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.80f)
+                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.34f),
+                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.44f),
+                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.54f)
                 )
             ).border(1.dp, Color.White.copy(alpha = if (IsDarkTheme) 0.22f else 0.55f), shape))
         }
