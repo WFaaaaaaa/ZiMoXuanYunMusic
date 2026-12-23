@@ -2050,6 +2050,7 @@ class PlayerEngine {
         }
     }
     var playing by mutableStateOf(false)
+    var audiblePlaying by mutableStateOf(false)
     var wantPlaying by mutableStateOf(false)
         private set
     private var attemptWantPlaying: Boolean = false
@@ -2620,6 +2621,7 @@ class PlayerEngine {
                     val pos = dlnaPositionNow()
                     positionMs = if (durationMs > 0) pos.coerceAtMost(durationMs) else pos
                     playing = dlnaPlaying
+                    audiblePlaying = dlnaPlaying
                     if (dlnaPlaying && durationMs > 3000L && pos >= durationMs - 400L &&
                         dlnaEndedAttempt != attemptId
                     ) {
@@ -2635,6 +2637,7 @@ class PlayerEngine {
                         positionMs = p.currentPosition
                         durationMs = p.duration.coerceAtLeast(0)
                         playing = p.isPlaying || (wantPlaying && p.playWhenReady)
+                        audiblePlaying = p.isPlaying && p.playbackState == Player.STATE_READY
                         if (p.isPlaying && !attemptPreviewChecked && attemptOfficialUrl != null &&
                             attemptBuiltin == null && durationMs in 5000..32000 &&
                             (attemptItem?.durationMs ?: 0L) > 45000L &&
@@ -2663,6 +2666,7 @@ class PlayerEngine {
                     stalePollLoggedAttempt = attemptId
                     logStaleCallback("progress_poll", startedAttempt, currentTitle)
                 }
+                if (webSource.isNotBlank()) audiblePlaying = playing && wantPlaying
                 if (transitionMode == 1 && transitionProAllowed) maybeStageTransition()
                 else if (stagedTransition?.fading != true && stagedTransition != null) cancelStagedTransition()
                 delay(100)
@@ -6891,7 +6895,7 @@ fun ZYMusicApp() {
                 engine.currentNeteaseId, engine.currentQqMid,
                 engine.currentTitle, engine.currentArtist
             )
-            val line = if (engine.playing && StatusLyricsStore.key == curKey) {
+            val line = if (engine.audiblePlaying && StatusLyricsStore.key == curKey) {
                 StatusLyricsStore.lines.lastOrNull { it.timeMs <= engine.positionMs + 80 }?.text.orEmpty()
             } else ""
             if (!AndroidSettings.canDrawOverlays(appContext)) {
@@ -7175,7 +7179,7 @@ fun ZYMusicApp() {
                 tab = tab,
                 coverUrl = engine.currentCover,
                 hasSong = engine.currentTitle.isNotBlank(),
-                playing = engine.playing,
+                playing = engine.audiblePlaying,
                 backdropLayer = floatingBackdropLayer,
                 backdropTopPx = floatingBackdropTopPx.floatValue,
                 liquidStrength = liquidStrength,
@@ -18365,7 +18369,7 @@ fun NowPlayingScreen(
                                 lyrics = lyrics,
                                 songKey = lyricSongKey,
                                 positionMs = engine.positionMs + 80,
-                                playing = engine.playing,
+                                playing = engine.audiblePlaying,
                                 mainTextSizeSp = 28f,
                                 focusCenterPx = null,
                                 onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
@@ -18517,7 +18521,7 @@ fun NowPlayingScreen(
                                     lyrics = lyrics,
                                     songKey = lyricSongKey,
                                     positionMs = engine.positionMs + 80,
-                                    playing = engine.playing,
+                                    playing = engine.audiblePlaying,
                                     mainTextSizeSp = 23f,
                                     focusCenterPx = null,
                                     onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
@@ -18678,7 +18682,7 @@ fun NowPlayingScreen(
                             when {
                                 lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
                                 lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("暂无歌词", color = Color.White.copy(alpha = 0.55f), fontSize = 16.sp) }
-                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.playing, mainTextSizeSp = 22.4f, focusCenterPx = with(androidx.compose.ui.platform.LocalDensity.current) { (vinylMaxHeight / 2).toPx() }, onSeek = { lyricLineTapAt = System.currentTimeMillis(); if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) }, lyricAlign = "center", fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
+                                else -> LyricKtLyricsView(lyrics = lyrics, songKey = listOf(currentQueueItem?.source.orEmpty(), currentQueueItem?.extraId.orEmpty(), songId?.toString().orEmpty(), qqMid, engine.currentTitle).joinToString("|"), positionMs = engine.positionMs + 80, playing = engine.audiblePlaying, mainTextSizeSp = 22.4f, focusCenterPx = with(androidx.compose.ui.platform.LocalDensity.current) { (vinylMaxHeight / 2).toPx() }, onSeek = { lyricLineTapAt = System.currentTimeMillis(); if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) }, lyricAlign = "center", fontScale = lyricFontScale, mainMode = lyricMainMode, onLongPressLine = { startLyricSelect(it) }, selectedBegins = if (lyricSelectMode) lyricSelected.mapNotNull { lyrics.getOrNull(it)?.timeMs }.toSet() else emptySet(), selectionMode = lyricSelectMode)
                             }
                         }
                     } else {
@@ -19384,7 +19388,7 @@ fun NowPlayingScreen(
                                     lyrics = lyrics,
                                     songKey = lyricSongKey,
                                     positionMs = engine.positionMs + 80,
-                                    playing = engine.playing,
+                                    playing = engine.audiblePlaying,
                                     mainTextSizeSp = 27f,
                                     focusCenterPx = null,
                                     onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
@@ -19811,7 +19815,7 @@ fun NowPlayingScreen(
                             lyrics = lyrics,
                             songKey = lyricSongKey,
                             positionMs = engine.positionMs + 80,
-                            playing = engine.playing,
+                            playing = engine.audiblePlaying,
                             mainTextSizeSp = 25f,
                             focusCenterPx = focusCenterPx,
                             onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
@@ -20010,7 +20014,7 @@ fun NowPlayingScreen(
             if (flow && !posterStyle && !md3Style && (!tileStyle || tileWallAlpha < 0.99f)) {
                 FlowCoverBackground(
                     coverUrl = engine.currentCover,
-                    playing = engine.playing,
+                    playing = engine.audiblePlaying,
                     active = active,
                     lightTone = flowTone != "dark",
                     modifier = Modifier.fillMaxSize().graphicsLayer { alpha = expansion * if (tileStyle) 1f - tileWallAlphaState.value else 1f }
@@ -20194,7 +20198,7 @@ fun NowPlayingScreen(
                                         lyrics = lyrics,
                                         songKey = lyricSongKey,
                                         positionMs = engine.positionMs + 80,
-                                        playing = engine.playing,
+                                        playing = engine.audiblePlaying,
                                         mainTextSizeSp = 28f,
                                         focusCenterPx = null,
                                         onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else if (showLyrics) engine.seekTo(it) },
