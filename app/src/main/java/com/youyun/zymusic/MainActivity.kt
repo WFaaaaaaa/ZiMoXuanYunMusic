@@ -17158,7 +17158,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
         }
     }
     if (showVideoLinkDialog) {
-        AlertDialog(
+        androidx.compose.material3.AlertDialog(
             onDismissRequest = { showVideoLinkDialog = false },
             title = { Text("视频链接导入") },
             text = {
