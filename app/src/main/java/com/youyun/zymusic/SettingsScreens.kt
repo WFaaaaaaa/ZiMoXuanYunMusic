@@ -2745,45 +2745,33 @@ internal fun AboutSettingsContent(onSpecialThanks: () -> Unit, onDebugUnlocked: 
         color = CardBg, shape = RoundedCornerShape(28.dp),
         modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
     ) {
-        Box(
-            modifier = Modifier.background(
-                Brush.verticalGradient(
-                    listOf(VinylOrange.copy(alpha = 0.16f), Color.Transparent)
-                )
-            )
-        ) {
-            Icon(
-                Icons.Filled.Album, contentDescription = null,
-                tint = VinylOrange.copy(alpha = 0.10f),
-                modifier = Modifier.size(190.dp).align(Alignment.TopEnd).offset(x = 46.dp, y = (-46).dp)
-            )
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 30.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.app_icon),
-                    contentDescription = "ZYMusic 图标",
-                    modifier = Modifier.size(104.dp).clip(RoundedCornerShape(28.dp)).clickable {
-                        val now = System.currentTimeMillis()
-                        iconTapCount = if (now - lastIconTapAt > 2000L) 1 else iconTapCount + 1
-                        lastIconTapAt = now
-                        if (iconTapCount >= 10) {
-                            iconTapCount = 0
-                            onDebugUnlocked()
-                        }
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(1.6f)) {
+            Image(
+                painter = painterResource(id = R.drawable.about_card),
+                contentDescription = "ZYMusic",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clickable {
+                    val now = System.currentTimeMillis()
+                    iconTapCount = if (now - lastIconTapAt > 2000L) 1 else iconTapCount + 1
+                    lastIconTapAt = now
+                    if (iconTapCount >= 10) {
+                        iconTapCount = 0
+                        onDebugUnlocked()
                     }
-                )
-                Spacer(Modifier.height(18.dp))
-                Text("ZYMusic", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Text("用心听歌", color = Muted, fontSize = 13.sp)
-                Spacer(Modifier.height(16.dp))
-                Surface(color = VinylOrange.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp)) {
+                }
+            )
+            Row(
+                modifier = Modifier.align(Alignment.BottomStart)
+                    .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("用心听歌", color = Color(0xFF8A4A63), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(10.dp))
+                Surface(color = Color.White.copy(alpha = 0.55f), shape = RoundedCornerShape(999.dp)) {
                     Text(
                         "版本 $versionName" + if (versionCode > 0) " · $versionCode" else "",
-                        color = VinylOrange, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        color = Color(0xFFD81B60), fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
                     )
                 }
             }

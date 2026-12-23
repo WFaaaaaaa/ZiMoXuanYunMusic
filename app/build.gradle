@@ -86,8 +86,8 @@ android {
 }
 
 tasks.register('generateAppIcon') {
-    def input = layout.projectDirectory.file('src/main/assets/app_icon.png.b64')
-    def output = layout.buildDirectory.file('generated/res/appIcon/drawable-nodpi/app_icon.png')
+    def input = layout.projectDirectory.file('branding/app_icon.jpg.b64')
+    def output = layout.buildDirectory.file('generated/res/appIcon/drawable-nodpi/app_icon.jpg')
     inputs.file(input)
     outputs.file(output)
     doLast {
@@ -113,8 +113,20 @@ tasks.register('generatePlatformIcons') {
     }
 }
 
+tasks.register('generateAboutCard') {
+    def input = layout.projectDirectory.file('branding/about_card.jpg.b64')
+    def output = layout.buildDirectory.file('generated/res/appIcon/drawable-nodpi/about_card.jpg')
+    inputs.file(input)
+    outputs.file(output)
+    doLast {
+        def target = output.get().asFile
+        target.parentFile.mkdirs()
+        target.bytes = java.util.Base64.decoder.decode(input.asFile.text.replaceAll('\\s', ''))
+    }
+}
+
 tasks.named('preBuild').configure {
-    dependsOn('generateAppIcon', 'generatePlatformIcons')
+    dependsOn('generateAppIcon', 'generateAboutCard', 'generatePlatformIcons')
 }
 
 def embedTvApkEnabled = providers.gradleProperty('embedTvApk').map { it.toBoolean() }.getOrElse(false)
