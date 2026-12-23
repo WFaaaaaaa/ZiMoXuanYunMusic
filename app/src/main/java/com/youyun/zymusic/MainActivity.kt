@@ -8622,6 +8622,29 @@ fun buildLyricSong(lyrics: List<Netease.LyricLine>, lyricAlign: String = "left",
 
 
 @Composable
+fun AlbumDynamicCover(url: String, modifier: Modifier = Modifier) {
+    var failed by remember(url) { mutableStateOf(false) }
+    if (failed) return
+    AndroidView(
+        factory = { ctx ->
+            android.view.TextureView(ctx).apply {
+                alpha = 0f; isOpaque = false
+                val exo = ExoPlayer.Builder(ctx).build()
+                tag = exo; exo.volume = 0f; exo.repeatMode = Player.REPEAT_MODE_ONE
+                exo.setVideoTextureView(this)
+                exo.addListener(object : Player.Listener {
+                    override fun onRenderedFirstFrame() { alpha = 1f }
+                    override fun onPlayerError(error: PlaybackException) { failed = true }
+                })
+                exo.setMediaItem(MediaItem.fromUri(dynamicCoverUri(url))); exo.prepare(); exo.playWhenReady = true
+            }
+        },
+        onRelease = { view -> (view.tag as? ExoPlayer)?.let { it.setVideoTextureView(null); it.release() }; view.tag = null },
+        modifier = modifier
+    )
+}
+
+@Composable
 fun LyricKtLyricsView(
     lyrics: List<Netease.LyricLine>,
     songKey: String,
@@ -12317,6 +12340,15 @@ fun PlaylistDetailScreen(
         }
     }
     val albumBg by animateColorAsState(albumTint, tween(600), label = "albumTint")
+    var albumDynamicUrl by remember(playlist.name, isAlbum) { mutableStateOf<String?>(null) }
+    LaunchedEffect(isAlbum, playlist.name, tracks.firstOrNull()?.artists) {
+        albumDynamicUrl = null
+        if (!isAlbum) return@LaunchedEffect
+        val first = tracks.firstOrNull()
+        albumDynamicUrl = withContext(Dispatchers.IO) {
+            runCatching { AppleMusic.dynamicCoverUrl(AppContextHolder.context, first?.name.orEmpty(), first?.artists.orEmpty(), playlist.name) }.getOrNull()
+        }
+    }
     val headerHeight = if (isAlbum) (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / 0.86f).dp else 380.dp
     val listState = rememberLazyListState()
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -12570,6 +12602,9 @@ fun PlaylistDetailScreen(
                 Modifier.fillMaxSize(),
                 large = true
             )
+            if (isAlbum && !albumDynamicUrl.isNullOrBlank()) {
+                AlbumDynamicCover(albumDynamicUrl!!, Modifier.fillMaxSize())
+            }
             Box(
                 modifier = Modifier.fillMaxWidth().height(if (isAlbum) 320.dp else 210.dp).align(Alignment.BottomCenter).background(
                     Brush.verticalGradient(
@@ -12774,7 +12809,7 @@ if (!isAlbum) Surface(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 displayNameFor(track),
-                                color = if (engine.currentTitle == track.name && engine.playing) accentIcon else if (isAlbum) Color.White else Ink,
+                                color = if (engine.currentTitle == track.name && engine.playing) (if (isAlbum) (if (albumBg.luminance() > 0.45f) Color(0xFFB3261E) else Color(0xFFFFD54F)) else accentIcon) else if (isAlbum) Color.White else Ink,
                                 fontWeight = FontWeight.Bold, fontSize = 15.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
