@@ -9904,6 +9904,7 @@ fun PlaylistsScreen(
     }
     var draggingPlaylistKey by remember { mutableStateOf<String?>(null) }
     var draggingPlaylistOffset by remember { mutableStateOf(0f) }
+    var playlistJustDropped by remember { mutableStateOf(false) }
     var draggingEdgeDir by remember { mutableIntStateOf(0) }
     var playlistEntryKeysState by remember { mutableStateOf<List<String>>(emptyList()) }
     val playlistListState = rememberLazyListState()
@@ -9926,6 +9927,12 @@ fun PlaylistsScreen(
             reordered.forEach { arr.put(it) }
             prefs.edit().putString("playlist_custom_order", arr.toString()).apply()
             draggingPlaylistOffset -= (targetIndex - currentIndex) * step
+        }
+    }
+    LaunchedEffect(playlistJustDropped) {
+        if (playlistJustDropped) {
+            delay(350)
+            playlistJustDropped = false
         }
     }
     LaunchedEffect(draggingPlaylistKey) {
@@ -11148,7 +11155,7 @@ fun PlaylistsScreen(
                         .animateItem(
                             fadeInSpec = null,
                             fadeOutSpec = null,
-                            placementSpec = if (isDraggingEntry) snap() else tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                            placementSpec = if (isDraggingEntry || playlistJustDropped) snap() else tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                         )
                         .zIndex(if (isDraggingEntry) 2f else 0f)
                         .graphicsLayer {
@@ -11169,11 +11176,13 @@ fun PlaylistsScreen(
                                     sortMode = "default"
                                 },
                                 onDragEnd = {
+                                    playlistJustDropped = true
                                     draggingPlaylistKey = null
                                     draggingPlaylistOffset = 0f
                                     draggingEdgeDir = 0
                                 },
                                 onDragCancel = {
+                                    playlistJustDropped = true
                                     draggingPlaylistKey = null
                                     draggingPlaylistOffset = 0f
                                     draggingEdgeDir = 0

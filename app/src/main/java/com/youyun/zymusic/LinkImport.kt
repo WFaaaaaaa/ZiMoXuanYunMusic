@@ -91,8 +91,10 @@ object LinkImport {
                 }
             }
             text.contains("kuwo.cn") && !text.contains("bodian") -> {
-                val pid = find("""kuwo\.cn/(?:newh5app/)?playlist_detail/(\d+)""")?.toLongOrNull()
-                val rid = find("""kuwo\.cn/(?:newh5app/)?(?:play_detail|yinyue)/(\d+)""")
+                val pid = find("""kuwo\.cn/(?:newh5app/)?(?:playlist_detail|playlist|songlist)/(\d+)""")?.toLongOrNull()
+                    ?: find("""[?&#](?:pid|playlistId|playlist_id)=(\d+)""")?.toLongOrNull()
+                val rid = find("""kuwo\.cn/(?:newh5app/)?(?:play_detail|yinyue|song)/(\d+)""")
+                    ?: find("""[?&#](?:rid|musicId|musicid)=(\d+)""")
                 when {
                     pid != null -> Platforms.kuwoPlaylistTracks(pid)
                     rid != null -> listOfNotNull(Platforms.kuwoSongDetail(rid))
