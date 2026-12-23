@@ -666,7 +666,7 @@ private fun rememberQsArtistTint(url: String): Color {
     return tint
 }
 
-private fun qsDominantTint(bitmap: android.graphics.Bitmap): Color {
+internal fun qsDominantTint(bitmap: android.graphics.Bitmap): Color {
     val small = runCatching { android.graphics.Bitmap.createScaledBitmap(bitmap, 96, 96, true) }.getOrNull() ?: bitmap
     val hsl = FloatArray(3)
     var r = 0.0; var g = 0.0; var b = 0.0; var total = 0.0

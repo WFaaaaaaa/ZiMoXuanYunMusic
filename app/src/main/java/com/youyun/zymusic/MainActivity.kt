@@ -258,6 +258,7 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Download
@@ -11923,7 +11924,16 @@ fun PlaylistDetailScreen(
     val accentText = if (accent.luminance() > 0.52f) Ink else Color.White
     val accentSoft = lerp(palette.orb0, Color.White, 0.82f)
     val accentIcon = lerp(palette.orb0, Color.Black, 0.18f)
-    val headerHeight = 380.dp
+    val isAlbum = coverKind == "album"
+    var albumTint by remember(headerCover) { mutableStateOf(Color(0xFF3A3A3E)) }
+    LaunchedEffect(headerCover, isAlbum) {
+        if (isAlbum && headerCover.isNotBlank()) {
+            val bmp = withContext(Dispatchers.IO) { ImageCache.load(headerCover) }
+            if (bmp != null) albumTint = withContext(Dispatchers.Default) { qsDominantTint(bmp) }
+        }
+    }
+    val albumBg by animateColorAsState(albumTint, tween(600), label = "albumTint")
+    val headerHeight = if (isAlbum) 560.dp else 380.dp
     val listState = rememberLazyListState()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val collapseFraction by remember {
@@ -12096,7 +12106,7 @@ fun PlaylistDetailScreen(
             }
         }
     }
-    Box(modifier = Modifier.fillMaxSize().background(Paper)) {
+    Box(modifier = Modifier.fillMaxSize().background(if (isAlbum) albumBg else Paper)) {
         Box(
             modifier = Modifier.fillMaxWidth().height(headerHeight + 40.dp)
                 .graphicsLayer {
@@ -12110,9 +12120,10 @@ fun PlaylistDetailScreen(
                 large = true
             )
             Box(
-                modifier = Modifier.fillMaxWidth().height(210.dp).align(Alignment.BottomCenter).background(
+                modifier = Modifier.fillMaxWidth().height(if (isAlbum) 320.dp else 210.dp).align(Alignment.BottomCenter).background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f), Color.Black.copy(alpha = 0.52f))
+                        if (isAlbum) listOf(Color.Transparent, albumBg.copy(alpha = 0.55f), albumBg)
+                        else listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f), Color.Black.copy(alpha = 0.52f))
                     )
                 )
             )
@@ -12127,7 +12138,7 @@ fun PlaylistDetailScreen(
         Box(
             modifier = Modifier.fillMaxSize()
                 .padding(top = headerHeight + 62.dp)
-                .background(CardBg)
+                .background(if (isAlbum) albumBg else CardBg)
         )
         LazyColumn(
             state = listState,
@@ -12137,22 +12148,22 @@ fun PlaylistDetailScreen(
             item(key = "header") {
                 Column(modifier = Modifier.fillMaxWidth().height(headerHeight)) {
                     Spacer(Modifier.weight(1f))
-                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth(), horizontalAlignment = if (isAlbum) Alignment.CenterHorizontally else Alignment.Start) {
                         Text(
-                            playlist.name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                            playlist.name, fontSize = if (isAlbum) 30.sp else 26.sp, textAlign = if (isAlbum) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start, fontWeight = FontWeight.Bold, color = Color.White,
                             maxLines = 2, overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
                             Spacer(Modifier.width(8.dp))
-                            Text((if (sourceLabel == "哔哩哔哩") sourceLabel else subtitlePrefix ?: sourceLabel) + "  $count 首 · SELECTED SONGS", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
+                            Text(if (isAlbum) "$count 首" else (if (sourceLabel == "哔哩哔哩") sourceLabel else subtitlePrefix ?: sourceLabel) + "  $count 首 · SELECTED SONGS", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
                         }
                         Spacer(Modifier.height(18.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Surface(
-                                color = accent, shape = RoundedCornerShape(23.dp), shadowElevation = 3.dp,
-                                modifier = Modifier.weight(1f).height(46.dp).clickable {
+                                color = if (isAlbum) Color.White else accent, shape = RoundedCornerShape(if (isAlbum) 32.dp else 23.dp), shadowElevation = 3.dp,
+                                modifier = Modifier.weight(1f).height(if (isAlbum) 64.dp else 46.dp).clickable {
                                     if (tracks.isNotEmpty()) {
                                         engine.shuffle = false
                                         engine.playQueue(tracks.map { it.toQueueItem() }, 0)
@@ -12164,14 +12175,14 @@ fun PlaylistDetailScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = accentText, modifier = Modifier.size(21.dp))
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = if (isAlbum) Color(0xFF1A1A1E) else accentText, modifier = Modifier.size(if (isAlbum) 30.dp else 21.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(playLabel, color = accentText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                    if (!isAlbum) Text(playLabel, color = accentText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                                 }
                             }
                             Surface(
-                                color = accentSoft, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp,
-                                modifier = Modifier.size(46.dp).clickable {
+                                color = if (isAlbum) Color.White.copy(alpha = 0.16f) else accentSoft, shape = RoundedCornerShape(if (isAlbum) 32.dp else 16.dp), shadowElevation = 3.dp,
+                                modifier = Modifier.size(if (isAlbum) 64.dp else 46.dp).clickable {
                                     if (tracks.isNotEmpty()) {
                                         engine.shuffle = true
                                         engine.repeatOne = false
@@ -12180,12 +12191,12 @@ fun PlaylistDetailScreen(
                                 }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = accentIcon, modifier = Modifier.size(21.dp))
+                                    Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = if (isAlbum) Color.White else accentIcon, modifier = Modifier.size(if (isAlbum) 26.dp else 21.dp))
                                 }
                             }
                             if (!hideCollectButton) Surface(
-                                color = accentSoft, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp,
-                                modifier = Modifier.size(46.dp).clickable {
+                                color = if (isAlbum) Color.White.copy(alpha = 0.16f) else accentSoft, shape = RoundedCornerShape(if (isAlbum) 32.dp else 16.dp), shadowElevation = 3.dp,
+                                modifier = Modifier.size(if (isAlbum) 64.dp else 46.dp).clickable {
                                     if (collectable) onToggleCollect() else onToast("该功能正在开发中")
                                 }
                             ) {
@@ -12193,8 +12204,8 @@ fun PlaylistDetailScreen(
                                     Icon(
                                         if (isCollected) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                         contentDescription = if (isCollected) "取消收藏歌单" else "收藏歌单",
-                                        tint = if (isCollected) Color(0xFFE5484D) else accentIcon,
-                                        modifier = Modifier.size(21.dp)
+                                        tint = if (isCollected) Color(0xFFE5484D) else if (isAlbum) Color.White else accentIcon,
+                                        modifier = Modifier.size(if (isAlbum) 26.dp else 21.dp)
                                     )
                                 }
                             }
@@ -12206,7 +12217,7 @@ fun PlaylistDetailScreen(
             stickyHeader(key = "sheet-toolbar") {
                 Column(
                     modifier = Modifier.fillMaxWidth()
-                        .background(CardBg, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .background(if (isAlbum) albumBg else CardBg, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                         .padding(horizontal = 18.dp)
                 ) {
                     Spacer(Modifier.height(16.dp))
@@ -12233,7 +12244,7 @@ fun PlaylistDetailScreen(
                         }
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("歌曲", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Text("歌曲", color = if (isAlbum) Color.White else Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                             Spacer(Modifier.width(10.dp))
                             Text(if (searchQuery.isBlank()) "$count 首" else "${displayTracks.size} 首", color = Muted, fontSize = 13.sp)
                             Spacer(Modifier.weight(1f))
@@ -12280,7 +12291,7 @@ fun PlaylistDetailScreen(
                     val isFav = favoriteTracks.any { it.key() == savedKey }
                     val isSelected = index in selectedIndices
                     Row(
-                        modifier = Modifier.fillMaxWidth().background(CardBg).clickable {
+                        modifier = Modifier.fillMaxWidth().background(if (isAlbum) albumBg else CardBg).clickable {
                             if (multiSelect) {
                                 if (isSelected) selectedIndices.remove(index) else selectedIndices.add(index)
                             } else {
@@ -12289,12 +12300,16 @@ fun PlaylistDetailScreen(
                         }.padding(horizontal = 18.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (isAlbum) {
+                            Text((displayIndex + 1).toString(), color = Color.White.copy(alpha = 0.75f), fontSize = 15.sp, modifier = Modifier.width(28.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            Spacer(Modifier.width(6.dp))
+                        }
                         CoverImage(track.coverUrl, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 displayNameFor(track),
-                                color = if (engine.currentTitle == track.name && engine.playing) accentIcon else Ink,
+                                color = if (engine.currentTitle == track.name && engine.playing) accentIcon else if (isAlbum) Color.White else Ink,
                                 fontWeight = FontWeight.Bold, fontSize = 15.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
@@ -12303,9 +12318,9 @@ fun PlaylistDetailScreen(
                                 Box(Modifier.size(5.dp).clip(CircleShape).background(accent))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    platformLabel(track.source) + "  " + listOf(track.artists, track.album)
+                                    (if (isAlbum) "" else platformLabel(track.source) + "  ") + listOf(track.artists, track.album)
                                         .filter { it.isNotBlank() }.joinToString(" / "),
-                                    color = Muted, fontSize = 12.sp,
+                                    color = if (isAlbum) Color.White.copy(alpha = 0.62f) else Muted, fontSize = 12.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -12329,7 +12344,7 @@ fun PlaylistDetailScreen(
                                 }
                             }
                         } else {
-                            IconButton(onClick = {
+                            if (!isAlbum) IconButton(onClick = {
                                 onToggleFavoriteTrack(track)
                                 if (isLocalFavorites && isFav) tracks.remove(track)
                             }) {
@@ -12341,7 +12356,7 @@ fun PlaylistDetailScreen(
                                 )
                             }
                             IconButton(onClick = { openOps(listOf(track)) }) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Muted, modifier = Modifier.size(22.dp))
+                                Icon(if (isAlbum) Icons.Filled.MoreHoriz else Icons.Filled.MoreVert, contentDescription = "更多", tint = if (isAlbum) Color.White.copy(alpha = 0.8f) else Muted, modifier = Modifier.size(22.dp))
                             }
                         }
                     }
