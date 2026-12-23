@@ -22201,7 +22201,6 @@ fun NowPlayingScreen(
                                         }
                                     }
                                 }
-                            }
                                 Spacer(Modifier.height(18.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
@@ -22219,6 +22218,7 @@ fun NowPlayingScreen(
                                     }
                                     Icon(Icons.Filled.ChevronRight, contentDescription = "歌词样式", tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(20.dp))
                                 }
+                            }
                             }
                             "lyricstyle" -> {
                             Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 34.dp)) {
