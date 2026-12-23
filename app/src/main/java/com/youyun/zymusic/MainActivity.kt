@@ -2398,12 +2398,33 @@ class PlayerEngine {
         val am = audioManager ?: runCatching {
             (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).also { audioManager = it }
         }.getOrNull() ?: return false
-        return runCatching {
-            am.activePlaybackConfigurations.any {
-                it.clientUid != android.os.Process.myUid() &&
-                    it.playerState == android.media.AudioPlaybackConfiguration.PLAYER_STATE_STARTED
+        val reflected = runCatching {
+            val startedState = runCatching {
+                android.media.AudioPlaybackConfiguration::class.java
+                    .getField("PLAYER_STATE_STARTED").getInt(null)
+            }.getOrDefault(2)
+            var sawConfig = false
+            val active = am.activePlaybackConfigurations.any { config ->
+                val uid = runCatching {
+                    config.javaClass.getMethod("getClientUid").invoke(config) as? Int
+                }.getOrNull() ?: runCatching {
+                    config.javaClass.getDeclaredField("mClientUid").apply { isAccessible = true }
+                        .getInt(config)
+                }.getOrNull()
+                val state = runCatching {
+                    config.javaClass.getMethod("getPlayerState").invoke(config) as? Int
+                }.getOrNull() ?: runCatching {
+                    config.javaClass.getDeclaredField("mPlayerState").apply { isAccessible = true }
+                        .getInt(config)
+                }.getOrNull()
+                if (uid != null && state != null) sawConfig = true
+                uid != null && uid != android.os.Process.myUid() && state == startedState
             }
-        }.getOrDefault(false)
+            if (sawConfig) active else null
+        }.getOrNull()
+        if (reflected != null) return reflected
+        val selfPlaying = player?.isPlaying == true || (webSource.isNotBlank() && playing)
+        return !selfPlaying && runCatching { am.isMusicActive }.getOrDefault(false)
     }
 
     private fun resumeFromInterrupt(source: String) {
