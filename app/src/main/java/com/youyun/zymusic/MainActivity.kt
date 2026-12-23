@@ -144,6 +144,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -9858,6 +9859,44 @@ fun PlaylistsScreen(
     }
     var draggingPlaylistKey by remember { mutableStateOf<String?>(null) }
     var draggingPlaylistOffset by remember { mutableStateOf(0f) }
+    var draggingEdgeDir by remember { mutableIntStateOf(0) }
+    var playlistEntryKeysState by remember { mutableStateOf<List<String>>(emptyList()) }
+    val playlistListState = rememberLazyListState()
+    val playlistDensity = androidx.compose.ui.platform.LocalDensity.current
+    fun reorderDraggedPlaylist() {
+        val key = draggingPlaylistKey ?: return
+        val keysNow = playlistEntryKeysState
+        val currentIndex = keysNow.indexOf(key)
+        if (currentIndex < 0 || keysNow.isEmpty()) return
+        val step = with(playlistDensity) { 78.dp.toPx() }
+        val targetIndex = (currentIndex + (draggingPlaylistOffset / step).toInt())
+            .coerceIn(0, keysNow.lastIndex)
+        if (targetIndex != currentIndex) {
+            val reordered = keysNow.toMutableList()
+            reordered.removeAt(currentIndex)
+            reordered.add(targetIndex, key)
+            customOrderKeys = reordered
+            playlistEntryKeysState = reordered
+            val arr = org.json.JSONArray()
+            reordered.forEach { arr.put(it) }
+            prefs.edit().putString("playlist_custom_order", arr.toString()).apply()
+            draggingPlaylistOffset -= (targetIndex - currentIndex) * step
+        }
+    }
+    LaunchedEffect(draggingPlaylistKey) {
+        if (draggingPlaylistKey == null) return@LaunchedEffect
+        while (draggingPlaylistKey != null) {
+            val dir = draggingEdgeDir
+            if (dir != 0) {
+                val scrolled = playlistListState.scrollBy(dir * 14f)
+                if (scrolled != 0f) {
+                    draggingPlaylistOffset += scrolled
+                    reorderDraggedPlaylist()
+                }
+            }
+            delay(16)
+        }
+    }
     var multiSelect by remember { mutableStateOf(false) }
     val selectedPlaylistKeys = remember { mutableStateListOf<String>() }
     var confirmDeletePlaylists by remember { mutableStateOf(false) }
@@ -10562,6 +10601,7 @@ fun PlaylistsScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
+        state = playlistListState,
         modifier = Modifier.fillMaxSize().iosOverscroll().padding(horizontal = 18.dp),
         contentPadding = PaddingValues(bottom = 96.dp)
     ) {
@@ -11049,49 +11089,69 @@ fun PlaylistsScreen(
                             else -> (it.third?.source ?: "") + ":" + (it.third?.id ?: 0L)
                         }
                     }
-                    val currentEntryKeys by rememberUpdatedState(entryKeys)
+                    playlistEntryKeysState = entryKeys
+                    val isDraggingEntry = draggingPlaylistKey == entryKey
+                    val dragScale by animateFloatAsState(
+                        if (isDraggingEntry) 1.04f else 1f,
+                        spring(dampingRatio = 0.8f, stiffness = 400f), label = "playlistDragScale"
+                    )
+                    val dragElevation by animateDpAsState(
+                        if (isDraggingEntry) 14.dp else 0.dp,
+                        tween(180), label = "playlistDragElevation"
+                    )
                     val dragModifier = Modifier.fillMaxWidth()
+                        .animateItem(
+                            placementSpec = if (isDraggingEntry) snap() else spring(dampingRatio = 0.9f, stiffness = 350f)
+                        )
+                        .zIndex(if (isDraggingEntry) 2f else 0f)
                         .graphicsLayer {
-                            translationY = if (draggingPlaylistKey == entryKey) draggingPlaylistOffset else 0f
+                            translationY = if (isDraggingEntry) draggingPlaylistOffset else 0f
+                            scaleX = dragScale
+                            scaleY = dragScale
+                            shadowElevation = dragElevation.toPx()
+                            shape = RoundedCornerShape(16.dp)
+                            clip = false
                         }
-                        .zIndex(if (draggingPlaylistKey == entryKey) 2f else 0f)
                         .pointerInput(entryKey, multiSelect) {
                             if (multiSelect) return@pointerInput
-                            var accum = 0f
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
                                     draggingPlaylistKey = entryKey
                                     draggingPlaylistOffset = 0f
-                                    accum = 0f
+                                    draggingEdgeDir = 0
                                     sortMode = "default"
                                 },
                                 onDragEnd = {
                                     draggingPlaylistKey = null
                                     draggingPlaylistOffset = 0f
+                                    draggingEdgeDir = 0
                                 },
                                 onDragCancel = {
                                     draggingPlaylistKey = null
                                     draggingPlaylistOffset = 0f
+                                    draggingEdgeDir = 0
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    accum += dragAmount.y
-                                    draggingPlaylistOffset = accum
-                                    val step = 78.dp.toPx()
-                                    val keysNow = currentEntryKeys
-                                    val currentIndex = keysNow.indexOf(entryKey)
-                                    val targetIndex = (currentIndex + (accum / step).toInt())
-                                        .coerceIn(0, keysNow.lastIndex.coerceAtLeast(0))
-                                    if (targetIndex != currentIndex && currentIndex >= 0) {
-                                        val reordered = keysNow.toMutableList()
-                                        reordered.removeAt(currentIndex)
-                                        reordered.add(targetIndex, entryKey)
-                                        customOrderKeys = reordered
-                                        val arr = org.json.JSONArray()
-                                        reordered.forEach { arr.put(it) }
-                                        prefs.edit().putString("playlist_custom_order", arr.toString()).apply()
-                                        accum -= (targetIndex - currentIndex) * step
-                                        draggingPlaylistOffset = accum
+                                    draggingPlaylistOffset += dragAmount.y
+                                    reorderDraggedPlaylist()
+                                    val layout = playlistListState.layoutInfo
+                                    val itemInfo = layout.visibleItemsInfo.firstOrNull {
+                                        it.key == when (entry.first) {
+                                            "recent" -> "recent-playlist"
+                                            "fav" -> "favorites-playlist"
+                                            "custom" -> "custom|" + entry.second.orEmpty()
+                                            else -> "own|" + (entry.third?.source ?: "") + "|" + (entry.third?.id ?: 0L)
+                                        }
+                                    }
+                                    if (itemInfo != null) {
+                                        val center = itemInfo.offset + itemInfo.size / 2f + draggingPlaylistOffset
+                                        val edge = 110.dp.toPx()
+                                        draggingEdgeDir = when {
+                                            center < layout.viewportStartOffset + edge -> -1
+                                            center > layout.viewportEndOffset - edge -> 1
+                                            else -> 0
+                                        }
                                     }
                                 }
                             )
