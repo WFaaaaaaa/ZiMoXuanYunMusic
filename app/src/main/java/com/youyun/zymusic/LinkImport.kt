@@ -690,11 +690,20 @@ object LinkImport {
                     .getOrDefault(emptyList())
                 artist(null, tracks, label, "youtube", hashId(channelId), channelId)
             }
-            listId != null && listId !in listOf("LL", "LM") -> playlist(
-                runCatching { YouTubeMusic.playlistTracks(listId) }.getOrDefault(emptyList()),
-                "",
-                label
-            )
+            listId != null && listId !in listOf("LL", "LM") -> {
+                val result = runCatching { YouTubeMusic.playlistTracks(listId) }
+                val tracks = result.getOrDefault(emptyList())
+                when {
+                    tracks.isNotEmpty() -> Result.Playlist(tracks, "YouTube 歌单")
+                    result.exceptionOrNull() != null -> Result.Failed(
+                        "YouTube 歌单导入失败：" + (result.exceptionOrNull()?.message ?: "请求被拒") +
+                            "。已试登录、匿名和网页版三条路线，请检查网络或 VPN 地区后重试"
+                    )
+                    else -> Result.Failed(
+                        "认出了 YouTube 歌单链接，但三条路线都没拿到歌曲（可能私密、已删除或当前地区不可用）"
+                    )
+                }
+            }
             else -> Result.Failed("认出了 YouTube 链接，但没找到视频/歌单 ID，换个分享链接试试")
         }
     }

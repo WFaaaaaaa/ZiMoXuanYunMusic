@@ -1065,20 +1065,125 @@ object YouTubeMusic {
             )
         }
 
+    private fun anonymousHeaders(): Map<String, String> = mapOf(
+        "Origin" to "https://music.youtube.com",
+        "Cookie" to "SOCS=CAI; CONSENT=YES+cb.20240101-00-p0.en+FX+1"
+    )
+
     private fun browse(
         browseId: String?,
         continuation: String? = null,
-        params: String? = null
+        params: String? = null,
+        anonymous: Boolean = false
     ): JSONObject {
         val body = contextBody()
         if (browseId != null) body.put("browseId", browseId)
         if (continuation != null) body.put("continuation", continuation)
         if (params != null) body.put("params", params)
-        val headers = runCatching { authHeaders() }.getOrElse {
+        val headers = if (anonymous) anonymousHeaders() else runCatching { authHeaders() }.getOrElse {
             if (browseId == "FEmusic_liked_playlists" || browseId == "VLLM") throw it
-            mapOf("Origin" to "https://music.youtube.com")
+            anonymousHeaders()
         }
         return post("browse", body, headers)
+    }
+
+    private fun browseTracksOnce(browseId: String, anonymous: Boolean): List<NeteaseTrack> {
+        val out = mutableListOf<NeteaseTrack>()
+        var root = browse(browseId, anonymous = anonymous)
+        var pages = 0
+        while (true) {
+            val items = mutableListOf<JSONObject>()
+            collect(root, "musicResponsiveListItemRenderer", items)
+            items.mapNotNullTo(out) { parseSong(it) }
+            val token = findContinuation(root) ?: break
+            if (++pages >= 50) break
+            root = browse(null, token, anonymous = anonymous)
+        }
+        return out.distinctBy { it.extraId }
+    }
+
+    private fun webClientPlaylistTracks(playlistId: String): List<NeteaseTrack> {
+        val body = JSONObject().put(
+            "context", JSONObject().put(
+                "client", JSONObject()
+                    .put("clientName", "WEB")
+                    .put("clientVersion", "2.20251201.01.00")
+                    .put("hl", "zh-CN")
+                    .put("gl", "US")
+            )
+        ).put("browseId", "VL$playlistId")
+        val (code, text) = httpRequest(
+            "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            method = "POST",
+            body = body.toString(),
+            headers = mapOf(
+                "User-Agent" to UA,
+                "Content-Type" to "application/json",
+                "Origin" to "https://www.youtube.com",
+                "Cookie" to "SOCS=CAI; CONSENT=YES+cb.20240101-00-p0.en+FX+1"
+            )
+        )
+        if (code !in 200..299) throw IOException("YouTube 网页版请求失败（$code）")
+        val root = JSONObject(text)
+        val items = mutableListOf<JSONObject>()
+        collect(root, "playlistVideoRenderer", items)
+        return items.mapNotNull { item ->
+            val videoId = item.optString("videoId").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val title = runsText(item.pathObj("title")?.optJSONArray("runs"))
+                .ifBlank { item.pathObj("title")?.optString("simpleText").orEmpty() }
+                .takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val artists = runsText(item.pathObj("shortBylineText")?.optJSONArray("runs"))
+                .ifBlank { runsText(item.pathObj("longBylineText")?.optJSONArray("runs")) }
+            val thumbs = item.pathObj("thumbnail")?.optJSONArray("thumbnails")
+            NeteaseTrack(
+                id = videoId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+                name = title,
+                artists = artists,
+                album = "",
+                coverUrl = thumbs?.objects()?.lastOrNull()?.optString("url")
+                    ?.let { bigThumb(it) }
+                    ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                durationMs = item.optString("lengthSeconds").toLongOrNull()?.times(1000L) ?: 0L,
+                source = "youtube",
+                extraId = videoId
+            )
+        }.distinctBy { it.extraId }
+    }
+
+    private fun playlistPageTracks(playlistId: String): List<NeteaseTrack> {
+        val (code, text) = httpRequest(
+            "https://www.youtube.com/playlist?list=" + enc(playlistId) + "&hl=zh-CN",
+            headers = mapOf(
+                "User-Agent" to UA,
+                "Accept-Language" to "zh-CN,zh;q=0.9,en;q=0.8",
+                "Cookie" to "SOCS=CAI; CONSENT=YES+cb.20240101-00-p0.en+FX+1"
+            )
+        )
+        if (code !in 200..299) throw IOException("YouTube 歌单页请求失败（$code）")
+        val out = mutableListOf<NeteaseTrack>()
+        val seen = mutableSetOf<String>()
+        Regex("\"videoId\":\"([A-Za-z0-9_-]{11})\".{0,400}?\"title\":\{\"runs\":\[\{\"text\":\"((?:\\.|[^\"\\])*)\"")
+            .findAll(text).forEach { m ->
+                val videoId = m.groupValues[1]
+                if (!seen.add(videoId)) return@forEach
+                val title = runCatching {
+                    JSONObject("{\"t\":\"" + m.groupValues[2] + "\"}").optString("t")
+                }.getOrDefault(m.groupValues[2])
+                if (title.isBlank()) return@forEach
+                out.add(
+                    NeteaseTrack(
+                        id = videoId.hashCode().toLong().let { if (it <= 0) -it + 1 else it },
+                        name = title,
+                        artists = "",
+                        album = "",
+                        coverUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                        durationMs = 0L,
+                        source = "youtube",
+                        extraId = videoId
+                    )
+                )
+            }
+        return out
     }
 
     private fun findContinuation(element: Any?): String? {
@@ -1099,21 +1204,32 @@ object YouTubeMusic {
     }
 
     fun browseTracks(browseId: String): List<NeteaseTrack> {
-        val out = mutableListOf<NeteaseTrack>()
-        var root = browse(browseId)
-        var pages = 0
-        while (true) {
-            val items = mutableListOf<JSONObject>()
-            collect(root, "musicResponsiveListItemRenderer", items)
-            items.mapNotNullTo(out) { parseSong(it) }
-            val token = findContinuation(root) ?: break
-            if (++pages >= 50) break
-            root = browse(null, token)
-        }
-        return out.distinctBy { it.extraId }
+        val first = runCatching { browseTracksOnce(browseId, anonymous = false) }
+        if (first.getOrNull()?.isNotEmpty() == true) return first.getOrThrow()
+        // A stale logged-in session can make public lists come back empty or
+        // rejected while the same list loads anonymously; always retry anon.
+        val anon = runCatching { browseTracksOnce(browseId, anonymous = true) }
+        if (anon.getOrNull()?.isNotEmpty() == true) return anon.getOrThrow()
+        first.exceptionOrNull()?.let { throw it }
+        anon.exceptionOrNull()?.let { throw it }
+        return emptyList()
     }
 
-    fun playlistTracks(playlistId: String): List<NeteaseTrack> = browseTracks("VL$playlistId")
+    fun playlistTracks(playlistId: String): List<NeteaseTrack> {
+        val errors = mutableListOf<String>()
+        val routes: List<() -> List<NeteaseTrack>> = listOf(
+            { browseTracks("VL$playlistId") },
+            { webClientPlaylistTracks(playlistId) },
+            { playlistPageTracks(playlistId) }
+        )
+        for (route in routes) {
+            val result = runCatching { route() }
+            if (result.getOrNull()?.isNotEmpty() == true) return result.getOrThrow()
+            result.exceptionOrNull()?.message?.let { errors.add(it) }
+        }
+        if (errors.isNotEmpty()) throw IOException(errors.distinct().joinToString("；"))
+        return emptyList()
+    }
 
     fun fetchSong(videoId: String): NeteaseTrack? = runCatching {
         val url = "https://www.youtube.com/oembed?url=" +
