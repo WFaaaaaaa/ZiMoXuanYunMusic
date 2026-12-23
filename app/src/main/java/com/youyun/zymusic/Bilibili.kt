@@ -236,15 +236,25 @@ object Bilibili {
             ?.optJSONArray("subtitles") ?: return emptyList()
         if (subtitles.length() == 0) return emptyList()
         var chosen: JSONObject? = null
+        var chosenRank = Int.MAX_VALUE
         for (i in 0 until subtitles.length()) {
             val item = subtitles.optJSONObject(i) ?: continue
-            val lan = item.optString("lan")
-            if (lan.startsWith("zh") || lan.contains("ai")) {
+            val lan = item.optString("lan").lowercase()
+            if (lan.contains("ai")) continue
+            if (item.optInt("ai_type", 0) != 0) continue
+            val rank = when {
+                lan == "zh-cn" -> 0
+                lan == "zh-hans" -> 1
+                lan.startsWith("zh") -> 2
+                else -> continue
+            }
+            if (rank < chosenRank) {
                 chosen = item
-                if (lan == "zh-CN" || lan == "ai-zh") break
+                chosenRank = rank
+                if (rank == 0) break
             }
         }
-        val sub = chosen ?: subtitles.optJSONObject(0) ?: return emptyList()
+        val sub = chosen ?: return emptyList()
         var subUrl = sub.optString("subtitle_url")
         if (subUrl.startsWith("//")) subUrl = "https:$subUrl"
         if (subUrl.isBlank()) return emptyList()
