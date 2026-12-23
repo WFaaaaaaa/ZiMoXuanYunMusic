@@ -586,14 +586,22 @@ open class NativeLyricsView @JvmOverloads constructor(
         child.rotationY = 0f
         child.scaleX = 1f
         child.scaleY = 1f
-        child.alpha = 1f
+        // Do not touch child.alpha: row dimming is owned by wrapperOpacity
+        // (LyricInkView.applyRowEffectProperties). Resetting alpha to 1 here
+        // every frame was what made plain line lyrics render fully bright.
+        // Only clear the style multiplier so a previous 3D fade does not stick.
+        (child as? LyricInkView)?.styleAlphaMultiplier = 1f
     }
 
     private fun applyStyleTransform(child: View, row: Row, now: Long, baseTranslationY: Float) {
         val spec = styleTransform
         val line = row.line
         if (spec == null || line == null || width == 0) {
-            if (spec == null) resetRowTransform(child)
+            if (spec == null) {
+                resetRowTransform(child)
+            } else {
+                (child as? LyricInkView)?.styleAlphaMultiplier = 1f
+            }
             return
         }
         val current = snapshot
@@ -609,32 +617,48 @@ open class NativeLyricsView @JvmOverloads constructor(
         val unfocused = 1f - emphasis
         val density = resources.displayMetrics.density
         if (spec.cameraTiltYDeg != 0f) {
-            // Salt-style book page: every row yaws inward around its left edge
-            // (rotateY -40deg default), sharing one horizon pivot so rows above
+            // Salt-style book page (MeiloX-Salt3D parameters, reimplemented):
+            // every row yaws inward around its content left edge (rotateY
+            // -40deg, 26dp left inset, content capped at 74vw by the host
+            // insets), sharing one horizon pivot at 44% height so rows above
             // focus slope up, the focus row stays level and rows below slope
             // down. Depth shrink 0.045/line, perspective P=900dp, z step
             // 26dp/line (near row +18dp), exponential fade 0.55 up / 0.40 down.
-            val ad = distance.toFloat()
+            val horizonY = (focusCenter ?: (height * 0.44f)).coerceIn(0f, height.toFloat())
+            val centerY = child.top + baseTranslationY + child.height * 0.5f
+            // Continuous distance in line pitches from the row's visual
+            // centre to the horizon, so shrink/fade/z slide smoothly while
+            // scrolling instead of jumping per integer line.
+            val pitchPx = child.height.toFloat().coerceAtLeast(1f)
+            val signedDistance = (centerY - horizonY) / pitchPx
+            val ad = abs(signedDistance)
             val near = (1f - ad).coerceAtLeast(0f)
             val z = (18f * near - 26f * ad) * density
             val pPx = 900f * density
             val perspZ = (pPx / (pPx - z).coerceAtLeast(120f)).coerceIn(0.35f, 1.35f)
             val rowScale = (1f - spec.depthShrink * ad).coerceAtLeast(0.55f) * perspZ
-            val horizonY = (focusCenter ?: (height * 0.44f)).coerceIn(0f, height.toFloat())
-            val centerY = child.top + baseTranslationY + child.height * 0.5f
             val pivotY = child.height * 0.5f - (centerY - horizonY) / rowScale.coerceAtLeast(0.1f)
             child.translationX = 0f
             child.translationY = baseTranslationY + (1f - rowScale) * (child.height * 0.5f - pivotY)
-            child.pivotX = 0f
+            child.pivotX = 26f * density
             child.pivotY = pivotY
             child.rotation = 0f
             child.rotationX = 0f
             child.rotationY = spec.cameraTiltYDeg
             child.scaleX = rowScale
             child.scaleY = rowScale
-            child.cameraDistance = (pPx - z).coerceAtLeast(120f)
-            val fadeRate = if (line < focus) 0.55f else 0.40f
-            child.alpha = kotlin.math.exp(-ad * fadeRate).coerceIn(0.08f, 1f)
+            // MeiloX works in Compose cameraDistance units:
+            // ((pPx - z) / 72).coerceIn(4, 60), about 34 at density 2.75.
+            // View.cameraDistance is in pixels, so convert with densityDpi
+            // (about 34 * densityDpi at focus). Feeding pPx - z straight in
+            // made perspective roughly 6x too strong: rows ballooned and
+            // sloped off the right edge.
+            val composeCamera = ((pPx - z) / 72f).coerceIn(4f, 60f)
+            child.cameraDistance = composeCamera * resources.displayMetrics.densityDpi
+            val fadeRate = if (signedDistance < 0f) 0.55f else 0.40f
+            // Multiply wrapperOpacity instead of overwriting View alpha.
+            (child as? LyricInkView)?.styleAlphaMultiplier =
+                kotlin.math.exp(-ad * fadeRate).coerceIn(0.08f, 1f)
             return
         }
         val staggerRatio = spec.staggerPattern[((line % spec.staggerPattern.size) + spec.staggerPattern.size) % spec.staggerPattern.size]
@@ -680,8 +704,12 @@ open class NativeLyricsView @JvmOverloads constructor(
         } else {
             -normY * spec.cameraTiltXDeg * unfocused
         }
-        if (cylinder) {
-            child.alpha = (1f - 0.88f * curvedDistance).coerceIn(0.12f, 1f)
+        // Style fade multiplies wrapperOpacity; non-fading styles clear it
+        // so a previous 3D fade cannot stick after switching styles.
+        (child as? LyricInkView)?.styleAlphaMultiplier = if (cylinder) {
+            (1f - 0.88f * curvedDistance).coerceIn(0.12f, 1f)
+        } else {
+            1f
         }
         child.rotationY = spec.cameraTiltYDeg * unfocused * (if (line % 2 == 0) 1f else -1f)
     }
@@ -1996,7 +2024,7 @@ open class NativeLyricsView @JvmOverloads constructor(
             // Sweep dims resting ink; wrapper adds a floor so rows without
             // word bands can never render at full brightness when inactive.
             document?.timing == "Word" -> if (active) 1f else 0.8f
-            active -> .85f
+            active -> 1f
             // `Line` has one untimed token per row, matching AMLL's non-dynamic data.
             // Static reader mode (`None`) stays fully readable.
             row.line != null && document?.timing == "Line" -> .2f

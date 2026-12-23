@@ -236,6 +236,15 @@ internal class LyricInkView(
             if (usesExpandedRowEffect || wasExpanded) invalidate()
         }
 
+    /** Extra alpha from a presentation style; multiplies [wrapperOpacity], never replaces it. */
+    var styleAlphaMultiplier = 1f
+        set(value) {
+            val next = value.coerceIn(0f, 1f)
+            if (field == next) return
+            field = next
+            applyRowEffectProperties()
+        }
+
     @RequiresApi(31)
     fun setRowBlur(effect: RenderEffect?, radiusPx: Float) {
         val wasExpanded = usesExpandedRowEffect
@@ -263,7 +272,10 @@ internal class LyricInkView(
                 effectLayer = null
             }
         }
-        val nextAlpha = if (expanded) 1f else wrapperOpacity
+        // Expanded rows apply wrapperOpacity inside the effect layer, so the
+        // view alpha carries only the style multiplier there; ordinary rows
+        // carry wrapperOpacity * styleAlphaMultiplier.
+        val nextAlpha = (if (expanded) 1f else wrapperOpacity) * styleAlphaMultiplier
         if (appliedViewAlpha != nextAlpha) {
             appliedViewAlpha = nextAlpha
             super.setAlpha(nextAlpha)

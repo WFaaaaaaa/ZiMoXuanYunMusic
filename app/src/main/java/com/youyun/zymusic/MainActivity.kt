@@ -8841,7 +8841,22 @@ fun LyricKtLyricsView(
     val song = remember(songKey, lyricContentHash, effectiveAlign, mainMode, LyricShowTranslation, LyricShowPronunciation, LyricShowCredits) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val effectiveFocusCenterPx = focusCenterPx ?: with(density) { (maxHeight * 0.30f).toPx() }
+    // Depth (book-page 3D) rows share a horizon at 44% height, sit on a
+    // 26dp left inset and cap content at 74vw, matching MeiloX-Salt3D;
+    // classic rows keep the 30% anchor and full-width insets.
+    val isDepthStyle = styleTransform != null
+    val effectiveFocusCenterPx = focusCenterPx
+        ?: with(density) { (maxHeight * if (isDepthStyle) 0.44f else 0.30f).toPx() }
+    val leftInsetDp = when {
+        isDepthStyle -> 26f
+        effectiveAlign == "center" -> 16f
+        else -> 24f
+    }
+    val rightInsetDp = if (isDepthStyle) {
+        (maxWidth.value * 0.26f - 26f).coerceAtLeast(16f)
+    } else {
+        16f
+    }
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -8851,8 +8866,8 @@ fun LyricKtLyricsView(
                         mainTextSizeSp = mainTextSizeSp * fontScale,
                         translationTextSizeSp = 17f,
                         lineSpacingOffsetDp = -8f,
-                        leftContentInsetDp = if (effectiveAlign == "center") 16f else 24f,
-                        rightContentInsetDp = 16f,
+                        leftContentInsetDp = leftInsetDp,
+                        rightContentInsetDp = rightInsetDp,
                         centerAligned = effectiveAlign == "center"
                     )
                 )
@@ -8877,8 +8892,8 @@ fun LyricKtLyricsView(
                     mainTextSizeSp = mainTextSizeSp * fontScale,
                     translationTextSizeSp = 17f,
                         lineSpacingOffsetDp = -8f,
-                    leftContentInsetDp = if (effectiveAlign == "center") 16f else 24f,
-                    rightContentInsetDp = 16f,
+                    leftContentInsetDp = leftInsetDp,
+                    rightContentInsetDp = rightInsetDp,
                     centerAligned = effectiveAlign == "center"
                 )
             )
