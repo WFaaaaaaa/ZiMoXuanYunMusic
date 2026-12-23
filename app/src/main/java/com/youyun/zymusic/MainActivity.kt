@@ -648,7 +648,7 @@ internal fun PlaylistPickerSheetContent(
                     ) {
                         CoverImage(
                             customPlaylistCoverPath(prefs, name).ifBlank { playlistTracks.firstOrNull()?.coverUrl.orEmpty() },
-                            Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
+                            Modifier.size(58.dp).clip(androidx.compose.ui.graphics.RectangleShape)
                         )
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -8635,18 +8635,20 @@ fun LyricKtLyricsView(
     mainMode: String = "original",
     onLongPressLine: ((Int) -> Unit)? = null,
     selectedBegins: Set<Long> = emptySet(),
-    selectionMode: Boolean = false
+    selectionMode: Boolean = false,
+    allowStaccato: Boolean = true
 ) {
     val lyricBlur = LyricBlurEnabled
-    if (LyricStyleMode == "staccato") {
-        StaccatoLyricsView(lyrics, positionMs, playing, mainTextSizeSp * fontScale, onSeek, lyricAlign)
+    if (allowStaccato && LyricStyleMode == "staccato") {
+        StaccatoLyricsView(lyrics, positionMs, playing, mainTextSizeSp * fontScale, onSeek, lyricAlign, onLongPressLine)
         return
     }
     val styleTransform = if (LyricStyleMode == "depth") {
         LyricStyleTransform(
-            cameraTiltXDeg = 18f,
-            cameraTiltYDeg = 10f,
-            depthShrink = 0.16f
+            cameraTiltXDeg = 42f,
+            cameraTiltYDeg = 0f,
+            depthShrink = 0.28f,
+            heroScale = 1.05f
         )
     } else null
     val effectiveAlign = lyricAlign
@@ -8726,7 +8728,8 @@ fun StaccatoLyricsView(
     playing: Boolean,
     mainTextSizeSp: Float,
     onSeek: (Long) -> Unit,
-    lyricAlign: String = "left"
+    lyricAlign: String = "left",
+    onLongPressLine: ((Int) -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
     val currentIndex = remember(lyrics, positionMs) {
@@ -8742,11 +8745,12 @@ fun StaccatoLyricsView(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 80.dp, bottom = 160.dp, start = 24.dp, end = 16.dp)
     ) {
-        itemsIndexed(lyrics, key = { index, line -> "staccato-$index-${line.timeMs}" }) { index, line ->
+        itemsIndexed(lyrics, key = { index, line -> "staccato-$index-${line.timeMs}" }, contentType = { index, _ -> if (index == currentIndex) "current" else "line" }) { index, line ->
             val isCurrent = index == currentIndex
             val distance = kotlin.math.abs(index - currentIndex)
+            if (distance > 7) { Spacer(Modifier.height(52.dp)); return@itemsIndexed }
             Column(
-                modifier = Modifier.fillMaxWidth().clickable { onSeek(line.timeMs) }
+                modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { onSeek(line.timeMs) }, onLongClick = { onLongPressLine?.invoke(index) })
                     .padding(vertical = if (isCurrent) 18.dp else 10.dp),
                 horizontalAlignment = when (lyricAlign) {
                     "center" -> Alignment.CenterHorizontally
@@ -11510,7 +11514,7 @@ fun PlaylistsScreen(
                         }
                     when (entry.first) {
                         "recent" -> {
-                            Surface(color = CardBg, shape = RoundedCornerShape(16.dp), modifier = dragModifier) {
+                            Surface(color = CardBg, shape = androidx.compose.ui.graphics.RectangleShape, modifier = dragModifier) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (multiSelect) onToast("最近播放不能删除") else onOpenRecent()
@@ -11518,7 +11522,7 @@ fun PlaylistsScreen(
                                         .padding(horizontal = 18.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    CoverImage(coverOverrides["recent"] ?: recentTracks.firstOrNull()?.coverUrl.orEmpty(), Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                                    CoverImage(coverOverrides["recent"] ?: recentTracks.firstOrNull()?.coverUrl.orEmpty(), Modifier.size(58.dp).clip(androidx.compose.ui.graphics.RectangleShape))
                                     Spacer(Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(nameOverrides["recent"] ?: "最近播放", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -11544,7 +11548,7 @@ fun PlaylistsScreen(
                             }
                         }
                         "fav" -> {
-                            Surface(color = CardBg, shape = RoundedCornerShape(16.dp), modifier = dragModifier) {
+                            Surface(color = CardBg, shape = androidx.compose.ui.graphics.RectangleShape, modifier = dragModifier) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (multiSelect) onToast("喜欢的歌曲不能删除") else onOpenFavorites()
@@ -11552,7 +11556,7 @@ fun PlaylistsScreen(
                                         .padding(horizontal = 18.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    CoverImage(coverOverrides["fav"] ?: favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                                    CoverImage(coverOverrides["fav"] ?: favoriteTracks.firstOrNull()?.coverUrl.orEmpty(), Modifier.size(58.dp).clip(androidx.compose.ui.graphics.RectangleShape))
                                     Spacer(Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(nameOverrides["fav"] ?: "喜欢的歌曲", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -11581,7 +11585,7 @@ fun PlaylistsScreen(
                             val name = entry.second.orEmpty()
                             val tracks = remember(name, customNames, playlistVersion) { loadCustomPlaylistTracks(prefs, name) }
                             val selectKey = "custom:$name"
-                            Surface(color = CardBg, shape = RoundedCornerShape(16.dp), modifier = dragModifier) {
+                            Surface(color = CardBg, shape = androidx.compose.ui.graphics.RectangleShape, modifier = dragModifier) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (multiSelect) {
@@ -11592,7 +11596,7 @@ fun PlaylistsScreen(
                                         .padding(horizontal = 18.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    CoverImage(customPlaylistCoverPath(prefs, name).ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() }, Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                                    CoverImage(customPlaylistCoverPath(prefs, name).ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() }, Modifier.size(58.dp).clip(androidx.compose.ui.graphics.RectangleShape))
                                     Spacer(Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -11622,7 +11626,7 @@ fun PlaylistsScreen(
                         else -> {
                             val playlist = entry.third!!
                             val selectKey = playlist.source + ":" + playlist.id
-                            Surface(color = CardBg, shape = RoundedCornerShape(16.dp), modifier = dragModifier) {
+                            Surface(color = CardBg, shape = androidx.compose.ui.graphics.RectangleShape, modifier = dragModifier) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (multiSelect) {
@@ -11633,7 +11637,7 @@ fun PlaylistsScreen(
                                         .padding(horizontal = 18.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    CoverImage(coverOverrides[playlist.source + ":" + playlist.id] ?: playlist.coverUrl, Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                                    CoverImage(coverOverrides[playlist.source + ":" + playlist.id] ?: playlist.coverUrl, Modifier.size(58.dp).clip(androidx.compose.ui.graphics.RectangleShape))
                                     Spacer(Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(nameOverrides[playlist.source + ":" + playlist.id] ?: playlist.name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -12277,7 +12281,7 @@ fun PlaylistDetailScreen(
         }
     }
     val albumBg by animateColorAsState(albumTint, tween(600), label = "albumTint")
-    val headerHeight = if (isAlbum) 560.dp else 380.dp
+    val headerHeight = if (isAlbum) (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / 0.86f).dp else 380.dp
     val listState = rememberLazyListState()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val collapseFraction by remember {
@@ -12572,6 +12576,20 @@ fun PlaylistDetailScreen(
                         }
                         Spacer(Modifier.height(18.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (isAlbum) Surface(
+                                color = if (isAlbum) Color.White.copy(alpha = 0.16f) else accentSoft, shape = if (isAlbum) CircleShape else RoundedCornerShape(16.dp), shadowElevation = if (isAlbum) 0.dp else 3.dp,
+                                modifier = Modifier.size(if (isAlbum) 64.dp else 46.dp).clickable {
+                                    if (tracks.isNotEmpty()) {
+                                        engine.shuffle = true
+                                        engine.repeatOne = false
+                                        engine.playQueue(tracks.map { it.toQueueItem() }, tracks.indices.random())
+                                    }
+                                }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.Shuffle, contentDescription = "随机播放", tint = if (isAlbum) Color.White else accentIcon, modifier = Modifier.size(if (isAlbum) 26.dp else 21.dp))
+                                }
+                            }
                             Surface(
                                 color = if (isAlbum) Color.White else accent, shape = RoundedCornerShape(if (isAlbum) 32.dp else 23.dp), shadowElevation = 3.dp,
                                 modifier = Modifier.weight(1f).height(if (isAlbum) 64.dp else 46.dp).clickable {
@@ -12591,8 +12609,8 @@ fun PlaylistDetailScreen(
                                     if (!isAlbum) Text(playLabel, color = accentText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                                 }
                             }
-                            Surface(
-                                color = if (isAlbum) Color.White.copy(alpha = 0.16f) else accentSoft, shape = RoundedCornerShape(if (isAlbum) 32.dp else 16.dp), shadowElevation = 3.dp,
+if (!isAlbum) Surface(
+                                color = if (isAlbum) Color.White.copy(alpha = 0.16f) else accentSoft, shape = if (isAlbum) CircleShape else RoundedCornerShape(16.dp), shadowElevation = if (isAlbum) 0.dp else 3.dp,
                                 modifier = Modifier.size(if (isAlbum) 64.dp else 46.dp).clickable {
                                     if (tracks.isNotEmpty()) {
                                         engine.shuffle = true
@@ -12606,7 +12624,7 @@ fun PlaylistDetailScreen(
                                 }
                             }
                             if (!hideCollectButton) Surface(
-                                color = if (isAlbum) Color.White.copy(alpha = 0.16f) else accentSoft, shape = RoundedCornerShape(if (isAlbum) 32.dp else 16.dp), shadowElevation = 3.dp,
+                                color = if (isAlbum) Color.White.copy(alpha = 0.16f) else accentSoft, shape = if (isAlbum) CircleShape else RoundedCornerShape(16.dp), shadowElevation = if (isAlbum) 0.dp else 3.dp,
                                 modifier = Modifier.size(if (isAlbum) 64.dp else 46.dp).clickable {
                                     if (collectable) onToggleCollect() else onToast("该功能正在开发中")
                                 }
@@ -12625,7 +12643,7 @@ fun PlaylistDetailScreen(
                     Spacer(Modifier.height(18.dp))
                 }
             }
-            stickyHeader(key = "sheet-toolbar") {
+            if (!isAlbum) stickyHeader(key = "sheet-toolbar") {
                 Column(
                     modifier = Modifier.fillMaxWidth()
                         .background(if (isAlbum) albumBg else CardBg, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
@@ -12715,7 +12733,7 @@ fun PlaylistDetailScreen(
                             Text((displayIndex + 1).toString(), color = Color.White.copy(alpha = 0.75f), fontSize = 15.sp, modifier = Modifier.width(28.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                             Spacer(Modifier.width(6.dp))
                         }
-                        CoverImage(coverFor(track), Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
+                        CoverImage(coverFor(track), Modifier.size(56.dp).clip(if (isAlbum) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(12.dp)))
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -12726,8 +12744,7 @@ fun PlaylistDetailScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(5.dp).clip(CircleShape).background(accent))
-                                Spacer(Modifier.width(6.dp))
+                                if (!isAlbum) { Box(Modifier.size(5.dp).clip(CircleShape).background(accent)); Spacer(Modifier.width(6.dp)) }
                                 Text(
                                     (if (isAlbum) "" else platformLabel(track.source) + "  ") + listOf(track.artists, track.album)
                                         .filter { it.isNotBlank() }.joinToString(" / "),
@@ -12777,7 +12794,7 @@ fun PlaylistDetailScreen(
         val topBarFraction = ((collapseFraction - 0.55f) / 0.45f).coerceIn(0f, 1f)
         Column(
             modifier = Modifier.fillMaxWidth()
-                .background(Paper.copy(alpha = topBarFraction))
+                .background(if (isAlbum) Brush.verticalGradient(listOf(albumBg.copy(alpha = 0.97f * topBarFraction), albumBg.copy(alpha = 0.78f * topBarFraction), Color.Transparent)) else Brush.verticalGradient(listOf(Paper.copy(alpha = topBarFraction), Paper.copy(alpha = topBarFraction))))
                 .padding(top = statusBarPadding)
         ) {
             Row(
@@ -12791,7 +12808,7 @@ fun PlaylistDetailScreen(
                     )
                 }
                 Text(
-                    playlist.name, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                    playlist.name, color = if (isAlbum) Color.White else Ink, fontSize = 17.sp, textAlign = if (isAlbum) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).alpha(topBarFraction)
                 )
@@ -13508,13 +13525,11 @@ fun SearchScreen(
     LaunchedEffect(Unit) {
         val list = withContext(Dispatchers.IO) { Netease.fetchHotSearch(cookie.ifBlank { null }) }
         if (loggedIn) {
-            val taste = (loadSavedTracks(prefs, "favorite_tracks") + loadSavedTracks(prefs, "recent_tracks"))
-                .flatMap { listOf(it.artist.substringBefore("/").trim(), it.title.trim()) }
-                .filter { it.isNotBlank() && it != "<unknown>" }
-                .distinct()
-            val guess = (taste + history.toList() + list).distinct()
+            val guessed = runCatching { loadGuessYouLike(prefs, 24) }.getOrDefault(emptyList())
+            val terms = guessed.flatMap { listOf(it.artists.substringBefore("/").trim(), it.name.trim()) }
+                .filter { it.isNotBlank() && it != "<unknown>" }.distinct()
             hot.clear()
-            hot.addAll(guess)
+            hot.addAll((terms + list).distinct())
         } else {
             hot.clear()
             hot.addAll(list)
@@ -13572,7 +13587,7 @@ fun SearchScreen(
                             itemsIndexed(visibleHot.chunked(4)) { _, row ->
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.offset(x = (-14).dp).fillMaxWidth().padding(bottom = 10.dp).horizontalScroll(rememberScrollState())
+                                    modifier = Modifier.offset(x = (-14).dp).requiredWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp).padding(start = 14.dp, bottom = 10.dp).horizontalScroll(rememberScrollState())
                                 ) {
                                     row.forEach { word ->
                                         Surface(
@@ -13606,8 +13621,8 @@ fun SearchScreen(
                                                 modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
                                             ) {
                                                 Text(
-                                                    word, fontSize = 13.sp, color = Ink, maxLines = 1, softWrap = false,
-                                                    modifier = Modifier.clickable { doSearch(word) }.padding(vertical = 5.dp)
+                                                    word, fontSize = 13.sp, color = Ink, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.widthIn(max = 170.dp).clickable { doSearch(word) }.padding(vertical = 5.dp)
                                                 )
                                                 IconButton(
                                                     onClick = { history.remove(word); saveHistory() },
@@ -17145,6 +17160,7 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
     }
     var videoImportBusy by remember { mutableStateOf(false) }
     var showVideoLinkDialog by remember { mutableStateOf(false) }
+    var showVideoImportMenu by remember { mutableStateOf(false) }
     var videoLinkText by remember { mutableStateOf("") }
     fun addImportedSong(song: LocalSong?) {
         videoImportBusy = false
@@ -17178,6 +17194,21 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             },
             dismissButton = { TextButton(onClick = { showVideoLinkDialog = false }) { Text("取消") } }
         )
+    }
+    if (showVideoImportMenu) {
+        ZyAlertDialog(icon = Icons.Filled.Add, title = "视频导入音乐", confirmText = "选视频文件", dismissText = "取消", onDismissRequest = { showVideoImportMenu = false }, onConfirm = { showVideoImportMenu = false; videoFileLauncher.launch("video/*") }) {
+            Column {
+                Text("把视频抽成音频存进本地音乐", color = Muted, fontSize = 14.sp)
+                Spacer(Modifier.height(14.dp))
+                Surface(color = ChipBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable { showVideoImportMenu = false; showVideoLinkDialog = true }) {
+                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Link, contentDescription = null, tint = VinylOrange)
+                        Spacer(Modifier.width(12.dp))
+                        Column { Text("粘贴视频链接导入", color = Ink, fontWeight = FontWeight.SemiBold); Text("直链、B站、抖音链接", color = Muted, fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
     }
     fun scan() {
         if (hasPermission) reload()
@@ -17648,12 +17679,14 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("本地音乐", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
-                IconButton(onClick = { if (!videoImportBusy) videoFileLauncher.launch("video/*") }) {
-                    Icon(Icons.Filled.Add, contentDescription = "视频文件导入", tint = Ink)
+                Surface(color = VinylOrange, shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { if (!videoImportBusy) showVideoImportMenu = true }) {
+                    Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (videoImportBusy) "导入中…" else "视频导入", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
-                IconButton(onClick = { if (!videoImportBusy) showVideoLinkDialog = true }) {
-                    Icon(Icons.Filled.Link, contentDescription = "视频链接导入", tint = Ink)
-                }
+                Spacer(Modifier.width(6.dp))
                 IconButton(onClick = { scan() }) {
                     Icon(Icons.Filled.Refresh, contentDescription = "扫描本地音乐", tint = Ink)
                 }
@@ -17846,9 +17879,9 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                     ) {
                         val groupCover = group.second.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty()
                         if (groupCover.isNotBlank()) {
-                            CoverImage(groupCover, Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                            CoverImage(groupCover, Modifier.size(58.dp).clip(androidx.compose.ui.graphics.RectangleShape))
                         } else {
-                            Box(Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(58.dp).clip(androidx.compose.ui.graphics.RectangleShape).background(ChipBg), contentAlignment = Alignment.Center) {
                                 Icon(
                                     when (localTab) { "albums" -> Icons.Filled.Album; "artists" -> Icons.Filled.Person; else -> Icons.Filled.Folder },
                                     contentDescription = null, tint = VinylOrange
@@ -17893,9 +17926,9 @@ fun LocalMusicScreen(engine: PlayerEngine, forceScan: Boolean = false, onBack: (
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (song.coverUrl.isNotBlank()) {
-                        CoverImage(song.coverUrl, Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                        CoverImage(song.coverUrl, Modifier.size(58.dp).clip(androidx.compose.ui.graphics.RectangleShape))
                     } else {
-                        Box(Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(58.dp).clip(androidx.compose.ui.graphics.RectangleShape).background(ChipBg), contentAlignment = Alignment.Center) {
                             Icon(Icons.Filled.MusicNote, contentDescription = null, tint = VinylOrange)
                         }
                     }
@@ -19141,7 +19174,7 @@ fun NowPlayingScreen(
                                     songKey = lyricSongKey,
                                     positionMs = engine.positionMs + 80,
                                     playing = engine.audiblePlaying,
-                                    mainTextSizeSp = 23f,
+                                    mainTextSizeSp = 23f, allowStaccato = false,
                                     focusCenterPx = null,
                                     onSeek = { if (lyricSelectMode) toggleLyricSelect(it) else engine.seekTo(it) },
                                     lyricAlign = lyricAlign,

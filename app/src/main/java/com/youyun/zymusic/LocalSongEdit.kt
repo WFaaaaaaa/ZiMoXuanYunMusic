@@ -57,7 +57,15 @@ internal data class LocalSongOverride(
     val artist: String,
     val album: String,
     val coverUrl: String,
-    val lyricsText: String
+    val lyricsText: String,
+    val albumArtist: String = "",
+    val year: String = "",
+    val genre: String = "",
+    val trackNumber: String = "",
+    val discNumber: String = "",
+    val composer: String = "",
+    val lyricist: String = "",
+    val comment: String = ""
 )
 
 internal data class LocalEditInitial(
@@ -89,7 +97,11 @@ internal object LocalSongOverrides {
                     artist = item.optString("artist"),
                     album = item.optString("album"),
                     coverUrl = item.optString("coverUrl"),
-                    lyricsText = item.optString("lyricsText")
+                    lyricsText = item.optString("lyricsText"),
+                    albumArtist = item.optString("albumArtist"), year = item.optString("year"),
+                    genre = item.optString("genre"), trackNumber = item.optString("trackNumber"),
+                    discNumber = item.optString("discNumber"), composer = item.optString("composer"),
+                    lyricist = item.optString("lyricist"), comment = item.optString("comment")
                 )
             }
             map
@@ -110,6 +122,10 @@ internal object LocalSongOverrides {
                 .put("album", override.album)
                 .put("coverUrl", override.coverUrl)
                 .put("lyricsText", override.lyricsText)
+                .put("albumArtist", override.albumArtist).put("year", override.year)
+                .put("genre", override.genre).put("trackNumber", override.trackNumber)
+                .put("discNumber", override.discNumber).put("composer", override.composer)
+                .put("lyricist", override.lyricist).put("comment", override.comment)
         )
         prefs.edit().putString(KEY, root.toString()).apply()
     }
@@ -239,7 +255,10 @@ internal object LocalSongEditor {
         lyricsText: String,
         pickedCoverBytes: ByteArray?,
         coverRemoved: Boolean,
-        coverUrl: String
+        coverUrl: String,
+        albumArtist: String = "", year: String = "", genre: String = "",
+        trackNumber: String = "", discNumber: String = "", composer: String = "",
+        lyricist: String = "", comment: String = ""
     ): LocalEditResult {
         val uriText = initial.uri.toString()
         val cleanTitle = title.trim().ifBlank { initial.title }
@@ -281,7 +300,10 @@ internal object LocalSongEditor {
             artist = cleanArtist,
             album = cleanAlbum,
             coverUrl = finalCoverUrl,
-            lyricsText = storedLyrics
+            lyricsText = storedLyrics,
+            albumArtist = albumArtist.trim(), year = year.trim(), genre = genre.trim(),
+            trackNumber = trackNumber.trim(), discNumber = discNumber.trim(),
+            composer = composer.trim(), lyricist = lyricist.trim(), comment = comment.trim()
         )
         LocalSongOverrides.save(context, uriText, override)
         updateSavedTracks(context, uriText, override)
@@ -359,6 +381,15 @@ internal fun EditLocalSongDialog(
     var coverUrl by remember(initial.uri) { mutableStateOf(initial.coverUrl) }
     var pickedCoverBytes by remember(initial.uri) { mutableStateOf<ByteArray?>(null) }
     var coverRemoved by remember(initial.uri) { mutableStateOf(false) }
+    val savedOverride = remember(initial.uri) { LocalSongOverrides.get(context, initial.uri.toString()) }
+    var albumArtist by remember(initial.uri) { mutableStateOf(savedOverride?.albumArtist.orEmpty()) }
+    var year by remember(initial.uri) { mutableStateOf(savedOverride?.year.orEmpty()) }
+    var genre by remember(initial.uri) { mutableStateOf(savedOverride?.genre.orEmpty()) }
+    var trackNumber by remember(initial.uri) { mutableStateOf(savedOverride?.trackNumber.orEmpty()) }
+    var discNumber by remember(initial.uri) { mutableStateOf(savedOverride?.discNumber.orEmpty()) }
+    var composer by remember(initial.uri) { mutableStateOf(savedOverride?.composer.orEmpty()) }
+    var lyricist by remember(initial.uri) { mutableStateOf(savedOverride?.lyricist.orEmpty()) }
+    var comment by remember(initial.uri) { mutableStateOf(savedOverride?.comment.orEmpty()) }
     var saving by remember(initial.uri) { mutableStateOf(false) }
     LaunchedEffect(initial.uri) {
         if (lyrics.isBlank() && initial.lyricsText != CLEARED_LYRICS) {
@@ -401,7 +432,7 @@ internal fun EditLocalSongDialog(
                     runCatching {
                         LocalSongEditor.save(
                             context, engine, initial, title, artist, album,
-                            lyrics, pickedCoverBytes, coverRemoved, coverUrl
+                            lyrics, pickedCoverBytes, coverRemoved, coverUrl, albumArtist, year, genre, trackNumber, discNumber, composer, lyricist, comment
                         )
                     }.getOrNull()
                 }
@@ -493,6 +524,22 @@ internal fun EditLocalSongDialog(
             EditField("歌手", artist) { artist = it }
             Spacer(Modifier.height(12.dp))
             EditField("专辑", album) { album = it }
+            Spacer(Modifier.height(12.dp))
+            EditField("专辑歌手", albumArtist) { albumArtist = it }
+            Spacer(Modifier.height(12.dp))
+            EditField("年份", year) { year = it }
+            Spacer(Modifier.height(12.dp))
+            EditField("流派", genre) { genre = it }
+            Spacer(Modifier.height(12.dp))
+            EditField("音轨号", trackNumber) { trackNumber = it }
+            Spacer(Modifier.height(12.dp))
+            EditField("碟号", discNumber) { discNumber = it }
+            Spacer(Modifier.height(12.dp))
+            EditField("作曲", composer) { composer = it }
+            Spacer(Modifier.height(12.dp))
+            EditField("作词", lyricist) { lyricist = it }
+            Spacer(Modifier.height(12.dp))
+            EditField("备注", comment) { comment = it }
             Spacer(Modifier.height(12.dp))
             Text("歌词（LRC 格式，清空则移除歌词）", color = Muted, fontSize = 13.sp)
             Spacer(Modifier.height(8.dp))
