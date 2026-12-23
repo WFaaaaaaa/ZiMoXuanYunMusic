@@ -687,11 +687,12 @@ window.__zySecurityReady = function () {
                         if (value is String && value.isNotBlank()) {
                             val lower = key.lowercase()
                             if (ticket.isBlank() && lower in listOf(
-                                    "verify_auth_ticket", "auth_ticket", "verify_ticket", "verifyauth_ticket"
+                                    "verify_auth_ticket", "auth_ticket", "verify_ticket", "verifyauth_ticket", "std_verify_token"
                                 )) ticket = value
                             if (url.isBlank() && value.startsWith("http") &&
-                                (lower.contains("verify") || lower.contains("auth") || lower.contains("h5")) &&
-                                (lower.contains("url") || lower.contains("link"))) url = value
+                                (lower == "url" || lower == "schema" ||
+                                    ((lower.contains("verify") || lower.contains("auth") || lower.contains("h5")) &&
+                                        (lower.contains("url") || lower.contains("link"))))) url = value
                             if (value.trimStart().startsWith("{")) {
                                 runCatching { walk(JSONObject(value), depth + 1) }
                             }
@@ -713,6 +714,7 @@ window.__zySecurityReady = function () {
                 "verify_auth_ticket" to ticket.verifyTicket,
                 "auth_ticket" to ticket.verifyTicket,
                 "verify_ticket" to ticket.verifyTicket,
+                "std_verify_token" to ticket.verifyTicket,
                 "token" to ticket.token,
                 "is_new_login" to "1",
                 "next" to API_BASE
@@ -733,11 +735,10 @@ window.__zySecurityReady = function () {
         if (requestMutex.isLocked) return@runCatching QrState.Waiting
         if (ticket.verifyTicket.isNotBlank()) {
             val passed = runCatching { pollVerifyAuthTicket(context, ticket) }.getOrDefault(false)
-            if (!passed) return@runCatching QrState.VerifyRequired(
-                ticket.verifyUrl, "请在官方页面完成身份验证（刷脸/短信/密码）"
-            )
-            ticket.verifyTicket = ""
-            ticket.verifyUrl = ""
+            if (passed) {
+                ticket.verifyTicket = ""
+                ticket.verifyUrl = ""
+            }
         }
         val csrf = ticket.seedCookies["passport_csrf_token"].orEmpty()
         val response = request(

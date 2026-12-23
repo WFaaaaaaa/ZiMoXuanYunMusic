@@ -1962,7 +1962,7 @@ internal fun BeautySettingsContent(
     onThemeModeChange: (String) -> Unit = {},
     floatingBottomBar: Boolean = false,
     onFloatingBottomBarChange: (Boolean) -> Unit = {},
-    liquidStrength: Int = 2,
+    liquidStrength: Int = 0,
     onLiquidStrengthChange: (Int) -> Unit = {},
     themeColorName: String,
     monetEnabled: Boolean = false,

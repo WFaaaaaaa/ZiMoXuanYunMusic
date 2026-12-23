@@ -391,7 +391,7 @@ fun FloatingBottomNav(
     playing: Boolean,
     backdropLayer: androidx.compose.ui.graphics.layer.GraphicsLayer,
     backdropTopPx: Float = 0f,
-    liquidStrength: Int = 2,
+    liquidStrength: Int = 0,
     onSelect: (Int) -> Unit,
     onVinylClick: () -> Unit,
     onCoverExpandDrag: (Float) -> Unit = {},
@@ -406,10 +406,10 @@ fun FloatingBottomNav(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val blurInsetPx = with(density) { blurInset.toPx() }
     val strength = liquidStrength.coerceIn(0, 3)
-    val tintAlpha = when (strength) { 0 -> 0.55f; 1 -> 0.32f; 2 -> 0.26f; else -> 0.20f }
-    val blurRadius = when (strength) { 0 -> 18.dp; 1 -> 4.dp; 2 -> 5.dp; else -> 12.dp }
-    val refractionPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 7.2.dp; 2 -> 9.dp; else -> 14.dp }.toPx() }
-    val chromaPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 1.2.dp; 2 -> 1.5.dp; else -> 2.3.dp }.toPx() }
+    val tintAlpha = when (strength) { 0 -> 0.70f; 1 -> if (IsDarkTheme) 0.45f else 0.40f; 2 -> if (IsDarkTheme) 0.46f else 0.40f; else -> if (IsDarkTheme) 0.45f else 0.40f }
+    val blurRadius = when (strength) { 0 -> 18.dp; 1 -> 4.dp; 2 -> 5.dp; else -> 6.dp }
+    val refractionPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 16.dp; 2 -> 20.dp; else -> 56.dp }.toPx() }
+    val chromaPx = with(density) { when (strength) { 0 -> 0.dp; 1 -> 8.dp; 2 -> 6.dp; else -> 22.dp }.toPx() }
     var dragging by remember { mutableStateOf(false) }
     val lensAnim = remember { Animatable(-1f) }
     val scope = rememberCoroutineScope()
@@ -439,7 +439,7 @@ fun FloatingBottomNav(
         }
         val lensX = if (lensAnim.value < 0f) lensTarget else lensAnim.value
         val lensScale by animateFloatAsState(
-            if (dragging) 1.5f else 1f,
+            if (dragging) 1.027f else 1f,
             spring(dampingRatio = 0.65f, stiffness = 250f), label = "liquid-lens-scale"
         )
         val pressProgress by animateFloatAsState(
@@ -449,13 +449,13 @@ fun FloatingBottomNav(
         val glassModifier = if (Build.VERSION.SDK_INT >= 33) {
             rememberLiquidGlassModifier(
                 enabled = strength > 0,
-                lensX = lensX + blurInsetPx,
+                lensX = barWidthPx / 2f + blurInsetPx,
                 lensY = barHeightPx / 2f + blurInsetPx,
-                lensHalfX = slotPx * 0.46f * lensScale,
-                lensHalfY = barHeightPx * 0.40f * lensScale,
-                amount = refractionPx * (0.35f + 0.65f * pressProgress),
-                chroma = chromaPx * pressProgress,
-                highlight = when (strength) { 1 -> 0.10f; 2 -> 0.16f; else -> 0.24f }
+                lensHalfX = barWidthPx / 2f,
+                lensHalfY = barHeightPx / 2f,
+                amount = refractionPx,
+                chroma = chromaPx,
+                highlight = when (strength) { 2 -> 0.7f; else -> 1.0f }
             )
         } else Modifier
         if (Build.VERSION.SDK_INT >= 31) {
@@ -552,7 +552,7 @@ fun FloatingBottomNav(
                         index: Int) {
                 val center = slotCenter(index)
                 val proximity = (1f - kotlin.math.abs(lensX - center) / slotPx).coerceIn(0f, 1f)
-                val iconScale = (1f + 0.2f * pressProgress) * (1f + proximity * 0.04f)
+                val iconScale = 1f + proximity * 0.04f
                 Box(
                     modifier = Modifier.weight(1f).fillMaxSize()
                         .clickable { onSelect(index) }
@@ -661,28 +661,38 @@ uniform float2 lensHalf;
 uniform float amount;
 uniform float chroma;
 uniform float highlight;
+float sdRoundedRect(float2 p, float2 halfSize, float radius) {
+    float2 q = abs(p) - halfSize + radius;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
+float2 gradSdRoundedRect(float2 p, float2 halfSize, float radius) {
+    float e = 1.0;
+    float dx = sdRoundedRect(p + float2(e, 0.0), halfSize, radius) - sdRoundedRect(p - float2(e, 0.0), halfSize, radius);
+    float dy = sdRoundedRect(p + float2(0.0, e), halfSize, radius) - sdRoundedRect(p - float2(0.0, e), halfSize, radius);
+    float2 g = float2(dx, dy);
+    float len = length(g);
+    return len > 0.0 ? g / len : float2(0.0, 0.0);
+}
 half4 main(float2 coord) {
-    float2 d = coord - lens;
-    float2 q = abs(d) - lensHalf;
-    float sdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-    float height = max(lensHalf.y * 0.55, 1.0);
-    float depth = -sdf;
-    float bend = 0.0;
-    if (depth < height) {
-        float x = clamp(1.0 - max(depth, 0.0) / height, 0.0, 1.0);
-        bend = (1.0 - sqrt(1.0 - x * x)) * amount;
+    float radius = min(lensHalf.y, 84.0);
+    float2 centered = coord - lens;
+    float sd = sdRoundedRect(centered, lensHalf, radius);
+    float2 sampleCoord = coord;
+    if (-sd < chroma) {
+        float x = clamp(1.0 - max(-sd, 0.0) / max(chroma, 1.0), 0.0, 1.0);
+        float circle = 1.0 - sqrt(max(1.0 - x * x, 0.0));
+        float d = circle * (-amount);
+        float gradRadius = min(radius * 1.5, min(lensHalf.x, lensHalf.y));
+        float2 grad = gradSdRoundedRect(centered, lensHalf, gradRadius);
+        sampleCoord = coord + d * grad;
     }
-    float2 dir = d / max(length(d), 1.0);
-    float2 sampleCoord = coord - dir * bend;
-    float edge = 1.0 - smoothstep(0.0, height, depth);
-    half4 col;
-    col.r = content.eval(sampleCoord + dir * chroma * edge).r;
-    col.g = content.eval(sampleCoord).g;
-    col.b = content.eval(sampleCoord - dir * chroma * edge).b;
-    col.a = content.eval(sampleCoord).a;
-    float ring = (1.0 - smoothstep(0.0, 3.0, abs(sdf))) * highlight;
-    float topLight = (1.0 - smoothstep(-lensHalf.y, 0.0, d.y)) * edge * highlight * 0.6;
-    col.rgb += ring + topLight;
+    half4 col = content.eval(sampleCoord);
+    float r = col.r * 1.3935 + col.g * -0.3575 + col.b * -0.036;
+    float g = col.r * -0.1065 + col.g * 1.1425 + col.b * -0.036;
+    float b = col.r * -0.1065 + col.g * -0.3575 + col.b * 1.464;
+    col.rgb = half3(r, g, b);
+    float rim = (1.0 - smoothstep(0.0, 1.5, abs(sd))) * 0.14 * highlight;
+    col.rgb += rim;
     return col;
 }
 """

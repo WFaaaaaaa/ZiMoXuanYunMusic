@@ -7,8 +7,27 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.offset
+import androidx.compose.ui.layout.requiredHeight
+import androidx.compose.foundation.border
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ModeComment
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
@@ -199,25 +218,26 @@ internal fun ArtistScreen(
     qqCookie: String = "",
     onBack: () -> Unit,
     onAlbum: (Netease.SearchAlbum) -> Unit,
+    onToggleFavoriteTrack: (NeteaseTrack) -> Unit = {},
     onToast: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var loading by remember(artist) { mutableStateOf(true) }
     var data by remember(artist) { mutableStateOf(ArtistPageData(avatarUrl = artist.avatarUrl)) }
     var aboutExpanded by remember(artist) { mutableStateOf(false) }
+    var opsTrack by remember(artist) { mutableStateOf<NeteaseTrack?>(null) }
+    var addToTrack by remember(artist) { mutableStateOf<NeteaseTrack?>(null) }
+    var commentTrack by remember(artist) { mutableStateOf<NeteaseTrack?>(null) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val palette = rememberCoverPalette(data.avatarUrl.ifBlank { artist.avatarUrl })
-    val accent = androidx.compose.ui.graphics.lerp(palette.orb0, Color.White, 0.16f)
-    val accentText = if (accent.luminance() > 0.52f) Ink else Color.White
-    val accentSoft = if (IsDarkTheme) androidx.compose.ui.graphics.lerp(palette.orb0, Color.Black, 0.55f)
-        else androidx.compose.ui.graphics.lerp(palette.orb0, Color.White, 0.82f)
-    val accentIcon = if (IsDarkTheme) androidx.compose.ui.graphics.lerp(palette.orb0, Color.White, 0.35f)
-        else androidx.compose.ui.graphics.lerp(palette.orb0, Color.Black, 0.18f)
-    val pageBg = accentSoft
-    val aboutBg = if (IsDarkTheme) androidx.compose.ui.graphics.lerp(palette.orb0, Color.Black, 0.38f)
-        else androidx.compose.ui.graphics.lerp(palette.orb0, Color.White, 0.64f)
-    val featherColor = if (IsDarkTheme) androidx.compose.ui.graphics.lerp(palette.orb0, Color.Black, 0.30f) else accent
+    val tintTarget = rememberQsArtistTint(data.avatarUrl.ifBlank { artist.avatarUrl })
+    val pageBg by animateColorAsState(tintTarget, tween(600), label = "coverTint")
+    val accent = androidx.compose.ui.graphics.lerp(pageBg, Color.White, 0.58f)
+    val accentText = Color.White
+    val accentSoft = Color.White.copy(alpha = 0.16f)
+    val accentIcon = Color.White
+    val aboutBg = androidx.compose.ui.graphics.lerp(pageBg, Color.Black, 0.16f)
+    val featherColor = pageBg
     val pastHero by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     val featherAlpha by animateFloatAsState(
         targetValue = if (pastHero) 1f else 0f,
@@ -254,6 +274,14 @@ internal fun ArtistScreen(
                         Box(
                             modifier = Modifier.fillMaxWidth().aspectRatio(0.86f).background(pageBg)
                         ) {
+                            CoverImage(
+                                data.avatarUrl.ifBlank { artist.avatarUrl },
+                                Modifier.fillMaxWidth().requiredHeight(180.dp)
+                                    .align(Alignment.TopCenter).offset(y = (-180).dp)
+                                    .graphicsLayer { scaleY = -1.12f; scaleX = 1.08f }
+                                    .blur(20.dp),
+                                large = true
+                            )
                             CoverImage(
                                 data.avatarUrl.ifBlank { artist.avatarUrl },
                                 Modifier.fillMaxWidth().aspectRatio(0.92f),
@@ -314,19 +342,19 @@ internal fun ArtistScreen(
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     CircularProgressIndicator(color = VinylOrange)
                                     Spacer(Modifier.height(12.dp))
-                                    Text("正在加载歌手资料…", color = Muted, fontSize = 13.sp)
+                                    Text("正在加载歌手资料…", color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp)
                                 }
                             }
                         }
                         data.hotSongs.isEmpty() -> item(key = "artist-hot-empty") {
                             Text(
                                 "暂无歌曲",
-                                color = Muted,
+                                color = Color.White.copy(alpha = 0.62f),
                                 modifier = Modifier.padding(20.dp)
                             )
                         }
                         else -> item(key = "artist-hot") {
-                            ArtistTopSongs(data.hotSongs.take(12), engine) { index -> playHot(index) }
+                            ArtistTopSongs(data.hotSongs.take(12), engine, onPlay = { index -> playHot(index) }, onOps = { track -> opsTrack = track })
                         }
                     }
                     val latest = data.latest
@@ -348,13 +376,13 @@ internal fun ArtistScreen(
                                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         val date = formatPublishDate(latest.publishTime)
                                         if (date.isNotBlank()) {
-                                            Text(date, fontSize = 12.sp, color = Muted)
+                                            Text(date, fontSize = 12.sp, color = Color.White.copy(alpha = 0.62f))
                                         }
                                         Text(
                                             latest.name,
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Ink,
+                                            color = Color.White,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -362,7 +390,7 @@ internal fun ArtistScreen(
                                             add(if (isSingleOrEp(latest)) "单曲 / EP" else "专辑")
                                             if (latest.trackCount > 0) add(latest.trackCount.toString() + " 首歌曲")
                                         }.joinToString(" · ")
-                                        Text(sub, fontSize = 13.sp, color = Muted)
+                                        Text(sub, fontSize = 13.sp, color = Color.White.copy(alpha = 0.62f))
                                     }
                                 }
                             }
@@ -398,7 +426,7 @@ internal fun ArtistScreen(
                                     if (data.about.isNotBlank()) {
                                         Text(
                                             data.about,
-                                            color = Muted,
+                                            color = Color.White.copy(alpha = 0.62f),
                                             fontSize = 14.sp,
                                             lineHeight = 20.sp,
                                             maxLines = if (aboutExpanded) Int.MAX_VALUE else 4,
@@ -410,7 +438,7 @@ internal fun ArtistScreen(
                                             data.musicCount.toString() + " 首歌曲 · " +
                                                 data.albumCount.toString() + " 张专辑",
                                             fontSize = 13.sp,
-                                            color = Muted
+                                            color = Color.White.copy(alpha = 0.62f)
                                         )
                                     }
                                 }
@@ -428,7 +456,7 @@ internal fun ArtistScreen(
                         .background(
                             Brush.verticalGradient(
                                 0f to featherColor.copy(alpha = 0.97f),
-                                ((statusTop.value + 30f) / (statusTop.value + 92f)) to featherColor.copy(alpha = 0.93f),
+                                ((statusTop.value + 60f) / (statusTop.value + 92f)) * 0.75f to featherColor.copy(alpha = 0.93f),
                                 ((statusTop.value + 60f) / (statusTop.value + 92f)) to featherColor.copy(alpha = 0.78f),
                                 1f to Color.Transparent
                             )
@@ -437,7 +465,7 @@ internal fun ArtistScreen(
             }
             Row(
                 modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(statusTop + 60.dp)
-                    .padding(start = 12.dp, end = 12.dp, top = statusTop),
+                    .padding(start = 16.dp, end = 16.dp, top = statusTop),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ArtistGlassButton(Icons.Filled.KeyboardArrowLeft, "返回", onBack)
@@ -451,10 +479,29 @@ internal fun ArtistScreen(
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp).alpha(featherAlpha),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
-                Spacer(Modifier.size(40.dp))
+                Spacer(Modifier.size(44.dp))
             }
         }
     }
+    ArtistOpsSheets(
+        opsTrack = opsTrack,
+        addToTrack = addToTrack,
+        commentTrack = commentTrack,
+        engine = engine,
+        cookie = cookie,
+        qqCookie = qqCookie,
+        onDismissOps = { opsTrack = null },
+        onDismissAddTo = { addToTrack = null },
+        onDismissComment = { commentTrack = null },
+        onPlay = { track ->
+            val idx = data.hotSongs.indexOf(track)
+            if (idx >= 0) playHot(idx) else engine.playQueue(listOf(track.toQueueItem()), 0)
+        },
+        onAddTo = { track -> opsTrack = null; addToTrack = track },
+        onComment = { track -> opsTrack = null; commentTrack = track },
+        onToggleFavoriteTrack = onToggleFavoriteTrack,
+        onToast = onToast
+    )
 }
 
 @Composable
@@ -464,12 +511,13 @@ private fun ArtistGlassButton(
     onClick: () -> Unit
 ) {
     Box(
-        modifier = Modifier.size(40.dp).clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.28f))
+        modifier = Modifier.size(44.dp).clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.16f))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
             .pressScaleClickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = description, tint = Color.White, modifier = Modifier.size(26.dp))
+        Icon(icon, contentDescription = description, tint = Color.White, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -502,7 +550,8 @@ private fun ArtistCircleButton(
 private fun ArtistTopSongs(
     tracks: List<NeteaseTrack>,
     engine: PlayerEngine,
-    onPlay: (Int) -> Unit
+    onPlay: (Int) -> Unit,
+    onOps: (NeteaseTrack) -> Unit = {}
 ) {
     val pageWidth = (LocalConfiguration.current.screenWidthDp * 0.88f).dp
     LazyHorizontalGrid(
@@ -530,7 +579,7 @@ private fun ArtistTopSongs(
                     Text(
                         track.name,
                         fontSize = 16.sp,
-                        color = if (isCurrent) VinylOrange else Ink,
+                        color = if (isCurrent) VinylOrange else Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -539,10 +588,13 @@ private fun ArtistTopSongs(
                         if (track.album.isNotBlank()) add(track.album)
                         if (track.durationMs > 0) add(formatMs(track.durationMs))
                     }.joinToString(" · ")
-                    Text(caption, fontSize = 13.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(caption, fontSize = 13.sp, color = Color.White.copy(alpha = 0.62f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Ink, modifier = Modifier.size(20.dp))
+                Box(
+                    modifier = Modifier.size(40.dp).pressScaleClickable { onOps(track) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -553,7 +605,7 @@ private fun ArtistTopSongs(
 private fun ArtistSectionTitle(title: String) {
     Text(
         title,
-        color = Ink,
+        color = Color.White,
         fontSize = 21.sp,
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 22.dp, bottom = 10.dp)
@@ -581,7 +633,7 @@ private fun ArtistAlbumRow(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     album.name,
-                    color = Ink,
+                    color = Color.White,
                     fontSize = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -592,7 +644,237 @@ private fun ArtistAlbumRow(
                     }.getOrDefault("")
                 } else ""
                 if (year.isNotBlank()) {
-                    Text(year, color = Muted, fontSize = 13.sp, maxLines = 1)
+                    Text(year, color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun rememberQsArtistTint(url: String): Color {
+    val context = LocalContext.current
+    var tint by remember(url) { mutableStateOf(Color(0xFF3A3A3E)) }
+    LaunchedEffect(url) {
+        if (url.isBlank()) return@LaunchedEffect
+        val bmp = ImageCache.cached(url)
+            ?: withContext(Dispatchers.IO) { ImageCache.load(context.applicationContext, url) }
+            ?: return@LaunchedEffect
+        tint = withContext(Dispatchers.Default) { qsDominantTint(bmp) }
+    }
+    return tint
+}
+
+private fun qsDominantTint(bitmap: android.graphics.Bitmap): Color {
+    val small = runCatching { android.graphics.Bitmap.createScaledBitmap(bitmap, 96, 96, true) }.getOrNull() ?: bitmap
+    val hsl = FloatArray(3)
+    var r = 0.0; var g = 0.0; var b = 0.0; var total = 0.0
+    var pr = 0.0; var pg = 0.0; var pb = 0.0
+    for (y in 0 until small.height) {
+        for (x in 0 until small.width) {
+            val pixel = small.getPixel(x, y)
+            val cr = android.graphics.Color.red(pixel)
+            val cg = android.graphics.Color.green(pixel)
+            val cb = android.graphics.Color.blue(pixel)
+            pr += cr; pg += cg; pb += cb
+            androidx.core.graphics.ColorUtils.RGBToHSL(cr, cg, cb, hsl)
+            val l = hsl[2]
+            if (l < 0.12f || l > 0.92f) continue
+            val weight = (Math.pow(hsl[1].toDouble(), 1.6) + 0.04) * (1.0 - Math.abs(l - 0.5) * 0.8)
+            r += cr * weight; g += cg * weight; b += cb * weight; total += weight
+        }
+    }
+    val count = small.width * small.height
+    val fr: Double; val fg: Double; val fb: Double
+    if (total > 1e-3) { fr = r / total; fg = g / total; fb = b / total }
+    else { fr = pr / count; fg = pg / count; fb = pb / count }
+    androidx.core.graphics.ColorUtils.RGBToHSL(fr.toInt(), fg.toInt(), fb.toInt(), hsl)
+    hsl[1] = hsl[1].coerceAtMost(0.72f)
+    hsl[2] = hsl[2].coerceIn(0.24f, 0.40f)
+    if (small !== bitmap) small.recycle()
+    return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArtistOpsSheets(
+    opsTrack: NeteaseTrack?,
+    addToTrack: NeteaseTrack?,
+    commentTrack: NeteaseTrack?,
+    engine: PlayerEngine,
+    cookie: String,
+    qqCookie: String,
+    onDismissOps: () -> Unit,
+    onDismissAddTo: () -> Unit,
+    onDismissComment: () -> Unit,
+    onPlay: (NeteaseTrack) -> Unit,
+    onAddTo: (NeteaseTrack) -> Unit,
+    onComment: (NeteaseTrack) -> Unit,
+    onToggleFavoriteTrack: (NeteaseTrack) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("zymusic", Context.MODE_PRIVATE) }
+    if (opsTrack != null) {
+        ModalBottomSheet(
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            onDismissRequest = onDismissOps,
+            containerColor = CardBg,
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            tonalElevation = 0.dp
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CoverImage(opsTrack.coverUrl, Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(opsTrack.name, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            listOf(opsTrack.artists, opsTrack.album).filter { it.isNotBlank() }.joinToString(" · "),
+                            color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onDismissOps) {
+                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = OutlineSoft.copy(alpha = 0.55f))
+                Spacer(Modifier.height(6.dp))
+                listOf(
+                    Triple(Icons.Filled.PlayArrow, "播放") {
+                        onPlay(opsTrack); onDismissOps()
+                    },
+                    Triple(Icons.Filled.SkipNext, "下一首播放") {
+                        engine.enqueueNext(listOf(opsTrack.toQueueItem()))
+                        onToast("已加入下一首播放"); onDismissOps()
+                    },
+                    Triple(Icons.Filled.FavoriteBorder, "收藏") {
+                        onToggleFavoriteTrack(opsTrack)
+                        onToast("已收藏"); onDismissOps()
+                    },
+                    Triple(Icons.Filled.Download, "下载") {
+                        DownloadManager.enqueue(context.applicationContext, listOf(opsTrack), cookie, qqCookie)
+                        onDismissOps()
+                    },
+                    Triple(Icons.Filled.QueueMusic, "加入播放队列") {
+                        engine.enqueueEnd(listOf(opsTrack.toQueueItem()))
+                        onToast("已加入播放队列"); onDismissOps()
+                    },
+                    Triple(Icons.Filled.PlaylistAdd, "添加到歌单") {
+                        onAddTo(opsTrack)
+                    },
+                    Triple(Icons.Outlined.ModeComment, "评论") {
+                        onComment(opsTrack)
+                    }
+                ).forEach { (icon, label, action) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { action() }.padding(vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(18.dp))
+                        Text(label, color = Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        if (label == "添加到歌单") {
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Muted)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+    if (addToTrack != null) {
+        var names by remember(addToTrack) { mutableStateOf(loadCustomPlaylistNames(prefs)) }
+        ModalBottomSheet(
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            onDismissRequest = onDismissAddTo,
+            containerColor = CardBg,
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            tonalElevation = 0.dp
+        ) {
+            PlaylistPickerSheetContent(
+                title = "添加到歌单",
+                subtitle = "已选 1 首",
+                names = names,
+                prefs = prefs,
+                onCreate = { onToast("先在歌单页创建歌单") },
+                onPick = { name ->
+                    val added = addTracksToCustomPlaylist(
+                        prefs, name,
+                        listOf(addToTrack.toQueueItem().toSavedTrack())
+                    )
+                    onToast(if (added > 0) "已添加 1 首到「$name」" else "这首歌已经在「$name」里了")
+                    names = loadCustomPlaylistNames(prefs)
+                    onDismissAddTo()
+                }
+            )
+        }
+    }
+    if (commentTrack != null) {
+        var comments by remember(commentTrack) { mutableStateOf<List<SongComment>>(emptyList()) }
+        var loading by remember(commentTrack) { mutableStateOf(true) }
+        LaunchedEffect(commentTrack) {
+            loading = true
+            comments = withContext(Dispatchers.IO) {
+                runCatching {
+                    Comments.fetch(
+                        commentTrack.source,
+                        if (commentTrack.id > 0) commentTrack.id else null,
+                        commentTrack.qqMid,
+                        commentTrack.extraId,
+                        true, 0
+                    ).first
+                }.getOrDefault(emptyList())
+            }
+            loading = false
+        }
+        ModalBottomSheet(
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            onDismissRequest = onDismissComment,
+            containerColor = CardBg,
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            tonalElevation = 0.dp
+        ) {
+            Column(modifier = Modifier.fillMaxHeight(0.85f).padding(horizontal = 22.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "评论 · " + Comments.platformName(commentTrack.source),
+                        color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismissComment) {
+                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Muted, modifier = Modifier.size(22.dp))
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                when {
+                    !Comments.supported(commentTrack.source) -> Text(
+                        Comments.platformName(commentTrack.source) + "暂无歌曲评论",
+                        color = Muted, fontSize = 15.sp, modifier = Modifier.padding(vertical = 36.dp)
+                    )
+                    loading -> Text("正在加载评论…", color = Muted, fontSize = 15.sp, modifier = Modifier.padding(vertical = 36.dp))
+                    comments.isEmpty() -> Text("暂无评论", color = Muted, fontSize = 15.sp, modifier = Modifier.padding(vertical = 36.dp))
+                    else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(comments) { c ->
+                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                                CoverImage(c.avatar, Modifier.size(42.dp).clip(CircleShape))
+                                Spacer(Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(c.nick, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Spacer(Modifier.height(5.dp))
+                                    Text(c.content, color = Ink, fontSize = 15.sp, lineHeight = 22.sp)
+                                    if (c.timeText.isNotBlank()) {
+                                        Spacer(Modifier.height(5.dp))
+                                        Text(c.timeText, color = Muted, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -198,6 +198,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -6109,7 +6111,7 @@ fun ZYMusicApp() {
     var flowTone by remember { mutableStateOf(prefs.getString("flow_tone", "dark") ?: "dark") }
     var capsuleTint by remember { mutableStateOf(prefs.getBoolean("capsule_tint", false)) }
     var floatingBottomBar by remember { mutableStateOf(prefs.getBoolean("floating_bottom_bar", false)) }
-    var liquidStrength by remember { mutableIntStateOf(prefs.getInt("liquid_strength", 2).coerceIn(0, 3)) }
+    var liquidStrength by remember { mutableIntStateOf(prefs.getInt("liquid_strength", 0).coerceIn(0, 3)) }
     var transitionMode by remember { mutableIntStateOf(
         if (prefs.contains("transition_mode")) prefs.getInt("transition_mode", 0).coerceIn(0, 2)
         else if (prefs.getInt("fade_duration_sec", 0) > 0) 2 else 0) }
@@ -7549,6 +7551,7 @@ fun ZYMusicApp() {
                                     )
                                 )
                             },
+                            onToggleFavoriteTrack = { track -> toggleFavoriteTrack(track) },
                             onToast = { showToast(it) }
                         )
                         is AppRoute.Saved -> SavedTracksScreen(
@@ -12782,7 +12785,7 @@ fun PlaylistDetailScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     active: Boolean = true,
@@ -12974,10 +12977,23 @@ fun SearchScreen(
         if (initialQuery.isNotBlank()) doSearch(initialQuery)
     }
 
+    val loggedIn = cookie.isNotBlank() || qqCookie.isNotBlank() ||
+        listOf("kugou_cookie", "kugou_concept_cookie", "bodian_session", "migu_token")
+            .any { prefs.getString(it, "")?.isNotBlank() == true }
     LaunchedEffect(Unit) {
         val list = withContext(Dispatchers.IO) { Netease.fetchHotSearch(cookie.ifBlank { null }) }
-        hot.clear()
-        hot.addAll(list)
+        if (loggedIn) {
+            val taste = (loadSavedTracks(prefs, "favorite_tracks") + loadSavedTracks(prefs, "recent_tracks"))
+                .flatMap { listOf(it.artist.substringBefore("/").trim(), it.title.trim()) }
+                .filter { it.isNotBlank() && it != "<unknown>" }
+                .distinct()
+            val guess = (taste + history.toList() + list).distinct()
+            hot.clear()
+            hot.addAll(guess)
+        } else {
+            hot.clear()
+            hot.addAll(list)
+        }
     }
 
     BackHandler(enabled = active && searched) {
@@ -13023,7 +13039,7 @@ fun SearchScreen(
                     LazyColumn(modifier = Modifier.fillMaxSize().iosOverscroll(), contentPadding = PaddingValues(bottom = 72.dp)) {
                         if (hot.isNotEmpty()) {
                             item {
-                                SectionTitle("热门搜索", "换一换") {
+                                SectionTitle(if (loggedIn) "猜你喜欢" else "热门搜索", "换一换") {
                                     hotOffset = if (hot.size <= 8) 0 else (hotOffset + 8) % hot.size
                                 }
                             }
@@ -13031,7 +13047,7 @@ fun SearchScreen(
                             itemsIndexed(visibleHot.chunked(4)) { _, row ->
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.padding(bottom = 10.dp).horizontalScroll(rememberScrollState())
+                                    modifier = Modifier.offset(x = (-14).dp).fillMaxWidth().padding(bottom = 10.dp).horizontalScroll(rememberScrollState())
                                 ) {
                                     row.forEach { word ->
                                         Surface(
@@ -13049,16 +13065,33 @@ fun SearchScreen(
                         }
                         if (history.isNotEmpty()) {
                             item { SectionTitle("搜索历史") }
-                            itemsIndexed(history.toList(), key = { _, word -> word }) { _, word ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clickable { doSearch(word) }.padding(vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                            item {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
                                 ) {
-                                    Icon(Icons.Filled.History, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(word, color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    IconButton(onClick = { history.remove(word); saveHistory() }, modifier = Modifier.size(32.dp)) {
-                                        Icon(Icons.Filled.Close, contentDescription = "删除这条历史", tint = Muted, modifier = Modifier.size(16.dp))
+                                    history.toList().forEach { word ->
+                                        Surface(
+                                            color = ChipBg, shape = RoundedCornerShape(20.dp),
+                                            modifier = Modifier.wrapContentWidth()
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                                            ) {
+                                                Text(
+                                                    word, fontSize = 13.sp, color = Ink, maxLines = 1, softWrap = false,
+                                                    modifier = Modifier.clickable { doSearch(word) }.padding(vertical = 5.dp)
+                                                )
+                                                IconButton(
+                                                    onClick = { history.remove(word); saveHistory() },
+                                                    modifier = Modifier.size(26.dp)
+                                                ) {
+                                                    Icon(Icons.Filled.Close, contentDescription = "删除这条历史", tint = Muted, modifier = Modifier.size(14.dp))
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -13077,11 +13110,10 @@ fun SearchScreen(
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth().background(Paper)
-                            .horizontalScroll(rememberScrollState())
                     ) {
                         listOf("全部", "歌曲", "专辑", "歌手", "歌单", "MV").forEachIndexed { i, label ->
                             Column(
-                                modifier = Modifier.width(40.dp).clickable { tab = i },
+                                modifier = Modifier.weight(1f).clickable { tab = i },
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
@@ -13979,7 +14011,7 @@ fun SettingsScreen(
     onCapsuleTintChange: (Boolean) -> Unit = {},
     floatingBottomBar: Boolean = false,
     onFloatingBottomBarChange: (Boolean) -> Unit = {},
-    liquidStrength: Int = 2,
+    liquidStrength: Int = 0,
     onLiquidStrengthChange: (Int) -> Unit = {},
     transitionMode: Int = 0,
     onTransitionModeChange: (Int) -> Unit = {},
