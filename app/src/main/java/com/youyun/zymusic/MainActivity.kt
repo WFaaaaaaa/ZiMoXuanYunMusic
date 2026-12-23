@@ -22192,18 +22192,18 @@ fun NowPlayingScreen(
                                     val sheetScope = rememberCoroutineScope()
                                     val sheetDensity = androidx.compose.ui.platform.LocalDensity.current
                                     val sheetDeletePx = with(sheetDensity) { 92.dp.toPx() }
-                                    val sheetProgress = (sheetSwipe.value / sheetDeletePx).coerceIn(0f, 1f)
+                                    val sheetProgress = (kotlin.math.abs(sheetSwipe.value) / sheetDeletePx).coerceIn(0f, 1f)
                                     Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
                                         Box(
                                             Modifier.matchParentSize().background(
                                                 Color(0xFFE5484D).copy(alpha = sheetProgress * 0.16f)
                                             ),
-                                            contentAlignment = Alignment.CenterStart
+                                            contentAlignment = if (sheetSwipe.value < 0f) Alignment.CenterEnd else Alignment.CenterStart
                                         ) {
                                             Icon(
                                                 Icons.Filled.Delete, contentDescription = "删除",
                                                 tint = Color(0xFFE5484D).copy(alpha = sheetProgress),
-                                                modifier = Modifier.padding(start = 18.dp).size(22.dp)
+                                                modifier = Modifier.padding(horizontal = 18.dp).size(22.dp)
                                             )
                                         }
                                     Row(
@@ -22214,19 +22214,20 @@ fun NowPlayingScreen(
                                             .pointerInput(i, engine.queueVersion) {
                                                 detectHorizontalDragGestures(
                                                     onHorizontalDrag = { change, amount ->
-                                                        if (amount > 0f || sheetSwipe.value > 1f) {
-                                                            change.consume()
-                                                            sheetScope.launch {
-                                                                sheetSwipe.snapTo(
-                                                                    (sheetSwipe.value + amount).coerceIn(0f, sheetDeletePx)
-                                                                )
-                                                            }
+                                                        change.consume()
+                                                        sheetScope.launch {
+                                                            sheetSwipe.snapTo(
+                                                                (sheetSwipe.value + amount).coerceIn(-sheetDeletePx, sheetDeletePx)
+                                                            )
                                                         }
                                                     },
                                                     onDragEnd = {
                                                         sheetScope.launch {
-                                                            if (sheetSwipe.value >= sheetDeletePx * 0.78f) {
-                                                                sheetSwipe.animateTo(sheetDeletePx, spring(0.78f, 520f))
+                                                            if (kotlin.math.abs(sheetSwipe.value) >= sheetDeletePx * 0.78f) {
+                                                                sheetSwipe.animateTo(
+                                                                    if (sheetSwipe.value < 0f) -sheetDeletePx else sheetDeletePx,
+                                                                    spring(0.78f, 520f)
+                                                                )
                                                                 engine.removeQueue(i)
                                                             } else {
                                                                 sheetSwipe.animateTo(0f, spring(0.82f, 380f))
@@ -22239,7 +22240,7 @@ fun NowPlayingScreen(
                                                 )
                                             }
                                             .clickable {
-                                                if (sheetSwipe.value < 1f) {
+                                                if (kotlin.math.abs(sheetSwipe.value) < 1f) {
                                                     engine.playAt(i); showQueueSheet = false
                                                 }
                                             }
