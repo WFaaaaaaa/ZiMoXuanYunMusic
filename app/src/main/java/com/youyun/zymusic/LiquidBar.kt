@@ -430,15 +430,15 @@ fun FloatingBottomNav(
                         else (src.width - barX * 2).coerceAtLeast(1)
                     val barH = if (latestBarSize.height > 0) latestBarSize.height
                         else with(density) { 56.dp.toPx() }.toInt().coerceAtLeast(1)
-                    val pad = with(density) { 18.dp.toPx() }.toInt().coerceAtLeast(1)
+                    val pad = with(density) { 24.dp.toPx() }.toInt().coerceAtLeast(1)
                     val x0 = (barX - pad).coerceAtLeast(0)
                     val y0 = (barY - pad).coerceAtLeast(0)
                     val x1 = (barX + barW + pad).coerceAtMost(src.width)
                     val y1 = (barY + barH + pad).coerceAtMost(src.height)
                     if (x1 > x0 && y1 > y0) {
                         val crop = Bitmap.createBitmap(src, x0, y0, x1 - x0, y1 - y0)
-                        val targetW = (crop.width / 16).coerceAtLeast(1)
-                        val targetH = (crop.height / 16).coerceAtLeast(1)
+                        val targetW = (crop.width / 24).coerceAtLeast(1)
+                        val targetH = (crop.height / 24).coerceAtLeast(1)
                         var scaled = crop
                         while (scaled.width > targetW * 2 || scaled.height > targetH * 2) {
                             val next = Bitmap.createScaledBitmap(
@@ -455,7 +455,7 @@ fun FloatingBottomNav(
                             if (scaled !== crop) scaled.recycle()
                             scaled = next
                         }
-                        val blurred = boxBlurFrost(scaled, 2, 2)
+                        val blurred = boxBlurFrost(scaled, 3, 3)
                         if (!crop.isRecycled) crop.recycle()
                         frostDstOffset = IntOffset(x0 - barX, y0 - barY)
                         frostDstSize = IntSize(x1 - x0, y1 - y0)
@@ -541,15 +541,15 @@ fun FloatingBottomNav(
                 } else {
                     drawRect(
                         color = (if (IsDarkTheme) Color(0xFF1A2338) else Color.White)
-                            .copy(alpha = 0.92f)
+                            .copy(alpha = 0.96f)
                     )
                 }
             }
             Box(modifier = Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.34f),
-                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.44f),
-                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.54f)
+                    0f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.74f),
+                    0.45f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.80f),
+                    1f to (if (IsDarkTheme) Color(0xFF1A2338) else Color.White).copy(alpha = 0.86f)
                 )
             ).border(1.dp, Color.White.copy(alpha = if (IsDarkTheme) 0.22f else 0.55f), shape))
         }
@@ -754,7 +754,7 @@ private fun boxBlurFrost(src: Bitmap, radius: Int, passes: Int): Bitmap {
                     a += p ushr 24; r += p shr 16 and 0xFF
                     g += p shr 8 and 0xFF; b += p and 0xFF
                 }
-                pixels[y * w + x] = (a / count shl 24) or (r / count shl 16) or
+                pixels[y * w + x] = (0xFF shl 24) or (r / count shl 16) or
                     (g / count shl 8) or (b / count)
             }
         }

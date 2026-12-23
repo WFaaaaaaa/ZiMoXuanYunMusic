@@ -615,7 +615,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         val swayX = if (playing && spec.swayDp > 0f) {
             sin(timeSec * 1.35f + line * 0.58f) * spec.swayDp * density * (0.35f + 0.65f * emphasis)
         } else 0f
-        val focusY = (focusCenter ?: height * 0.42f).coerceIn(0f, height.toFloat())
+        val focusY = (focusCenter ?: (paddingTop + child.height * 0.5f)).coerceIn(0f, height.toFloat())
         val normY = if (height > 0) {
             ((child.top + child.translationY + child.height * 0.5f - focusY) / height).coerceIn(-1.2f, 1.2f)
         } else 0f
@@ -635,15 +635,16 @@ open class NativeLyricsView @JvmOverloads constructor(
         // distance from the focus centre, not its line-number distance, so
         // tall or translated rows stay on one even cylinder surface.
         val visualDistance = abs(normY).coerceIn(0f, 0.62f) / 0.62f
+        val curvedDistance = Math.pow(visualDistance.toDouble(), 1.35).toFloat()
         val scale = if (cylinder) {
             (1f + (spec.heroScale - 1f) * emphasis) *
-                (1f - spec.depthShrink * visualDistance)
+                (1f - spec.depthShrink * curvedDistance)
         } else {
             (1f + (spec.heroScale - 1f) * emphasis) * (1f - spec.depthShrink * unfocused)
         }
         child.scaleX = scale
         child.scaleY = scale
-        child.cameraDistance = 900f * density
+        child.cameraDistance = 1400f * density
         child.pivotY = child.height * 0.5f
         child.rotationX = if (cylinder) {
             -normY.coerceIn(-0.62f, 0.62f) * spec.cameraTiltXDeg
@@ -651,7 +652,7 @@ open class NativeLyricsView @JvmOverloads constructor(
             -normY * spec.cameraTiltXDeg * unfocused
         }
         if (cylinder) {
-            child.alpha = 1f - 0.82f * visualDistance
+            child.alpha = (1f - 0.88f * curvedDistance).coerceIn(0.12f, 1f)
         }
         child.rotationY = spec.cameraTiltYDeg * unfocused * (if (line % 2 == 0) 1f else -1f)
     }
@@ -1963,8 +1964,9 @@ open class NativeLyricsView @JvmOverloads constructor(
     ) {
         val view = holder.itemView as LyricInkView
         val target = when {
-            // The sweep palette handles the entire Word row's emphasis transition.
-            document?.timing == "Word" -> 1f
+            // Sweep dims resting ink; wrapper adds a floor so rows without
+            // word bands can never render at full brightness when inactive.
+            document?.timing == "Word" -> if (active) 1f else 0.8f
             active -> .85f
             // `Line` has one untimed token per row, matching AMLL's non-dynamic data.
             // Static reader mode (`None`) stays fully readable.

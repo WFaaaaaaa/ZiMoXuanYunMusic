@@ -8695,22 +8695,26 @@ fun LyricKtLyricsView(
     allowStaccato: Boolean = true
 ) {
     val lyricBlur = LyricBlurEnabled
-    if (allowStaccato && LyricStyleMode == "staccato") {
+    val wordLineCount = remember(lyrics) { lyrics.count { it.syllables.size >= 2 } }
+    val hasWordTiming = lyrics.isNotEmpty() && wordLineCount * 2 >= lyrics.size
+    if (allowStaccato && LyricStyleMode == "staccato" && hasWordTiming && mainMode == "original") {
         StaccatoLyricsView(lyrics, positionMs, playing, mainTextSizeSp * fontScale, onSeek, lyricAlign, onLongPressLine, mainMode, selectedBegins, selectionMode)
         return
     }
     val styleTransform = if (allowStaccato && LyricStyleMode == "depth") {
         LyricStyleTransform(
-            cameraTiltXDeg = 62f,
+            cameraTiltXDeg = 44f,
             cameraTiltYDeg = 0f,
-            depthShrink = 0.34f,
-            heroScale = 1.08f
+            depthShrink = 0.20f,
+            heroScale = 1.04f
         )
     } else null
     val effectiveAlign = lyricAlign
     val lyricContentHash = remember(lyrics) { lyrics.fold(17L) { acc, l -> acc * 31 + l.timeMs % 1000003 + l.text.length * 131L + l.translation.length * 17L + l.pronunciation.length * 7L + l.syllables.size * 1009L + (l.syllables.firstOrNull()?.startMs ?: 0L) % 100003 } }
     val song = remember(songKey, lyricContentHash, effectiveAlign, mainMode, LyricShowTranslation, LyricShowPronunciation, LyricShowCredits) { buildLyricSong(lyrics, effectiveAlign, mainMode) }
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val effectiveFocusCenterPx = focusCenterPx ?: with(density) { (maxHeight * 0.30f).toPx() }
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -8725,7 +8729,7 @@ fun LyricKtLyricsView(
                         centerAligned = effectiveAlign == "center"
                     )
                 )
-                setFocusCenter(focusCenterPx)
+                setFocusCenter(effectiveFocusCenterPx)
                 setFontWeight(0)
                 setDistanceBlur(lyricBlur, 0)
                 setLightweightMode(false)
@@ -8756,12 +8760,13 @@ fun LyricKtLyricsView(
             view.setLightweightMode(false)
             view.setStyleTransform(styleTransform)
             view.showAnnotations(LyricShowTranslation, LyricShowPronunciation)
+            view.setFocusCenter(effectiveFocusCenterPx)
             val contentKey = songKey + "|" + effectiveAlign + "|" + mainMode + "|" + LyricShowTranslation + LyricShowPronunciation + LyricShowCredits + "|" + lyricContentHash
             val previousTag = view.tag as? String
             when {
                 previousTag == null || !previousTag.startsWith(songKey + "|") -> {
                     view.tag = contentKey
-                    view.setFocusCenter(focusCenterPx)
+                    view.setFocusCenter(effectiveFocusCenterPx)
                     view.setSong(song, positionMs, playing)
                 }
                 previousTag != contentKey -> {
@@ -8967,8 +8972,16 @@ fun StaccatoLyricsView(
                         }
                     }
                 } else {
+                    val entryProgress = if (isCurrent) {
+                        ((framePosition.longValue - line.timeMs).toFloat() / 280f).coerceIn(0f, 1f)
+                    } else 1f
+                    val entryEased = 1f - (1f - entryProgress) * (1f - entryProgress)
                     Text(
                         mainText,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = entryEased
+                            translationY = (1f - entryEased) * 14f
+                        },
                         color = Color.White.copy(alpha = when {
                             isCurrent -> 1f
                             distance == 1 -> 0.42f
