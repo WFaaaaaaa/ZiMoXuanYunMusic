@@ -64,6 +64,26 @@ internal object SodaVerifyUrl {
         return score
     }
 
+    fun pickSdkUrl(candidates: List<Candidate>): String {
+        val scripts = candidates.filter {
+            val url = it.url.trim()
+            (url.startsWith("https://") || url.startsWith("http://")) &&
+                runCatching { URI(url).path.orEmpty() }.getOrDefault("")
+                    .lowercase().endsWith(".js")
+        }
+        if (scripts.isEmpty()) return ""
+        return scripts.maxByOrNull {
+            val key = it.key.lowercase()
+            when {
+                key == "schema" || key == "scheme" -> 50
+                key.contains("verify") -> 40
+                key == "url" || key == "link" -> 30
+                key.contains("sdk") -> 20
+                else -> 0
+            }
+        }?.url?.trim().orEmpty()
+    }
+
     fun pick(candidates: List<Candidate>): String {
         val bestByUrl = linkedMapOf<String, Int>()
         for (candidate in candidates) {

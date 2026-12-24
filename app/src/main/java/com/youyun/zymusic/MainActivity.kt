@@ -17587,12 +17587,16 @@ internal fun SodaWebLoginDialog(
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showManualCookie by remember { mutableStateOf(false) }
     var manualCookie by remember { mutableStateOf("") }
-    var verifyUrl by remember { mutableStateOf("") }
+    var verifyState by remember { mutableStateOf<SodaPassport.QrState.VerifyRequired?>(null) }
+    var verifyCookieDone by remember { mutableStateOf(false) }
+    var verifyDismissed by remember { mutableStateOf(false) }
     val sodaScope = rememberCoroutineScope()
     var round by remember { mutableIntStateOf(0) }
     LaunchedEffect(round) {
         qrBitmap = null
-        verifyUrl = ""
+        verifyState = null
+        verifyCookieDone = false
+        verifyDismissed = false
         status = "正在生成汽水音乐登录二维码…"
         val ticket = runCatching {
             withContext(Dispatchers.IO) { SodaPassport.createQr(context) { stage -> status = stage } }
@@ -17610,14 +17614,17 @@ internal fun SodaWebLoginDialog(
             }
             when (state) {
                 is SodaPassport.QrState.Success -> {
-                    onSuccess(state.cookie)
+                    if (!verifyCookieDone) {
+                        verifyCookieDone = true
+                        onSuccess(state.cookie)
+                    }
                     return@LaunchedEffect
                 }
                 SodaPassport.QrState.Scanned -> status = "已扫码，请在汽水音乐 App 里确认登录"
                 is SodaPassport.QrState.Retrying -> status = state.message
                 is SodaPassport.QrState.VerifyRequired -> {
                     status = state.message
-                    if (state.url.isNotBlank() && state.url != verifyUrl) verifyUrl = state.url
+                    if (state.url.isNotBlank() && !verifyDismissed && state != verifyState) verifyState = state
                 }
                 SodaPassport.QrState.Waiting -> Unit
                 SodaPassport.QrState.Expired -> {
@@ -17668,9 +17675,26 @@ internal fun SodaWebLoginDialog(
             }
         }
     }
-    if (verifyUrl.isNotBlank()) {
+    val verifyPage = verifyState
+    if (verifyPage != null && verifyPage.url.isNotBlank()) {
+        val verifyUrl = verifyPage.url
+        LaunchedEffect(verifyUrl) {
+            while (!verifyCookieDone) {
+                delay(2500)
+                val cookie = runCatching { SodaPassport.webViewSessionCookie() }.getOrNull()
+                if (!cookie.isNullOrBlank()) {
+                    val ok = withContext(Dispatchers.IO) { SodaPassport.verifyCookie(cookie) }
+                    if (ok && !verifyCookieDone) {
+                        verifyCookieDone = true
+                        AppLog.event(AppLog.LOGIN, "soda_verify_cookie_success")
+                        onSuccess(cookie)
+                        break
+                    }
+                }
+            }
+        }
         ZyDialog(
-            onDismissRequest = { verifyUrl = "" },
+            onDismissRequest = { verifyDismissed = true; verifyState = null },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
         ) {
             ZyDialogSurface(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f).padding(horizontal = 12.dp)) {
@@ -17680,10 +17704,10 @@ internal fun SodaWebLoginDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("汽水官方身份验证", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Ink, modifier = Modifier.weight(1f))
-                        ZyDialogButton("关闭", primary = false) { verifyUrl = "" }
+                        ZyDialogButton("关闭", primary = false) { verifyDismissed = true; verifyState = null }
                     }
                     Text(
-                        "请在官方页面完成刷脸/短信/密码验证，完成后会自动继续登录",
+                        "官方要求身份验证，请在下方官方页面完成刷脸/短信/密码验证，完成后会自动继续登录",
                         color = Muted, fontSize = 13.sp,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
@@ -17700,12 +17724,13 @@ internal fun SodaWebLoginDialog(
                             )
                             Spacer(Modifier.height(16.dp))
                             ZyDialogButton("刷新二维码", primary = true, modifier = Modifier.fillMaxWidth()) {
-                                verifyUrl = ""
+                                verifyState = null
                                 round++
                             }
                             Spacer(Modifier.height(10.dp))
                             ZyDialogButton("关闭", primary = false, modifier = Modifier.fillMaxWidth()) {
-                                verifyUrl = ""
+                                verifyDismissed = true
+                                verifyState = null
                             }
                         }
                     } else {
@@ -17722,7 +17747,38 @@ internal fun SodaWebLoginDialog(
                                             val cookieManager = android.webkit.CookieManager.getInstance()
                                             cookieManager.setAcceptCookie(true)
                                             cookieManager.setAcceptThirdPartyCookies(this, true)
+                                            webChromeClient = object : android.webkit.WebChromeClient() {
+                                                override fun onCreateWindow(
+                                                    view: android.webkit.WebView?,
+                                                    isDialog: Boolean,
+                                                    isUserGesture: Boolean,
+                                                    resultMsg: android.os.Message?
+                                                ): Boolean {
+                                                    val transport = resultMsg?.obj as? android.webkit.WebView.WebViewTransport
+                                                        ?: return false
+                                                    val child = android.webkit.WebView(ctx).apply {
+                                                        settings.javaScriptEnabled = true
+                                                        settings.domStorageEnabled = true
+                                                        settings.javaScriptCanOpenWindowsAutomatically = true
+                                                        settings.setSupportMultipleWindows(true)
+                                                        settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) SodaMusic/3.5.2 Chrome/136.0.7103.59 Electron/36.4.0-rs.22.release.main.1 TTElectron/36.4.0-rs.22.release.main.1 Safari/537.36"
+                                                        cookieManager.setAcceptThirdPartyCookies(this, true)
+                                                        webViewClient = android.webkit.WebViewClient()
+                                                    }
+                                                    transport.webView = child
+                                                    resultMsg.sendToTarget()
+                                                    return true
+                                                }
+                                            }
                                             webViewClient = object : android.webkit.WebViewClient() {
+                                                override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                                    super.onPageFinished(view, url)
+                                                    AppLog.event(
+                                                        AppLog.LOGIN, "soda_verify_page_finished",
+                                                        "page" to SodaVerifyUrl.hostPath(url.orEmpty())
+                                                    )
+                                                }
+
                                                 override fun shouldOverrideUrlLoading(
                                                     view: android.webkit.WebView?,
                                                     request: android.webkit.WebResourceRequest?

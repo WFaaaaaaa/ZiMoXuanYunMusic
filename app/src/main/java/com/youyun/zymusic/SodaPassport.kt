@@ -94,6 +94,7 @@ object SodaPassport {
         var confirmMisses: Int = 0
         var verifyTicket: String = ""
         var verifyUrl: String = ""
+        var verifySdkUrl: String = ""
         var verifyCandidatesLog: String = ""
     }
 
@@ -104,7 +105,12 @@ object SodaPassport {
         data class Success(val cookie: String) : QrState()
         data class Failed(val message: String) : QrState()
         data class Retrying(val message: String) : QrState()
-        data class VerifyRequired(val url: String, val message: String) : QrState()
+        data class VerifyRequired(
+            val url: String,
+            val message: String,
+            val ticket: String = "",
+            val sdkUrl: String = ""
+        ) : QrState()
     }
 
     private fun loadIdentity(context: Context): Identity {
@@ -595,7 +601,7 @@ window.__zySecurityReady = function () {
         val errorCode = data.optInt("error_code", root.optInt("error_code", 0))
         if (errorCode == 2046) {
             val parsed = parseVerifyInfo(root, data)
-            AppLog.event(AppLog.LOGIN, "soda_qr_create_2046", "keys" to parsed.keys, "hasTicket" to parsed.ticket.isNotBlank(), "hasUrl" to parsed.url.isNotBlank())
+            AppLog.event(AppLog.LOGIN, "soda_qr_create_2046", "keys" to parsed.keys, "hasTicket" to parsed.ticket.isNotBlank(), "hasUrl" to parsed.url.isNotBlank(), "candidates" to parsed.candidatesLog, "sdk" to SodaVerifyUrl.hostPath(parsed.sdkUrl))
             throw IllegalStateException("汽水登录触发安全验证，请稍后重试")
         }
         check(errorCode == 0) { "汽水二维码创建失败（$errorCode）" }
@@ -675,6 +681,7 @@ window.__zySecurityReady = function () {
     private data class VerifyInfo(
         val ticket: String,
         val url: String,
+        val sdkUrl: String,
         val keys: String,
         val candidatesLog: String
     )
@@ -700,7 +707,8 @@ window.__zySecurityReady = function () {
                             if (value.startsWith("http") &&
                                 (lower == "url" || lower == "schema" || lower == "scheme" ||
                                     ((lower.contains("verify") || lower.contains("auth") || lower.contains("h5")) &&
-                                        (lower.contains("url") || lower.contains("link"))))) {
+                                        (lower.contains("url") || lower.contains("link"))) ||
+                                    SodaVerifyUrl.isStaticResourceUrl(value))) {
                                 candidates.add(SodaVerifyUrl.Candidate(key, value))
                             }
                             if (value.trimStart().startsWith("{")) {
@@ -714,11 +722,12 @@ window.__zySecurityReady = function () {
         }
         walk(root, 0); walk(data, 0)
         val url = SodaVerifyUrl.pick(candidates)
+        val sdkUrl = SodaVerifyUrl.pickSdkUrl(candidates)
         val candidatesLog = candidates
             .distinctBy { it.url }
             .joinToString("|") { it.key + "=" + SodaVerifyUrl.hostPath(it.url) }
             .take(800)
-        return VerifyInfo(ticket, url, keys.joinToString(",").take(500), candidatesLog)
+        return VerifyInfo(ticket, url, sdkUrl, keys.joinToString(",").take(500), candidatesLog)
     }
 
     private suspend fun pollVerifyAuthTicket(context: Context, ticket: QrTicket): Boolean {
@@ -753,6 +762,7 @@ window.__zySecurityReady = function () {
             if (passed) {
                 ticket.verifyTicket = ""
                 ticket.verifyUrl = ""
+                ticket.verifySdkUrl = ""
             }
         }
         val csrf = ticket.seedCookies["passport_csrf_token"].orEmpty()
@@ -785,29 +795,34 @@ window.__zySecurityReady = function () {
             errorCode == 2046 -> {
                 val parsed = parseVerifyInfo(root, data)
                 if (parsed.ticket.isNotBlank()) ticket.verifyTicket = parsed.ticket
-                if (parsed.url.isNotBlank() && parsed.url != ticket.verifyUrl) {
+                if (parsed.sdkUrl.isNotBlank()) ticket.verifySdkUrl = parsed.sdkUrl
+                val officialPage = parsed.url.ifBlank { ticket.douyinScanUrl }
+                if (officialPage.isNotBlank() && officialPage != ticket.verifyUrl) {
                     AppLog.event(
                         AppLog.LOGIN, "soda_verify_url_pick",
                         "candidates" to parsed.candidatesLog,
-                        "chosen" to SodaVerifyUrl.hostPath(parsed.url)
+                        "chosen" to SodaVerifyUrl.hostPath(officialPage),
+                        "sdk" to SodaVerifyUrl.hostPath(ticket.verifySdkUrl),
+                        "source" to if (parsed.url.isNotBlank()) "response" else "official-login-page"
                     )
-                    ticket.verifyUrl = parsed.url
-                } else if (parsed.url.isBlank() && ticket.verifyUrl.isBlank() &&
-                    parsed.candidatesLog != ticket.verifyCandidatesLog
-                ) {
+                    ticket.verifyUrl = officialPage
+                } else if (parsed.candidatesLog != ticket.verifyCandidatesLog) {
                     AppLog.event(
                         AppLog.LOGIN, "soda_verify_url_pick",
                         "candidates" to parsed.candidatesLog,
-                        "chosen" to "none"
+                        "chosen" to SodaVerifyUrl.hostPath(ticket.verifyUrl),
+                        "sdk" to SodaVerifyUrl.hostPath(ticket.verifySdkUrl),
+                        "source" to if (parsed.url.isNotBlank()) "response" else "official-login-page"
                     )
                 }
                 ticket.verifyCandidatesLog = parsed.candidatesLog
-                AppLog.event(AppLog.LOGIN, "soda_qr_check_2046", "keys" to parsed.keys, "hasTicket" to ticket.verifyTicket.isNotBlank(), "hasUrl" to ticket.verifyUrl.isNotBlank())
-                if (ticket.verifyUrl.isBlank()) {
-                    QrState.VerifyRequired("", "官方要求身份验证，但没拿到验证页链接，请刷新二维码重试")
-                } else {
-                    QrState.VerifyRequired(ticket.verifyUrl, "请在官方页面完成身份验证（刷脸/短信/密码）")
-                }
+                AppLog.event(AppLog.LOGIN, "soda_qr_check_2046", "keys" to parsed.keys, "hasTicket" to ticket.verifyTicket.isNotBlank(), "hasUrl" to ticket.verifyUrl.isNotBlank(), "hasSdk" to ticket.verifySdkUrl.isNotBlank())
+                QrState.VerifyRequired(
+                    url = ticket.verifyUrl,
+                    message = "官方要求身份验证，请在官方页面完成刷脸/短信/密码验证，完成后会自动继续登录",
+                    ticket = ticket.verifyTicket,
+                    sdkUrl = ticket.verifySdkUrl
+                )
             }
             errorCode == 2 || status in listOf("expired", "timeout", "2", "5") -> QrState.Expired
             errorCode == 7 && !confirmed -> QrState.Waiting
@@ -857,6 +872,8 @@ window.__zySecurityReady = function () {
         runCatching { destroyWebView() }
         QrState.Retrying("网络或安全组件波动，正在自动重试…")
     }
+
+    suspend fun webViewSessionCookie(): String? = pickSessionCookie(collectCookies())
 
     fun normalizeManualCookie(raw: String): String? {
         val cleaned = raw.trim()

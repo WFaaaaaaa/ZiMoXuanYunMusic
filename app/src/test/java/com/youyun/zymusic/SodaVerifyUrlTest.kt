@@ -73,4 +73,30 @@ class SodaVerifyUrlTest {
             SodaVerifyUrl.hostPath("https://passport.douyin.com/passport/safe/verify/?std_verify_token=secret")
         )
     }
+
+    @Test
+    fun sdkUrlPicksScriptCandidateForVerifyComponent() {
+        val candidates = listOf(
+            candidate("url", "https://lf-static.example.com/obj/passport/index.umd.production.js?v=2"),
+            candidate("schema", "https://lf-static.example.com/obj/passport/verify-sdk.js")
+        )
+        assertEquals("", SodaVerifyUrl.pick(candidates))
+        assertEquals(
+            "https://lf-static.example.com/obj/passport/verify-sdk.js",
+            SodaVerifyUrl.pickSdkUrl(candidates)
+        )
+    }
+
+    @Test
+    fun sdkUrlIgnoresNonScriptCandidates() {
+        assertEquals(
+            "",
+            SodaVerifyUrl.pickSdkUrl(
+                listOf(
+                    candidate("url", "https://passport.douyin.com/passport/safe/verify/"),
+                    candidate("url", "https://cdn.example.com/assets/style.css")
+                )
+            )
+        )
+    }
 }
