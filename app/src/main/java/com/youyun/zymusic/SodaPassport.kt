@@ -595,7 +595,7 @@ window.__zySecurityReady = function () {
         val errorCode = data.optInt("error_code", root.optInt("error_code", 0))
         if (errorCode == 2046) {
             val parsed = parseVerifyInfo(root, data)
-            AppLog.event(AppLog.LOGIN, "soda_qr_create_2046", "keys" to parsed.third, "hasTicket" to parsed.first.isNotBlank(), "hasUrl" to parsed.second.isNotBlank())
+            AppLog.event(AppLog.LOGIN, "soda_qr_create_2046", "keys" to parsed.keys, "hasTicket" to parsed.ticket.isNotBlank(), "hasUrl" to parsed.url.isNotBlank())
             throw IllegalStateException("汽水登录触发安全验证，请稍后重试")
         }
         check(errorCode == 0) { "汽水二维码创建失败（$errorCode）" }
