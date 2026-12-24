@@ -17688,24 +17688,65 @@ internal fun SodaWebLoginDialog(
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                     Spacer(Modifier.height(10.dp))
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color.White)) {
-                        androidx.compose.ui.viewinterop.AndroidView(
-                            factory = { ctx ->
-                                android.webkit.WebView(ctx).apply {
-                                    settings.javaScriptEnabled = true
-                                    settings.domStorageEnabled = true
-                                    settings.javaScriptCanOpenWindowsAutomatically = true
-                                    settings.setSupportMultipleWindows(true)
-                                    settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) SodaMusic/3.5.2 Chrome/136.0.7103.59 Electron/36.4.0-rs.22.release.main.1 TTElectron/36.4.0-rs.22.release.main.1 Safari/537.36"
-                                    val cookieManager = android.webkit.CookieManager.getInstance()
-                                    cookieManager.setAcceptCookie(true)
-                                    cookieManager.setAcceptThirdPartyCookies(this, true)
-                                    webViewClient = android.webkit.WebViewClient()
-                                    loadUrl(verifyUrl)
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                    if (!SodaVerifyUrl.isLoadableVerifyUrl(verifyUrl)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().weight(1f).padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                "验证页链接异常，已阻止加载，请刷新二维码重试",
+                                color = Muted, fontSize = 14.sp
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            ZyDialogButton("刷新二维码", primary = true, modifier = Modifier.fillMaxWidth()) {
+                                verifyUrl = ""
+                                round++
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            ZyDialogButton("关闭", primary = false, modifier = Modifier.fillMaxWidth()) {
+                                verifyUrl = ""
+                            }
+                        }
+                    } else {
+                        Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color.White)) {
+                            key(verifyUrl) {
+                                androidx.compose.ui.viewinterop.AndroidView(
+                                    factory = { ctx ->
+                                        android.webkit.WebView(ctx).apply {
+                                            settings.javaScriptEnabled = true
+                                            settings.domStorageEnabled = true
+                                            settings.javaScriptCanOpenWindowsAutomatically = true
+                                            settings.setSupportMultipleWindows(true)
+                                            settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) SodaMusic/3.5.2 Chrome/136.0.7103.59 Electron/36.4.0-rs.22.release.main.1 TTElectron/36.4.0-rs.22.release.main.1 Safari/537.36"
+                                            val cookieManager = android.webkit.CookieManager.getInstance()
+                                            cookieManager.setAcceptCookie(true)
+                                            cookieManager.setAcceptThirdPartyCookies(this, true)
+                                            webViewClient = object : android.webkit.WebViewClient() {
+                                                override fun shouldOverrideUrlLoading(
+                                                    view: android.webkit.WebView?,
+                                                    request: android.webkit.WebResourceRequest?
+                                                ): Boolean {
+                                                    val target = request?.url?.toString().orEmpty()
+                                                    if (request?.isForMainFrame == true &&
+                                                        SodaVerifyUrl.isStaticResourceUrl(target)
+                                                    ) {
+                                                        AppLog.event(
+                                                            AppLog.LOGIN, "soda_verify_block_static",
+                                                            "target" to SodaVerifyUrl.hostPath(target)
+                                                        )
+                                                        return true
+                                                    }
+                                                    return false
+                                                }
+                                            }
+                                            loadUrl(verifyUrl)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
                     }
                 }
             }

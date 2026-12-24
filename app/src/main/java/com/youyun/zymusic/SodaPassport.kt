@@ -94,6 +94,7 @@ object SodaPassport {
         var confirmMisses: Int = 0
         var verifyTicket: String = ""
         var verifyUrl: String = ""
+        var verifyCandidatesLog: String = ""
     }
 
     sealed class QrState {
@@ -671,9 +672,16 @@ window.__zySecurityReady = function () {
     }.getOrNull()
 
 
-    private fun parseVerifyInfo(root: JSONObject, data: JSONObject): Triple<String, String, String> {
+    private data class VerifyInfo(
+        val ticket: String,
+        val url: String,
+        val keys: String,
+        val candidatesLog: String
+    )
+
+    private fun parseVerifyInfo(root: JSONObject, data: JSONObject): VerifyInfo {
         var ticket = ""
-        var url = ""
+        val candidates = mutableListOf<SodaVerifyUrl.Candidate>()
         val keys = linkedSetOf<String>()
         fun walk(obj: Any?, depth: Int) {
             if (depth > 6 || obj == null) return
@@ -689,10 +697,12 @@ window.__zySecurityReady = function () {
                             if (ticket.isBlank() && lower in listOf(
                                     "verify_auth_ticket", "auth_ticket", "verify_ticket", "verifyauth_ticket", "std_verify_token"
                                 )) ticket = value
-                            if (url.isBlank() && value.startsWith("http") &&
-                                (lower == "url" || lower == "schema" ||
+                            if (value.startsWith("http") &&
+                                (lower == "url" || lower == "schema" || lower == "scheme" ||
                                     ((lower.contains("verify") || lower.contains("auth") || lower.contains("h5")) &&
-                                        (lower.contains("url") || lower.contains("link"))))) url = value
+                                        (lower.contains("url") || lower.contains("link"))))) {
+                                candidates.add(SodaVerifyUrl.Candidate(key, value))
+                            }
                             if (value.trimStart().startsWith("{")) {
                                 runCatching { walk(JSONObject(value), depth + 1) }
                             }
@@ -703,7 +713,12 @@ window.__zySecurityReady = function () {
             }
         }
         walk(root, 0); walk(data, 0)
-        return Triple(ticket, url, keys.joinToString(",").take(500))
+        val url = SodaVerifyUrl.pick(candidates)
+        val candidatesLog = candidates
+            .distinctBy { it.url }
+            .joinToString("|") { it.key + "=" + SodaVerifyUrl.hostPath(it.url) }
+            .take(800)
+        return VerifyInfo(ticket, url, keys.joinToString(",").take(500), candidatesLog)
     }
 
     private suspend fun pollVerifyAuthTicket(context: Context, ticket: QrTicket): Boolean {
@@ -769,10 +784,30 @@ window.__zySecurityReady = function () {
         when {
             errorCode == 2046 -> {
                 val parsed = parseVerifyInfo(root, data)
-                if (parsed.first.isNotBlank()) ticket.verifyTicket = parsed.first
-                if (parsed.second.isNotBlank()) ticket.verifyUrl = parsed.second
-                AppLog.event(AppLog.LOGIN, "soda_qr_check_2046", "keys" to parsed.third, "hasTicket" to ticket.verifyTicket.isNotBlank(), "hasUrl" to ticket.verifyUrl.isNotBlank())
-                QrState.VerifyRequired(ticket.verifyUrl, "请在官方页面完成身份验证（刷脸/短信/密码）")
+                if (parsed.ticket.isNotBlank()) ticket.verifyTicket = parsed.ticket
+                if (parsed.url.isNotBlank() && parsed.url != ticket.verifyUrl) {
+                    AppLog.event(
+                        AppLog.LOGIN, "soda_verify_url_pick",
+                        "candidates" to parsed.candidatesLog,
+                        "chosen" to SodaVerifyUrl.hostPath(parsed.url)
+                    )
+                    ticket.verifyUrl = parsed.url
+                } else if (parsed.url.isBlank() && ticket.verifyUrl.isBlank() &&
+                    parsed.candidatesLog != ticket.verifyCandidatesLog
+                ) {
+                    AppLog.event(
+                        AppLog.LOGIN, "soda_verify_url_pick",
+                        "candidates" to parsed.candidatesLog,
+                        "chosen" to "none"
+                    )
+                }
+                ticket.verifyCandidatesLog = parsed.candidatesLog
+                AppLog.event(AppLog.LOGIN, "soda_qr_check_2046", "keys" to parsed.keys, "hasTicket" to ticket.verifyTicket.isNotBlank(), "hasUrl" to ticket.verifyUrl.isNotBlank())
+                if (ticket.verifyUrl.isBlank()) {
+                    QrState.VerifyRequired("", "官方要求身份验证，但没拿到验证页链接，请刷新二维码重试")
+                } else {
+                    QrState.VerifyRequired(ticket.verifyUrl, "请在官方页面完成身份验证（刷脸/短信/密码）")
+                }
             }
             errorCode == 2 || status in listOf("expired", "timeout", "2", "5") -> QrState.Expired
             errorCode == 7 && !confirmed -> QrState.Waiting
